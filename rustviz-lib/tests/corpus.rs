@@ -493,19 +493,19 @@ fn embedded_variants() {
                         .collect::<Vec<_>>(),
                     [
                         ("take", None),
-                        ("no_else", Some(&Notice::MutableLocal)),
-                        ("with_else", Some(&Notice::MutableLocal)),
+                        ("no_else", Some(&Notice::And)),
+                        ("with_else", Some(&Notice::And)),
                         ("main", None)
                     ]
                 );
-                witness(1, 11, 11, "r");
-                witness(2, 18, 18, "r");
-                Notice::MutableLocal
+                witness(1, 12, 12, "&&");
+                witness(2, 19, 19, "&&");
+                Notice::And
             }
             "repointed" => {
                 assert_eq!((report.bodies, report.drawn), (1, 0));
-                witness(0, 3, 3, "mut r");
-                Notice::MutableLocal
+                witness(0, 5, 5, "s");
+                Notice::PatternBinding
             }
             _ => Notice::Outside,
         };

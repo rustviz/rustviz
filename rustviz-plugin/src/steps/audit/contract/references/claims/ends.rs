@@ -48,15 +48,17 @@ impl Application<'_> {
             (
                 history::End::Entry { departed, .. },
                 Claim::Away {
+                    access,
                     names,
                     owner,
                     still,
                 },
             ) => {
                 ensure!(
-                    names
-                        .iter()
-                        .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
+                    *access == kind
+                        && names
+                            .iter()
+                            .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
                     "wrong departing references"
                 );
                 (owner, still)

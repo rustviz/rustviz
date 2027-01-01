@@ -90,7 +90,7 @@ impl Basis<'_> {
                 let write = read && demands.is_empty();
                 let through = matches!(b.ty, Kind::Mutable(_)).then_some(Through { read, write });
                 let take = takes(&b.ty).then(|| {
-                    write && full.is_some_and(|id| s.last.get(&id).is_none_or(|&at| at < cut))
+                    write && full.is_some_and(|id| s.value_last.get(&id).is_none_or(|&at| at < cut))
                 });
                 // A fixed binding may get its first value only if it
                 // never gets one elsewhere. A move leaves a moved slot.

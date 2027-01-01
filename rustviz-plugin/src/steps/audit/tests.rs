@@ -5,6 +5,7 @@ use super::*;
 use history::History;
 
 mod answers;
+mod claims;
 mod fields;
 
 fn first(s: &mut String, old: &str, new: &str) {
@@ -3162,7 +3163,7 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("29/two_places", 1, Reason::IfArgument),
         ("30/which_calls", 4, Reason::MatchArgument),
         ("30/which_calls", 5, Reason::IfWithReference),
-        ("29/after_the_block", 2, Reason::SecondReference),
+        ("29/with_a_field", 3, Reason::SecondReference),
     ] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -5183,5 +5184,25 @@ fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
                 "{bad:?} {err:#}"
             );
         }
+    });
+}
+
+#[test]
+fn a_foreign_non_exhaustive_enum_has_another_case() {
+    use crate::steps::Obstacle;
+    with_compiler("54/variant_list", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        assert_eq!(records[0].name, "away");
+        assert!(records[0].obstacle.is_none());
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        // The actual wildcard, with all five constructors accounted for.
+        let i = file.text.find("_ =>").unwrap();
+        records[0].obstacle = Some(Obstacle {
+            site: file.range(i, i + 1).unwrap(),
+            kind: Notice::CoveredArm,
+        });
+        let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(format!("{err:#}").contains("wrong obstacle"), "{err:#}");
     });
 }

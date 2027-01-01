@@ -94,6 +94,15 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
+    // An installation inside an arm does not dominate a later
+    // mention after the join, even in the absence of a second write.
+    fn arm(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let before = self.dominators.len();
+        let value = self.expr(e, Use::Finish)?;
+        self.dominators.drain(before..);
+        Ok(value)
+    }
+
     /// A lone wildcard does not dispatch. Only a local place
     /// is admitted there. Even {x} could need a read of x.
     pub(super) fn matching(
@@ -120,6 +129,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Match, at));
             }
             let source = self.place(input)?;
+            // A lifetime without an incoming supplier can still
+            // demand an older borrow through a different arm.
+            if self.bindings[source.slot].ty.is_reference()
+                && !self.dominators.contains(&source.slot)
+            {
+                return Err((Match, at));
+            }
             self.charge(source.token);
             self.branching = true;
             return Ok(Form::Mention {
@@ -144,7 +160,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.expr(a.body, Use::Finish)?),
+                body: Some(self.arm(a.body)?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -241,8 +257,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
         };
-        let yes = self.expr(yes, Use::Finish)?;
-        let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
+        let yes = self.arm(yes)?;
+        let no = no.map(|e| self.arm(e)).transpose()?;
         self.choice(
             ungrouped,
             test,
@@ -307,43 +323,6 @@ impl Position {
     }
 }
 
-// A borrow supplied directly to a call has the forms of 16. For
-// a method the first input precedes the method name. Require that
-// receiver itself to be a name. The only admitted method with a
-// mutable String receiver takes a string slice.
-fn call_borrow(arg: &Expr, path: Site, args: &[Expr]) -> bool {
-    let Form::Borrow {
-        source,
-        access,
-        forward,
-    } = arg.form
-    else {
-        return false;
-    };
-    let named = arg.ungrouped.start == source.token.start;
-    if arg.site.start < path.start {
-        return named
-            && forward.is_none()
-            && (arg.ty != Kind::Mutable(Ground::String)
-                || matches!(args, [_, text] if text.ty == Kind::STR));
-    }
-    if access.through {
-        // An adjusted mutable parameter. An explicit dereference
-        // would put a star or an ampersand before the name.
-        named && forward.is_none()
-    } else if access.kind == BorrowKind::Mutable {
-        matches!(
-            forward,
-            Some(Forwarding {
-                kind: BorrowKind::Reserved,
-                ..
-            })
-        )
-    } else {
-        access.direct_shared() && forward.is_none()
-    }
-}
-
 // Here all names are parameters. A test may read through a
 // shared parameter or pass it to a call returning a scalar. It
 // creates no owner or loan to carry through the dispatch.
@@ -395,17 +374,13 @@ fn returned(body: &Scope, bindings: &[Binding]) -> Option<Cost> {
     incoming(e, &e.ty)
 }
 
-fn expression(
-    e: &Expr,
-    position: Position,
-    bindings: &[Binding],
-) -> Result<Cost, (crate::steps::Reason, Site)> {
+fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
         Form::Mention { body, .. } => {
             if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
                 return Err((Match, e.site));
             }
-            expression(body, position, bindings)
+            expression(body, position)
         }
         Form::Choose { test, arms, .. } => {
             let reason = match (&arms[0].label, position) {
@@ -427,11 +402,11 @@ fn expression(
             {
                 return Err((reason, e.site));
             }
-            expression(test, Position::Operand, bindings)?;
+            expression(test, Position::Operand)?;
             let mut cost = Cost::default();
             for arm in arms {
                 let n = match &arm.body {
-                    Some(b) if b.ty == e.ty => expression(b, position, bindings)?,
+                    Some(b) if b.ty == e.ty => expression(b, position)?,
                     None if position == Position::Unit => Cost::ONE,
                     _ => return Err((reason, e.site)),
                 };
@@ -439,42 +414,33 @@ fn expression(
             }
             Ok(cost)
         }
-        // A block may contain the choice that prevents this
-        // reference from having a single supplier.
-        Form::Block(block) => {
-            let cost = scope(block, position, bindings)?;
-            if e.ty.is_reference() {
-                Err((Branch, e.site))
-            } else {
-                Ok(cost)
-            }
+        // The adjustments, modes and supplier of a pointer are
+        // checked on the straight piece that creates it. A block
+        // passes its position to its tail.
+        Form::Block(block) => scope(block, position),
+        Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
+            Ok(Cost::ONE)
         }
-        Form::Borrow {
-            access,
-            forward: None,
-            ..
-        } if access.direct_shared() => Ok(Cost::ONE),
-        Form::Read(_) | Form::Literal(_) if e.ty.is_mutable_reference() => Err((Branch, e.site)),
-        Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
-        _ if e.ty.is_reference() => Err((Branch, e.site)),
         // The direct expansion has no editable break or control
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
         Form::Format { .. } => Ok(Cost::ONE),
-        Form::Borrow { .. } | Form::Build { .. } => Err((Branch, e.site)),
-        Form::Call { path, args, .. } => {
+        Form::Build { fields, .. } => {
+            // Each contribution is evaluated once, left to right.
+            // The delivery of the assembled whole can itself be a
+            // choice result, but no partial product spans a decision.
+            for input in fields {
+                expression(&input.value, position.operand())?;
+            }
+            Ok(Cost::ONE)
+        }
+        Form::Call { .. } if e.ty.is_reference() => Err((Branch, e.site)),
+        Form::Call { args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.
             let borrowed = args.iter().any(|a| a.ty.is_reference());
             let mut cost = Cost::ONE;
             for arg in args {
-                if call_borrow(arg, *path, args) {
-                    continue;
-                }
-                // A receiver always needs the direct form checked above.
-                if arg.site.start < path.start {
-                    return Err((Branch, arg.site));
-                }
                 let at = match &arg.form {
                     Form::Choose { arms, .. } if borrowed => {
                         return Err((
@@ -493,46 +459,37 @@ fn expression(
                     }
                     _ => Position::Argument,
                 };
-                cost.then(expression(arg, at, bindings)?);
+                cost.then(expression(arg, at)?);
             }
             Ok(cost)
         }
         Form::Calculate { args, .. } => {
             for arg in args {
-                expression(arg, position.operand(), bindings)?;
+                expression(arg, position.operand())?;
             }
             Ok(Cost::ONE)
         }
-        Form::Load(_)
-        | Form::Share(_)
-        | Form::FieldAddress { .. }
+        Form::FieldAddress { .. }
         | Form::Slice(_)
         | Form::Element(_)
         | Form::BorrowTemporary(_) => Err((Branch, e.site)),
-        Form::Assign { target, .. } | Form::Update { target, .. } if target.through => {
-            Err((Branch, e.site))
-        }
-        Form::Assign { value, .. }
+        Form::Assign { value, target }
             if position == Position::Unit
+                && !target.through
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
                 && !value.ty.is_reference()
                 && value.ty != Kind::UNIT =>
         {
-            expression(value, Position::Result, bindings)
+            expression(value, Position::Result)
         }
         Form::Update { value, .. } | Form::Assign { value, .. } => {
-            expression(value, position.operand(), bindings)
+            expression(value, position.operand())
         }
     }
 }
 
-fn scope(
-    b: &Scope,
-    position: Position,
-    bindings: &[Binding],
-) -> Result<Cost, (crate::steps::Reason, Site)> {
+fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     let mut cost = Cost::ONE;
-    let mut delayed_reference = false;
     let within = |p| {
         if matches!(position, Position::Operand | Position::Argument) {
             position
@@ -542,40 +499,16 @@ fn scope(
     };
     for s in &b.statements {
         let n = match &s.action {
-            Action::Let { slot, .. } if bindings[*slot].ty.is_mutable_reference() => {
-                return Err((Branch, s.site))
-            }
-            // With no fields and a direct initializer, the
-            // construction and the first receipt are adjacent.
-            Action::Let {
-                value:
-                    Some(Expr {
-                        form: Form::Build { fields, .. },
-                        ..
-                    }),
-                ..
-            } if fields.is_empty() => Cost::ONE,
-            Action::Let { value: Some(e), .. } => {
-                expression(e, within(Position::Result), bindings)?
-            }
-            Action::Let { slot, value: None } => {
-                // Check the suppliers before declining the delayed
-                // reference. Two alternatives have a specific notice.
-                delayed_reference |= bindings[*slot].ty.is_reference();
-                Cost::ONE
-            }
-            Action::Evaluate(e) => expression(e, within(Position::Unit), bindings)?,
+            Action::Let { value: Some(e), .. } => expression(e, within(Position::Result))?,
+            Action::Let { value: None, .. } => Cost::ONE,
+            Action::Evaluate(e) => expression(e, within(Position::Unit))?,
         };
         cost.then(n);
     }
     if let Some(e) = &b.tail {
-        cost.then(expression(e, position, bindings)?);
+        cost.then(expression(e, position)?);
     }
-    if delayed_reference {
-        Err((Branch, b.block))
-    } else {
-        Ok(cost)
-    }
+    Ok(cost)
 }
 
 pub(super) fn check(
@@ -585,25 +518,6 @@ pub(super) fn check(
     outer: &hir::Block<'_>,
 ) -> Check<usize> {
     let at = outer.span;
-    // The choice rule requires a semicolon on an explicit return.
-    if body.return_end().is_some() && outer.expr.is_some() {
-        return Err((Branch, at));
-    }
-    // A spelling can be reused in disjoint scopes. Keep a single
-    // lookup winner everywhere in an individual active stack.
-    // The new name first enters lookup after its initializer.
-    // An inner block may have closed before that happens.
-    let mut active: Vec<_> = bindings.iter().collect();
-    active.sort_by_key(|b| b.declared.end);
-    let mut through = BTreeMap::new();
-    for b in active {
-        if through
-            .insert(&b.name, b.scope.end)
-            .is_some_and(|end| end > b.declared.end)
-        {
-            return Err((Name, at));
-        }
-    }
     if fresh::pair(body, bindings) {
         return Ok(2);
     }
@@ -619,7 +533,7 @@ pub(super) fn check(
     let Cost { ways, lanes } = if let Some(cost) = returned(body, bindings) {
         cost
     } else {
-        scope(body, position, bindings).map_err(|(why, site)| {
+        scope(body, position).map_err(|(why, site)| {
             // Keep the exact expression for the independent HIR
             // witness of a construct-specific notice.
             let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);

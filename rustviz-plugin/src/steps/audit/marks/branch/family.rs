@@ -86,13 +86,24 @@ impl Dot {
         fact: Fact,
     ) -> Result<(usize, Vec<Sentence>)> {
         let mut before = None;
+        let mut last_field: Option<Option<Sentence>> = None;
+        let mut storage = None;
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
         for &(v, i) in &self.changes {
             let visit = &visits[v];
             let change = &visit.c.columns[s].changes[i];
-            let mut iter = change.words.iter().rev();
-            let word = iter.next().context("empty change")?.printed();
+            let mut iter = change.words.iter().rev().peekable();
+            if fact == Fact::End(s) {
+                let remains = iter
+                    .next_if(|w| matches!(w.fact, Fact::Storage(..)))
+                    .map(|w| w.printed(&visit.history));
+                ensure!(
+                    *storage.get_or_insert_with(|| remains.clone()) == remains,
+                    "different surviving borrows"
+                );
+            }
+            let word = iter.next().context("empty change")?.printed(&visit.history);
             ensure!(word.fact == fact, "wrong evidence key");
             let (row, common) = main.get_or_insert((change.row, word.clone()));
             ensure!(
@@ -151,8 +162,21 @@ impl Dot {
                     word.claim == common.claim && change.after.is_some(),
                     "different transfers"
                 );
-                if change.destruction.is_some() {
-                    let old = iter.next().context("replacement text")?.printed();
+                if matches!(word.claim, Claim::Fresh(..)) {
+                    let input = iter.next().map(|w| w.printed(&visit.history));
+                    ensure!(
+                        input
+                            .as_ref()
+                            .is_none_or(|w| matches!(w.claim, Claim::Contribute { .. }))
+                            && *last_field.get_or_insert_with(|| input.clone()) == input,
+                        "inconsistent final input"
+                    );
+                }
+                if change.destruction.is_some() && !change.through(&visit.history, s) {
+                    let old = iter
+                        .next()
+                        .context("replacement text")?
+                        .printed(&visit.history);
                     ensure!(matches!(old.fact, Fact::Prior(_)), "wrong replaced value");
                     before = Some(old);
                 }
@@ -184,7 +208,9 @@ impl Dot {
                 }
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
-            vec![exits.link(word)]
+            std::iter::once(exits.link(word))
+                .chain(storage.flatten())
+                .collect()
         } else if let Some(mut old) = before {
             let b = f.bindings.get(s).context("replacing an unnamed result")?;
             if let Claim::Install { name, moved, .. } = &word.claim {
@@ -194,6 +220,13 @@ impl Dot {
                 );
                 word.claim = Claim::AfterDrop(b.label.clone());
                 old.claim = Claim::OldValue(b.label.clone(), b.ty.clone());
+            } else if let Claim::Finish { number, ty, to } = &word.claim {
+                use crate::steps::words::{Delivery, To};
+                ensure!(
+                    ty == &b.ty && drops(ty) && to == &Delivery::Named(b.label.clone()),
+                    "wrong installed product"
+                );
+                word.claim = Claim::Move(format!("◇{number}"), To::Named(b.label.clone()));
             }
             if self.destroyed != self.ways {
                 let still = self.changes.iter().all(|&(v, i)| {
@@ -214,6 +247,8 @@ impl Dot {
                 };
             }
             vec![old, word]
+        } else if let Some(Some(field)) = last_field {
+            vec![field, word]
         } else {
             vec![word]
         };
@@ -238,6 +273,8 @@ struct Arrivals<'a> {
     last: usize,
     state: Access,
     rights: Permissions,
+    winner: Option<(String, String)>,
+    selector: Option<Slot>,
     loss: Losses,
     reasons: Vec<(Ways, &'a Sentence)>,
     premises: Vec<&'a Claim>,
@@ -264,6 +301,13 @@ impl Gap {
                         last: g.last,
                         state: g.state,
                         rights: *rights,
+                        selector: cut.slots[index].hidden_by,
+                        winner: cut.slots[index].hidden_by.map(|by| {
+                            (
+                                f.bindings[slot].spelling.clone(),
+                                f.bindings[by].label.clone(),
+                            )
+                        }),
                         loss: Losses::default(),
                         reasons: vec![],
                         premises: vec![],
@@ -272,10 +316,19 @@ impl Gap {
                         slot == s
                             && group.ways & bit == 0
                             && group.last == g.last
-                            && group.state == g.state
-                            && group.rights == *rights,
+                            && group.rights == *rights
+                            && group.selector == cut.slots[index].hidden_by,
                         "inconsistent edits"
                     );
+                    // A hidden value on one arrival can be missing
+                    // altogether on another. No editable name on either.
+                    group.state = match (group.state, g.state) {
+                        (x, y) if x == y => x,
+                        (Access::Hidden, Access::None) | (Access::None, Access::Hidden) => {
+                            Access::None
+                        }
+                        _ => bail!("different access to a visible slot"),
+                    };
                     if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
                         group.reasons.push((bit, &g.word));
                     }
@@ -317,7 +370,7 @@ fn line(w: &Sentence) -> Result<&Line> {
 
 impl Arrivals<'_> {
     fn joined(&self, form: Join) -> Claim {
-        Claim::AtBreak(Line::Joined(form), self.rights)
+        Claim::AtBreak(Line::Joined(form, self.winner.clone()), self.rights)
     }
 
     fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
@@ -325,58 +378,57 @@ impl Arrivals<'_> {
         let fact = Fact::Gap(self.first, slot);
         let mut first = self.reasons[0].1.clone();
         first.fact = fact;
-        let mut lost = 0;
-        let mut causes: Vec<(Change, BTreeSet<usize>)> = vec![];
-        let mut invalid: Option<Sentence> = None;
+        let mut conflicts =
+            BTreeMap::<(&str, bool), (Ways, Vec<(&Change, BTreeSet<usize>)>)>::new();
+        let mut order = vec![];
+        let mut links = vec![];
         let mut dates = BTreeSet::new();
+        let mut lifetime = false;
         for &(bit, w) in &self.reasons {
             match line(w)? {
                 Line::Invalid {
                     via: None,
-                    name: r,
+                    name,
                     owner,
                     cause,
                     line,
-                    hidden: None,
-                    through: false,
+                    hidden,
+                    through,
                 } => {
-                    // `let mut r = &x` is a shared reference. Losing
-                    // its referent does not rule out replacing r.
                     ensure!(
-                        matches!(
-                            cause,
-                            Change::End
-                                | Change::Borrow
-                                | Change::Activation(_)
-                                | Change::Move
-                                | Change::Assignment
-                        ) && r == &binding.label
-                            && matches!(binding.ty, Kind::Shared(_))
+                        name == &binding.label
+                            && reference(&binding.ty)
                             && self.state == Access::None
-                            && w.sites.len() == 4,
+                            && hidden == &self.winner
+                            && w.sites.len() == 4 + usize::from(self.winner.is_some()),
                         "wrong unusable reference"
                     );
-                    let loss = invalid.get_or_insert_with(|| w.clone());
-                    ensure!(
-                        loss.sites[..3] == w.sites[..3]
-                            && matches!(&loss.claim, Claim::AtBreak(Line::Invalid{owner:x,..},_) if x==owner),
-                        "different invalidated references"
-                    );
-                    lost |= bit;
-                    let cause = cause.phrase_key();
-                    if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
-                        lines.insert(*line);
+                    let key = (owner.as_str(), *through);
+                    let (support, reasons) = conflicts.entry(key).or_insert_with(|| {
+                        order.push(key);
+                        (0, vec![])
+                    });
+                    *support |= bit;
+                    let k = cause.phrase_key();
+                    if let Some((_, rows)) = reasons.iter_mut().find(|(a, _)| *a == k) {
+                        rows.insert(*line);
                     } else {
-                        causes.push((cause.clone(), BTreeSet::from([*line])));
+                        reasons.push((k, BTreeSet::from([*line])));
                     }
-                    if !loss.sites.contains(&w.sites[3]) {
-                        loss.sites.push(w.sites[3]);
+                    for &s in &w.sites {
+                        if !links.contains(&s) {
+                            links.push(s);
+                        }
                     }
                 }
-                Line::Borrowed { until, .. } => {
+                Line::Borrowed {
+                    until, restriction, ..
+                } => {
+                    lifetime |= restriction.lifetime;
                     let Claim::AtBreak(
                         Line::Borrowed {
                             until: ref mut previous,
+                            restriction: ref mut old,
                             ..
                         },
                         _,
@@ -384,6 +436,7 @@ impl Arrivals<'_> {
                     else {
                         bail!("loan at only some visits")
                     };
+                    old.lifetime = restriction.lifetime;
                     *previous = until.clone();
                     ensure!(
                         until.len() == 1 && first.claim == w.claim,
@@ -397,35 +450,42 @@ impl Arrivals<'_> {
                 _ => {}
             }
         }
-        if let Some(mut loss) = invalid {
-            let Claim::AtBreak(Line::Invalid { name: r, owner, .. }, _) = loss.claim else {
-                unreachable!()
-            };
-            for (_, w) in &self.reasons {
-                ensure!(
-                    match line(w)? {
-                        Line::Invalid { .. } => true,
-                        Line::Reference(a, crate::steps::words::Referent::Local(b)) =>
-                            a == &r && b == &owner && w.sites == loss.sites[..2],
-                        _ => false,
-                    },
-                    "wrong alternative to a lost reference"
-                );
+        if !conflicts.is_empty() {
+            ensure!(dates.is_empty(), "restriction in place of an obstacle");
+            let mut obstacles = Vec::new();
+            for (owner, through) in order {
+                let (ways, mut reasons) = conflicts.remove(&(owner, through)).unwrap();
+                reasons.sort_by_key(|(_, rows)| rows.first().copied());
+                obstacles.push(crate::steps::words::Obstruction {
+                    owner: owner.into(),
+                    through,
+                    causes: reasons
+                        .into_iter()
+                        .map(|(why, rows)| (why.clone(), rows.into_iter().collect()))
+                        .collect(),
+                    possible: ways != self.ways,
+                });
             }
-            causes.sort_by_key(|(_, dates)| dates.first().copied());
-            loss.fact = fact;
-            loss.claim = self.joined(Join::InvalidOnWays {
-                name: r,
-                owner,
-                causes: causes
-                    .into_iter()
-                    .map(|(k, d)| (k, d.into_iter().collect()))
-                    .collect(),
-                possible: lost != self.ways,
+            let claim = self.joined(Join::InvalidOnWays {
+                name: binding.label.clone(),
+                obstacles,
+                empty: self.loss.empty != 0,
+                moves: self.loss.dates(),
             });
-            return Ok(loss);
+            return Ok(self.loss.link(Sentence {
+                fact,
+                claim,
+                sites: links,
+            }));
         }
-        if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut first.claim {
+        if let Claim::AtBreak(
+            Line::Borrowed {
+                until, restriction, ..
+            },
+            _,
+        ) = &mut first.claim
+        {
+            restriction.lifetime = lifetime;
             ensure!(
                 self.reasons
                     .iter()
@@ -452,7 +512,15 @@ impl Arrivals<'_> {
                 return Ok(w);
             }
         }
-        if !self.reasons.is_empty() {
+        if !self.reasons.is_empty()
+            && ((self.loss.empty == 0 && self.loss.moved == 0)
+                || self.premises.iter().any(|w| {
+                    matches!(
+                        w,
+                        Claim::AtBreak(Line::Borrowed { .. } | Line::Invalid { .. }, _)
+                    )
+                }))
+        {
             ensure!(
                 self.reasons.iter().fold(0, |sum, (bit, _)| sum | bit) == self.ways,
                 "missing reason on a visit"
@@ -460,6 +528,17 @@ impl Arrivals<'_> {
             return self.reasons(slot, b);
         }
         let loss = &self.loss;
+        let first = self.premises[0];
+        let winner = self.selector.map(|s| f.bindings[s].token);
+        if winner.is_some() && loss.moved == 0 && (loss.empty == 0 || loss.empty == self.ways) {
+            ensure!(
+                matches!(first, Claim::AtBreak(Line::Shadow { .. }, _)),
+                "hidden value missing"
+            );
+            return Ok(
+                Sentence::at(Fact::Gap(self.first, slot), first.clone(), b.token).to(winner),
+            );
+        }
         let claim = match (loss.moved, loss.empty) {
             (0, 0) => Claim::AtBreak(Line::Full(name, b.ty.clone()), self.rights),
             (0, k) if k == self.ways => Claim::AtBreak(Line::Empty(name), self.rights),
@@ -471,7 +550,7 @@ impl Arrivals<'_> {
                 empty: e != 0,
             }),
         };
-        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token)))
+        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token).to(winner)))
     }
 }
 
@@ -484,6 +563,32 @@ pub(super) struct Family<'a> {
     pub gaps: BTreeMap<(Slot, usize), Gap>,
     pub glyphs: BTreeMap<Fact, Ways>,
     pub paired: Option<fresh::Return>,
+}
+
+// A fresh column can first receive individual fields. They must
+// precede the whole receipt in this arm, with no intervening effect.
+fn first_receipt(col: &Column, arm: std::ops::Range<usize>) -> Result<&Change> {
+    let mut prefix = false;
+    for d in &col.changes {
+        ensure!(
+            arm.contains(&d.order) && d.destruction.is_none(),
+            "interrupted first receipt"
+        );
+        let word = d.words.last().context("empty receipt")?;
+        if !matches!(word.claim, Claim::Contribute { .. }) {
+            ensure!(
+                !prefix || matches!(word.claim, Claim::Fresh(..)),
+                "missing whole receipt"
+            );
+            return Ok(d);
+        }
+        ensure!(
+            d.words.len() == 1 && d.after == Some(Access::None),
+            "unearned access to a partial product"
+        );
+        prefix = true;
+    }
+    bail!("incomplete initial assembly")
 }
 
 // Determine every incidence from the complete contracts. These
@@ -584,7 +689,8 @@ pub(in crate::steps::audit) fn forks(
                     fork.columns.insert(s);
                     let first = &col.changes[0];
                     if first.order >= t.start {
-                        let event = &h.events[first.order];
+                        let receipt = first_receipt(col, t.start..t.end)?;
+                        let event = &h.events[receipt.order];
                         let site = event.arm_value.context("missing initial supplier")?;
                         let region = t.fork.arms[t.arm].body.context("initial value on a skip")?;
                         ensure!(
@@ -592,7 +698,6 @@ pub(in crate::steps::audit) fn forks(
                                 if target.token == f.bindings[s].token)
                                 && region.start <= site.start
                                 && site.end <= region.end
-                                && first.destruction.is_none()
                                 && fresh.replace(s).is_none(),
                             "wrong first receipt in arm"
                         );
@@ -635,7 +740,13 @@ impl<'a> Family<'a> {
                     continue;
                 }
                 for (i, d) in col.changes.iter().enumerate() {
-                    let word = d.words.last().context("missing change word")?.printed();
+                    let word = d
+                        .words
+                        .iter()
+                        .rev()
+                        .find(|w| !matches!(w.fact, Fact::Storage(..)))
+                        .context("missing change word")?
+                        .printed(&h);
                     let dot = family.dots.entry((s, word.fact)).or_default();
                     ensure!(
                         dot.ways & bit == 0,

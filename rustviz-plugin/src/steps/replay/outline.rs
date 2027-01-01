@@ -442,6 +442,7 @@ impl<'tcx> Route<'tcx> {
         }
         syntax.assignments.retain(|e| route.entered(e.span));
         syntax.addresses.retain(|e| route.entered(e.span));
+        syntax.stars.retain(|e| route.entered(e.span));
         syntax.calculations.retain(|(e, _)| route.entered(e.span));
         // Inventory all generated invocations against the body,
         // then expect a sink only on the selected visit.

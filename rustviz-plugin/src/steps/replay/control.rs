@@ -772,7 +772,7 @@ impl Witnesses {
                 Holder::Storage { .. } | Holder::Element { .. } => return Err(Error::Ownership),
                 Holder::Named { slot, receipt } => {
                     if !matches!(h.shared.references.get(&receipt),
-                        Some(r) if r.slot==slot && r.origin == Origin::Issue(d.issue))
+                        Some(r) if r.slot == slot && matches!(r.origin,Origin::Issue(head) if h.shared.lineage(head).any(|k| k == d.issue)))
                     {
                         return Err(Error::Ownership);
                     }
@@ -782,16 +782,12 @@ impl Witnesses {
                     let Call { path, .. } = h.events[call].action else {
                         return Err(Error::Operand);
                     };
+                    let waiting = h.shared.arguments.get(&operand).ok_or(Error::Operand)?;
+                    if waiting.call != call || !h.shared.kept(waiting).any(|k| k == d.issue) {
+                        return Err(Error::Ownership);
+                    }
                     let argument = match h.events[operand].action {
-                        Borrow { source, .. } if operand == d.issue => source.token,
-                        Read {
-                            source, receipt, ..
-                        } if h.shared.references.get(&receipt).is_some_and(|r| {
-                            r.slot == source.slot && r.origin == Origin::Issue(d.issue)
-                        }) =>
-                        {
-                            source.token
-                        }
+                        Borrow { source, .. } | Read { source, .. } => source.token,
                         _ => return Err(Error::Operand),
                     };
                     Keeping::Waiting {

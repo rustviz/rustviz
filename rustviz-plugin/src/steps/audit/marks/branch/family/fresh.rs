@@ -228,20 +228,29 @@ impl Return {
                 holders,
                 several: false,
                 until,
-                hidden: None,
+                hidden,
                 restriction,
             } = line(w)?
             else {
                 bail!("expected one shared loan")
             };
+            let mut links = vec![var.token];
+            if let Some(other) = g.selector {
+                links.push(f.bindings[other].token);
+            }
+            if !links.contains(&holder.token) {
+                links.push(holder.token);
+            }
+            links.extend([t.path, t.issue]);
             ensure!(
-                s == t.owner
+                hidden == &g.winner
+                    && s == t.owner
                     && owner == &var.label
                     && holders == std::slice::from_ref(&holder.label)
                     && until == &[t.row]
                     && restriction.mutable.is_none()
                     && !restriction.through
-                    && w.sites == [var.token, holder.token, t.path, t.issue],
+                    && w.sites == links,
                 "wrong alternative loan at break"
             );
             support |= *bit;
@@ -253,7 +262,12 @@ impl Return {
         );
         let moved = if g.loss.moved == 0 {
             ensure!(
-                g.state == Access::Read,
+                g.state
+                    == if g.selector.is_some() {
+                        Access::Hidden
+                    } else {
+                        Access::Read
+                    },
                 "read lost or exclusive access granted"
             );
             None

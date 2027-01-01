@@ -299,7 +299,12 @@ impl Reader<'_> {
                     self.target(x, limit.through)?;
                 }
                 BorrowKind::Mutable => {
-                    if let Some(call) = &limit.signature {
+                    if limit.lifetime {
+                        self.take("Rust still needs the mutable borrow of ")?;
+                        self.target(x, limit.through)?;
+                        self.take(" for ")?;
+                        self.list(y)?;
+                    } else if let Some(call) = &limit.signature {
                         ensure!(
                             limit.indirect && !limit.through && y.len() == 1,
                             "invalid result obligation"
@@ -528,9 +533,7 @@ impl Reader<'_> {
             } else {
                 " went out of scope"
             })?,
-            Change::Borrow | Change::Activation(_) | Change::Reservation
-                if !possible || !matches!(cause, Change::Reservation) =>
-            {
+            Change::Borrow | Change::Activation(_) | Change::Reservation => {
                 self.take(if possible {
                     " been borrowed mutably"
                 } else {
@@ -542,10 +545,14 @@ impl Reader<'_> {
                     self.take("’s arguments were ready,")?;
                 }
             }
-            Change::SharedBorrow if !possible => self.take(" was borrowed immutably")?,
-            Change::Read if !possible => self.take(" was read")?,
-            Change::Update if !possible => self.take(" was updated")?,
-            _ => bail!("mutable reference in a choice"),
+            Change::SharedBorrow | Change::Read | Change::Update => {
+                self.take(if possible { " been" } else { " was" })?;
+                self.take(match cause {
+                    Change::SharedBorrow => " borrowed immutably",
+                    Change::Read => " read",
+                    _ => " updated",
+                })?;
+            }
         }
         self.dates(lines)
     }
@@ -719,7 +726,7 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn joined(&mut self, join: &Join, allowed: Permissions) -> Result<()> {
+    fn joined(&mut self, join: &Join, allowed: Permissions, hidden: bool) -> Result<()> {
         match join {
             Join::EitherOwner {
                 name,
@@ -738,43 +745,68 @@ impl Reader<'_> {
             } => {
                 self.take(owner)?;
                 if let Some(line) = moved {
-                    self.take(format!(" may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is"))?;
+                    self.take(format!(" may have moved on L{line}"))?;
+                    if !hidden {
+                        self.take(format!(", so you can’t use {owner} here"))?;
+                    }
+                    self.take(format!(". On the other way {owner} is"))?;
                 } else {
                     self.take(" may be")?;
                 }
                 self.take(format!(" borrowed immutably by {holder}"))?;
-                if moved.is_some() {
+                if !hidden && moved.is_some() {
                     ensure!(allowed.refuses_assignment(), "unsupported refusal");
                     self.take(format!(", so you can’t assign to {owner} either"))?;
                 }
                 self.take(format!(". This borrow ends on L{until}"))?;
-                if moved.is_none() {
+                if !hidden && moved.is_none() {
                     self.permission(owner, &Restriction::default(), allowed)?;
                 }
             }
             Join::InvalidOnWays {
                 name,
-                owner,
-                causes,
-                possible,
+                obstacles,
+                moves,
+                empty,
             } => {
-                ensure!(!causes.is_empty(), "missing cause of loss");
-                self.take(owner)?;
-                if *possible {
-                    self.take(" may have")?;
+                if *empty {
+                    self.take(format!("{name} may have no value yet. "))?;
                 }
-                let mut comma = false;
-                for (index, (cause, lines)) in causes.iter().enumerate() {
-                    if index > 0 {
-                        self.take(if comma { ", or" } else { " or" })?;
+                if !moves.is_empty() {
+                    self.take(format!("{name} may have moved"))?;
+                    self.dates(moves)?;
+                    self.take(". ")?;
+                }
+                ensure!(!obstacles.is_empty(), "no obstacle");
+                for (i, o) in obstacles.iter().enumerate() {
+                    if i != 0 {
+                        self.take(". ")?;
                     }
-                    self.change(cause, *possible, lines)?;
-                    comma = matches!(cause, Change::Activation(Some(_)));
+                    ensure!(!o.causes.is_empty(), "missing cause of loss");
+                    if o.through {
+                        self.take(format!("What {} points to", o.owner))?;
+                    } else {
+                        self.take(&o.owner)?;
+                    }
+                    if o.possible {
+                        self.take(" may have")?;
+                    }
+                    let mut comma = false;
+                    for (index, (cause, lines)) in o.causes.iter().enumerate() {
+                        if index > 0 {
+                            self.take(if comma { ", or" } else { " or" })?;
+                        }
+                        self.change(cause, o.possible, lines)?;
+                        comma = matches!(cause, Change::Activation(Some(_)));
+                    }
                 }
                 self.take(format!(", so you can’t use {name}"))?;
-                if !self.offer(" until you assign it a new value", allowed)? {
+                if !hidden && !self.offer(" until you assign it a new value", allowed)? {
                     self.take(" here")?;
                 }
+            }
+            Join::MaybeEmpty(name) if hidden => {
+                self.take(format!("{name} may have no value yet"))?
             }
             Join::MaybeEmpty(name) => {
                 self.take(format!(
@@ -797,8 +829,10 @@ impl Reader<'_> {
                 }
                 self.take(" moved")?;
                 self.dates(lines)?;
-                self.take(format!(", so you can’t use {name}"))?;
-                self.offer(" until you assign it a new value", allowed)?;
+                if !hidden {
+                    self.take(format!(", so you can’t use {name}"))?;
+                    self.offer(" until you assign it a new value", allowed)?;
+                }
             }
         }
         Ok(())
@@ -890,7 +924,16 @@ impl Reader<'_> {
     fn line(&mut self, claim: &Line, allowed: Permissions) -> Result<()> {
         use Line::*;
         match claim {
-            Joined(join) => self.joined(join, allowed)?,
+            Joined(join, hidden) => {
+                ensure!(
+                    hidden.is_none() || (!allowed.read() && allowed.refuses_assignment()),
+                    "grant for a hidden name"
+                );
+                self.joined(join, allowed, hidden.is_some())?;
+                if let Some((spelling, selected)) = hidden {
+                    self.take(format!(". Here {spelling} means {selected}"))?;
+                }
+            }
             Empty(x) => self.take(format!("{x} has no value yet"))?,
             Full(x, t) => {
                 self.take(format!("{x} {} ", possession(t)))?;
@@ -1141,9 +1184,16 @@ impl Reader<'_> {
             }
             Empty(x) => self.take(format!("{x} has no value yet"))?,
             Test(x) => self.take(format!("{x} is read here"))?,
-            Mention { name, reference } => {
+            Mention {
+                name,
+                reference,
+                pointer_moves,
+            } => {
                 self.take(format!("This pattern doesn’t read {name}"))?;
-                if *reference {
+                if *pointer_moves {
+                    ensure!(*reference, "moving reference kind");
+                    self.take(". Rust still checks the lifetime of the reference")?;
+                } else if *reference {
                     self.take(". The reference still has to be valid here")?;
                 }
             }
@@ -1485,6 +1535,7 @@ impl Reader<'_> {
                 "The immutable borrow of {owner} ends here on this way"
             ))?,
             Away {
+                access,
                 names,
                 owner,
                 still,
@@ -1497,9 +1548,8 @@ impl Reader<'_> {
                     " aren’t"
                 })?;
                 self.take(" used any more, so ")?;
-                if let Some(place) = still {
-                    ensure!(*place == BorrowedPlace::Binding, "indirect loan at a split");
-                    self.end(owner, Borrowing::SHARED, *still)?;
+                if still.is_some() || access.through || access.kind != BorrowKind::Shared {
+                    self.end(owner, *access, *still)?;
                 } else {
                     self.take(format!("the immutable borrow of {owner} ends here"))?;
                 }
@@ -1610,11 +1660,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
         Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
         Notice::ExistingReference => "an arm passes on an existing reference",
-        Notice::MissingElse => "an `if` without an `else` assigns a reference",
-        Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
-        Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
-        Notice::Dereference => "a function with `if` or `match` uses `*` on a mutable reference",
-        Notice::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
@@ -1753,6 +1798,7 @@ mod tests {
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,
                         signature: None,
+                        lifetime: false,
                     },
                     owner: "pen".into(),
                     holders: vec![],

@@ -199,10 +199,12 @@ fn an_initializer_can_contain_a_whole_lifetime_of_the_same_spelling() {
         [
             ("two_names", "Inside"),
             ("different_blocks", "Inside"),
-            ("at_once", "Outside")
+            ("at_once", "Inside")
         ]
     );
-    assert_eq!(examples[2]["written"]["Err"]["reason"], "Name");
+    let here = &examples[2]["values"]["Ok"][0]["value"];
+    assert_eq!(gap(here, 26)[1]["hidden_by"], 2);
+    assert_eq!(gap(here, 26)[1]["read"], false);
     let paths = examples[0]["values"]["Ok"].as_array().unwrap();
     for path in paths {
         let h = &path["value"];
@@ -257,9 +259,9 @@ fn parameter(mut r:&str) { r="new"; }
         json!([
             null,
             null,
-            "MissingElse",
+            null,
             "ChosenUse",
-            "ReferenceBlock",
+            "Outside",
             "IfArgument",
             "MatchArgument",
             "SecondReference"

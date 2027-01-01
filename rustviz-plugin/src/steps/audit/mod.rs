@@ -143,7 +143,10 @@ impl<'a> Member<'a> {
             for event in h.events {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
-                | history::Action::Mention { source, .. } = event.action
+                | history::Action::Mention { source, .. }
+                | history::Action::Load { source, .. }
+                | history::Action::Store { target: source, .. }
+                | history::Action::DropThrough { target: source, .. } = event.action
                 {
                     // A borrowed statement temporary has no named column.
                     let Some(through) = reads_through.get_mut(source.slot) else {
@@ -169,8 +172,10 @@ impl<'a> Member<'a> {
         let places = results(file, grid, f, &member.visits)?;
         let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
         let tests = subjects(file, grid, &member, first)?;
-        for h in &member.visits {
-            let contract = Contract::derive(file, &member, h, grid, &places, &tests)
+        let products = Contract::products(file, &member)?;
+        for (h, c) in member.visits.iter().zip(products) {
+            let contract = c
+                .derive(file, &member, h, grid, &places, &tests)
                 .with_context(|| format!("history {}", r.owner))?;
             member.contracts.push(contract);
         }

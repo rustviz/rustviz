@@ -253,8 +253,11 @@ fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
             let Holder::Storage { last, .. } = &mut end.by else {
                 panic!()
             };
-            assert!(end.after < *last);
-            *last = end.after;
+            let crate::steps::answer::Requirement::Use(k) = last else {
+                panic!()
+            };
+            assert!(end.after < *k);
+            *k = end.after;
         },
         "wrong last demand",
         Some("This borrow ends on L8."),

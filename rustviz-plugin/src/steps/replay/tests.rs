@@ -1290,6 +1290,7 @@ fn the_instruction_supplies_the_actual_mention_even_without_a_value() {
                     source,
                     pattern,
                     receipt,
+                    ..
                 } = &mut e.action
                 else {
                     unreachable!()
@@ -1502,6 +1503,44 @@ fn a_named_copy_can_finish_at_the_access_itself() {
                     index: 4,
                     ..
                 })
+            ));
+        }
+    });
+}
+
+#[test]
+fn one_target_name_even_for_a_replacing_drop_and_its_store() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("70/targets", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "replace")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mir = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let original = values::evaluate(&f).unwrap();
+        let proofs = check(tcx, &file, def, &f, &original, &mir).unwrap();
+        let here = &proofs.iter().next().unwrap().value.observed;
+        let Store { target, .. } = here.events[9].action else {
+            panic!()
+        };
+        assert!(matches!(here.events[8].action, DropThrough{target: p,..} if p==target));
+        for extra in [false, true] {
+            let mut changed = values::evaluate(&f).unwrap();
+            let skip = changed.values_mut().nth(1).unwrap();
+            let End::Entry { departed, .. } = &mut skip.shared.ends[0].point else {
+                panic!()
+            };
+            let uses = &mut departed[0].uses;
+            assert_eq!(uses, &[target.token]);
+            if extra {
+                uses.push(target.token);
+            } else {
+                uses.clear();
+            }
+            assert!(matches!(
+                check(tcx, &file, def, &f, &changed, &mir),
+                Err(Error::Different { .. })
             ));
         }
     });

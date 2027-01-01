@@ -50,20 +50,13 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 let (Operand::Move(p) | Operand::Copy(p)) = discr else {
                     return Err((Branch, at));
                 };
-                // A scalar match can test the value through
-                // a shared parameter directly at the switch.
-                if !p.projection.is_empty()
-                    && !(matches!(discr, Operand::Copy(_))
-                        && (1..=b.arg_count).contains(&p.local.index())
-                        && matches!(
-                            b.local_decls[p.local].ty.kind(),
-                            ty::Ref(_, _, mir::Mutability::Not)
-                        )
-                        && place_type(b, *p, false).is_some_and(|t| {
-                            matches!(t.kind(), ty::Bool | ty::Char | ty::Int(_) | ty::Uint(_))
-                        }))
-                {
-                    return Err((Projection, at));
+                // A copy can read through a named pointer. The
+                // switch reader must also find its identical mention.
+                match discr {
+                    Operand::Copy(_) => {
+                        place_type(b, *p, false).ok_or((Projection, at))?;
+                    }
+                    _ => place(*p, at)?,
                 }
                 if targets.all_targets().iter().any(|&bb| b[bb].is_cleanup) {
                     return Err((Branch, at));

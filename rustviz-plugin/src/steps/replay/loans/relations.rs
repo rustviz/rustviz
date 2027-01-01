@@ -64,9 +64,50 @@ pub(super) fn locations(
     // change liveness at a candidate on an ordinary walk.
     let body = &w.facts.body;
     let mut expected = Vec::new();
+    let mut twins = BTreeMap::new();
     let mut next = BTreeMap::new();
     let mut back = BTreeMap::<Location, Vec<Location>>::new();
     for (bb, block) in body.basic_blocks.iter_enumerated() {
+        // lowered::flow has required an identical first assignment
+        // (operands, destination and SourceInfo) on both edges of
+        // every replacement. Keep both in the liveness equations.
+        if let mir::TerminatorKind::Drop {
+            replace: true,
+            target,
+            unwind: mir::UnwindAction::Cleanup(other),
+            ..
+        } = block.terminator().kind
+        {
+            twins.insert(other.start_location(), target.start_location());
+        }
+        // The matched scalar's PlaceMention and the immediately
+        // following SwitchInt use one written pointer token. The
+        // former does not copy the value. Keep both in liveness.
+        if let mir::TerminatorKind::SwitchInt {
+            discr: mir::Operand::Copy(p),
+            ..
+        } = block.terminator().kind
+        {
+            if !p.projection.is_empty() {
+                let before = block
+                    .statements
+                    .len()
+                    .checked_sub(1)
+                    .ok_or(bad(0, "missing mention"))?;
+                if !matches!(&block.statements[before].kind,
+                    mir::StatementKind::PlaceMention(q) if **q == p)
+                {
+                    return Err(bad(0, "wrong test place"));
+                }
+                twins.insert(
+                    Location {
+                        block: bb,
+                        statement_index: before,
+                    },
+                    body.terminator_loc(bb),
+                );
+            }
+        }
         for statement_index in 0..=block.statements.len() {
             let loc = Location {
                 block: bb,
@@ -148,6 +189,7 @@ pub(super) fn locations(
     let without_mentions = (!mentions.is_empty()).then(|| needed.clone());
     propagate(mentions, &mut needed)?;
     Ok(Live {
+        twins,
         without_mentions,
         needed,
         uses: accesses.uses,
@@ -157,6 +199,7 @@ pub(super) fn locations(
 
 #[derive(Default)]
 pub(super) struct Live {
+    twins: BTreeMap<Location, Location>,
     without_mentions: Option<Accesses>,
     needed: Accesses,
     uses: Accesses,
@@ -164,6 +207,10 @@ pub(super) struct Live {
 }
 
 impl Live {
+    pub fn uses(&self, local: Local, at: Location) -> bool {
+        self.uses.contains(&(local, at))
+    }
+
     pub fn requires_value(&self, l: Local, at: Location) -> bool {
         self.without_mentions
             .as_ref()
@@ -187,16 +234,25 @@ impl Live {
         Ok((end > first).then(|| end - 1))
     }
 
+    // A matched *p can use p at the switch itself. Only later
+    // uses keep a carrier across dispatch.
+    pub fn across(&self, local: Local, dispatch: Location) -> bool {
+        self.next[&dispatch]
+            .iter()
+            .any(|&p| self.needed.contains(&(local, p)))
+    }
+
     // Follow only edges along which the current carrier is
     // demanded. This cannot cross a definition.
-    pub fn from(&self, local: Local, dispatch: Location) -> BTreeSet<Location> {
+    pub fn after(&self, local: Local, dispatch: Location) -> BTreeSet<Location> {
         let mut uses = BTreeSet::new();
         let mut seen = BTreeSet::new();
-        let mut pending = vec![dispatch];
+        let mut pending = self.next[&dispatch].clone();
         while let Some(p) = pending.pop() {
             if seen.insert(p) && self.needed.contains(&(local, p)) {
                 if self.uses.contains(&(local, p)) {
-                    uses.insert(p);
+                    // Group paired uses only for identifying their tokens.
+                    uses.insert(self.twins.get(&p).copied().unwrap_or(p));
                 }
                 pending.extend(&self.next[&p]);
             }

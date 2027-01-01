@@ -6,7 +6,7 @@ use super::*;
 use Fact::{Event, Function as Call, Heading as Name, ResultType as Product};
 
 // Only a name has a stable slot on every visit. Connect distinct
-// event numbers for a call through its verified token below.
+// event numbers for a call or product through its verified head.
 type Node = (usize, Fact);
 
 #[derive(Default)]
@@ -14,7 +14,7 @@ struct Obligations {
     visit: usize,
     edges: BTreeMap<Node, BTreeSet<Node>>,
     keep: BTreeSet<Node>,
-    calls: BTreeMap<usize, Node>,
+    heads: BTreeMap<usize, Node>,
     names: BTreeMap<usize, Fact>,
 }
 
@@ -103,9 +103,15 @@ impl Obligations {
                 Action::Write { target, .. } | Action::Store { target, .. } => {
                     self.names.insert(target.token.start, Name(target.slot));
                 }
+                Action::Build { shape, .. } => {
+                    let here = self.at(Event(id));
+                    if let Some(other) = self.heads.insert(shape.head.start, here) {
+                        self.link(other, here);
+                    }
+                }
                 Action::Call { path, args, .. } => {
                     let here = self.at(Call(id));
-                    if let Some(other) = self.calls.insert(path.start, here) {
+                    if let Some(other) = self.heads.insert(path.start, here) {
                         self.link(here, other);
                     }
                     for arg in args {

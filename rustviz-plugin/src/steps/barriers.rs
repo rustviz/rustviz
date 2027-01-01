@@ -27,14 +27,10 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
     };
     let body = tcx.hir_body_owned_by(def);
     let mut inputs = HashSet::new();
-    let mut parameters = HashSet::new();
     for arg in body.params {
         arg.pat.each_binding(|_, id, _, _| {
             inputs.insert(id);
         });
-        if let P::Binding(_, _, name, None) = arg.pat.kind {
-            parameters.insert(name.name);
-        }
     }
     let mut scan = Search {
         tcx,
@@ -42,7 +38,6 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         expanded: HashSet::new(),
         file,
         inputs,
-        parameters,
         initialized: body
             .params
             .iter()
@@ -88,7 +83,6 @@ struct Search<'a, 'tcx> {
     expanded: HashSet<rustc_span::ExpnId>,
     file: &'a File,
     inputs: HashSet<hir::HirId>,
-    parameters: HashSet<rustc_span::Symbol>,
     initialized: HashSet<hir::HirId>,
     part: bool,
     independent: Option<Obstacle>,
@@ -181,7 +175,11 @@ impl Search<'_, '_> {
         }
         let domain = match self.types.expr_ty(input).kind() {
             ty::Bool => Some(2),
-            ty::Adt(d, _) if d.is_enum() => Some(d.variants().len()),
+            // For an open enum in another crate even the complete list
+            // of today's variants leaves a case for the wildcard.
+            ty::Adt(d, _) if d.is_enum() && !d.variant_list_has_applicable_non_exhaustive() => {
+                Some(d.variants().len())
+            }
             _ => None,
         };
         let mut seen = HashSet::new();

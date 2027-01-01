@@ -599,7 +599,7 @@ impl Frame<'_> {
                         slice_of: *slice_of,
                         requires: selected
                             .iter()
-                            .map(|&position| Requirement {
+                            .map(|&position| RequiredInput {
                                 position,
                                 site: args[position].site,
                             })
@@ -688,9 +688,21 @@ impl Frame<'_> {
                 pattern,
                 body,
             } => {
-                let receipt = match self.slots[source.slot] {
-                    State::Full(id) => Some(id),
-                    State::Empty | State::Moved(_) => None,
+                let slot = source.slot;
+                let (receipt, former) = match self.slots[slot] {
+                    State::Full(id) => (Some(id), None),
+                    State::Moved(k) if self.f.bindings[slot].ty.is_mutable_reference() => {
+                        let Read {
+                            receipt,
+                            mode: Mode::Move,
+                            ..
+                        } = self.events[k].action
+                        else {
+                            return Err(Error::Carrier);
+                        };
+                        (None, Some(receipt))
+                    }
+                    State::Empty | State::Moved(_) => (None, None),
                 };
                 self.emit(
                     source.token.first,
@@ -698,6 +710,7 @@ impl Frame<'_> {
                         source: *source,
                         pattern: *pattern,
                         receipt,
+                        former,
                     },
                 );
                 self.arm(body, dest)
@@ -1140,6 +1153,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
         Store,
     }
     let mut next = vec![None; f.bindings.len()];
+    let mut mentioned = vec![None; f.bindings.len()];
     let mut end = events.len();
     let mut gaps = Vec::with_capacity(cuts.len());
     for cut in cuts.into_iter().rev() {
@@ -1152,16 +1166,21 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                 | Load { source, .. }
                 | Store { target: source, .. }
                 | DropThrough { target: source, .. } => next[source.slot] = Some(Next::Demand),
-                // A bare mention uses no value. It does keep the
-                // region of a named shared carrier live. A mutable
-                // parameter has no local issue in this class.
-                Mention { source, .. } => {
-                    if matches!(f.bindings[source.slot].ty, Kind::Shared(_)) {
-                        next[source.slot] = Some(Next::Demand)
-                    }
+                // A mention keeps the lifetime even after a move.
+                // It never prevents a take in its own right.
+                Mention {
+                    source,
+                    receipt,
+                    former,
+                    ..
+                } => {
+                    mentioned[source.slot] = receipt.or(*former);
                 }
                 Inspect { slot, .. } => next[*slot] = Some(Next::Demand),
-                Write { target, .. } => next[target.slot] = Some(Next::Store),
+                Write { target, .. } => {
+                    next[target.slot] = Some(Next::Store);
+                    mentioned[target.slot] = None;
+                }
                 Enter { .. }
                 | Retire { .. }
                 | Empty { .. }
@@ -1180,11 +1199,12 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
         let mut waiting = std::collections::BTreeMap::<Slot, Vec<Demand>>::new();
         for (&slot, &state) in cut.active.iter().zip(&cut.states) {
             meanings.insert(&f.bindings[slot].name, slot);
-            if next[slot] != Some(Next::Demand) {
-                continue;
-            }
-            let State::Full(receipt) = state else {
-                continue;
+            let receipt = match state {
+                State::Full(k) if next[slot] == Some(Next::Demand) => k,
+                _ => match mentioned[slot] {
+                    Some(k) => k,
+                    None => continue,
+                },
             };
             if let Some(r) = shared.references.get(&receipt) {
                 for k in shared.required(&r.origin) {

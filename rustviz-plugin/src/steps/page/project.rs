@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 // from the ports, text links and dates of its finished composition.
 pub(super) struct Request {
     requested: Vec<Slot>,
-    calls: BTreeMap<usize, usize>,
+    heads: BTreeMap<usize, usize>,
     parent: Vec<usize>,
     weight: Vec<usize>,
     fixed: usize,
@@ -57,7 +57,8 @@ impl Request {
             }
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
-            At(_) | DirectAt(_) | ReleaseAt(..) | OneEnd(..) | Prior(_) | Way(..) => {
+            At(_) | Calculated(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | StorageAt(..)
+            | OneEnd(..) | Prior(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -79,20 +80,14 @@ impl Request {
     }
 
     // Slots already have their final identity. Give each event
-    // its own address and identify calls across visits by their
-    // *written occurrence*, even when their first input varies.
+    // its own address, then identify a call or a construction
+    // across visits by the written head.
     pub(super) fn observe(&mut self, h: &History, b: &Body) {
         self.events = self.parent.len();
         self.parent
             .extend(self.events..self.events + h.events.len());
         self.weight.resize(self.parent.len(), 1);
         self.tokens.clear();
-        for (&id, (_, path)) in &b.calls {
-            let call = self.events + id;
-            if let Some(other) = self.calls.insert(path.start, call) {
-                self.join(call, other);
-            }
-        }
         for &(site, port) in &b.tokens {
             self.tokens.insert(site.start, self.port(port));
         }
@@ -116,6 +111,18 @@ impl Request {
             }
         }
         for (i, e) in h.events.iter().enumerate() {
+            // Resolution gives each of these heads just one role.
+            let head = match &e.action {
+                history::Action::Call { path, .. } => Some(path.start),
+                history::Action::Build { shape, .. } => Some(shape.head.start),
+                _ => None,
+            };
+            if let Some(key) = head {
+                let event = self.events + i;
+                if let Some(other) = self.heads.insert(key, event) {
+                    self.join(event, other);
+                }
+            }
             if e.arm_value.is_some() {
                 self.join(self.events + i, self.fixed);
             }
@@ -214,7 +221,7 @@ impl Request {
         let fixed = b.columns.len();
         let mut g = Self {
             requested,
-            calls: BTreeMap::new(),
+            heads: BTreeMap::new(),
             parent: (0..=fixed).collect(),
             weight: vec![1; fixed + 1],
             fixed,
@@ -285,7 +292,7 @@ impl Request {
         let folded = b.branches.is_some();
         let keep = |port: Port| {
             !gone[match port {
-                Port::Function(byte) if folded => self.calls[&byte],
+                Port::Function(byte) | Port::Build(byte, _) if folded => self.heads[&byte],
                 _ => self.port(port),
             }]
         };

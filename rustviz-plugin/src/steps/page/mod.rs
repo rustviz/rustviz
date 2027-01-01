@@ -114,6 +114,7 @@ pub(super) fn offer<'a>(
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
+                    let mut products = describe::construction::mounts(f, h);
                     let body = match h.single() {
                         Some(path) => {
                             let mut b = describe::body(
@@ -123,6 +124,7 @@ pub(super) fn offer<'a>(
                                 f,
                                 path,
                                 &branch::Plan::default(),
+                                products.pop().unwrap(),
                             );
                             if let Some(mut request) = project::Request::new(file, f, &b) {
                                 request.observe(path, &b);
@@ -130,7 +132,7 @@ pub(super) fn offer<'a>(
                             }
                             b
                         }
-                        None => branch::describe(file, r.owner, r.heading, f, h),
+                        None => branch::describe(file, r.owner, r.heading, f, h, products),
                     };
                     bodies.push(body);
                     None

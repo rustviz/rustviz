@@ -131,6 +131,15 @@ required argument. See [unused results](../steps/37-unused.md).
 
 ## Branch marks
 
+[Repeated names](../steps/59-names.md) keep one column for each
+declaration. The subscript counts declaration tokens in source
+order, including the arms that a particular visit misses. The
+first link on an answer belongs to its own declaration. If the
+spelling selects another declaration, the next link belongs to
+that declaration. The state is `hidden` when only the spelling
+blocks a read. Missing or unusable on any arrival still gives
+`full_privilege_uninit`.
+
 On a branching page, `data-rv-ways` on a mark below the headings
 is a nonzero hexadecimal mask. Bit zero belongs to the first complete
 key. `data-rv-choice` is the byte offset of the test. A `fork` has
@@ -152,13 +161,41 @@ of the corresponding stroke. Rings, bare control paths and
 thin grey result paths keep their ordinary ink.
 
 `At(offset)` and `Prior(offset)` distinguish a marked occurrence
-and a prior destruction. `Function` and the call subject key use
+and a prior destruction. `Calculated([start,end])` names a transfer
+linked to the entire expression of a calculation. The end is exclusive.
+In `r.len() + 1` the transfer and the receiver `At` start at the
+same byte. `Function` and the call subject key use
 the start byte of the path. `Gap` uses the first physical row for
 insertion and the slot. These keys locate obligations in each selected
 entry. `data-rv-drop-ways` gives the exact subset owing a destruction
 there, in place of one event id. `data-rv-drop` is `true` for the full
 set or `may` for a proper subset. Neither attribute occurs on a dot
 with no destruction.
+
+[Pointers in arms](../steps/70-pointers.md) use `StoreAt(offset)`
+for the fact of an indirect store or of the receipt of a saved copy.
+The offset selects the target token. This separates the store from
+the copy in `*p += 1` or `n = *r`. A single transfer can still carry
+both ends under the supplier’s key. `StorageAt([slot,length])` on
+an intermediate pointer’s close accounts for a run of restrictions
+ending with that slot. `Storage.last` is the last requirement for
+the object. It is an operation number or `{"turn":i}` for an entrance.
+`shared.carried` indexes the last dispatch with a possible later
+use of each named receipt of a local loan. A test itself can use
+the pointer. Only uses after that test count here. A `Mention`
+with a `former` receipt needs the lifetime after a move without
+reading the moved value.
+
+For a branching body use the start byte of the constructor head
+in `d{owner}-{offset}`, `ResultType(offset)` and `Element([offset,index])`.
+The head of a tuple is its opening parenthesis inside any grouping.
+Each retained diamond has one number in source order over the union
+of visits, before an author excerpt. Follow its first item's fact
+for the transfer or contribution and the additional `ResultType`
+on delivery for the completed type. Both have the sign's visit mask.
+A fresh binding can receive several contributions directly. The
+last can be on the same dot as the whole receipt. Follow the first
+item for the arrow in this case and the last for installation.
 
 In a [match](../steps/22-match.md), each arm has a `Case` label.
 Its `pattern` is the original site, including a wildcard if present.

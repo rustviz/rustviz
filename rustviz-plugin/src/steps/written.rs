@@ -571,6 +571,7 @@ struct Reader<'a, 'tcx> {
     transfers: BTreeMap<usize, usize>,
     changes: Vec<usize>,
     references: BTreeSet<Slot>,
+    dominators: Vec<Slot>,
     // A second installation must be accounted for by the complete
     // choice before it can pass the source rule.
     second: Option<Span>,
@@ -1133,11 +1134,11 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
-        if self.bindings[slot].ty.is_reference()
-            && !self.references.insert(slot)
-            && self.second.replace(span).is_some()
-        {
-            return Err((SecondReference, span));
+        if self.bindings[slot].ty.is_reference() {
+            if !self.references.insert(slot) && self.second.replace(span).is_some() {
+                return Err((SecondReference, span));
+            }
+            self.dominators.push(slot);
         }
         Ok(())
     }
@@ -1521,6 +1522,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         changes: vec![],
         suppliers: vec![],
         references: BTreeSet::new(),
+        dominators: vec![],
         second: None,
         exposed: BTreeSet::new(),
         pending: vec![],

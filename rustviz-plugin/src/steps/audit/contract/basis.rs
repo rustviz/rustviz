@@ -146,6 +146,8 @@ impl<'a> Facts<'a> {
                     "wrong held operands"
                 } else if got.ends != shared.ends {
                     "wrong last demand"
+                } else if got.carried != shared.carried {
+                    "wrong needs at dispatch"
                 } else if got.at_reservation != shared.at_reservation {
                     "incomplete group of readers at reservation"
                 } else if got.contents != shared.contents {
@@ -208,6 +210,11 @@ impl<'a> Facts<'a> {
         self.last
             .get(&receipt)
             .is_some_and(|&k| k > at && !matches!(self.events[k].action, Action::Inspect { .. }))
+            || self
+                .shared
+                .carried
+                .get(&receipt)
+                .is_some_and(|&n| self.turns[n].start > at)
     }
 }
 
@@ -286,6 +293,7 @@ impl<'a> Basis<'a> {
                 loans,
                 forwarded,
                 ends,
+                carried: later.iter().map(|(&id, edge)| (id, edge.turn)).collect(),
                 arguments,
                 at_reservation,
                 contents,

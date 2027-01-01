@@ -129,7 +129,7 @@ impl Scan<'_> {
                 reference(&a.ty) && reference(&e.ty),
                 "nonreference in lifetime relation"
             );
-            obligations.push(history::Requirement {
+            obligations.push(history::RequiredInput {
                 position,
                 site: site.operands[position],
             });

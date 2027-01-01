@@ -361,7 +361,10 @@ impl Track {
             || dots.iter().flat_map(|d| &d.words).any(|w| {
                 matches!(
                     w.fact,
-                    Fact::Release(_) | Fact::ReleaseAt(..) | Fact::Storage(..)
+                    Fact::Release(_)
+                        | Fact::ReleaseAt(..)
+                        | Fact::Storage(..)
+                        | Fact::StorageAt(..)
                 )
             })
     }
@@ -638,6 +641,32 @@ impl Figure {
         dates
     }
 
+    // A semicolon or brace can change the selected binding without
+    // a dot on this column. Only its row is known. Stop on both
+    // edges, even if the spelling is lost and regained on one row.
+    fn switches(&mut self, rows: &[Row]) -> Vec<BTreeMap<usize, bool>> {
+        let mut result = vec![];
+        for col in &mut self.body.columns {
+            let mut changes = BTreeMap::new();
+            let mut switch = |row: usize, hide| {
+                changes.insert(rows[row].first, false);
+                changes.insert(rows[row].last, hide);
+            };
+            // On one row a temporary shadow ends before a
+            // permanent one starts.
+            col.hidden
+                .sort_unstable_by_key(|&(start, end)| (start, end.unwrap_or(usize::MAX)));
+            for &(start, end) in &col.hidden {
+                switch(start, true);
+                if let Some(row) = end {
+                    switch(row, false);
+                }
+            }
+            result.push(changes);
+        }
+        result
+    }
+
     // Independently for each column, merge the sorted dots with the
     // disjoint insertion intervals. The line has full ink there and
     // above any other row where the changes drawn so far are just
@@ -656,31 +685,10 @@ impl Figure {
                 dates.insert(fact, dot.y);
             }
         }
-        // A semicolon or brace can change the selected binding without
-        // a dot on this column. Only its row is known. Stop on both
-        // edges, even if the spelling is lost and regained on one row.
         let mut switches: Vec<_> = self
-            .body
-            .columns
-            .iter_mut()
-            .map(|col| {
-                let mut changes = BTreeMap::new();
-                let mut switch = |row: usize, hide| {
-                    changes.insert(rows[row].first, false);
-                    changes.insert(rows[row].last, hide);
-                };
-                // On one row a temporary shadow ends before a
-                // permanent one starts.
-                col.hidden
-                    .sort_unstable_by_key(|&(start, end)| (start, end.unwrap_or(usize::MAX)));
-                for &(start, end) in &col.hidden {
-                    switch(start, true);
-                    if let Some(row) = end {
-                        switch(row, false);
-                    }
-                }
-                changes.into_iter().peekable()
-            })
+            .switches(rows)
+            .into_iter()
+            .map(|changes| changes.into_iter().peekable())
             .collect();
         let doubts: Vec<_> = self
             .body

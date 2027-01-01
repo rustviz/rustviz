@@ -174,6 +174,11 @@ fn last_use(proof: &Proof, date: usize, slot: Slot, receipt: Id) -> Result<Id> {
                 receipt: Some(k),
                 ..
             }
+            | Mention {
+                source,
+                former: Some(k),
+                ..
+            }
             | Store {
                 target: source,
                 receipt: k,
@@ -539,10 +544,12 @@ fn ends(file: &File, proof: &Proof, held: &[Holding], retired: &BTreeMap<Slot, I
         let (mut point, mut by) = (v.until(h), v.by);
         if let Some(&d) = retired.get(&slot) {
             if (d, usize::MAX) < point {
-                ensure!(point.1 == usize::MAX, "retirement across a choice");
                 by = Holder::Storage {
                     slot,
-                    last: point.0,
+                    last: match v.departure {
+                        Some(turn) => history::Requirement::Entrance { turn },
+                        None => history::Requirement::Use(point.0),
+                    },
                 };
                 point = (d, usize::MAX);
             }

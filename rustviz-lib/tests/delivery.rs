@@ -625,10 +625,12 @@ fn accounting(
         }
         "after_the_block" => {
             assert!(gap(r, "r₁", 9) && gap(r, "r₂", 5) && gap(r, "x₁", 20));
-            assert_eq!(
-                rv.inventory()[2].notice,
-                Some(rustviz_lib::Notice::ParameterShadow)
-            );
+            assert!(rv.inventory()[2].notice.is_none());
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "x₁" && g.row == 25 && !g.full));
+            assert!(gap(r, "x₂", 25));
         }
         "two_places" => {
             use rustviz_lib::Notice::{ChosenUse, SecondReference};
@@ -1643,7 +1645,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "after_the_block",
             include_str!("../../rustviz-plugin/steps/29/after_the_block.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "two_places",
@@ -1741,6 +1743,46 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "base_ends",
+            include_str!("../../rustviz-plugin/steps/70/base_ends.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "block_pointer",
+            include_str!("../../rustviz-plugin/steps/70/block_pointer.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "mentioned_pointer",
+            include_str!("../../rustviz-plugin/steps/70/mentioned_pointer.rs"),
+            (3, 0, 2),
+        ),
+        (
+            "more_pointers",
+            include_str!("../../rustviz-plugin/steps/70/more_pointers.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "one_arm_only",
+            include_str!("../../rustviz-plugin/steps/70/one_arm_only.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "pointer_choice",
+            include_str!("../../rustviz-plugin/steps/70/pointer_choice.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "projected_test",
+            include_str!("../../rustviz-plugin/steps/70/projected_test.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "targets",
+            include_str!("../../rustviz-plugin/steps/70/targets.rs"),
+            (5, 0, 0),
+        ),
+        (
             "after_the_ring",
             include_str!("../../rustviz-plugin/steps/38/after_the_ring.rs"),
             (5, 0, 0),
@@ -1771,6 +1813,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "variant_list",
+            include_str!("../../rustviz-plugin/steps/54/variant_list.rs"),
+            (1, 0, 4),
+        ),
+        (
             "whole_test",
             include_str!("../../rustviz-plugin/steps/53/whole_test.rs"),
             (2, 0, 5),
@@ -1798,7 +1845,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "call_positions",
             include_str!("../../rustviz-plugin/steps/49/call_positions.rs"),
-            (3, 0, 5),
+            (5, 0, 3),
         ),
         (
             "used_by",
@@ -1873,7 +1920,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "separate_functions",
             include_str!("../../rustviz-plugin/steps/36/separate_functions.rs"),
-            (3, 0, 5),
+            (8, 0, 0),
         ),
         (
             "call_and_test",

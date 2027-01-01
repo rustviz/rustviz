@@ -201,19 +201,6 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool)
     Ok(y)
 }
 
-// A release can share the event index of the last access.
-// Only the change for the access carries the star.
-fn pointed_access(history: &Facts<'_>, slot: Slot, change: &Change) -> bool {
-    if !matches!(change.words[0].fact, Fact::Event(_)) {
-        return false;
-    }
-    match &history.events[change.order].action {
-        history::Action::Load { source, .. } => source.slot == slot,
-        history::Action::Store { target, .. } => target.slot == slot,
-        _ => false,
-    }
-}
-
 // Match whole changes, allowing adjacent changes to share a dot
 // on their common row. A replacement must accompany its receipt.
 fn dots(
@@ -266,7 +253,10 @@ fn dots(
         // The consumer gives us the installation date and the
         // source instruction gives us the access date. Require
         // exactly one star on that column and no unrelated dot.
-        let through = group.iter().any(|c| pointed_access(history, slot, c));
+        // A release is ordered immediately after its last use. The
+        // two can therefore have the same event index. Only the
+        // event's own change can pay for its access to the pointee.
+        let through = group.iter().any(|c| c.through(history, slot));
         ensure!(!through || group.len() == 1, "combined indirect accesses");
         let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
         grid.use_track(row, y, if through { 15 } else { 6 }, 6)?;
@@ -285,6 +275,42 @@ fn dots(
     }
     ensure!(changes.is_empty() && !states.is_empty(), "missing dot");
     Ok(states)
+}
+
+// Count all later declarations of this spelling. If one spans
+// the entire row, the older binding stays hidden. Otherwise its
+// selection changes somewhere on that row, possibly twice.
+fn lookup(grid: &Grid, col: &Column) -> Result<BTreeMap<Px, bool>> {
+    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
+    for &(from, to) in &col.shadows {
+        let (_, entering) = cover.entry(from).or_default();
+        if to != Some(from) {
+            *entering += 1;
+            if let Some(end) = to {
+                cover.entry(end).or_default().0 += 1;
+            }
+        }
+    }
+    let mut count = 0usize;
+    let mut hidden = BTreeMap::new();
+    for (row, (leaving, entering)) in cover {
+        count = count
+            .checked_sub(leaving)
+            .context("scope restoration without hiding")?;
+        if count == 0 {
+            hidden.insert(grid.first(row), false);
+            hidden.insert(grid.last(row), entering != 0);
+        }
+        count += entering;
+    }
+    Ok(hidden)
+}
+
+fn selection(hidden: &BTreeMap<Px, bool>, at: Px, state: Access) -> Access {
+    match (hidden.range(..=at).next_back(), state) {
+        (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
+        _ => state,
+    }
 }
 
 // A reference can lose its referent at a dot on a later column.
@@ -309,32 +335,9 @@ fn strokes(
     if let Some(y) = invalid {
         stop(y);
     }
-    // Count all later declarations of this spelling. If one spans
-    // the entire row, the older binding stays hidden. Otherwise its
-    // selection changes somewhere on that row, possibly twice.
-    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
-    for &(from, to) in &col.shadows {
-        let (_, entering) = cover.entry(from).or_default();
-        if to != Some(from) {
-            *entering += 1;
-            if let Some(end) = to {
-                cover.entry(end).or_default().0 += 1;
-            }
-        }
-    }
-    let mut count = 0usize;
-    let mut hidden = BTreeMap::new();
-    for (row, (leaving, entering)) in cover {
-        count = count
-            .checked_sub(leaving)
-            .context("scope restoration without hiding")?;
-        if count == 0 {
-            stop(grid.first(row));
-            stop(grid.last(row));
-            hidden.insert(grid.first(row), false);
-            hidden.insert(grid.last(row), entering != 0);
-        }
-        count += entering;
+    let hidden = lookup(grid, col)?;
+    for &y in hidden.keys() {
+        stop(y);
     }
     let declaration = Declaration::at(grid, col, first);
     let mut boundaries = stops.clone();
@@ -355,10 +358,10 @@ fn strokes(
             .next_back()
             .and_then(|(_, v)| *v)
             .context("stroke outside lifetime")?;
-        let state = match (hidden.range(..=a).next_back(), state) {
-            _ if invalid.is_some_and(|y| y <= a) => Access::None,
-            (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
-            _ => state,
+        let state = if invalid.is_some_and(|y| y <= a) {
+            Access::None
+        } else {
+            selection(&hidden, a, state)
         };
         let mut mark = lines.next().context("missing stroke")?;
         let full = match role {
@@ -520,9 +523,11 @@ fn arrows(
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
-            fact @ (Fact::At(_) | Fact::DirectAt(_) | Fact::ReleaseAt(..)) => {
-                *c.printed.get(&fact).context("unknown occurrence")?
-            }
+            fact @ (Fact::At(_)
+            | Fact::StoreAt(_)
+            | Fact::Calculated(..)
+            | Fact::DirectAt(_)
+            | Fact::ReleaseAt(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };
@@ -588,7 +593,14 @@ fn diamond(
     c: &Contract,
     free: &mut BTreeSet<Fact>,
 ) -> Result<()> {
-    let id = mark.index('d', owner)?;
+    let head = mark.index('d', owner)?;
+    let id = if c.printed.is_empty() {
+        head
+    } else {
+        *c.printed
+            .get(&Fact::ResultType(head))
+            .context("diamond on another visit")?
+    };
     let descriptor = c.builds.get(&id).context("unassigned diamond")?;
     let number = descriptor.number;
     let port = Subject::Build(id, number);
@@ -639,6 +651,16 @@ fn diamond(
         t.row
     } else {
         let key = mark.caption()?.items[0].fact;
+        let key = if c.printed.is_empty() {
+            key
+        } else {
+            let k = *c.printed.get(&key).context("unknown product mark")?;
+            match key {
+                Fact::Element(_, i) => Fact::Element(k, i),
+                Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..) => Fact::Event(k),
+                _ => bail!("wrong product mark"),
+            }
+        };
         let (which, row, sentence) = c.loose.get(&key).context("extra diamond")?;
         ensure!(
             port == *which && free.insert(key),
@@ -706,7 +728,9 @@ fn signs(
             for sentence in &tr.sign {
                 match sentence.fact {
                     Fact::Event(k) => geo.date(k, y)?,
-                    fact @ Fact::At(_) => geo.date(c.printed[&fact], y)?,
+                    fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
+                        geo.date(c.printed[&fact], y)?
+                    }
                     _ => {}
                 }
             }
@@ -715,7 +739,9 @@ fn signs(
             let caption = mark.caption()?;
             let event = match caption.items[0].fact {
                 Fact::Event(k) if c.printed.is_empty() => k,
-                fact @ Fact::At(_) => *c.printed.get(&fact).context("sign on another path")?,
+                fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
+                    *c.printed.get(&fact).context("sign on another path")?
+                }
                 _ => bail!("no evidence for free sign"),
             };
             let sign = c.free.get(&event).context("extra sign")?;

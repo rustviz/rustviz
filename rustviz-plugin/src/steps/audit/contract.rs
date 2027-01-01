@@ -86,6 +86,19 @@ pub(super) struct Change {
 }
 
 impl Change {
+    /// The dereference is a property of this change, on this
+    /// column. A release at the same operation does not carry it.
+    pub fn through(&self, h: &Facts<'_>, slot: Slot) -> bool {
+        if !matches!(self.words[0].fact, Fact::Event(_)) {
+            return false;
+        }
+        match &h.events[self.order].action {
+            Action::Load { source, .. } => source.slot == slot,
+            Action::Store { target, .. } => target.slot == slot,
+            _ => false,
+        }
+    }
+
     // Order alone is not identity. Entry releases are *before*
     // the event of the same number. Ordinary releases are after
     // it. Neither one can pay for the operation at that number.
@@ -352,6 +365,9 @@ impl Contract {
             Subject::Call(k) if !self.printed.is_empty() => {
                 Subject::Call(self.calls[&k].1.start).key(owner)
             }
+            Subject::Build(i, n) if !self.printed.is_empty() => {
+                Subject::Build(self.builds[&i].identity.sites[0].start, n).key(owner)
+            }
             _ => p.key(owner),
         }
     }
@@ -363,6 +379,25 @@ impl Contract {
                 "ambiguous call"
             );
         }
+        for (&id, diamond) in &mut self.builds {
+            diamond.identity = diamond.identity.printed(h);
+            ensure!(
+                self.printed.insert(diamond.identity.fact, id).is_none(),
+                "ambiguous product"
+            );
+        }
+        // Keep the visit-local keys of loose signs. Geometry pays
+        // the input at the original event, or between two events.
+        for (&key, (_, _, word)) in &mut self.loose {
+            let (Fact::Event(id) | Fact::Element(id, _)) = key else {
+                bail!("wrong product key")
+            };
+            *word = word.printed(h);
+            ensure!(
+                self.printed.insert(word.fact, id).is_none(),
+                "ambiguous contribution"
+            );
+        }
         for word in self
             .transfers
             .values_mut()
@@ -370,7 +405,7 @@ impl Contract {
             .chain(self.free.values_mut().map(|s| &mut s.word))
         {
             let before = word.fact;
-            *word = word.printed();
+            *word = word.printed(h);
             let event = match before {
                 Fact::Event(id) | Fact::Direct(id, _) => Some(id),
                 Fact::Release(end) => Some(h.events.len() + end),
@@ -1097,6 +1132,7 @@ impl Contract {
     }
 
     pub fn derive(
+        self,
         file: &File,
         member: &Member<'_>,
         h: &Facts<'_>,
@@ -1106,7 +1142,7 @@ impl Contract {
     ) -> Result<Self> {
         use Action::*;
         let mut literal = h.literal;
-        let mut c = Self::default();
+        let mut c = self;
         let f = member.f;
         c.declarations(file, f)?;
         c.columns.extend(
@@ -1125,7 +1161,6 @@ impl Contract {
         }
         let mut dropped_tests = BTreeSet::new();
         c.references(file, f, h)?;
-        c.constructions(file, f, h)?;
         // Basis has verified the ordered union. A visit with no
         // operation at a particular semicolon has the same column
         // as all other visits, with no changes.
@@ -1596,6 +1631,7 @@ impl Contract {
                     source,
                     pattern,
                     receipt,
+                    ..
                 } => {
                     ensure!(
                         source.token.first == row
@@ -1607,6 +1643,7 @@ impl Contract {
                     let claim = Claim::Mention {
                         name: col.label.clone(),
                         reference: reference(&col.kind),
+                        pointer_moves: matches!(col.kind, Kind::Mutable(_)),
                     };
                     let word = Sentence::event(i, claim, source.token).to(Some(*pattern));
                     let after = if receipt.is_none() {
@@ -1669,6 +1706,7 @@ impl Contract {
                             source,
                             result,
                             implicit: false,
+                            direct: None,
                             ..
                         } => {
                             let test = turn.fork.test;

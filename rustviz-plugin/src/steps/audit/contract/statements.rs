@@ -28,7 +28,7 @@ impl Contract {
                 );
                 let b = &f.bindings[s];
                 interval
-                    .assertions(&Wording { file, f, h }, s, a)
+                    .assertions(&Wording { file, f, h }, s, gap.cut, a)
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
                 if f.ways == 1 {
                     let claim = &interval.word.claim;
@@ -45,7 +45,7 @@ impl Contract {
 }
 
 impl Interval {
-    fn assertions(&self, words: &Wording<'_>, s: Slot, a: &Answer) -> Result<()> {
+    fn assertions(&self, words: &Wording<'_>, s: Slot, cut: usize, a: &Answer) -> Result<()> {
         let (f, h) = (words.f, words.h);
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
@@ -90,7 +90,7 @@ impl Interval {
             && a.through.is_none_or(|t| !t.read && !t.write);
         let label = &b.label;
         let valid = match line {
-            Line::Joined(_) => bail!("joined conclusion used as a premise"),
+            Line::Joined(..) => bail!("joined conclusion used as a premise"),
             Line::Empty(x) => {
                 x == label && free && hidden.is_none() && a.state == State::Empty && no_use
             }
@@ -106,12 +106,9 @@ impl Interval {
                 x == label
                     && words.points_to(a, target)?
                     && free
-                    && available
+                    && present
                     && a.through
-                        == Some(Through {
-                            read: true,
-                            write: true,
-                        })
+                        .is_some_and(|t| t.read == a.read && (!t.write || t.read))
             }
             Line::Lost { name, line } => {
                 name == label
@@ -183,6 +180,15 @@ impl Interval {
                     .context("no holder for borrow date")?;
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
                 words.holders(a, restriction, holders)?;
+                let lifetime = a.demands.iter().any(|d| {
+                    let Holder::Named { receipt, .. } = d.by else { return false };
+                    h.events[receipt+1..cut].iter().any(|e|
+                        matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt))
+                });
+                ensure!(
+                    lifetime == restriction.lifetime,
+                    "claim about a moved holder"
+                );
                 let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
                 let permission = if hidden.is_some() {
                     no_use

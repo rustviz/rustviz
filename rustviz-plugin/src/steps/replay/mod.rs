@@ -342,6 +342,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                 _ => return Err(Error::Operand),
             },
             Input::From(i) => match self.events[i].action {
+                // A head inside the arm could be a nested product.
+                // Require the complete supplier before using its head.
+                Build {
+                    site, ref shape, ..
+                } if site == leaf => shape.head,
                 Call { path, .. } => path,
                 Read { source, .. } => source.token,
                 Borrow { source, access, .. }
@@ -950,6 +955,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                     token,
                 };
                 let receipt = self.named[m.slot];
+                let former =
+                    if receipt.is_none() && self.outline.vars[m.slot].kind.is_mutable_reference() {
+                        self.events.iter().rev().find_map(|e| match e.action {
+                            Read {
+                                source,
+                                receipt,
+                                mode: Mode::Move,
+                            } if source.slot == m.slot => Some(receipt),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    };
                 self.record(
                     m.subject.end,
                     token.first,
@@ -957,6 +975,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         source,
                         pattern: m.pattern,
                         receipt,
+                        former,
                     },
                 );
             }
@@ -1414,7 +1433,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         };
                         for position in selected {
                             let site = *call.sites.get(position).ok_or(Error::Operand)?;
-                            requires.push(Requirement { position, site });
+                            requires.push(RequiredInput { position, site });
                         }
                     }
                     let id = self.record(
@@ -1545,7 +1564,7 @@ pub(super) fn check(
             .visit(&path.value, &mut census)
     })?;
     let verified = census.verify(tcx, &facts.body)?;
-    loans::coverage(tcx, &facts, &proofs)?;
+    loans::coverage(tcx, &facts, &mut proofs)?;
     if proofs.len() > 1 {
         control::join(&verified, program, &mut proofs)?;
     }

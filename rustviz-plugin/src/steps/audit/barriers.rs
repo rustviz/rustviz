@@ -77,7 +77,6 @@ pub(super) fn find(
                 if matches!(l.source, hir::LocalSource::Normal)
                     && tcx.hir_enclosing_body_owner(l.hir_id) == def =>
             {
-                index.reference(l);
                 if let P::Struct(..) | P::TupleStruct(..) | P::Slice(..) | P::Tuple(..) = l.pat.kind
                 {
                     index.add(Destructure, l.pat.span);
@@ -260,7 +259,7 @@ impl Index<'_, '_> {
         use Notice::*;
         let subject = self.types.expr_ty(input);
         let mut earlier = HashSet::new();
-        let mut any = false;
+        let mut covered = false;
         for a in arms {
             let p = a.pat;
             if let Some(g) = a.guard {
@@ -288,17 +287,35 @@ impl Index<'_, '_> {
                 }
                 continue;
             }
-            let full = match subject.kind() {
-                ty::Adt(d, _) => {
-                    d.is_enum() && !earlier.is_empty() && d.variants().len() == earlier.len()
+            if covered {
+                self.add(CoveredArm, p.span);
+                continue;
+            }
+            let Some(t) = test else {
+                covered = matches!(p.kind, P::Wild);
+                continue;
+            };
+            if !earlier.insert(t) {
+                self.add(CoveredArm, p.span);
+                continue;
+            }
+            // Check the identities of the alternatives, and that these
+            // suffice in this crate. Scan a variant list at most once,
+            // when the number of distinct selectors reaches its length.
+            covered = match subject.kind() {
+                ty::Bool => [0, 1]
+                    .iter()
+                    .all(|&v| earlier.contains(&Test::Number(v, false))),
+                ty::Adt(d, _) if d.is_enum() => {
+                    (d.did().is_local() || !d.is_variant_list_non_exhaustive())
+                        && earlier.len() == d.variants().len()
+                        && d.variants().iter().all(|v| {
+                            v.ctor_def_id()
+                                .is_some_and(|id| earlier.contains(&Test::Constructor(id)))
+                        })
                 }
-                ty::Bool => earlier.len() == 2,
                 _ => false,
             };
-            if any || full || test.is_some_and(|t| !earlier.insert(t)) {
-                self.add(CoveredArm, p.span)
-            }
-            any |= matches!(p.kind, P::Wild);
         }
     }
 }

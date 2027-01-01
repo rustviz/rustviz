@@ -398,7 +398,10 @@ fn no_visit_can_lend_its_occupant_to_the_join() {
         let Claim::AtBreak(_, allowed) = *facts[0] else {
             panic!()
         };
-        let mut summary = Claim::AtBreak(Line::Joined(Join::MaybeEmpty(b.label.clone())), allowed);
+        let mut summary = Claim::AtBreak(
+            Line::Joined(Join::MaybeEmpty(b.label.clone()), None),
+            allowed,
+        );
         assert!(allowed.offers_assignment() && !allowed.read());
         conclusion(b, &summary, &facts).unwrap();
         assert!(speech::check(&summary, "s may have no value yet, so you can’t use s.").is_err());
@@ -431,12 +434,15 @@ fn a_possible_loan_has_one_actual_date() {
         };
         let claim = |until| {
             Claim::AtBreak(
-                Line::Joined(Join::MaybeBorrowed {
-                    owner: "a".into(),
-                    holder: "r".into(),
-                    until,
-                    moved: None,
-                }),
+                Line::Joined(
+                    Join::MaybeBorrowed {
+                        owner: "a".into(),
+                        holder: "r".into(),
+                        until,
+                        moved: None,
+                    },
+                    None,
+                ),
                 rights,
             )
         };
@@ -467,4 +473,206 @@ fn a_qualified_activation_does_not_qualify_the_next_conflict() {
         Document::parse(&p.timeline_panel).unwrap();
         assert!(publish(tcx, &file, &records, p).is_err());
     });
+}
+
+#[test]
+fn the_result_cannot_use_the_first_operands_key() {
+    with_compiler("57/first_operand", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let render = || page::render(&file, &records);
+        publish(tcx, &file, &records, render()).unwrap();
+        for (at, s) in ["s.len() < 8", "s.len() + 1", "s.len() + 2"]
+            .into_iter()
+            .flat_map(|expression| file.text.match_indices(expression))
+        {
+            let mut p = render();
+            let end = at + s.len();
+            let result = format!("Calculated&quot;:[{at},{end}]");
+            let operand = format!("At&quot;:{at}}}");
+            assert!(p.timeline_panel.contains(&result));
+            assert!(p.timeline_panel.contains(&operand));
+            p.timeline_panel = p.timeline_panel.replace(&result, &format!("At&quot;:{at}"));
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn a_nested_constructor_cannot_pay_for_the_result_of_the_arm() {
+    refused(
+        "58/numbering",
+        "grouped",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let site = h
+                    .events
+                    .iter()
+                    .find_map(|e| match e.action {
+                        Action::Build { site, .. } => Some(site),
+                        _ => None,
+                    })
+                    .unwrap();
+                let link = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| e.arm_value.as_mut())
+                    .unwrap();
+                assert!(link.start < site.start && site.end < link.end);
+                *link = site;
+            }
+            None
+        },
+        "nested product in place of arm result",
+    );
+}
+
+#[test]
+fn a_correct_diamond_on_the_wrong_legs_is_not_a_payment() {
+    with_compiler("58/numbering", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut draft = page::render(&file, &records);
+        let xml = &mut draft.timeline_panel;
+        let range = Document::parse(xml)
+            .unwrap()
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("build")
+                    && n.attribute("data-rv-line") == Some("7")
+            })
+            .unwrap()
+            .range();
+        let text = &xml[range.clone()];
+        assert!(text.contains("data-rv-ways=\"1\""));
+        let changed = text.replace("data-rv-ways=\"1\"", "data-rv-ways=\"3\"");
+        xml.replace_range(range, &changed);
+        let err = publish(tcx, &file, &records, draft).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("glyph on wrong paths"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn selecting_another_declaration_does_not_empty_the_old_one() {
+    use crate::steps::words::{Join, Line};
+    refused(
+        "59/letters",
+        "send",
+        |v, h| {
+            if v == 0 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 10).unwrap();
+                assert_eq!(g.slots[1].hidden_by.take(), Some(2));
+            }
+            None
+        },
+        "wrong permissions at break",
+    );
+    with_compiler("59/letters", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "send").unwrap();
+        let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
+        let b = &m.f.bindings[1];
+        let facts = premises(&m, 1, 10);
+        let Claim::AtBreak(_, rights) = *facts[0] else {
+            panic!()
+        };
+        let summary = |winner, possible| {
+            Claim::AtBreak(
+                Line::Joined(
+                    Join::Unavailable {
+                        name: b.label.clone(),
+                        lines: vec![7],
+                        possible,
+                        empty: false,
+                    },
+                    winner,
+                ),
+                rights,
+            )
+        };
+        let actual = Some(("draft".into(), "draft₂".into()));
+        conclusion(b, &summary(actual.clone(), true), &facts).unwrap();
+        for claim in [
+            summary(None, true),
+            summary(Some(("draft".into(), "draft₁".into())), true),
+            summary(actual, false),
+        ] {
+            speech::check(&claim, &claim.say()).unwrap();
+            assert!(conclusion(b, &claim, &facts).is_err());
+        }
+    });
+}
+
+#[test]
+fn a_carrier_can_be_needed_after_its_bases_storage_ends() {
+    use history::{Holder, Requirement};
+    refused(
+        "70/base_ends",
+        "outside",
+        |v, h| {
+            if v == 1 {
+                assert_eq!(h.shared.carried.remove(&7), Some(0));
+            }
+            None
+        },
+        "wrong needs at dispatch",
+    );
+    refused(
+        "70/base_ends",
+        "outside",
+        |v, h| {
+            if v == 1 {
+                let use_ = h.shared.ends[0].last_mut();
+                assert_eq!(use_.after, 8);
+                let Holder::Storage { slot: 3, last } = &mut use_.by else {
+                    panic!()
+                };
+                assert_eq!(*last, Requirement::Entrance { turn: 0 });
+                *last = Requirement::Use(8);
+            }
+            None
+        },
+        "wrong last demand",
+    );
+}
+
+#[test]
+fn a_lifetime_can_survive_a_move_and_a_store_can_change_a_later_read() {
+    refused(
+        "70/mentioned_pointer",
+        "after_move",
+        |v, h| {
+            if v == 0 {
+                let Action::Mention {
+                    receipt: None,
+                    former,
+                    ..
+                } = &mut h.events[9].action
+                else {
+                    panic!()
+                };
+                assert_eq!(former.take(), Some(3));
+            }
+            None
+        },
+        "wrong mentioned receipt",
+    );
+    refused(
+        "70/targets",
+        "replace",
+        |v, h| {
+            if v == 0 {
+                let current = h.shared.contents.get_mut(&10).unwrap();
+                assert_eq!((current.root, current.since), (1, 9));
+                current.since = 1;
+            }
+            None
+        },
+        "wrong current contents",
+    );
 }

@@ -58,6 +58,15 @@ pub enum Loss {
     Update(Id),
 }
 
+/// The last requirement can be a use on this visit or a
+/// continuation that ceases to be possible at dispatch.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(untagged)]
+pub enum Requirement {
+    Use(Id),
+    Entrance { turn: usize },
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Holder {
     Named {
@@ -77,7 +86,7 @@ pub enum Holder {
     Storage {
         slot: Slot,
         /// Later demand through a surviving descendant or saved operand.
-        last: Id,
+        last: Requirement,
     },
 }
 

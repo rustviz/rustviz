@@ -42,6 +42,23 @@ impl Basis<'_> {
                     let (Action::Read {
                         source, receipt, ..
                     }
+                    | Action::Load {
+                        source, receipt, ..
+                    }
+                    | Action::Store {
+                        target: source,
+                        receipt,
+                        ..
+                    }
+                    | Action::DropThrough {
+                        target: source,
+                        receipt,
+                    }
+                    | Action::Mention {
+                        source,
+                        former: Some(receipt),
+                        ..
+                    }
                     | Action::Mention {
                         source,
                         receipt: Some(receipt),
@@ -63,8 +80,7 @@ impl Basis<'_> {
                         continue;
                     }
                     ensure!(
-                        r.slot == source.slot
-                            && matches!(self.f.bindings[r.slot].ty, Kind::Shared(_)),
+                        r.slot == source.slot && self.f.bindings[r.slot].ty.is_reference(),
                         "wrong incoming carrier"
                     );
                     let edge = later.entry(receipt).or_insert_with(|| Edge {

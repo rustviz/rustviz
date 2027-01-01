@@ -53,9 +53,7 @@ impl Book<'_> {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
-            Destination::Unused if self.h.turns.iter().any(|t| t.input == Input::From(id)) => {
-                (ReadFor::Test, None)
-            }
+            Destination::Test => (ReadFor::Test, None),
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
         };

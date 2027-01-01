@@ -29,8 +29,54 @@ fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
 }
 
 impl Contract {
-    pub(super) fn constructions(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
-        let mut positions = BTreeMap::new();
+    // Determine direct deliveries first, then number the union of
+    // the remaining heads. Every visit pays the same head the same way.
+    pub(in crate::steps::audit) fn products(file: &File, member: &Member<'_>) -> Result<Vec<Self>> {
+        let mut numbers = BTreeMap::new();
+        let mut out = Vec::new();
+        for h in &member.visits {
+            let mut c = Self::default();
+            c.constructions(file, member.f, h, &mut numbers)?;
+            out.push(c);
+        }
+        for (i, n) in numbers.values_mut().enumerate() {
+            *n = i + 1;
+        }
+        for (c, h) in out.iter_mut().zip(&member.visits) {
+            for (id, e) in h.events.iter().enumerate() {
+                let Action::Build { shape, .. } = &e.action else {
+                    continue;
+                };
+                let Some(&number) = numbers.get(&shape.head.start) else {
+                    continue;
+                };
+                c.fresh.remove(&id);
+                let identity = Sentence::at(
+                    Fact::ResultType(id),
+                    Claim::ResultType(number, product(h, id)?),
+                    shape.head,
+                );
+                c.builds.insert(
+                    id,
+                    Diamond {
+                        number,
+                        label: format!("◇{number}"),
+                        identity,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+
+    fn constructions(
+        &mut self,
+        file: &File,
+        f: &Function,
+        h: &Facts<'_>,
+        numbers: &mut BTreeMap<usize, usize>,
+    ) -> Result<()> {
+        let mut positions = BTreeSet::new();
         for (id, event) in h.events.iter().enumerate() {
             let Action::Build {
                 shape,
@@ -47,6 +93,10 @@ impl Contract {
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
                 "wrong completion"
+            );
+            ensure!(
+                positions.insert(shape.head.start),
+                "two constructions with one head"
             );
             self.groups.insert(Fact::Event(id), Fact::Event(id));
             // Start at the first contribution and advance once per real
@@ -114,29 +164,7 @@ impl Contract {
                     }
                 }
             }
-            ensure!(
-                positions.insert(shape.head.start, id).is_none(),
-                "two constructions with one head"
-            );
-        }
-        for (i, id) in positions.into_values().enumerate() {
-            let Action::Build { shape, .. } = &h.events[id].action else {
-                bail!("missing constructor")
-            };
-            let number = i + 1;
-            let identity = Sentence::at(
-                Fact::ResultType(id),
-                Claim::ResultType(number, product(h, id)?),
-                shape.head,
-            );
-            self.builds.insert(
-                id,
-                Diamond {
-                    number,
-                    label: format!("◇{number}"),
-                    identity,
-                },
-            );
+            numbers.insert(shape.head.start, 0);
         }
         Ok(())
     }
@@ -425,7 +453,11 @@ impl Contract {
                 Delivery::Named(self.columns[s].label.clone()),
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
-            Destination::Saving(..) => bail!("construction as choice result"),
+            Destination::Saving(_, r) => (
+                Subject::Slot(r.slot),
+                Some(r.anchor),
+                Delivery::Named(format!("the result of the {} expression", r.keyword)),
+            ),
             Destination::Binding(write, p, _) if h.indirect.contains_key(&write) => (
                 Subject::Slot(p.slot),
                 Some(p.token),
@@ -434,8 +466,8 @@ impl Contract {
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {
-                    Some(_) => Delivery::Replace(name),
-                    None => Delivery::Named(name),
+                    Some(_) if h.turns.is_empty() => Delivery::Replace(name),
+                    _ => Delivery::Named(name),
                 };
                 (Subject::Slot(p.slot), Some(p.token), d)
             }
@@ -451,6 +483,18 @@ impl Contract {
         };
         let word = Sentence::event(id, claim, shape.head).to(target).to(link);
         match dest {
+            Destination::Saving(i, r) => {
+                // The diamond delivers the finished product to the
+                // waiting place. The later installation has its own dot.
+                ensure!(i == id + 1, "interrupted product delivery");
+                self.groups.insert(Fact::Event(i), Fact::Event(id));
+                self.columns[r.slot].add(i, row, word.clone(), Access::Waiting)
+            }
+            Destination::Binding(write, p, drop)
+                if !h.turns.is_empty() && !h.indirect.contains_key(&write) =>
+            {
+                self.columns[p.slot].install(write, row, word.clone(), drop.map(|k| (k, p.token)));
+            }
             Destination::Binding(write, p, drop) => {
                 // The one public transfer says whether anything had
                 // to drop first. Require that exact drop on this dot.

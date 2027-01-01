@@ -1,6 +1,6 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
-mod construction;
+pub(super) mod construction;
 mod indirect;
 mod loss;
 mod results;
@@ -267,6 +267,9 @@ impl Book<'_> {
                         unreachable!("no named holder at gap")
                     }
                     Holder::Named { slot: s, receipt } => {
+                        let gap = &h.gaps[gap_id];
+                        let current = gap.active.binary_search(&s).expect("named keeper in scope");
+                        restriction.lifetime |= matches!(gap.slots[current].state, State::Moved(_));
                         if access.kind == BorrowKind::Mutable
                             && (!f.bindings[s].ty.is_mutable_reference()
                                 || h.shared.references[&receipt].origin != Origin::Issue(d.issue))
@@ -325,14 +328,16 @@ impl Book<'_> {
                 .map(|d| &h.shared.ends[self.until[&d.issue]])
                 .max_by_key(|e| e.demand(&h.turns))
                 .unwrap();
-            let (site, date) = match last.point {
-                End::Use(_) => {
-                    let k = last.demand(&h.turns).0;
-                    (last_use(f, h, k), h.events[k].row)
-                }
-                End::Entry { turn, .. } => {
+            let (site, date) = match last.requirement() {
+                history::Requirement::Use(k) => (last_use(f, h, k), h.events[k].row),
+                history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
-                    (branch::entrance(self.file, &t.fork, t.arm).1, last.row(h))
+                    (
+                        branch::entrance(self.file, &t.fork, t.arm).1,
+                        t.fork.arms[t.arm]
+                            .body
+                            .map_or(t.fork.test.last, |b| b.first),
+                    )
                 }
             };
             links.push(site);
@@ -434,6 +439,7 @@ enum Destination {
     Temporary { slot: Slot, statement: Site },
     Saving(branch::ResultSlot),
     Testing(branch::TestSlot),
+    Test,
     Unused,
 }
 
@@ -577,6 +583,7 @@ pub(super) fn body(
     f: &Function,
     h: &History,
     plan: &branch::Plan,
+    builds: BTreeMap<Id, construction::Mount>,
 ) -> Body {
     let mut b = Body {
         owner,
@@ -697,8 +704,11 @@ pub(super) fn body(
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
     for t in &h.turns {
-        if let (Input::From(k), Some(&place)) = (&t.input, plan.tested.get(&t.fork.extent.start)) {
-            to[*k] = Destination::Testing(place);
+        if let Input::From(k) = t.input {
+            to[k] = match plan.tested.get(&t.fork.extent.start) {
+                Some(&place) => Destination::Testing(place),
+                None => Destination::Test,
+            };
         }
     }
     let mut dropped = vec![None; f.bindings.len()];
@@ -813,7 +823,7 @@ pub(super) fn body(
         h,
         body: b,
         plan,
-        builds: construction::mounts(f, h, &to),
+        builds,
         unused: results::unused(h, &to),
         to,
         until,
@@ -881,6 +891,7 @@ impl Book<'_> {
             }
             Destination::Caller => (Port::Caller, To::Caller, None),
             Destination::Testing(_)
+            | Destination::Test
             | Destination::Unused
             | Destination::Calculation
             | Destination::Field(..) => {
@@ -1189,6 +1200,19 @@ impl Book<'_> {
         let base = &self.f.bindings[h.shared.loans[&root].owner];
         let owner = (!base.ty.is_mutable_reference()).then(|| base.label.clone());
         let mut keep = std::collections::BTreeSet::new();
+        for (&id, &turn) in h.shared.carried.range(..end.after) {
+            if h.turns[turn].start > end.after {
+                let r = &h.shared.references[&id];
+                if let Origin::Issue(head) = r.origin {
+                    if h.shared
+                        .lineage(head)
+                        .any(|k| issues.binary_search(&k).is_ok())
+                    {
+                        keep.insert(r.slot);
+                    }
+                }
+            }
+        }
         for e in &h.events[end.after + 1..] {
             let (Read { receipt, .. }
             | Borrow { receipt, .. }
@@ -1293,6 +1317,7 @@ impl Book<'_> {
                 .map(|r| self.f.bindings[r.slot].label.clone())
                 .collect();
             let claim = Claim::Away {
+                access,
                 names,
                 owner: label,
                 still,
@@ -1304,9 +1329,16 @@ impl Book<'_> {
                     word = word.also(site);
                 }
             }
+            let moved = self.h.events[..t.start].iter().any(|e|
+                matches!(e.action,Read { receipt, mode: Mode::Move, .. } if receipt == keeper.receipt));
+            let sender = if moved {
+                Brush::Missing
+            } else {
+                held(self.f, keeper.slot)
+            };
             let dots = vec![
                 self.named(owner, word.clone(), after),
-                self.named(keeper.slot, word.clone(), held(self.f, keeper.slot)),
+                self.named(keeper.slot, word.clone(), sender),
             ];
             self.transfer(
                 end.row(self.h),
@@ -1376,7 +1408,7 @@ impl Book<'_> {
                     Read {
                         mode: Mode::Move,
                         ..
-                    }
+                    } | Mention { receipt: None, .. }
                 ) {
                     Brush::Missing
                 } else {
@@ -1453,12 +1485,11 @@ impl Book<'_> {
             }
             return;
         }
-        if let Destination::Unused = receiver {
+        if let Destination::Unused | Destination::Test = receiver {
             match from {
                 Port::Column(slot) => {
                     let name = self.body.columns[slot].label.clone();
-                    let (claim, after) = if self.h.turns.iter().any(|t| t.input == Input::From(id))
-                    {
+                    let (claim, after) = if matches!(receiver, Destination::Test) {
                         (Claim::Test(name), self.access(slot, (id, None)))
                     } else if moved {
                         (Claim::UnusedMove(name), Brush::Missing)
@@ -1804,12 +1835,14 @@ impl Book<'_> {
                     source,
                     pattern,
                     receipt,
+                    ..
                 } => {
                     let s = source.slot;
                     let var = &f.bindings[s];
                     let claim = Claim::Mention {
                         name: var.label.clone(),
                         reference: var.ty.is_reference(),
+                        pointer_moves: var.ty.is_mutable_reference(),
                     };
                     let word = Word::new(fact, claim, source.token).also(*pattern);
                     let after = if receipt.is_some() {

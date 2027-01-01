@@ -503,8 +503,17 @@ impl Loans<'_> {
                                     .binary_search(&s)
                                     .map_err(|_| anyhow::anyhow!("missing holder"))?;
                                 let r = &h.shared.references[&receipt];
+                                restriction.lifetime |=
+                                    matches!(gap.slots[index].state, State::Moved(_));
+                                let supplied = match gap.slots[index].state {
+                                    State::Full(k) => k == receipt,
+                                    State::Empty => false,
+                                    State::Moved(k) => matches!(h.events[k].action,
+                                        Action::Read { source, receipt: x, mode: Mode::Move }
+                                        if source.slot == s && x == receipt),
+                                };
                                 ensure!(
-                                    gap.slots[index].state == State::Full(receipt)
+                                    supplied
                                         && r.slot == s
                                         && h.issues(&r.origin)?
                                             .iter()
@@ -580,7 +589,17 @@ impl Loans<'_> {
                     for (issue, &date) in &dates {
                         let end = until[issue];
                         let usage = match end.last().map(|u| u.by) {
-                            Some(Holder::Storage { last, .. }) => (last, usize::MAX),
+                            Some(Holder::Storage {
+                                last: history::Requirement::Use(op),
+                                ..
+                            }) => (op, usize::MAX),
+                            Some(Holder::Storage {
+                                last: history::Requirement::Entrance { turn },
+                                ..
+                            }) => {
+                                let t = &h.turns[turn];
+                                (t.start, t.fork.test.end)
+                            }
                             _ => completion(h, end),
                         };
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
@@ -789,9 +808,9 @@ impl Loans<'_> {
                             .get(&r.receipt)
                             .context("no departing reference")?;
                         ensure!(
-                            access.kind == BorrowKind::Shared
+                            access.kind != BorrowKind::Reserved
                                 && reference.slot == r.slot
-                                && reference.origin == Origin::Issue(k)
+                                && matches!(reference.origin, Origin::Issue(head) if self.keeps(head,k))
                                 && r.receipt < t.start
                                 && !r.uses.is_empty()
                                 && r.uses.windows(2).all(|pair| pair[0].start < pair[1].start),
@@ -803,6 +822,7 @@ impl Loans<'_> {
                         related.extend_from_slice(&r.uses);
                     }
                     let claim = Claim::Away {
+                        access,
                         owner: label,
                         names,
                         still,
@@ -813,7 +833,10 @@ impl Loans<'_> {
                         word = word.to(Some(link));
                     }
                     let sender = &mut c.columns[from];
-                    sender.add(t.start, row, word.clone(), sender.full);
+                    let after = if h.events[..t.start].iter().any(|e| {
+                        matches!(e.action, Action::Read {source,mode:Mode::Move,..} if source.slot == from)
+                    }) { Access::None } else { sender.full };
+                    sender.add(t.start, row, word.clone(), after);
                     (row, word, Some(Subject::Slot(from)))
                 }
                 history::End::Use(l) => {
@@ -841,7 +864,11 @@ impl Loans<'_> {
                         Holder::Storage { slot, last } => {
                             ensure!(
                                 slot == owner
-                                    && last > l.after
+                                    && match last {
+                                        history::Requirement::Use(op) => op > l.after,
+                                        history::Requirement::Entrance { turn } =>
+                                            h.turns[turn].start > l.after,
+                                    }
                                     && access.through
                                     && matches!(h.events[l.after].action,Action::Retire {slot:s} if s==owner),
                                 "false storage end"
@@ -866,7 +893,7 @@ impl Loans<'_> {
                             let word =
                                 Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
                             let sender = &mut c.columns[s];
-                            let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} if source.slot==s)
+                            let after = if matches!(h.events[l.after].action,Action::Read{source,mode:Mode::Move,..} | Action::Mention{source,receipt:None,..} if source.slot==s)
                             {
                                 Access::None
                             } else {

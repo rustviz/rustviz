@@ -97,6 +97,23 @@ impl Scan<'_> {
             match At::of(&e.action) {
                 None => (),
                 Some(At::Write(_) | At::Save(_) | At::Return) if due && e.arm_value.is_some() => {
+                    // The outer build supplies the value, even if a nested
+                    // constructor has the same type and the same row.
+                    if let Action::Write { input, .. }
+                    | Action::Save { input, .. }
+                    | Action::Return { input } = &e.action
+                    {
+                        if let Input::From(k) | Input::Computed(k) = input {
+                            let supplier =
+                                self.basis.events.get(*k).context("absent arm supplier")?;
+                            if let Action::Build { site, .. } = supplier.action {
+                                ensure!(
+                                    e.arm_value == Some(site),
+                                    "nested product in place of arm result"
+                                );
+                            }
+                        }
+                    }
                     due = false
                 }
                 Some(At::Return) if unit && e.arm_value.is_none() => unit = false,
