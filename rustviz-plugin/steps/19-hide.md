@@ -74,23 +74,100 @@ called by constant evaluation. Each accepted helper therefore leaves
 only a possible external reference. These conditions hold together
 for any subset of the accepted helpers.
 
+## Reading the printed file
+
+The compiler premise alone misses two cases.
+
+* Write `// This one takes ownership.` above `fn give(s: String)`.
+  Removing just the function leaves the sentence above
+  `fn look(s: &String)`. The page appears to say that the call
+  consumes the String. The compiler accepts another read of it.
+* Write `#[cfg(windows)] fn title() -> String` and hide the active
+  `fn title() -> i32` on another system. Now the page shows the
+  String signature and a copy of the result. With that visible
+  definition active, rustc rejects a later borrow with E0382.
+
+Read the **original tokens of the selected file** as well as
+the compiled crate. For the second case take all identifier tokens
+of the same name. Drop a raw prefix and compare in the compiler's
+normal form, including decomposed accents. Admit the declaration
+token itself. For every other occurrence require positive evidence
+at those exact bytes of a value path resolving to this definition.
+This includes passing the function as a value. An import, a
+binding or a definition in *any* scope cannot be such a path.
+Even an innocent occurrence removed by configuration has no
+witness. A glob need not spell the name, so also keep the file's
+written glob imports in the check. Keep the existing checks for
+imports made by expansion and for the edition prelude.
+
+Token trees deserve care. A macro can return a token as an
+expression even when its input looks like a declaration. Within
+a macro's input require unmistakable call syntax as well. For
+example in `assert!(compare_strings(a, b))` the identifier
+comes immediately after an opening parenthesis and immediately
+before the argument list, ignoring trivia. No import or
+declaration can give its name that position. An ambiguous
+occurrence keeps the helper. This sufficient test deliberately
+declines some other macro arguments and inactive calls.
+
+What else can a reader see? Partition the listing **before**
+selecting any of the helpers.
+
+* Walk upwards from the declaration through consecutive rows
+  consisting of indentation and a single ordinary line comment.
+  Include these rows, even for a heading which might describe
+  more than one helper. Stop at a blank, another token or the
+  edge of the file. A comment beside code stays with that code.
+  A doc comment on the helper is an attribute and rules it out.
+  Keep block comments intact. A visible separation remains even
+  between a free-standing block comment and the next item.
+  RustViz directives are already excluded from the printed
+  text. Their original positions still govern author messages.
+* The shebang, front matter, whitespace and delimiters keep their
+  places outside the intervals. Real blank rows retain both
+  number and height. A literal, even a multiline raw string,
+  is one token. A line inside it cannot count as a comment,
+  a name or a directive. The same goes for the contents of a
+  block comment. No token other than whitespace straddles an
+  omission boundary.
+* The remaining tokens include attributes, unexpanded macro
+  arguments and all the inactive code. Check names there too.
+  The result is an excerpt of this configuration. It cannot
+  explain every other configuration, interpret arbitrary prose
+  or predict identifiers manufactured from other tokens by a
+  different macro expansion. The visible gap says that the
+  excerpt may lack an interface. For example, a call of an
+  unseen `stop() -> !` can make later code unreachable.
+* The original display rules for Unicode, tabs and escapes still
+  apply. Compiler addresses precede XML quoting and browser
+  offsets. The existing exclusion for substituted characters
+  and the independent token and link checks still apply to the
+  whole input. Colours, labels, notices and hover words describe
+  the surviving drawings. No omitted row supplies a drawing,
+  underlining target or site for an edit.
+
 ## Source numbers and page height
 
-Keep the compiler's file. Project it onto just the rows outside
-the selected intervals. The displayed numbers jump. An author’s
-blank line outside a helper still has its own number and height,
-even when a directive leaves an empty prefix. A selected row has
-no text element, gutter, track or height. Replacing its text by
-spaces would fail to distinguish these cases.
+Keep the compiler's file. Mark the union of the intervals above,
+then substitute **one unnumbered row per maximal run**. Adjacent
+omissions share a row. A single intervening blank separates two
+runs. Print “Line 8 not shown.” or “Lines 8 to 10 not shown.”
+in the colour of the gutter. Include the row even at either
+edge of the page, even when it is the whole page.
+
+The row has the space of one ordinary blank, subject to the
+usual clearance from tall neighbours. It has no source number,
+track or header. Each other row in the run contributes no height.
+The page reader recovers the omitted rows from the compiler
+item, the directive and the preceding tokens. It checks the
+maximal runs, their wording and their positions as well as the
+ordered complement and the absence of marks in each run.
 
 A root helper occupies whole rows and introduces no other body
-to draw. Every surviving drawing, including its heading, links
-and edit positions, has an interval disjoint from the omitted
-rows. Adjacency **within** each surviving body is unchanged.
-Measure distances only between successive printed rows. An empty
-set of survivors uses the empty page rule. The reader checks the
-ordered complement of the omitted intervals and charges no marks
-to an omitted row.
+to draw. Preceding comment rows have no executable code. Every
+surviving drawing, including its heading, links and edit positions,
+has an interval disjoint from the omitted rows. Adjacency
+**within** each surviving body is unchanged.
 
 In particular, for a jump from 6 to 12 the next source position
 is still line 12. Reconstructing source for an edit from an
@@ -105,7 +182,7 @@ The reader must account for every retained prefix and token
 link. Hidden definitions stay in the inventory
 with their original headings. The call and its links belong to the
 caller. A refused request has no effect on code or drawings and gets
-one message for the author.
+one message for the author giving the reason at the request line.
 
 ## Premises
 
