@@ -268,15 +268,113 @@ break by the next instruction with a public effect. For
 `let answer = { q = &mut s }` this matters even though q,
 carrying an obligation on s, can still be used.
 
-Compute possible extensions separately. Source accumulates the
-as yet unobstructed issues per named place and discharges the
-affected kinds in event order. Replay follows each loan of the
-compiler, its mode, conflict dates and actual activation map.
-It looks for the first obstruction on the trail of the actual
-supplier up to that slot's storage end. Compare not only the
-decision but the obstructed issue and conflicting operation.
-No use of rustc's unedited live set as an oracle for an edit
-would suffice here.
+Compute possible extensions separately. The written walk keeps
+as yet unobstructed issues at each named place. Each operation
+discharges the affected kinds in event order according to B.
+Compare the identity of the obstructed issue, the first operation
+and the answer at the break. Here is why replay can determine these
+without trusting the source walk's list of operations.
+
+### The first conflict on a trail
+
+Extend the [restriction lemma for shared owners](29-conflicts.md).
+Fix the ordinary instruction path and a reference in a named slot.
+Take every index on its compiler trail, even a private reborrow,
+and the first applicable `loan_invalidated_at` point strictly after
+that index's issue. Compare positions along the path. The order in
+the table, the index number and the last use of the reference
+are immaterial. For a shared issue pass a pure reservation
+under the conditions of the lemma. **Never pass a reservation
+against an active mutable issue.**
+
+**Claim.** For any prefix ending at a break in this slot's scope,
+an access in the prefix obstructs extending a particular link if
+and only if the search for that index has reached an applicable
+conflict. This includes the end of a direct owner's storage. An
+intermediate pointer can go out of scope without such a conflict.
+
+**Proof.** Use the two checks in `rustc_borrowck/src/lib.rs` and
+`polonius/legacy/loan_invalidations.rs` on the pin. For a bit that
+the extension would require at entry, the path-overlap test is
+the same. Each named supplier is either shared or immediately
+mutable. No pending receiver supplies such a receipt. For
+`BorrowKind::Mut` here, `path_utils::is_active` therefore returns
+true. Both checks reject an overlapping copy, shared address,
+move, store, competing reservation or activation. A
+`FakeRead` can contribute to the need for a loan without being
+an access of this kind. For a shared link use the earlier
+column, including the one correction for a reservation. The
+reservation must take the very same place into an unnamed
+temporary and its activation must also invalidate that index.
+Search the intervening points as well.
+
+There are just two place shapes. For x the search has at least
+the return point, since `path_utils::borrow_of_local_data` holds.
+It can reach a drop or end of storage sooner. For `*r` the
+projection is exactly one built-in dereference of a mutable
+pointer. By `places_conflict.rs` a deep access to r can overlap
+`*r`. A shallow `StorageDead(r)` cannot. Nor does the return rule
+supply a point for this indirect loan. Consequently an empty
+suffix of the table is possible in this case. This explains
+[external](17/surviving.rs), where q can be used beyond the end
+of r. An unnamed intermediate base is consumed by the adjustment.
+It has no subsequent access to the referent through that base.
+Check this too by requiring no later invalidation for its index.
+The links earlier on the trail are still tested individually.
+This proves the claim for each link.
+
+At the selected point require an explanation in the replayed
+instruction. Even a correct location can leave two possible
+explanations. In [add_tax](17/updates.rs), the same instruction
+copies price and assigns to it. The old mutable loan conflicts with
+both accesses. In `see_price` only the assignment conflicts. Giving
+the assignment in both cases would reproduce the position and all
+access decisions while losing the earliest cause.
+
+Use the compiler's **input vector**, before any conversion to a
+relation. On the pin `emit_loan_invalidated_at` appends one entry
+per conflicting access to an index. The statement visitor consumes
+the right side and then mutates the destination. Neither the issue
+code nor the export merges equal entries. Count the entries at
+the first point. Independently recover its accesses from the traced
+operands and destination. Match the count and take the first in
+operand order. A storage end, a return and a pure reservation
+supply one entry each for an affected loan. For a move back into
+the same slot the move precedes the installation. No activation
+and conflicting argument of this class can coincide. The arguments
+for a reserved receiver are already in distinct temporaries.
+
+In [change](17/obstacles.rs) with checks on, the point is the read
+of x while computing the pair. In `per_day` it is the test of
+the dividend. A direct operation can instead have the two accesses
+at one point as above. Use the [first access](9-operators.md#which-instructions)
+for each update. Check delivery to the same target before dating
+the combined operation at its store. For a shared address the
+first conflict is the store. No insertion can separate the read
+from its store. In `double` the earlier explicit use of count on
+the right wins even over the implicit read.
+
+Finally [restrict to the holder](../src/steps/replay/loans/conflicts.rs).
+Its receipt must remain in the slot. A direct close matters only
+for a holder with a later close. Check the order of the actual
+storage ends. For an ordinary conflict require agreement on which
+side of the holder's close it lies, using both compiler storage
+and the event cut. Minimize over all remaining links by instruction,
+then by event within it. This last comparison uses operand order,
+including consumption before the receiving store. The path
+criterion of B now gives the first obstruction for the holder.
+In [before](17/obstacles.rs) the read of x obstructs q at its
+ancestor, although the loan of `*r` has no such conflict.
+
+The [checks beside the search](../src/steps/replay/loans/invalidations.rs)
+reverse the table and take away individual points without changing
+a single instruction. Taking away a reservation in `waiting` leaves
+the activation. Taking away the read in `change` leaves the store.
+Adding a point at the shallow end in `external` must stop replay.
+Doubling the entry for `see_price` or removing one of the two for
+`add_tax` leaves the point and index unchanged. Both fail.
+These checks distinguish origins of an answer. The proof assumes
+the compiler's complete access relation for the stated language.
 
 ## D2, E and F · What can I read back?
 

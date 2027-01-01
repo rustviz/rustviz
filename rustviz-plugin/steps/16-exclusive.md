@@ -215,6 +215,16 @@ A later shared loan of that very installation starts a fresh search.
 This is a counterfactual use of a pointer still in storage. It
 does not require its original loan to have survived the conflict.
 
+The written walk predicts the obstruction from these cases.
+[Replay](29-conflicts.md) fixes a borrow index from the actual
+supplier and asks which instruction first invalidates it, using
+rustc's input relation even beyond the current last use. At a
+reservation against a shared borrow it must find a later activation
+in that relation. It can then pass the reservation and continue
+at the next point. The explanation has to fit the first remaining
+point. Thus forgetting a kind of use in both walks cannot let
+replay silently choose a later one.
+
 ## D1 · Why do the readers agree?
 
 Induct on evaluation including the operand prefix of each call.
@@ -264,9 +274,12 @@ from the start. The private reservation of `*a` has no column or
 second public arrow. It changes no permission of a named place.
 The earlier [immutable grouping rule](11-calls.md) still applies.
 
-At breaks a double line still permits shared access. Short dashes
-on a borrowed owner exclude a read. Name the holder and the last
-end among the distinct live issues. Keep all the contributing
+On an [answered interval](delivery-proof.md) a double line permits
+shared access. Short dashes on a borrowed owner exclude a read.
+Consider the three dots for values on line 4 of
+[reservations](16/reservations.rs). The two double joins between
+them are faded. Neither is an insertion answer. Name the holder
+and the last end among the distinct live issues. Keep all the contributing
 argument links even when naming one call once. A hidden declaration
 keeps its own identity. An end date concerns that particular reason.
 A restriction from a different loan can survive. A pointer's heading

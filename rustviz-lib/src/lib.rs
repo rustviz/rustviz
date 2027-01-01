@@ -483,6 +483,8 @@ pub struct Heading {
 #[serde(tag = "decision")]
 pub enum Decision {
     Inside,
+    /// A drawing was skipped at the author’s request. The source stays
+    /// on the page. The existing wire field `hidden` is always false.
     Author { line: usize, hidden: bool },
     Outside,
     Unchecked,
@@ -502,6 +504,8 @@ pub enum Notice {
     BlockAssignment,
     MutableBlock,
     Impl,
+    DropCall,
+    VectorElements,
     Repeated,
     Substitution,
     DropHint,

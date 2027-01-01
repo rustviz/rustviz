@@ -96,6 +96,7 @@ impl Obligations {
             for w in col
                 .title
                 .iter()
+                .chain(col.scope.iter().map(|(_, word)| word))
                 .chain(col.changes.iter().flat_map(|change| &change.words))
                 .chain(col.intervals.iter().map(|g| &g.word))
             {

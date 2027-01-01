@@ -429,6 +429,46 @@ ancestors, even for an occurrence inside a string.
 Keep any overlapping reservations and their later
 activations distinct.
 
+### Which expression stopped the drawing?
+
+A notice belongs to the first failure of the written rule.
+The presence of the same word later does not suffice. In
+[these examples](19/which_calls.rs) both `finish` and
+`return_ticket` call a function named `drop`. The latter
+calls a function in the lesson. Its argument transfer is
+owed just like the one in `deliver`.
+
+For the specific `drop` notice require a direct call, the
+standard function and a final identifier spelling `drop`.
+The first reader resolves the written path. The page reader
+looks up the function type of the callee at the indicated
+span and compares the definition with the compiler's
+diagnostic item in `core`. It reads the last identifier
+from the original file. Qualification and a raw prefix
+preserve the name. A differently named import can lead to
+the general notice.
+
+For `vec!` with elements require a direct invocation of the
+standard macro spelled `vec` and the **list arm**. The
+distinction matters even in a compiling program. In
+[repeat](15/which_vec.rs), `vec![s; 0]` takes s but yields
+no elements. A semicolon separates the two expressions
+of repetition at delimiter depth zero. A semicolon inside
+a list element's block is deeper. On the pin, of the three
+arms in `library/alloc/src/macros.rs` only the list calls
+`box_assume_init_into_vec_unsafe`. The page reader requires
+that call, the expansion identity of the standard macro,
+the exact outer call site and the name before the bang.
+Thus a matching name, a comment in empty brackets and a
+repetition cannot justify the list notice. This observation
+explains an exclusion. The only vector macro admitted for
+drawing remains the [empty invocation](15-vectors.md).
+
+Both claims apply to the resolved construct, whether or
+not execution reaches it. They have the same grouping and
+address rules as the other [notices](15-checks.md). Keep
+the general notice when there is no more specific rule.
+
 ## E and F · Cover and inverse
 
 Project the path to named operations, restrictions,

@@ -122,6 +122,8 @@ pub enum Kind {
 }
 
 impl Kind {
+    // Short forms for writing and drawing. The instruction reader
+    // and page check use the variants directly.
     pub const STRING: Self = Self::Value(Ground::String);
     pub const UNIT: Self = Self::Value(Ground::Unit);
     pub const STR: Self = Self::Shared(Ground::Str);
@@ -503,6 +505,7 @@ pub enum Claim {
     Heading(String, Kind),
     Fixed(String),
     FixedReference(String),
+    Scope(String, usize),
     Parameter(String, Kind),
     Empty(String),
     Full(String, Kind),
@@ -657,6 +660,7 @@ impl Claim {
                 }
                 title
             }
+            Scope(x, row) => format!("{x} comes into scope after the ; on L{row}."),
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
             FixedReference(x) => format!(
                 "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."
@@ -999,6 +1003,8 @@ pub enum Notice {
     BlockAssignment,
     MutableBlock,
     Impl,
+    DropCall,
+    VectorElements,
     Repeated,
     Substitution,
     DropHint,
@@ -1012,7 +1018,7 @@ impl Notice {
     pub fn say(self, names: &[String]) -> String {
         let one = names.len() == 1;
         let reason = match self {
-            Self::Outside => "this version only shows simple moves, copies and borrows",
+            Self::Outside => "RustViz doesn't cover everything used here yet",
             Self::If if one => "it has an `if`",
             Self::If => "each has an `if`",
             Self::Match if one => "it has a `match`",
@@ -1021,6 +1027,10 @@ impl Notice {
             Self::MutableBlock => "a block gives a mutable reference",
             Self::Impl if one => "it’s inside an `impl`",
             Self::Impl => "each is inside an `impl`",
+            Self::DropCall if one => "it calls `drop`",
+            Self::DropCall => "each calls `drop`",
+            Self::VectorElements if one => "it uses `vec!` with elements",
+            Self::VectorElements => "each uses `vec!` with elements",
             Self::Repeated => "this file is used more than once",
             Self::Substitution if one => "some characters in its source can’t be shown exactly",
             Self::Substitution => "some characters in their source can’t be shown exactly",
@@ -1550,8 +1560,8 @@ mod tests {
         for (notice, one, both) in [
             (
                 Notice::Outside,
-                "Not drawn, because this version only shows simple moves, copies and borrows: `a`.",
-                "Not drawn, because this version only shows simple moves, copies and borrows: `a`, `m::b`.",
+                "Not drawn, because RustViz doesn't cover everything used here yet: `a`.",
+                "Not drawn, because RustViz doesn't cover everything used here yet: `a`, `m::b`.",
             ),
             (
                 Notice::If,
@@ -1572,6 +1582,16 @@ mod tests {
                 Notice::MutableBlock,
                 "Not drawn, because a block gives a mutable reference: `a`.",
                 "Not drawn, because a block gives a mutable reference: `a`, `m::b`.",
+            ),
+            (
+                Notice::DropCall,
+                "Not drawn, because it calls `drop`: `a`.",
+                "Not drawn, because each calls `drop`: `a`, `m::b`.",
+            ),
+            (
+                Notice::VectorElements,
+                "Not drawn, because it uses `vec!` with elements: `a`.",
+                "Not drawn, because each uses `vec!` with elements: `a`, `m::b`.",
             ),
             (
                 Notice::Impl,

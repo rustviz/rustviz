@@ -25,6 +25,13 @@ fn accounting(
     );
     assert!(r.marks > 0);
     match name {
+        "lines" => {
+            assert!(!r.gaps.iter().any(|g| g.name == "price" && g.row < 6));
+            assert!(gap(r, "price", 6));
+            assert!(!gap(r, "total", 29));
+            assert!(gap(r, "total", 30));
+            assert!(!r.gaps.iter().any(|g| g.row == 23 || g.row == 36));
+        }
         "gaps" => {
             assert!(!gap(r, "fixed", 11));
             assert!(gap(r, "fixed", 12));
@@ -226,6 +233,12 @@ fn accounting(
             assert!(!gap(r, "text₁", 13) && gap(r, "text₂", 13));
             assert!(gap(r, "text", 31) && gap(r, "s", 39));
         }
+        "updates" => {
+            for row in [4, 10, 16, 22] {
+                assert!(gap(r, "old", row));
+                assert!(!gap(r, "old", row + 1));
+            }
+        }
         "obstacles" => {
             assert!(gap(r, "r", 5) && gap(r, "q", 5));
             assert!(!gap(r, "r", 6) && !gap(r, "q", 6));
@@ -248,6 +261,16 @@ fn accounting(
             assert!(!gap(r, "r#type", 18));
             assert!(gap(r, "θ", 18));
             assert!(gap(r, "文字", 18));
+        }
+        "which_calls" => {
+            use rustviz_lib::Notice::{DropCall, VectorElements};
+            let reasons: Vec<_> = rv
+                .inventory()
+                .iter()
+                .filter_map(|row| row.notice.as_ref())
+                .collect();
+            assert_eq!(reasons, [&DropCall, &VectorElements]);
+            assert_eq!(rv.notes().len(), 2);
         }
         "reasons" => {
             let rows = rv
@@ -302,7 +325,7 @@ fn accounting(
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 2);
             assert!(rv.notes()[0].ends_with("an `if`: `flow`."));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv.code_panel_string().contains("hidden"));
         }
         "order" => {
             assert!(!gap(r, "t", 4));
@@ -486,6 +509,21 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "lines",
+            include_str!("../../rustviz-plugin/steps/15/lines.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "page_order",
+            include_str!("../../rustviz-plugin/steps/15/page_order.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "field_words",
+            include_str!("../../rustviz-plugin/steps/15/field_words.rs"),
+            (5, 0, 0),
+        ),
+        (
             "fields",
             include_str!("../../rustviz-plugin/steps/14/fields.rs"),
             (5, 0, 0),
@@ -539,6 +577,11 @@ fn moves_and_omissions_reach_the_library() {
             "notices",
             include_str!("../../rustviz-plugin/steps/15/notices.rs"),
             (2, 0, 7),
+        ),
+        (
+            "which_calls",
+            include_str!("../../rustviz-plugin/steps/19/which_calls.rs"),
+            (5, 0, 2),
         ),
         (
             "which_vec",
@@ -599,6 +642,11 @@ fn moves_and_omissions_reach_the_library() {
             "surviving",
             include_str!("../../rustviz-plugin/steps/17/surviving.rs"),
             (7, 0, 0),
+        ),
+        (
+            "updates",
+            include_str!("../../rustviz-plugin/steps/17/updates.rs"),
+            (4, 0, 0),
         ),
         (
             "obstacles",

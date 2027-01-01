@@ -791,6 +791,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         let definition = self.cx.def_path_str(id);
         let (args, text) = match role {
             DefKind::Fn => {
+                if !id.is_local()
+                    && self.cx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
+                    && segment.ident.name == rustc_span::sym::drop
+                {
+                    return Err((DropCall, f.span));
+                }
                 let local = id.as_local().ok_or((Call, f.span))?;
                 signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
                     TypeLimit(..) => (reason, f.span),

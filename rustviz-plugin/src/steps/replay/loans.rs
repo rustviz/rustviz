@@ -6,11 +6,13 @@ mod calls;
 mod conflicts;
 mod contents;
 mod format;
+mod invalidations;
 mod relations;
 
 use super::{Check, Error, Machine, Outline};
 use crate::steps::{
     history::{Action::*, *},
+    words::Ground,
     written::Slot,
     Kind,
 };
@@ -258,7 +260,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.contents(h)?;
     walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
-    walk.losses(h)?;
+    walk.losses(h, input)?;
     walk.questions(h)?;
     Ok(walk.evidence)
 }
@@ -1005,7 +1007,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             match events[next].action {
                 Write { target, .. } => {
                     let v = &self.outline.vars[target.slot];
-                    if v.kind != Kind::UNIT
+                    if v.kind != Kind::Value(Ground::Unit)
                         || v.uninitialized
                         || v.token.first >= g.first
                         || g.active.contains(&target.slot)

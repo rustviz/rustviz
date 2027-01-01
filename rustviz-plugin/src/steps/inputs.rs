@@ -42,8 +42,17 @@ impl Identity {
     }
 }
 
+// Keep the request separate from its answer. rustc's source map
+// may contain only one SourceFile even after a second successful
+// read of the same bytes. One slot belongs to one invocation of
+// the loader, whether it returns text or bytes.
+struct Request {
+    path: PathBuf,
+    answer: Option<Result<Identity, ()>>,
+}
+
 #[derive(Default, Clone)]
-pub(crate) struct Reads(Arc<Mutex<Vec<Identity>>>);
+pub(crate) struct Reads(Arc<Mutex<Vec<Request>>>);
 
 impl Reads {
     // Each compilation gets a fresh log. In particular the preliminary
@@ -61,8 +70,41 @@ impl Reads {
         reads
     }
 
-    pub(super) fn inputs(&self) -> Vec<Identity> {
-        self.0.lock().unwrap().clone()
+    // Materialize the successes, in request order. A missing
+    // answer is different from a failed attempt to open a file.
+    pub(super) fn inputs(&self) -> io::Result<Vec<Identity>> {
+        let mut ids = Vec::new();
+        for request in self.0.lock().unwrap().iter() {
+            if let Ok(id) = request
+                .answer
+                .as_ref()
+                .ok_or_else(|| io::Error::other("unfinished source read"))?
+            {
+                ids.push(id.clone());
+            }
+        }
+        Ok(ids)
+    }
+
+    // Check the list used for admission and cross-target selection
+    // against actual request paths, including order and multiplicity.
+    pub(super) fn verify(&self, inputs: &[Identity]) -> io::Result<()> {
+        let mut remaining = inputs.iter();
+        for request in self.0.lock().unwrap().iter() {
+            match &request.answer {
+                Some(Err(())) => continue,
+                Some(Ok(id))
+                    if remaining.next() == Some(id) && *id == Identity::of(&request.path)? =>
+                {
+                    ()
+                }
+                _ => return Err(io::Error::other("incomplete source read log")),
+            }
+        }
+        if remaining.next().is_some() {
+            return Err(io::Error::other("extra source read"));
+        }
+        Ok(())
     }
 }
 
@@ -72,10 +114,29 @@ struct Observer {
 }
 
 impl Observer {
-    fn record(&self, path: &Path) -> io::Result<()> {
-        let id = Identity::of(path)?;
-        self.reads.0.lock().unwrap().push(id);
-        Ok(())
+    // Register the request before passing control to the loader.
+    // Never hold a lock across the call or key a reply by filename.
+    fn load<T>(
+        &self,
+        path: &Path,
+        read: impl FnOnce(&dyn FileLoader, &Path) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let index = {
+            let mut log = self.reads.0.lock().unwrap();
+            let i = log.len();
+            log.push(Request {
+                path: path.to_owned(),
+                answer: None,
+            });
+            i
+        };
+        let result = read(&*self.loader, path);
+        let answer = match &result {
+            Ok(_) => Ok(Identity::of(path)?),
+            Err(_) => Err(()),
+        };
+        self.reads.0.lock().unwrap()[index].answer = Some(answer);
+        result
     }
 }
 
@@ -85,18 +146,41 @@ impl FileLoader for Observer {
     }
 
     fn read_file(&self, path: &Path) -> io::Result<String> {
-        let text = self.loader.read_file(path)?;
-        self.record(path)?;
-        Ok(text)
+        self.load(path, |loader, p| loader.read_file(p))
     }
 
     fn read_binary_file(&self, path: &Path) -> io::Result<Arc<[u8]>> {
-        let bytes = self.loader.read_binary_file(path)?;
-        self.record(path)?;
-        Ok(bytes)
+        self.load(path, |loader, p| loader.read_binary_file(p))
     }
 
     fn current_directory(&self) -> io::Result<PathBuf> {
         self.loader.current_directory()
     }
+}
+
+#[test]
+fn every_successful_request_requires_its_own_response() {
+    let reads = Reads::default();
+    let source = Observer {
+        loader: Box::new(RealFileLoader),
+        reads: reads.clone(),
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let file = root.join("src/lib.rs");
+    source.read_file(&file).unwrap();
+    assert!(source.read_file(&root.join("src/lib.rs/no-file")).is_err());
+    source.read_binary_file(&file).unwrap();
+    source.read_file(&root.join("Cargo.toml")).unwrap();
+    let mut successful = reads.inputs().unwrap();
+    assert_eq!(successful.len(), 3);
+    reads.verify(&successful).unwrap();
+    assert!(reads.verify(&successful[1..]).is_err());
+    successful.swap(1, 2);
+    assert!(reads.verify(&successful).is_err());
+    successful.swap(1, 2);
+    // Missing the second response would hide the repeated use.
+    reads.0.lock().unwrap()[2].answer = None;
+    assert!(reads.inputs().is_err());
+    assert!(reads.verify(&successful).is_err());
+    assert!(reads.verify(&successful[1..]).is_err());
 }

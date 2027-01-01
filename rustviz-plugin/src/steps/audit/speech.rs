@@ -535,6 +535,11 @@ impl Reader<'_> {
                     }
                 }
             }
+            Scope(x, line) => {
+                self.take(x)?;
+                self.take(" comes into scope after the ; on L")?;
+                self.take(line.to_string())?;
+            }
             Fixed(x) => {
                 self.take(x)?;
                 self.take(" isn’t mut, so you can’t reassign it or borrow it mutably")?;
@@ -910,9 +915,13 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
     ensure!(!names.is_empty(), "empty reason");
     input.take("Not drawn, because ")?;
     input.take(match reason {
-        Notice::Outside => "this version only shows simple moves, copies and borrows",
+        Notice::Outside => "RustViz doesn't cover everything used here yet",
         Notice::Impl if several => "each is inside an `impl`",
         Notice::Impl => "it’s inside an `impl`",
+        Notice::DropCall if several => "each calls `drop`",
+        Notice::DropCall => "it calls `drop`",
+        Notice::VectorElements if several => "each uses `vec!` with elements",
+        Notice::VectorElements => "it uses `vec!` with elements",
         Notice::If if several => "each has an `if`",
         Notice::If => "it has an `if`",
         Notice::Match if several => "each has a `match`",

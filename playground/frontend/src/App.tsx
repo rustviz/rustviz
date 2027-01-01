@@ -342,9 +342,9 @@ const Description: React.FC = () => (
         out that variable. If another explanation needs it, it stays.
       </li>
       <li>
-        <code>// rustviz: hide</code> on a function heading asks to hide
-        the whole function. It stays if removing it could change how you
-        read the remaining code.
+        <code>// rustviz: hide</code> means the same thing as{' '}
+        <code>// rustviz: skip</code>. Both keep the code and its line
+        numbers.
       </li>
     </ul>
     <h3>Known limitations</h3>
@@ -357,7 +357,9 @@ const Description: React.FC = () => (
       the Rust compiler without running it.
     </p>
     <p>
-      A thick dashed arrow shows a mutable borrow in a call.
+      A thick dashed arrow shows a mutable borrow. A star on a dot
+      marks a read or write through a reference. Hover over a line
+      between statements to see which uses are allowed there.
       Functions with field access, branches, loops or
       closures may have no timeline. Look for the explanation
       beside the diagram. Other functions in the file can still be drawn.

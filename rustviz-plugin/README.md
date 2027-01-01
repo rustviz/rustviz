@@ -53,14 +53,19 @@ The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
 in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
 hover over the reservation to see [why r can still be used](steps/19/activation.rs).
 
+[Compare two functions named `drop`](steps/19/which_calls.rs).
+The standard `drop` gets an explanation. A call to the lesson's own
+`drop` can have a drawing. The same example compares `vec![]` with
+a list of elements.
+
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
 return. A body using field access, branches or other features beyond
 the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
-to leave a function out silently. `// rustviz: hide` on a function's
-heading also requests removal of the source rows. See the
-[rules for excerpts](steps/15-excerpts.md) for shared rows, hidden
-definitions and skipping a local.
+to leave out a function's drawing. On a `let`, the directive asks
+to omit its variables when every other drawing can still be read.
+`// rustviz: hide` means the same thing. The code and its line
+numbers stay. See the [rules for excerpts](steps/15-excerpts.md).
 
 Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
 [compare the instructions](steps/3-instructions.md),

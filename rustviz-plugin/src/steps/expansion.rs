@@ -28,6 +28,7 @@ impl Invocation {
 
 pub(super) struct Tokens {
     pub path: Site,
+    pub name: Site,
     pub bang: BytePos,
     pub body: Vec<(K, Span)>,
 }
@@ -73,12 +74,14 @@ impl Tokens {
         ) {
             return Err(error);
         }
+        let name = file.written(path.last().ok_or(error)?.1)?;
         let path = file.written(path[0].1.to(*bang))?;
         let bang = bang.lo();
         words.pop();
         words.drain(..i + 2);
         Ok(Self {
             path,
+            name,
             bang,
             body: words,
         })

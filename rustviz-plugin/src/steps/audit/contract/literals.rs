@@ -25,7 +25,7 @@ fn ungroup(mut tokens: &[Token]) -> &[Token] {
 fn atom(file: &File, s: Site) -> Option<Atom> {
     let mut tokens = Vec::new();
     let mut end = s.start;
-    for token in tokenize(file.snippet(s), FrontmatterAllowed::No) {
+    for token in tokenize(fragment(file, s)?, FrontmatterAllowed::No) {
         let start = end;
         end += token.len as usize;
         match token.kind {

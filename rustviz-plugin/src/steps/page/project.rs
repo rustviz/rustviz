@@ -49,7 +49,7 @@ impl Groups {
     fn fact(&self, h: &History, f: Fact) -> usize {
         use Fact::*;
         match f {
-            Heading(s) | Fixed(s) | End(s) | Gap(_, s) => s,
+            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
                 self.events + i
             }
@@ -105,6 +105,7 @@ impl Groups {
             for w in col
                 .heading
                 .iter()
+                .chain(col.scope.iter().map(|(_, w)| w))
                 .chain(b.intervals[s].iter().map(|i| &i.word))
             {
                 self.word(h, s, w);

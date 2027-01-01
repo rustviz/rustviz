@@ -345,7 +345,9 @@ Functions using field access, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its
 drawing. On a `let` it requests omission of that variable. All
-variables needed for a surviving explanation stay. See the
+variables needed for a surviving explanation stay. `// rustviz: hide`
+means the same thing as `// rustviz: skip`. Both keep all the code.
+See the
 [author rules](rustviz-plugin/steps/15-excerpts.md).
 
 See the [full list of known

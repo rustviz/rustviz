@@ -108,13 +108,7 @@ fn last_use(f: &Function, h: &History, end: Id) -> Site {
 }
 
 impl Book<'_> {
-    fn explanation(
-        &self,
-        lines: &Lines,
-        gap_id: usize,
-        slot: Slot,
-        answer: &history::Answer,
-    ) -> Word {
+    fn explanation(&self, gap_id: usize, slot: Slot, answer: &history::Answer) -> Word {
         let (f, h, body) = (self.f, self.h, &self.body);
         let var = &f.bindings[slot];
         let name = var.label.clone();
@@ -172,7 +166,7 @@ impl Book<'_> {
                 name,
                 owner: owner.label.clone(),
                 cause,
-                line: lines.number(row),
+                line: row,
                 hidden,
             }
         } else if !answer.demands.is_empty() {
@@ -234,14 +228,14 @@ impl Book<'_> {
                     .demands
                     .iter()
                     .any(|d| d.issue != answer.demands[0].issue),
-                until: lines.number(h.events[last].row),
+                until: h.events[last].row,
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
             let value = match answer.state {
                 State::Full(_) => Hidden::Full,
                 State::Empty => Hidden::Empty,
-                State::Moved(id) => Hidden::Moved(lines.number(h.events[id].row)),
+                State::Moved(id) => Hidden::Moved(h.events[id].row),
             };
             Claim::Shadow {
                 name,
@@ -282,7 +276,7 @@ impl Book<'_> {
                 State::Empty => Claim::Empty(name),
                 State::Moved(id) => Claim::Lost {
                     name,
-                    line: lines.number(h.events[id].row),
+                    line: h.events[id].row,
                     mutable: var.mutable,
                 },
             }
@@ -314,14 +308,7 @@ struct Book<'a> {
     until: BTreeMap<Id, Id>,
 }
 
-pub(super) fn body(
-    file: &File,
-    lines: &Lines,
-    owner: u32,
-    heading: Site,
-    f: &Function,
-    h: &History,
-) -> Body {
+pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &History) -> Body {
     let mut b = Body {
         owner,
         top: heading.first,
@@ -361,9 +348,19 @@ pub(super) fn body(
             let restore = (var.scope != f.bindings[old].scope).then_some(var.scope.last);
             b.columns[old].hidden.push((var.declared.last, restore));
         }
+        let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
+            let word = Word::new(
+                Fact::Scope(slot),
+                Claim::Scope(label.clone(), var.declared.last),
+                var.token,
+            )
+            .also(last_byte(var.declared));
+            (var.declared, word)
+        });
         b.columns.push(Column {
             label,
             heading,
+            scope,
             invalid: invalidated(h, slot),
             hidden: vec![],
         });
@@ -453,6 +450,7 @@ pub(super) fn body(
                 b.columns.push(Column {
                     label,
                     heading: vec![],
+                    scope: None,
                     invalid: None,
                     hidden: vec![],
                 });
@@ -477,7 +475,7 @@ pub(super) fn body(
     };
     for (i, gap) in h.gaps.iter().enumerate() {
         for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
-            let word = book.explanation(lines, i, slot, answer);
+            let word = book.explanation(i, slot, answer);
             let brush = if answer.invalid.is_some() || answer.demands.iter().any(|d| matches!(h.events[d.issue].action, Borrow { access, .. } if access.kind==BorrowKind::Mutable)) {
                 Brush::Missing
             } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
@@ -497,7 +495,7 @@ pub(super) fn body(
             });
         }
     }
-    book.events(lines, &dropped);
+    book.events(&dropped);
     book.group_results();
     book.body
 }
@@ -885,7 +883,7 @@ impl Book<'_> {
         Some(word)
     }
 
-    fn release(&mut self, lines: &Lines, id: Id, end: &history::LoanEnd) {
+    fn release(&mut self, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
         let after = self.access(owner, (end.after, Some(id)));
@@ -912,7 +910,7 @@ impl Book<'_> {
                     access,
                     still,
                     last: self.body.columns[s].label.clone(),
-                    line: lines.number(self.h.events[end.after].row),
+                    line: self.h.events[end.after].row,
                     owner: label,
                 },
             ),
@@ -1095,7 +1093,7 @@ impl Book<'_> {
     // A mutable reference may be saved across a block close. If
     // any mark or row separates the two events, give each end a
     // dot and link both to the source, declaration and closing brace.
-    fn block_transfer(&self, id: Id, lines: &Lines) -> Option<Dot> {
+    fn block_transfer(&self, id: Id) -> Option<Dot> {
         let h = self.h;
         let (k, write, p) = match (self.to[id], &h.events[id].action) {
             (Destination::Store(w, p), Read { .. } | Borrow { .. }) => (id, w, p),
@@ -1142,7 +1140,7 @@ impl Book<'_> {
         } else {
             Claim::FromBlock {
                 name,
-                line: lines.number(h.events[k].row),
+                line: h.events[k].row,
             }
         };
         let word = Word::new(Fact::Event(id), claim, source.token)
@@ -1160,7 +1158,7 @@ impl Book<'_> {
         })
     }
 
-    fn events(&mut self, lines: &Lines, dropped: &[Option<Id>]) {
+    fn events(&mut self, dropped: &[Option<Id>]) {
         let f = self.f;
         let h = self.h;
         let mut discarded = f.discards.iter().map(|&s| last_byte(s));
@@ -1169,7 +1167,7 @@ impl Book<'_> {
         let mut ends = h.shared.ends.iter().enumerate().peekable();
         for id in 0..=h.events.len() {
             while let Some((release, end)) = ends.next_if(|(_, end)| end.after < id) {
-                self.release(lines, release, end);
+                self.release(release, end);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
                 while let Some((_, _, build, field)) =
@@ -1180,7 +1178,7 @@ impl Book<'_> {
                 let mut dots = vec![];
                 for &slot in &end.slots {
                     let reason = match h.exit[slot] {
-                        State::Moved(k) => Exit::Moved(lines.number(h.events[k].row)),
+                        State::Moved(k) => Exit::Moved(h.events[k].row),
                         _ if dropped[slot].is_some() => Exit::Dropped,
                         _ => Exit::Plain,
                     };
@@ -1215,7 +1213,7 @@ impl Book<'_> {
                 continue;
             }
             let row = e.row;
-            if let Some(dot) = self.block_transfer(id, lines) {
+            if let Some(dot) = self.block_transfer(id) {
                 self.body.moments.push(Moment::dots(row, vec![dot]));
                 continue;
             }

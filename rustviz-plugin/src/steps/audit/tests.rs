@@ -485,8 +485,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);
-        // Replace both the state and the actual ink with a
-        // well-formed writable stroke between the two dots.
+        // Change only the shape, keeping the fade between the dots.
         let (range, replacement) = {
             let xml = &page.timeline_panel;
             let doc = Document::parse(xml).unwrap();
@@ -515,8 +514,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
                 .unwrap();
             let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
             let replacement =
-                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#)
-                    .replace("partial_privilege", "full_privilege");
+                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#);
             (part.range(), replacement)
         };
         page.timeline_panel.replace_range(range, &replacement);
@@ -1065,12 +1063,15 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let verify = |file: &File| publish(tcx, file, &records, page::render(file, &records));
         verify(&file).unwrap();
-        file.author.hidden.insert(17);
-        assert!(verify(&file)
-            .unwrap_err()
-            .to_string()
-            .contains("hidden rows"));
-        file.author.hidden.remove(&17);
+        let mut shortened = page::render(&file, &records);
+        let row = Document::parse(&shortened.code_panel)
+            .unwrap()
+            .descendants()
+            .find(|node| node.attribute("data-rv-line") == Some("17"))
+            .unwrap()
+            .range();
+        shortened.code_panel.replace_range(row, "");
+        assert!(publish(tcx, &file, &records, shortened).is_err());
         let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
         file.author.owners.insert(
             item,
@@ -1098,9 +1099,9 @@ fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
         let exact = page
             .notes
             .iter_mut()
-            .find(|n| n.contains("f::g (L4)"))
+            .find(|n| n.contains("f::g (L5)"))
             .unwrap();
-        first(exact, "f::g (L4)", "f::g (L5)");
+        first(exact, "f::g (L5)", "f::g (L6)");
         assert!(publish(tcx, &file, &records, page)
             .unwrap_err()
             .to_string()
@@ -1231,6 +1232,109 @@ fn the_hidden_place_still_owes_its_date() {
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx,&file,&records,p).is_err(),"{sentence}");
         }
+    });
+}
+
+#[test]
+fn the_field_and_the_entire_input_have_independent_source_witnesses() {
+    for name in ["pair", "calculate"] {
+        with_compiler("15/field_words", move |tcx, mut file| {
+            use history::Action;
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|entry| entry.drawn));
+            for field in ["_a", "a", "r#type", "_type", "cafe\u{301}"] {
+                assert!(
+                    good.timeline_panel.contains(&format!("(field {field}")),
+                    "{field}"
+                );
+            }
+            publish(tcx, &file, &records, good).unwrap();
+            let record = records.iter_mut().find(|r| r.name == name).unwrap();
+            let values = record
+                .values
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            let proof = record
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            // Let both walks and the writer agree on the altered input.
+            for h in [values, &mut proof.observed] {
+                for event in &mut h.events {
+                    match &mut event.action {
+                        Action::Build { fields, .. } if name == "pair" => {
+                            assert_eq!(fields[1].field.name.as_deref(), Some("_a"));
+                            fields[1].field.name = Some("a".into());
+                        }
+                        Action::Build { fields, .. } => fields[0].field.expression.start += 2,
+                        Action::Compute { site, .. } => site.start += 2,
+                        _ => (),
+                    }
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(&format!("inputs for {name}")),
+                "{err:#}"
+            );
+        });
+    }
+}
+
+#[test]
+fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
+    with_compiler("15/lines", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|e| e.drawn));
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let mut kinds = BTreeSet::new();
+        for el in doc.descendants() {
+            let Some(kind @ ("line" | "scope" | "connector")) = el.attribute("data-rv-kind") else {
+                continue;
+            };
+            kinds.insert(kind);
+            // The failure must be on the stroke itself. The separate
+            // group size check would catch some changes as well.
+            let reject = |replacement: String| {
+                assert_ne!(replacement, xml[el.range()]);
+                let mut page = draft();
+                page.timeline_panel.replace_range(el.range(), &replacement);
+                Document::parse(&page.timeline_panel).unwrap();
+                let err = publish(tcx, &file, &records, page).unwrap_err();
+                assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
+            };
+            let group = &xml[el.range()];
+            let fade = r#" opacity="0.32""#;
+            if kind == "line" {
+                reject(group.replacen("<g", &format!("<g{fade}"), 1));
+            } else {
+                reject(group.replace(fade, ""));
+                reject(group.replace(fade, r#" opacity="0.99""#));
+                reject(group.replacen("<g", r#"<g data-rv-state="partial_privilege""#, 1));
+            }
+            if kind == "scope" {
+                reject(group.replace("after the ;", "before the ;"));
+                reject(group.replace("on L", "on L9"));
+                if el.attribute("data-rv-label") == Some("price₂") {
+                    reject(group.replace("price₂ comes", "price₁ comes"));
+                }
+            }
+        }
+        assert_eq!(kinds, BTreeSet::from(["connector", "scope", "line"]));
+        publish(tcx, &file, &records, good).unwrap();
     });
 }
 
@@ -1529,4 +1633,39 @@ fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
             "{err:#}"
         );
     });
+}
+
+#[test]
+fn an_omission_needs_the_actual_function_or_the_list_arm() {
+    use crate::steps::{Exclusion, Reason::*};
+    for (lesson, name, token, reason) in [
+        ("19/which_calls", "return_ticket", "library::drop", DropCall),
+        (
+            "19/which_calls",
+            "empty",
+            "vec![ /* later */ ]",
+            VectorElements,
+        ),
+        ("15/which_vec", "repeat", "std::vec![s; 0]", VectorElements),
+    ] {
+        with_compiler(lesson, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            let start = file.text.find(token).unwrap();
+            let site = Some(file.range(start, start + token.len()).unwrap());
+            // Let the proposed classification, words and inventory
+            // all agree. This occurrence still needs its own witness.
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            r.written = Err(Exclusion { reason, site });
+            r.values = None;
+            r.proof = None;
+            r.decision = Decision::Outside;
+            let result = publish(tcx, &file, &records, page::render(&file, &records));
+            assert!(result
+                .unwrap_err()
+                .to_string()
+                .contains("no source witness"));
+        });
+    }
 }

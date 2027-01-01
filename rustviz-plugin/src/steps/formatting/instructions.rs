@@ -3,7 +3,7 @@
 //! order. No fixed local or basic block number has a meaning.
 use super::{Format, Sink};
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
-use crate::steps::{lowered, Check, File, Kind, Reason::*, Site};
+use crate::steps::{lowered, words::Ground, Check, File, Kind, Reason::*, Site};
 use rustc_hir::def_id::DefId;
 use rustc_middle::{
     mir::{
@@ -332,7 +332,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             {
                 return None;
             }
-            let token = self.file.site(self.body.source_info(loc).span)?;
+            let token = self.file.original_site(self.body.source_info(loc).span)?;
             inputs.push((
                 loc,
                 Address {
@@ -408,7 +408,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         }
         let kind = lowered::classify(self.tcx, self.file, t, self.inv.span).ok()?;
         let to = match self.inv.sink {
-            Sink::String if kind == Kind::STRING => {
+            Sink::String if kind == Kind::Value(Ground::String) => {
                 let f = function(self.body, at)?;
                 let [one] = *f.args else { return None };
                 if !self.inv.consume(self.tcx, f.def, true)
@@ -421,7 +421,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 }
                 f.dest
             }
-            Sink::Out | Sink::Error if kind == Kind::UNIT => {
+            Sink::Out | Sink::Error if kind == Kind::Value(Ground::Unit) => {
                 let (dest, value) = assigned(self.body, at)?;
                 match value {
                     R::Use(O::Constant(lit)) if lit.const_.ty().is_unit() => {}
@@ -663,7 +663,7 @@ impl Program {
             if let T::Drop { place, .. } = bb.terminator().kind {
                 if let Some(&i) = self.private.get(&place.local) {
                     let op = &self.calls[i];
-                    if op.result != Kind::STRING
+                    if op.result != Kind::Value(Ground::String)
                         || op.output != place.local
                         || !place.projection.is_empty()
                     {
