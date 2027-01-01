@@ -106,9 +106,8 @@ struct Member<'a> {
     top: usize,
     f: &'a Function,
     visits: Vec<Facts<'a>>,
-    // The latest source token for a read of each name, including
-    // uses on visits other than the one being described.
-    reads_through: Vec<usize>,
+    // Last source line of a use of the name on each complete visit.
+    reads_through: Vec<Vec<usize>>,
     // Exact written operand and binding required by at least
     // one independently reconstructed first conflict.
     required_reads: BTreeMap<(usize, usize), Slot>,
@@ -128,7 +127,7 @@ impl<'a> Member<'a> {
             .context("missing replay")?;
         ensure!(histories.len() == f.ways, "wrong number of visits");
         let visits = Facts::check(file, f, histories)?;
-        let mut reads_through = vec![0; f.bindings.len()];
+        let mut reads_through = Vec::with_capacity(visits.len());
         let mut required_reads = BTreeMap::new();
         for h in &visits {
             for r in h.shared.references.values() {
@@ -150,6 +149,7 @@ impl<'a> Member<'a> {
                     );
                 }
             }
+            let mut lines = vec![0; f.bindings.len()];
             for event in h.events {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
@@ -158,10 +158,11 @@ impl<'a> Member<'a> {
                 | history::Action::Store { target: source, .. }
                 | history::Action::DropThrough { target: source, .. } = event.action
                 {
-                    let through = &mut reads_through[source.slot];
+                    let through = &mut lines[source.slot];
                     *through = (*through).max(source.token.first);
                 }
             }
+            reads_through.push(lines);
         }
         let mut member = Member {
             owner: r.owner,

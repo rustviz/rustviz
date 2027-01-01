@@ -371,3 +371,37 @@ fn inspection_can_need_an_installation_at_the_close_without_a_later_written_use(
         );
     }
 }
+
+#[test]
+fn competing_uses_belong_to_the_choice_whose_sibling_has_the_later_read() {
+    let page = draw("68/competing");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    // Check each clause at its own point. In particular the use of
+    // the next value is on the same branch in the first example.
+    for (row, reason) in [
+        ("3", "In this branch, p isn’t used any more"),
+        ("4", "p isn’t used again before it gets a new value on L5"),
+        ("6", "p isn’t used after L6"),
+        ("14", "In this branch, p isn’t used any more"),
+        ("15", "In this arm, p isn’t used after L15"),
+        ("19", "p isn’t used after L19"),
+        ("28", "In this branch, r isn’t used any more"),
+        ("31", "r isn’t used after L32"),
+        ("39", "p isn’t used after L39"),
+    ] {
+        let mut arrows = marks(&d, "arrow").filter(|n| {
+            n.attribute("data-rv-line") == Some(row)
+                && n.attribute("data-rv-event") == Some("end_borrow")
+        });
+        let mut count = 0;
+        for n in &mut arrows {
+            let message = n.attribute("data-tooltip-text").unwrap();
+            assert!(
+                message.starts_with(&format!("{reason}, so ")),
+                "L{row} {message}"
+            );
+            count += 1;
+        }
+        assert_eq!(count, if row == "39" { 2 } else { 1 }, "L{row}");
+    }
+}

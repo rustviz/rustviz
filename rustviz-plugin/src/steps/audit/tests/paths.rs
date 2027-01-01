@@ -703,7 +703,10 @@ fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
             assert!(text.contains(from), "{from}");
             *text = text.replace(from, to);
             Document::parse(text).unwrap();
-            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+            // Refuse the altered evidence or words during the
+            // reading, before comparing the final group lengths.
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert_eq!(err.to_string(), "timeline panel", "{from}: {err:#}");
         }
     });
 }
@@ -1288,6 +1291,27 @@ fn closing_words_keep_their_own_subject_qualifier_and_links() {
             (
                 "[2,6,7],&quot;fact&quot;:{&quot;StorageFor",
                 "[5,6,7],&quot;fact&quot;:{&quot;StorageFor",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_competing_arm_is_distinct_from_a_later_assignment_on_this_arm() {
+    refuse_phrases(
+        "68/competing",
+        &[
+            (
+                "In this arm, p isn’t used after L15",
+                "In this branch, p isn’t used after L15",
+            ),
+            (
+                "p isn’t used again before it gets a new value on L5",
+                "In this branch, p isn’t used again before it gets a new value on L5",
+            ),
+            (
+                "r isn’t used after L32",
+                "In this branch, r isn’t used after L32",
             ),
         ],
     );

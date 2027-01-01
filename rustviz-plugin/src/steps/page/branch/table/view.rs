@@ -3,7 +3,7 @@
 //! is paid and which other arrivals owe the same reason.
 use super::super::describe::{construction::Mount, Destination};
 use super::*;
-use crate::steps::words::{BorrowedPlace, NextValue, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, NextValue, Remaining};
 use delivery::Use;
 use stops::Place;
 
@@ -212,6 +212,34 @@ impl<'a> View<'a> {
         let mut words = runs.words(self.table, f, slot, Some(self.row));
         assert!(words.len() <= 1);
         words.pop()
+    }
+
+    /// Take the innermost choice with a competing use. A later
+    /// appearance on this arm alone doesn't warrant a qualifier.
+    pub fn qualifier(
+        self,
+        id: Id,
+        line: usize,
+        slots: impl Iterator<Item = Slot>,
+    ) -> Option<Alternative> {
+        let t = self.table;
+        let (at, _) = t.payments.placement[self.row.0][&id];
+        let mut leg = t.columns[at].position.leg?;
+        let later = slots.fold(0, |v, s| v | t.labels.later(s, line));
+        loop {
+            let fork = &t.structure.forks[&leg.0];
+            let others = t.crossing(fork.split) & !t.crossing(fork.entrances[leg.1]);
+            if others & later != 0 {
+                let Some(&Local::Split(i)) = t.columns[fork.split].visits.get(self.row) else {
+                    unreachable!("split of a containing choice")
+                };
+                return Some(match self.history().turns[i].fork.arms[0].label {
+                    history::Label::Case { .. } => Alternative::Arm,
+                    _ => Alternative::Branch,
+                });
+            }
+            leg = t.columns[fork.split].position.leg?;
+        }
     }
 
     pub fn next(self, id: Id, slots: impl Iterator<Item = Slot>) -> (NextValue, Option<Site>) {

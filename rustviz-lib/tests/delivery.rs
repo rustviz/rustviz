@@ -392,6 +392,15 @@ fn accounting(
                 .timeline_panel_string()
                 .contains("p may have pointed to a value still borrowed for left and x."));
         }
+        "competing" => {
+            let timeline = rv.timeline_panel_string();
+            assert!(timeline.contains("In this arm, p isn’t used after L15,"));
+            assert!(!timeline.contains("In this branch, p isn’t used after L15,"));
+            assert!(timeline.contains("p isn’t used again before it gets a new value on L5,"));
+            assert!(!timeline
+                .contains("In this branch, p isn’t used again before it gets a new value on L5,"));
+            assert!(timeline.contains("r isn’t used after L32,"));
+        }
         "same_line" => {
             assert!(gap(r, "score", 6) && !gap(r, "score", 8));
             assert!(gap(r, "p", 16) && !gap(r, "p", 18));
@@ -2004,6 +2013,11 @@ fn moves_and_omissions_reach_the_library() {
             "closing",
             include_str!("../../rustviz-plugin/steps/68/closing.rs"),
             (11, 0, 0),
+        ),
+        (
+            "competing",
+            include_str!("../../rustviz-plugin/steps/68/competing.rs"),
+            (5, 0, 0),
         ),
         (
             "same_line",

@@ -898,27 +898,6 @@ impl Book<'_> {
         last.after = Some(after);
     }
 
-    fn qualifier(
-        &self,
-        t: &history::Turn,
-        row: usize,
-        mut slots: impl Iterator<Item = Slot>,
-    ) -> Option<crate::steps::words::Alternative> {
-        use crate::steps::words::Alternative;
-        slots
-            .any(|s| {
-                self.view
-                    .names()
-                    .last_read
-                    .get(&s)
-                    .is_some_and(|&k| k > row)
-            })
-            .then(|| match t.fork.arms[t.arm].label {
-                history::Label::Case { .. } => Alternative::Arm,
-                _ => Alternative::Branch,
-            })
-    }
-
     fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
@@ -959,7 +938,9 @@ impl Book<'_> {
                 next,
                 names,
                 line: None,
-                here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
+                here: self
+                    .view
+                    .qualifier(id, end.row(self.h), departed.iter().map(|r| r.slot)),
             });
             let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
             for r in departed {
@@ -1012,13 +993,7 @@ impl Book<'_> {
         let witness = demand(self.f, self.h, end.after);
         let last = |s: Slot| EndCause::Last {
             next,
-            here: self
-                .h
-                .turns
-                .iter()
-                .rev()
-                .find(|t| (t.start..t.end).contains(&end.after))
-                .and_then(|t| self.qualifier(t, self.h.events[end.after].row, std::iter::once(s))),
+            here: self.view.qualifier(id, witness.end, std::iter::once(s)),
             names: vec![self.body.columns[s].label.clone()],
             line: Some(witness.end),
         };

@@ -525,6 +525,9 @@ In [all](rustviz-plugin/steps/68/reserving.rs), which of
 In [mixed](rustviz-plugin/steps/68/on_leaving.rs), `p`
 goes out of scope. Why does `a` [stay borrowed for both
 names](rustviz-plugin/steps/68-kept.md) even when `y` points to `b`?
+In [another_arm](rustviz-plugin/steps/68/competing.rs), which
+[choice](rustviz-plugin/steps/68-here.md) accounts for “In this arm”
+on L15?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

@@ -494,8 +494,9 @@ when present, and one occurrence per member. Check the
 qualified claim against the partition. In particular “this
 borrow ends here” speaks of the linked issue. A reason naming
 a last reader in one alternative needs “In this branch” or
-“In this arm” when a later source line elsewhere still uses
-that name. No condition is repeated in the sentence.
+“In this arm” when a later source line on a competing
+[visit](68-here.md) still uses that name. No condition
+is repeated in the sentence.
 
 **The extra clause has a different extent.** Subtract all
 ends at the operation before testing for a surviving borrow

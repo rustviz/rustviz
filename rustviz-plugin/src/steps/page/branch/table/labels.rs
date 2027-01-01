@@ -8,7 +8,9 @@ pub(in crate::steps::page) struct Labels {
     pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<usize, ResultSlot>,
     pub tested: BTreeMap<usize, TestSlot>,
-    pub last_read: BTreeMap<Slot, usize>,
+    // For a last use in an arm we need the visits with a later
+    // mention of the name, including visits reading it after a join.
+    reads: BTreeMap<Slot, BTreeMap<usize, Ways>>,
     pub products: BTreeMap<Date, usize>,
     pub calls: BTreeMap<usize, String>,
     pub temps: BTreeMap<Date, (Slot, Site)>,
@@ -27,6 +29,13 @@ impl<'h> Table<'h> {
 }
 
 impl Labels {
+    pub(super) fn later(&self, slot: Slot, line: usize) -> Ways {
+        let Some(uses) = self.reads.get(&slot) else {
+            return 0;
+        };
+        uses.range(line + 1..).fold(0, |all, (_, v)| all | v)
+    }
+
     pub(super) fn slot(&self, port: marks::Port) -> Result<Slot> {
         use marks::Port::*;
         Ok(match port {
@@ -63,8 +72,8 @@ impl Labels {
                 | Action::Store { target: source, .. }
                 | Action::DropThrough { target: source, .. } = e.action
                 {
-                    let last = result.last_read.entry(source.slot).or_default();
-                    *last = (*last).max(source.token.first);
+                    let uses = result.reads.entry(source.slot).or_default();
+                    *uses.entry(source.token.first).or_default() |= r.bit();
                 }
             }
         }

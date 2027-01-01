@@ -18,7 +18,7 @@ struct Loans<'a> {
     f: &'a Function,
     file: &'a File,
     grid: &'a Grid,
-    reads_through: &'a [usize],
+    reads_through: &'a [Vec<usize>],
     peers: &'a [Facts<'a>],
 }
 
@@ -100,12 +100,31 @@ impl Loans<'_> {
         })
     }
 
-    fn alternative(t: &history::Turn) -> Alternative {
-        if matches!(t.fork.arms[0].label, history::Label::Case { .. }) {
-            Alternative::Arm
-        } else {
-            Alternative::Branch
-        }
+    // Read the containing turns directly from their half-open
+    // intervals. Even a turn with no events has an entrance.
+    fn here(
+        &self,
+        point: (Id, usize),
+        line: usize,
+        names: impl Iterator<Item = Slot> + Clone,
+    ) -> Option<Alternative> {
+        let t = self.h.turns.iter().rev().find(|t| {
+            (t.start, t.fork.test.end) <= point
+                && point < (t.end, t.fork.extent.end)
+                && self.peers.iter().zip(self.reads_through).any(|(h, reads)| {
+                    names.clone().any(|s| reads[s] > line)
+                        && h.turns
+                            .iter()
+                            .any(|p| p.fork.extent == t.fork.extent && p.arm != t.arm)
+                })
+        })?;
+        Some(
+            if matches!(t.fork.arms[0].label, history::Label::Case { .. }) {
+                Alternative::Arm
+            } else {
+                Alternative::Branch
+            },
+        )
     }
 
     fn keeps(&self, head: Id, issue: Id) -> bool {
@@ -859,10 +878,7 @@ impl Loans<'_> {
                     let (next, write) = self.next_write(point, departed.iter().map(|r| r.slot))?;
                     let why = EndCause::Last {
                         next,
-                        here: departed
-                            .iter()
-                            .any(|r| self.reads_through[r.slot] > row)
-                            .then(|| Self::alternative(t)),
+                        here: self.here(point, row, departed.iter().map(|r| r.slot)),
                         names,
                         line: None,
                     };
@@ -907,21 +923,15 @@ impl Loans<'_> {
                             !h.named_after(value, l.after),
                             "holder used again after release"
                         );
-                        let here = h
-                            .turns
-                            .iter()
-                            .filter(|t| {
-                                t.start <= l.after && l.after < t.end && self.reads_through[s] > row
-                            })
-                            .map(Self::alternative)
-                            .next_back();
+                        let date = h.end(l.after)?;
+                        let here = self.here(point, date, std::iter::once(s));
                         let (next, write) = self.next_write(point, std::iter::once(s))?;
                         Ok((
                             EndCause::Last {
                                 next,
                                 here,
                                 names: vec![f.bindings[s].label.clone()],
-                                line: Some(h.end(l.after)?),
+                                line: Some(date),
                             },
                             write,
                         ))
