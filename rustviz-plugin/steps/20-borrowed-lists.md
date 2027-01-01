@@ -225,3 +225,34 @@ b above the use of last in take_one. In mutable_pointers rustc moves
 the first mutable reference and reborrows the second. The old pointer
 is used at that very reborrow, even when its new address goes straight
 into a list and has no variable of its own.
+
+## When the same name gets a different value
+
+In `let mut best = Some(&a); best = Some(&b);`, a use after
+the assignment can only read the second receipt. The old value
+needs no destructor. The page used to say that it couldn't check
+the function if both Strings moved later. Rustc accepts that move
+after the last use of best. The source reading had confused the
+absence of a drop with the continued availability of the old value.
+
+An extra use of a name can extend the lifetime of **its present
+receipt** up to a cut. Restrict the possible cuts to the tenure
+of that receipt. In the source reading there is already one
+record of which receipt occupies each slot. Whenever it gives up
+the slot, record the event that removed it. This happens once,
+by a move, a replacing drop or the installation that displaced
+it. If it never gives up its slot, the end of the binding is
+the limit. A copy, a shadowing declaration and a store through
+a pointer do not remove this receipt. A drop for the replacement
+and the new write cannot both displace the same value.
+
+This bound is for *hypothetical* uses. Do not shorten a real
+obligation of a copy or an earlier saved operand. Keep one set of
+lifetime positions per slot, since connections between receipts
+still matter to the compiler. Compare the limit with the first
+move, replacing drop or write to that local on the instruction
+path. The page reader works backwards from the close through the
+state changes of that slot. It can thus reject a false refusal
+even when a later value of the same name is itself unusable.
+The same argument covers an Option, a tuple, and a second result
+of pop. It does not depend on the shape of the initializer.
