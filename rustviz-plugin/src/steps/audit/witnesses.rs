@@ -406,7 +406,7 @@ fn returned_field(file: &File, f: &Function, proof: &Proof) -> Result<()> {
             "wrong field tokens"
         );
         // The address instruction can span several lines. The
-        // receiver is read where its name occurs, even if the field
+        // parameter is read where its name occurs, even if the field
         // token or the end of the grouping is on a later line.
         ensure!(e.row == base.first, "wrong field date");
     }

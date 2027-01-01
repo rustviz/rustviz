@@ -190,13 +190,17 @@ impl Program {
                                     continue;
                                 };
                                 let params = tcx.hir_body_owned_by(def).params;
-                                let Some(slot) = params.iter().position(|p| matches!(
-                                    p.pat.kind, rustc_hir::PatKind::Binding(_, id, _, None) if id==binding
-                                )) else {continue};
+                                let selected = |p: &rustc_hir::Param<'_>| {
+                                    matches!(p.pat.kind, rustc_hir::PatKind::Binding(_, id, _, None)
+                                        if id == binding)
+                                };
+                                let Some(slot) = params.iter().position(selected) else {
+                                    continue;
+                                };
                                 let base = file
                                     .ungrouped(base)
                                     .ok()
-                                    .context("unknown field receiver")?;
+                                    .context("unknown field parameter")?;
                                 ensure!(
                                     fields.insert(token.start, (slot, base, field)).is_none(),
                                     "duplicate field occurrence"

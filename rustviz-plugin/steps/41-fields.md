@@ -5,6 +5,9 @@ Both fields are bytes. Follow the dashed arrow from self to the
 caller and look at the underlined path. The field number matters
 even though its type is the same in both methods.
 
+[Step 57](57-getters.md) extends this rule to any shared parameter
+and adds the field name to the arrow.
+
 ## The returned place
 
 **On normal return, the reference points to the named field.**

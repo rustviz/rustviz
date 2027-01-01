@@ -2105,18 +2105,22 @@ fn each_parameter_needs_its_own_return_edge_at_the_copy() {
 }
 
 #[test]
-fn a_field_reborrow_needs_the_edge_from_the_shared_receiver() {
-    require_receiver_edge("41/named_fields", "::right");
-    require_receiver_edge("50/title_slice", "::title");
+fn a_field_reborrow_needs_the_edge_from_the_selected_parameter() {
+    require_field_edge("41/named_fields", "::right", 1, 1);
+    require_field_edge("50/title_slice", "::title", 1, 1);
+    require_field_edge("57/second_title", "title", 2, 0);
+    require_field_edge("57/other_title", "::other_title", 2, 0);
+    require_field_edge("57/pair_number", "::number", 1, 1);
+    require_field_edge("57/last_flag", "kind", 3, 1);
 }
 
 #[cfg(test)]
-fn require_receiver_edge(case: &str, method: &str) {
+fn require_field_edge(case: &str, name: &str, parameter: usize, index: usize) {
     use crate::steps::{compiler_test::with_compiler, lowered};
     with_compiler(case, |tcx, file| {
         let def = tcx
             .hir_body_owners()
-            .find(|&d| tcx.def_path_str(d).ends_with(method))
+            .find(|&d| tcx.def_path_str(d).ends_with(name))
             .unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
@@ -2128,10 +2132,11 @@ fn require_receiver_edge(case: &str, method: &str) {
             .iter()
             .find(|(_, v)| v.field.is_some())
             .unwrap();
-        assert_eq!(field.source, 1);
-        assert_eq!(field.field, Some(1));
+        assert_eq!(field.source, parameter);
+        assert_eq!(field.field, Some(index));
         assert!(actual.issues.is_empty());
         let path = &actual.flows[&dst];
+        assert_eq!(Some(&path[0]), actual.flows[&parameter].last());
         let at = field.at;
         let table = m.facts.location_table.as_ref().unwrap();
         let loc = m
@@ -2141,11 +2146,33 @@ fn require_receiver_edge(case: &str, method: &str) {
             .find(|loc| position(*loc) == at)
             .unwrap();
         let mid = table.mid_index(loc);
+        let needed = |a: usize, b: usize| (a, b) == (path[0], path[1]);
         let before = facts.subset_base.len();
-        facts
-            .subset_base
-            .retain(|(a, b, p)| (a.as_usize(), b.as_usize()) != (path[0], path[1]) || *p != mid);
-        assert!(facts.subset_base.len() < before);
+        if parameter > 1 {
+            // Even two inputs declared with 'a have distinct local regions.
+            // Keep the instruction date and take the edge from the first input.
+            let other = *actual.flows[&1].last().unwrap();
+            assert_ne!(other, path[0]);
+            let region = facts
+                .subset_base
+                .iter()
+                .map(|(_, b, _)| *b)
+                .find(|b| b.as_usize() == other)
+                .unwrap();
+            let mut changed = false;
+            for (a, b, p) in &mut facts.subset_base {
+                if needed(a.as_usize(), b.as_usize()) && *p == mid {
+                    *a = region;
+                    changed = true;
+                }
+            }
+            assert!(changed);
+        } else {
+            facts
+                .subset_base
+                .retain(|(a, b, p)| !needed(a.as_usize(), b.as_usize()) || *p != mid);
+            assert!(facts.subset_base.len() < before);
+        }
         h.shared = Shared::default();
         assert!(matches!(
             prove(&m, &facts, &mut h),

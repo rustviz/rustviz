@@ -5,6 +5,9 @@ In [Book](50/book_name.rs), `name` returns a slice. Its neighbour
 arrows from `self`. The short form `&self.name` has both a field
 address and a conversion in it when the result type is `&str`.
 
+[Step 57](57-getters.md) also covers a slice of a field of a
+different shared parameter.
+
 ## Inside the method
 
 **The base is the shared receiver and the field is a String.**

@@ -87,7 +87,9 @@ an element reference](steps/55-index.md).
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
 return. You can follow a [getter returning a field as a slice](steps/50-field-slices.md).
-Other field access and features beyond the lesson get a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
+Compare [two getters](steps/57-getters.md) that select the same field
+and keep different arguments borrowed. Other field access and features
+beyond the lesson get a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.
 `// rustviz: hide` means the same thing. The code and its line

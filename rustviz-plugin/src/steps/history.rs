@@ -380,7 +380,7 @@ pub(super) enum Mode {
     /// One address copy, with no new borrow in the BorrowSet.
     Share,
     Move,
-    /// Read the shared receiver to borrow this one field.
+    /// Read the shared parameter to borrow this one field.
     Field(ProjectedField),
 }
 
