@@ -523,7 +523,10 @@ impl Outline {
         let place = |e: &hir::Expr<'tcx>| -> Check<Target> {
             let (expression, path) = match e.kind {
                 E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through(None)),
-                E::Field(base, ident) => {
+                E::Field(mut base, ident) => {
+                    while let E::Field(inner, _) = base.kind {
+                        base = inner;
+                    }
                     let mark = token(file, ident.span, false)?;
                     match base.kind {
                         E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through(Some(mark))),

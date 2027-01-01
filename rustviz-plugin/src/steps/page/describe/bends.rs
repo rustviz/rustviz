@@ -20,23 +20,34 @@ impl Book<'_> {
                 _ => None,
             })
             .collect();
-        let mut mark = |place: Subject, fact: Fact, change: Bend, root: Option<Brush>| {
-            let Some(family) = b.groups.families.get(&place.slot) else {
-                return;
-            };
-            for &column in family {
-                if !place.overlaps(b.groups.place(column)) {
-                    continue;
-                }
-                let change = match root {
-                    Some(brush) if column == place.slot => Bend::Occupancy(brush),
-                    _ => change,
-                };
-                b.bends.entry(column).or_default().push((fact, change));
-            }
-        };
         let mut ends = self.releases.iter().copied().peekable();
         for (i, e) in self.h.events.iter().enumerate() {
+            let mut mark = |place: Subject, fact: Fact, change: Bend, root: Option<Brush>| {
+                let Some(family) = b.groups.families.get(&place.slot) else {
+                    return;
+                };
+                for &column in family {
+                    if !place.overlaps(b.groups.place(column), &self.f.bindings[place.slot].members)
+                    {
+                        continue;
+                    }
+                    let change = match root {
+                        Some(brush) if column == place.slot => Bend::Occupancy(brush),
+                        // A store can restore its destination while an
+                        // intervening prefix still lacks a different field.
+                        Some(_)
+                            if place.field.is_some()
+                                && !self.h.parts.remaining[&i]
+                                    .iter()
+                                    .any(|p| Some(p.index) == b.groups.place(column).field) =>
+                        {
+                            Bend::Occupancy(Brush::Missing)
+                        }
+                        _ => change,
+                    };
+                    b.bends.entry(column).or_default().push((fact, change));
+                }
+            };
             let fact = Fact::Event(i);
             match &e.action {
                 Enter { slot } => mark(

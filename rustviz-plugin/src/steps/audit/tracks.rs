@@ -255,7 +255,7 @@ impl Geometry {
                 // arrow on this column. Never use the call result date.
                 let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
                     matches!(h.events[*id].action,history::Action::Borrow {access,..}
-                        if h.shared.loans[id].place().overlaps(place) && access.kind==history::BorrowKind::Reserved))
+                        if h.shared.loans[id].place().overlaps(place,&h.f.bindings[place.slot].members) && access.kind==history::BorrowKind::Reserved))
                     .context("no activating argument")?;
                 let owner = contract.places.column(h.shared.loans[&id].place());
                 let end = h

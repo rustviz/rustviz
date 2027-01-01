@@ -51,9 +51,14 @@ fn held(f: &Function, slot: Slot) -> Brush {
 
 // Find the saved argument whose activation conflicts with an old reference.
 // Its issue and end name the same call, even with several mutable arguments.
-fn reservation(h: &History, issue: Id, call: Id) -> (usize, &history::LoanEnd) {
+fn reservation<'a>(
+    f: &Function,
+    h: &'a History,
+    issue: Id,
+    call: Id,
+) -> (usize, &'a history::LoanEnd) {
     h.shared.ends.iter().enumerate().find(|(_, end)| {
-        h.shared.loans[&end.issue].place().overlaps(h.shared.loans[&issue].place())
+        h.shared.loans[&end.issue].place().overlaps(h.shared.loans[&issue].place(),&f.bindings[h.shared.loans[&issue].owner].members)
             && matches!(end.by, Holder::Argument{call: c,..} if c == call)
             && matches!(h.events[end.issue].action, Borrow{access,..} if access.kind == BorrowKind::Reserved)
     }).expect("a reservation has one end")
@@ -73,7 +78,7 @@ fn invalidated(f: &Function, h: &History, slot: Slot) -> Option<Fact> {
         | Loss::Reservation(id) => Fact::Event(id),
         Loss::Activation(call) => {
             let issue = reference.obstacle()?;
-            Fact::Release(reservation(h, issue, call).0)
+            Fact::Release(reservation(f, h, issue, call).0)
         }
         Loss::Replace(id) => match &h.events[id].action {
             Write { target, input }
@@ -218,7 +223,7 @@ impl Book<'_> {
             }
             Loss::Activation(i) => {
                 let (name, path) = &body.calls[&i];
-                let (_, end) = reservation(h, k, i);
+                let (_, end) = reservation(f, h, k, i);
                 selection = h.events[end.issue].action.selection().map(|(_, s)| s);
                 let (site, through) = address(end.issue);
                 let row = h.events[end.after].row;
@@ -282,7 +287,7 @@ impl Book<'_> {
                 match h.events[operand].action {
                     Read {
                         receipt, ref field, ..
-                    } => (receipt, usize::from(field.is_some())),
+                    } => (receipt, field.as_ref().map_or(0, |s| s.path.len())),
                     Borrow { receipt, .. } => (receipt, 0),
                     _ => unreachable!(),
                 }
@@ -291,7 +296,10 @@ impl Book<'_> {
         };
         let loan = &h.shared.loans[&issue];
         let depth = |k| h.shared.targets.get(&k).map_or(0, |o| o.path.len());
-        depth(receipt) + extra > depth(loan.receipt) + usize::from(loan.field.is_some())
+        let Borrow { ref field, .. } = h.events[issue].action else {
+            unreachable!()
+        };
+        depth(receipt) + extra > depth(loan.receipt) + field.as_ref().map_or(0, |s| s.path.len())
     }
 
     fn explanation(&self, gap_id: usize, slot: Slot, answer: &history::Answer) -> Word {
@@ -316,7 +324,13 @@ impl Book<'_> {
         let separate = subjects
             .any(|(field, through)| field.is_some() || *first.get_or_insert(through) != through);
         let line = if matches!(answer.state, State::Partial(_)) || separate {
-            self.record(slot, name, answer, hidden, &mut links)
+            self.record(
+                history::Subject::root(slot),
+                name,
+                answer,
+                hidden,
+                &mut links,
+            )
         } else if answer.invalid.is_some() {
             self.invalid(answer, name, hidden, &mut links)
         } else if !answer.demands.is_empty() {
@@ -559,6 +573,14 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         bends: BTreeMap::new(),
         omitted: Default::default(),
         tokens: vec![],
+        prefixes: h
+            .events
+            .iter()
+            .filter_map(|e| {
+                let (_, s) = e.action.occurrence()?;
+                (!s.prefix.is_empty()).then(|| ((s.token.start, s.token.end), s.prefix.clone()))
+            })
+            .collect(),
         calls: BTreeMap::new(),
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
@@ -643,7 +665,8 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                     b.tokens.push((source.token, Port::Column(source.slot)));
                     if let Some((p, field)) = e.action.selection() {
                         let s = b.groups.column(p.subject(Some(field)));
-                        b.tokens.push((field.token, Port::Column(s)));
+                        b.tokens
+                            .extend(field.tokens().map(|token| (token, Port::Column(s))));
                     }
                 }
             }
@@ -681,10 +704,9 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 if target.token != f.bindings[target.slot].token {
                     b.tokens.push((target.token, Port::Column(target.slot)));
                     if let Some(s) = e.action.destination_field() {
-                        b.tokens.push((
-                            s.token,
-                            Port::Column(b.groups.column(target.subject(Some(s)))),
-                        ));
+                        let col = b.groups.column(target.subject(Some(s)));
+                        b.tokens
+                            .extend(s.tokens().map(|token| (token, Port::Column(col))));
                     }
                 }
             }
@@ -975,7 +997,9 @@ impl Book<'_> {
         };
         for (rank, &id) in self.releases.iter().enumerate() {
             let end = self.h.shared.ends[id];
-            if self.h.shared.loans[&end.issue].place().overlaps(subject)
+            if self.h.shared.loans[&end.issue]
+                .place()
+                .overlaps(subject, &self.f.bindings[subject.slot].members)
                 && end.issue <= at.0
                 && at < (end.after, Some(rank))
             {

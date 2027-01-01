@@ -9,7 +9,8 @@ use super::{
 use crate::steps::{
     file::File,
     history::{
-        Action, Answer, Cause, Close, Event, Gap, History, Id, Input, Mode, Parts, Portion, State,
+        Action, Answer, Cause, Close, Event, Family, Gap, History, Id, Input, Mode, Parts, Portion,
+        State,
     },
     words::{Ground, Kind},
 };
@@ -60,7 +61,7 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
 // No later value may have replaced a silent read's input when the
 // result arrives. A closed declaration keeps its final receipt in
 // the history. Work back from the consumers of actual MIR operands.
-fn silent_reads(events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
+fn silent_reads(outline: &Outline, events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
     if !events
         .iter()
         .any(|e| matches!(e.action, Action::Compute { .. }))
@@ -155,7 +156,12 @@ fn silent_reads(events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
                     || calls[next..]
                         .iter()
                         .take_while(|&&(id, _)| id < at)
-                        .any(|&(_, changed)| changed.overlaps(source.subject(field.as_ref())))
+                        .any(|&(_, changed)| {
+                            changed.overlaps(
+                                source.subject(field.as_ref()),
+                                &outline.vars[slot].members,
+                            )
+                        })
                 {
                     return Err(Error::ChangedOperand { read: k, at });
                 }
@@ -238,11 +244,13 @@ pub(super) fn finish(
                 // A later child access always needs the root. The
                 // converse holds for *all* still installed children.
                 last_use.insert((v.root()?, None), id);
-                if let Some(i) = k {
-                    last_use.insert((*receipt, Some(i)), id);
-                } else {
-                    for member in v.kept() {
-                        last_use.insert((member.receipt, Some(member.index)), id);
+                let members = outline.vars[slot].owned();
+                for (i, s) in v.children.iter().enumerate() {
+                    if members.meet(k, Some(i)) {
+                        let (State::Full(value) | State::Partial(value)) = *s else {
+                            return Err(Error::Ownership);
+                        };
+                        last_use.insert((value, Some(i)), id);
                     }
                 }
                 if matches!(
@@ -255,7 +263,16 @@ pub(super) fn finish(
                     let mut children = v.children.clone();
                     let parent = match k {
                         Some(i) => {
-                            *children.get_mut(i).ok_or(Error::Binding)? = State::Moved(id);
+                            for (j, s) in children.iter_mut().enumerate() {
+                                if members.contains_path(Some(i), j) {
+                                    *s = State::Moved(id);
+                                } else if members.contains_path(Some(j), i) {
+                                    let (State::Full(r) | State::Partial(r)) = *s else {
+                                        return Err(Error::Ownership);
+                                    };
+                                    *s = State::Partial(r);
+                                }
+                            }
                             State::Partial(v.root()?)
                         }
                         None => {
@@ -283,7 +300,26 @@ pub(super) fn finish(
                 // but neither the old child nor any sibling.
                 last_use.insert((root, None), id);
                 let mut children = prior.children.clone();
-                *children.get_mut(field.index).ok_or(Error::Binding)? = State::Full(id);
+                let members = outline.vars[slot].owned();
+                for i in (0..children.len()).rev() {
+                    if members.contains_path(Some(field.index), i) {
+                        children[i] = State::Full(id);
+                    } else if members.contains_path(Some(i), field.index) {
+                        let (State::Full(r) | State::Partial(r)) = children[i] else {
+                            return Err(Error::Ownership);
+                        };
+                        last_use.insert((r, Some(i)), id);
+                        children[i] = if members
+                            .subtree(Some(i))
+                            .skip(1)
+                            .any(|j| matches!(children[j], State::Moved(_)))
+                        {
+                            State::Partial(r)
+                        } else {
+                            State::Full(r)
+                        };
+                    }
+                }
                 let parent = if children.iter().any(|v| matches!(v, State::Moved(_))) {
                     State::Partial(root)
                 } else {
@@ -303,18 +339,23 @@ pub(super) fn finish(
                 cause: Cause::Field { slot, index },
             } => {
                 let v = revisions[*slot].last().ok_or(Error::Ownership)?;
-                if v.state(Some(*index))? != State::Full(*value)
-                    || !outline.vars[*slot].members[*index].drops()
+                let members = outline.vars[*slot].owned();
+                if !matches!(v.state(Some(*index))?, State::Full(r)|State::Partial(r) if r==*value)
                 {
                     return Err(Error::RuntimeDrop);
                 }
-                balances.drops.insert(
-                    id,
-                    vec![Portion {
-                        index: *index,
-                        receipt: *value,
-                    }],
-                );
+                let due: Vec<_> = v
+                    .kept()
+                    .filter(|p| {
+                        members.contains_path(Some(*index), p.index)
+                            && members.leaf(p.index)
+                            && members[p.index].drops()
+                    })
+                    .collect();
+                if due.is_empty() {
+                    return Err(Error::RuntimeDrop);
+                }
+                balances.drops.insert(id, due);
                 continue;
             }
             Action::Drop {
@@ -327,8 +368,10 @@ pub(super) fn finish(
                     return Err(Error::Ownership);
                 }
                 if !var.owned().is_empty() {
-                    let fields: Vec<_> =
-                        v.kept().filter(|p| var.members[p.index].drops()).collect();
+                    let fields: Vec<_> = v
+                        .kept()
+                        .filter(|p| var.members.leaf(p.index) && var.members[p.index].drops())
+                        .collect();
                     if fields.is_empty() {
                         return Err(Error::RuntimeDrop);
                     }
@@ -412,7 +455,14 @@ pub(super) fn finish(
                         }),
                         assign: visible
                             && writable
-                            && matches!(state, State::Full(_) | State::Partial(_)),
+                            && matches!(state, State::Full(_) | State::Partial(_))
+                            && (var.kind.is_reference()
+                                || var.members.parent_of(i).is_none_or(|parent| {
+                                    matches!(
+                                        current.children[parent],
+                                        State::Full(_) | State::Partial(_)
+                                    )
+                                })),
                     });
                 }
                 slots.push(Answer {
@@ -464,7 +514,7 @@ pub(super) fn finish(
         frame.slots.push(slot);
     }
     let closes: Vec<_> = by_end.into_values().collect();
-    silent_reads(&events, &revisions)?;
+    silent_reads(outline, &events, &revisions)?;
     let mut exit = vec![];
     for (slot, mut changes) in revisions.into_iter().enumerate() {
         let last = changes.pop().ok_or(Error::Scope)?;

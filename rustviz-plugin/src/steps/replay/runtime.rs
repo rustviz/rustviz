@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Group {
     pub candidate: BasicBlock,
-    pub fields: Option<Vec<usize>>,
+    pub fields: Option<Vec<Vec<usize>>>,
 }
 
 pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<VecDeque<Group>> {
@@ -67,9 +67,14 @@ pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<Vec
                         fields: None,
                     });
                 } else {
-                    let (index, _, _) =
+                    let (path, _, _) =
                         super::lowered::member(tcx, original, place).ok_or(Error::RuntimeDrop)?;
-                    if !expected.projection.is_empty() || expected.local != place.local {
+                    if expected.local != place.local
+                        || !place
+                            .projection
+                            .as_ref()
+                            .starts_with(expected.projection.as_ref())
+                    {
                         return Err(Error::RuntimeDrop);
                     }
                     if tagged.insert(source) {
@@ -83,7 +88,7 @@ pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<Vec
                         .filter(|d| d.candidate == source)
                         .and_then(|d| d.fields.as_mut())
                         .ok_or(Error::RuntimeDrop)?;
-                    fields.push(index);
+                    fields.push(path);
                 }
                 target
             }

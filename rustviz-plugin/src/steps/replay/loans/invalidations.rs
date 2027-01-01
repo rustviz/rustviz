@@ -3,7 +3,7 @@
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
 use super::{bad, overlaps, Check, Kind, PoloniusInput, Walk};
-use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode, Subject};
+use crate::steps::history::{Action, Cause, Family, History, Id, Input, Loan, Loss, Mode, Subject};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
 use std::collections::BTreeMap;
@@ -91,11 +91,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                     [mir::ProjectionElem::Deref] => {
                         loan.field.is_none() && base.kind.is_reference()
                     }
-                    [mir::ProjectionElem::Field(i, _)]
-                    | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(i, _)] => {
+                    [mir::ProjectionElem::Field(..), ..]
+                    | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(..), ..] => {
                         place.is_indirect() == base.kind.is_reference()
-                            && loan.field == Some(i.index())
-                            && base.members.get(i.index()).is_some()
+                            && loan
+                                .field
+                                .and_then(|i| base.members.get(i))
+                                .is_some_and(|m| {
+                                    super::projections(place).as_ref() == Some(&m.path)
+                                })
                     }
                     _ => false,
                 }
@@ -212,8 +216,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         // Drop that disappears in elaboration. Account for the
         // invalidation even though there is no triangle to draw.
         if let Some((dropped, replacing)) = drop {
-            if dropped.as_local().is_some() && loan.field.is_some() && self.events(step).is_empty()
-            {
+            if direct && loan.field.is_some() && self.events(step).is_empty() {
                 let k = self.events(step).start;
                 let remaining = h
                     .parts
@@ -228,8 +231,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .then_some(kept)
                     })
                     .ok_or(bad(step, "missing partial value"))?;
+                let path =
+                    super::projections(dropped).ok_or(bad(step, "unrecognized dropped place"))?;
                 if count != 1
-                    || remaining.iter().any(|p| var.members[p.index].drops())
+                    || remaining.iter().any(|p| {
+                        var.members.leaf(p.index)
+                            && var.members[p.index].drops()
+                            && var.members[p.index].path.starts_with(&path)
+                    })
                     || !remaining
                         .iter()
                         .any(|p| Some(p.index) == loan.field && p.receipt == loan.receipt)
@@ -239,8 +248,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if !replacing {
                     return Ok(at(k, Loss::Close(owner)));
                 }
-                if matches!(h.events.get(k).map(|e|&e.action),Some(Action::Write{target,..}) if target.slot==owner)
-                {
+                if match h.events.get(k).map(|e| &e.action) {
+                    Some(Action::Write { target, .. }) => target.slot == owner && path.is_empty(),
+                    Some(Action::WriteField { target, field, .. }) => {
+                        target.slot == owner && field.path == path
+                    }
+                    _ => false,
+                } {
                     return Ok(at(k, Loss::Replace(k)));
                 }
                 return Err(bad(step, "missing replacement of an empty remainder"));
@@ -253,7 +267,8 @@ impl<'tcx> Walk<'_, 'tcx> {
         // each operand. At the same address it must still be the one
         // borrowed. Prefixes need not share a supplier after a fill.
         let touches = |address: Subject, receipt| {
-            address.overlaps(loan.place()) && (address != loan.place() || receipt == loan.receipt)
+            address.overlaps(loan.place(), &var.members)
+                && (address != loan.place() || receipt == loan.receipt)
         };
         let replacing = drop.map(|(_, r)| r);
         let mut first = None;
@@ -392,8 +407,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     value,
                     cause: Cause::Field { slot, index },
                 } if direct && touches(Subject::member(slot, index), value) => {
-                    if !matches!(drop,Some((p,true)) if matches!(p.projection.as_ref(),
-                        [mir::PlaceElem::Field(i,_)] if i.index()==index))
+                    if !matches!(drop,Some((p,true)) if super::projections(p).as_ref()==Some(&var.members[index].path))
                     {
                         return Err(bad(step, "wrong first field destruction"));
                     }
@@ -419,7 +433,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Action::WriteField {
                     target, ref field, ..
                 } if direct
-                    && target.subject(Some(field)).overlaps(loan.place())
+                    && target
+                        .subject(Some(field))
+                        .overlaps(loan.place(), &var.members)
                     && !field.ty.needs_drop() =>
                 {
                     Loss::Replace(j)

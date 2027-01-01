@@ -20,7 +20,7 @@ pub enum State {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Answer {
     pub state: State,
-    /// In declaration order. A field has no children in this fragment.
+    /// All member answers in declaration preorder, indexed from this binding.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<Answer>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -133,16 +133,25 @@ impl Interval {
                 moved,
                 hidden,
             } => {
-                let absent = match (parent.state, moved) {
-                    (State::Empty, None) => true,
-                    (State::Moved(k), Some(line)) => *line == h.events[k].row,
+                let absent_state = if owner == &b.label {
+                    Some(parent.state)
+                } else {
+                    p.field.and_then(|j| b.members.iter().enumerate().find_map(|(i,m)|{
+                        (i!=j && b.members[j].path.starts_with(&m.path)
+                        && *owner==format!("{}.{}",b.label,m.name)
+                        && matches!(parent.fields[i].state,State::Moved(k) if h.events[k].action.selection().is_some_and(|(_,s)|s.index==i)))
+                            .then_some(parent.fields[i].state)
+                    }))
+                };
+                let absent = match (absent_state, moved) {
+                    (Some(State::Empty), None) => true,
+                    (Some(State::Moved(k)), Some(line)) => *line == h.events[k].row,
                     _ => false,
                 };
                 p.field.is_some()
-                    && owner == &b.label
                     && field == label
                     && absent
-                    && a.state == parent.state
+                    && Some(a.state) == absent_state
                     && free
                     && no_use
                     && !a.assign
@@ -154,12 +163,26 @@ impl Interval {
                 let mut readable = r.readable.iter();
                 let mut movable = r.movable.iter();
                 let mut refill = r.refill.iter();
-                if partial || (p.field.is_none() && !a.read && a.hidden_by.is_none()) {
+                if partial || (!a.read && a.hidden_by.is_none()) {
                     ensure!(
-                        no_use && a.fields.len() == b.members.len(),
+                        no_use && parent.fields.len() == b.members.len(),
                         "wrong partial value"
                     );
-                    for (m, child) in b.members.iter().zip(&a.fields) {
+                    for (i, (m, child)) in b.members.iter().zip(&parent.fields).enumerate() {
+                        if let Some(j) = p.field {
+                            if i == j || !m.path.starts_with(&b.members[j].path) {
+                                continue;
+                            }
+                        }
+                        let enclosing = &m.path[..m.path.len() - 1];
+                        let above = b
+                            .members
+                            .binary_search_by(|q| q.path.as_slice().cmp(enclosing))
+                            .ok()
+                            .map_or(parent, |j| &parent.fields[j]);
+                        if matches!(above.state, State::Moved(_)) {
+                            continue;
+                        }
                         let place = format!("{}.{}", b.label, m.name);
                         if let State::Moved(k) = child.state {
                             ensure!(
@@ -170,10 +193,10 @@ impl Interval {
                                 ensure!(refill.next() == Some(&place), "wrong refill");
                             }
                         }
-                        if child.read {
+                        if child.read && !above.read {
                             ensure!(readable.next() == Some(&place), "wrong readable field");
                         }
-                        if child.take == Some(true) {
+                        if child.take == Some(true) && above.take != Some(true) {
                             ensure!(movable.next() == Some(&place), "wrong take");
                         }
                     }
@@ -304,7 +327,7 @@ impl Interval {
                         else {
                             bail!("missing conflicting address")
                         };
-                        source.subject(field.as_ref()).overlaps(h.shared.loans[&issue].place())
+                        source.subject(field.as_ref()).overlaps(h.shared.loans[&issue].place(),&subject.members)
                             && access.through == *through
                             && matches!((cause, access.kind),
                                 (Why::SharedBorrow(_), BorrowKind::Shared)
@@ -321,14 +344,14 @@ impl Interval {
                             _=>bail!("missing read or move")
                         };
                         member.as_deref() == token.map(|s| s.spelling.as_str())
-                            && *through==indirect && source.subject(token).overlaps(h.shared.loans[&issue].place())
+                            && *through==indirect && source.subject(token).overlaps(h.shared.loans[&issue].place(),&subject.members)
                     }
                     (Why::Assignment(member), Some(Loss::Replace(k)))
                     | (Why::Update(member), Some(Loss::Update(k))) => {
                         let (_, target, write) = contract.assignment(h, k)?;
                         let op = &h.events[write].action;
                         let sel = op.destination_field();
-                        target.subject(sel).overlaps(h.shared.loans[&issue].place())
+                        target.subject(sel).overlaps(h.shared.loans[&issue].place(),&subject.members)
                             && *through == matches!(op, Action::Store { .. })
                             && member.as_deref() == sel.map(|s| s.spelling.as_str())
                     }
@@ -336,7 +359,7 @@ impl Interval {
                         h.shared.arguments.iter().any(|(&id, operand)| operand.call == k
                             && matches!(&h.events[id].action, Action::Borrow { source, access, field: selected, .. }
                                 if access.kind == BorrowKind::Reserved && access.through == *through
-                                && source.subject(selected.as_ref()).overlaps(h.shared.loans[&issue].place())
+                                && source.subject(selected.as_ref()).overlaps(h.shared.loans[&issue].place(),&subject.members)
                                 && field.as_deref() == selected.as_ref().map(|f| f.spelling.as_str())))
                     }
                     (Why::End, Some(Loss::Close(_))) => true,

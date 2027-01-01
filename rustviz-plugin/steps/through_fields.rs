@@ -178,7 +178,6 @@ fn a_reference_does_not_admit_a_smart_pointer_or_an_arbitrary_method_body() {
                 ("boxed", "Through"),
                 ("boxed_star", "Through"),
                 ("temporary", "Through"),
-                ("nested", "Nested"),
                 ("packed", "Packed"),
                 ("custom", "Through"),
                 ("explicit_custom", "Through"),

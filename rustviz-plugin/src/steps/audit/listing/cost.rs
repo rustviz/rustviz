@@ -195,22 +195,30 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
     let mut fields = 0usize;
     for root in &chain.roots {
         let local = mir::Local::from_usize(root.local);
-        if let ty::Adt(d, _) = *body
+        let ty = body
             .local_decls
             .get(local)
             .context("missing root")?
             .ty
-            .peel_refs()
-            .kind()
-        {
-            if d.did().is_local()
-                && d.is_struct()
-                && d.non_enum_variant().ctor.is_none()
-                && !d.repr().packed()
-            {
-                fields = fields.saturating_add(d.non_enum_variant().fields.len());
+            .peel_refs();
+        let mut levels = vec![ty];
+        let mut count = 0;
+        while let Some(parent) = levels.pop() {
+            if let ty::Adt(d, args) = *parent.kind() {
+                if d.did().is_local()
+                    && d.is_struct()
+                    && d.non_enum_variant().ctor.is_none()
+                    && !d.repr().packed()
+                {
+                    let next = &d.non_enum_variant().fields;
+                    count += next.len();
+                    ensure!(count <= root.members.len(), "family cost understated");
+                    levels.extend(next.iter().map(|m| m.ty(tcx, args)));
+                }
             }
         }
+        ensure!(count == root.members.len(), "family cost overstated");
+        fields = fields.saturating_add(count);
     }
     let ancestry_cells = locations
         .max(rows)

@@ -25,9 +25,10 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
     }
     let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, first);
+    let mut index = Index::new(file, first);
     let mut bytes = Vec::new();
     for fig in &scene.figures {
+        index.prefixes = Some(&fig.body.prefixes);
         let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let content = panel.len();
@@ -98,6 +99,7 @@ struct Index<'a> {
     file: &'a File,
     first: Vec<usize>,
     extra: Vec<(usize, usize)>,
+    prefixes: Option<&'a BTreeMap<(usize, usize), Vec<Site>>>,
 }
 
 impl<'a> Index<'a> {
@@ -110,7 +112,12 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self { file, first, extra }
+        Self {
+            file,
+            first,
+            extra,
+            prefixes: None,
+        }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -118,7 +125,17 @@ impl<'a> Index<'a> {
     }
 
     fn ranges(&self, site: Site) -> Vec<[usize; 3]> {
-        let mut ranges = vec![];
+        let mut ranges = Vec::new();
+        if let Some(prefix) = self.prefixes.and_then(|p| p.get(&(site.start, site.end))) {
+            for &component in prefix {
+                self.extend(&mut ranges, component);
+            }
+        }
+        self.extend(&mut ranges, site);
+        ranges
+    }
+
+    fn extend(&self, ranges: &mut Vec<[usize; 3]>, site: Site) {
         for line in site.first..=site.last {
             let start = self.file.lines[line - 1];
             let end = self
@@ -136,7 +153,6 @@ impl<'a> Index<'a> {
                 ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
             }
         }
-        ranges
     }
 }
 

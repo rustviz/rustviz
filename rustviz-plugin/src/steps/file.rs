@@ -298,7 +298,7 @@ impl File {
                 K::Ident | K::RawIdent | K::Dot => tokens.push((t.kind, self.original_site(here)?)),
                 _ => return None,
             }
-            if tokens.len() > 6 {
+            if tokens.len() > history::Selection::MAX_BYTES + 3 {
                 return None;
             }
         }
@@ -317,11 +317,36 @@ impl File {
             _ => tail,
         };
         match tail {
-            [(K::Ident | K::RawIdent, base), (K::Dot, _), (K::Ident | K::RawIdent, member)] => {
+            [(K::Ident | K::RawIdent, base), (K::Dot, _), .., (K::Ident | K::RawIdent, member)] => {
                 Some((*base, *member))
             }
             _ => None,
         }
+    }
+
+    /// Recover the entire trail even for a store where the destination
+    /// may be supplied separately from the instruction's source span.
+    pub fn links(&self, root: Site, last: Site) -> Option<Vec<Site>> {
+        let mut pos = root.end;
+        let text = self.original_text(self.range(pos, last.end)?)?;
+        let mut dot = true;
+        let mut fields = vec![];
+        for t in tokenize(text, FrontmatterAllowed::No) {
+            let start = pos;
+            pos += t.len as usize;
+            match t.kind {
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } | K::CloseParen => {
+                    continue
+                }
+                K::Dot if dot => dot = false,
+                K::Ident | K::RawIdent if !dot => {
+                    fields.push(self.range(start, pos)?);
+                    dot = true;
+                }
+                _ => return None,
+            }
+        }
+        (dot && fields.last() == Some(&last)).then_some(fields)
     }
 
     // A debug location for an implicit receiver covers the entire

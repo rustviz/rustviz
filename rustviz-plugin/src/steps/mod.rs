@@ -449,6 +449,7 @@ mod tests {
                 Kind::Value(Ground::I32),
                 false,
                 vec![history::Member {
+                    path: vec![0],
                     definition: 1,
                     name: "s".into(),
                     visible: true,

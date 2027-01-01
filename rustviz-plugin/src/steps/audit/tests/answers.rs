@@ -471,7 +471,11 @@ fn the_declaration_supplies_even_the_fields_neither_reader_mentioned() {
             let p = page::render(&file, &records);
             let err = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
-                format!("{err:#}").contains("wrong list of children"),
+                format!("{err:#}").contains(if change == 0 {
+                    "family cost understated"
+                } else {
+                    "wrong list of children"
+                }),
                 "{err:#}"
             );
         });

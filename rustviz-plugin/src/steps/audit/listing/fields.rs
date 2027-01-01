@@ -94,7 +94,7 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
 
 // The set of selections, even if independently reconstructed, is
 // insufficient. A sibling can be live without a mention or a move
-// path. Recover the entire immediate family from each declaration.
+// path. Recover the entire exposed tree from each declaration.
 fn families<'tcx>(
     tcx: TyCtxt<'tcx>,
     record: &Record,
@@ -116,35 +116,59 @@ fn families<'tcx>(
         let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;
         ensure!(at == b.token, "wrong binding");
         let mut expected = vec![];
-        if let ty::Adt(d, args) = *types.pat_ty(pat).peel_refs().kind() {
-            if d.did().is_local()
-                && d.is_struct()
-                && !d.repr().packed()
-                && d.non_enum_variant().ctor.is_none()
+        // Every declaration covers exactly the children of each
+        // structurally exposed node. Walk the claimed preorder with
+        // the compiler's list of outstanding obligations as a stack.
+        let env = ty::TypingEnv::post_analysis(tcx, record.def);
+        let mut pending = vec![(
+            types.pat_ty(pat).peel_refs(),
+            Vec::new(),
+            String::new(),
+            true,
+        )];
+        while let Some((parent, path, prefix, visible)) = pending.pop() {
+            let ty::Adt(d, args) = *parent.kind() else {
+                continue;
+            };
+            if !d.did().is_local()
+                || !d.is_struct()
+                || d.repr().packed()
+                || d.non_enum_variant().ctor.is_some()
             {
-                let env = ty::TypingEnv::post_analysis(tcx, record.def);
-                for field in &d.non_enum_variant().fields {
-                    let t = field.ty(tcx, args);
-                    let transfer = match (
-                        t.needs_drop(tcx, env),
-                        tcx.type_is_copy_modulo_regions(env, t),
-                    ) {
-                        (true, false) => Transfer::MoveWithDrop,
-                        (false, true) => Transfer::Copy,
-                        (false, false) => Transfer::Move,
-                        _ => bail!("Copy with drop glue"),
-                    };
-                    expected.push(history::Member {
-                        definition: field.did.index.as_u32(),
-                        name: spelling(tcx, field.did, field.name),
-                        visible: tcx
-                            .visibility(field.did)
-                            .is_accessible_from(record.def, tcx),
-                        transfer,
-                    });
-                }
+                continue;
+            }
+            let fields = &d.non_enum_variant().fields;
+            ensure!(fields.len() <= b.members.len(), "missing subtree");
+            for (i, field) in fields.iter().enumerate().rev() {
+                let t = field.ty(tcx, args);
+                let transfer = match (
+                    t.needs_drop(tcx, env),
+                    tcx.type_is_copy_modulo_regions(env, t),
+                ) {
+                    (true, false) => Transfer::MoveWithDrop,
+                    (false, true) => Transfer::Copy,
+                    (false, false) => Transfer::Move,
+                    _ => bail!("Copy with drop glue"),
+                };
+                let mut route = path.clone();
+                route.push(i);
+                let name = format!("{prefix}{}", spelling(tcx, field.did, field.name));
+                let allowed = visible
+                    && tcx
+                        .visibility(field.did)
+                        .is_accessible_from(record.def, tcx);
+                ensure!(expected.len() < b.members.len(), "missing child");
+                expected.push(history::Member {
+                    path: route.clone(),
+                    definition: field.did.index.as_u32(),
+                    name: name.clone(),
+                    visible: allowed,
+                    transfer,
+                });
+                pending.push((t, route, format!("{name}."), allowed));
             }
         }
+        expected.sort_by(|a, b| a.path.cmp(&b.path));
         ensure!(expected == b.members, "wrong list of children");
     }
     ensure!(declarations.is_empty(), "unaccounted declaration");
@@ -161,6 +185,12 @@ fn selections(
     let mut observed = Selections::default();
     observed.visit_body(tcx.hir_body_owned_by(record.def));
     families(tcx, record, &observed, locate)?;
+    // A prefix has exactly one consumer, its immediate containing
+    // selection. The outermost expression pays for all these tokens.
+    observed.uses.retain(|e| {
+        !matches!(tcx.parent_hir_node(e.hir_id),
+        hir::Node::Expr(hir::Expr{kind:E::Field(child,_),..}) if child.hir_id==e.hir_id)
+    });
     use history::BorrowKind;
     use ty::adjustment::{Adjust, Adjustment, AllowTwoPhase, AutoBorrow, AutoBorrowMutability};
     #[derive(PartialEq, Eq)]
@@ -286,7 +316,7 @@ fn selections(
         .context("selection outside a drawing")?;
     let types = tcx.typeck(record.def);
     for e in observed.uses {
-        let E::Field(base, ident) = e.kind else {
+        let E::Field(_, ident) = e.kind else {
             unreachable!()
         };
         let at = locate(ident.span).context("missing selector")?;
@@ -366,6 +396,18 @@ fn selections(
                 "wrong source use of field"
             );
         }
+        let mut chain = vec![];
+        let mut base = e;
+        while let E::Field(parent, member) = base.kind {
+            if base.hir_id != e.hir_id {
+                ensure!(
+                    types.expr_adjustments(base).is_empty(),
+                    "adjusted interior field"
+                );
+            }
+            chain.push((base, member));
+            base = parent;
+        }
         let (place, through) = match (base.kind, types.expr_adjustments(base)) {
             (E::Unary(hir::UnOp::Deref, ptr), []) => {
                 ensure!(
@@ -429,41 +471,71 @@ fn selections(
         else {
             bail!("missing owner's binding")
         };
-        let ty::Adt(def, args) = *record_ty.kind() else {
-            bail!("indirect field")
+        let owner = f.bindings.get(source.slot).context("unknown field owner")?;
+        ensure!(
+            locate(binding.span) == Some(owner.token)
+                && base.span.contains(segment.ident.span)
+                && locate(segment.ident.span) == Some(source.token),
+            "wrong field base"
+        );
+        let mut previous = source.token;
+        let mut selected = record_ty;
+        let mut names = vec![];
+        let mut path = vec![];
+        let mut sites = vec![];
+        let mut last = None;
+        for (link, member) in chain.into_iter().rev() {
+            let ty::Adt(def, args) = *selected.kind() else {
+                bail!("field outside record")
+            };
+            ensure!(
+                def.did().is_local()
+                    && def.is_struct()
+                    && def.non_enum_variant().ctor.is_none()
+                    && (!def.repr().packed()
+                        || (!through
+                            && link.hir_id == e.hir_id
+                            && path.is_empty()
+                            && observed.operands.contains_key(&e.hir_id))),
+                "ineligible record"
+            );
+            let (i, d) = def
+                .non_enum_variant()
+                .fields
+                .iter()
+                .enumerate()
+                .find(|(_, f)| f.name == member.name)
+                .context("undeclared member")?;
+            selected = d.ty(tcx, args);
+            let site = locate(member.span).context("missing selector")?;
+            ensure!(
+                site.start > previous.end
+                    && !member.span.from_expansion()
+                    && types.field_index(link.hir_id).index() == i
+                    && types.expr_ty(link) == selected
+                    && tcx.visibility(d.did).is_accessible_from(record.def, tcx),
+                "field type, access or order"
+            );
+            path.push(i);
+            sites.push(site);
+            names.push(fragment(file, site).context("field name")?);
+            last = Some(d.did.index.as_u32());
+            previous = site;
+        }
+        let index = if owner.members.is_empty() && path.len() == 1 {
+            Some(path[0])
+        } else {
+            owner.members.iter().position(|m| m.path == path)
         };
         ensure!(
-            def.is_struct() && def.did().is_local() && (!through || !def.repr().packed()),
-            "adjusted or non-struct field"
-        );
-        // Look up by the resolved symbol first. Two Strings of the
-        // same type still cannot pay for one another.
-        let (index, declaration) = def
-            .non_enum_variant()
-            .fields
-            .iter()
-            .enumerate()
-            .find(|(_, f)| f.name == ident.name)
-            .context("undeclared field")?;
-        let selected = declaration.ty(tcx, args);
-        let binding_token = f
-            .bindings
-            .get(source.slot)
-            .context("unknown field owner")?
-            .token;
-        ensure!(
-            locate(binding.span) == Some(binding_token)
-                && base.span.contains(segment.ident.span)
-                && locate(segment.ident.span) == Some(source.token)
-                && source.token.end < at.start
-                && at == field.token
-                && source.token.end - source.token.start + 1 + at.end - at.start
+            at == field.token
+                && field.tokens().eq(sites)
+                && field.path == path
+                && source.token.end - source.token.start + 1 + field.spelling.len()
                     <= history::Selection::MAX_BYTES
-                && fragment(file, at) == Some(field.spelling.as_str())
-                && index == field.index
-                && types.field_index(e.hir_id).index() == index
-                && field.definition == declaration.did.index.as_u32()
-                && types.expr_ty(e) == selected
+                && names.join(".") == field.spelling
+                && index == Some(field.index)
+                && last == Some(field.definition)
                 && crate::steps::lowered::classify(tcx, file, selected, e.span)
                     .ok()
                     .as_ref()
@@ -641,4 +713,42 @@ pub(super) fn inspect(
     ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");
     Ok(())
+}
+
+// The notice reports the first excess in declaration preorder.
+// Keep just an iterator for each pending sibling list. A repeated
+// type on two paths costs both times, even if it has no uses.
+pub(super) fn over_budget<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    root: ty::Ty<'tcx>,
+    owner: usize,
+) -> Option<usize> {
+    use crate::steps::{history::Member, lowered::types::spelling};
+    let children = |t: ty::Ty<'tcx>, prefix: usize| {
+        let ty::Adt(d, args) = *t.kind() else {
+            return None;
+        };
+        (d.is_struct()
+            && d.did().is_local()
+            && !d.repr().packed()
+            && d.non_enum_variant().ctor.is_none())
+        .then(|| (d.all_fields(), args, prefix))
+    };
+    let mut pending = vec![children(root.peel_refs(), 0)?];
+    let mut bytes = 0usize;
+    while let Some((fields, args, prefix)) = pending.last_mut() {
+        let Some(field) = fields.next() else {
+            pending.pop();
+            continue;
+        };
+        bytes += owner + Member::OVERHEAD + *prefix + field.name.as_str().len();
+        if bytes > Member::BYTES {
+            return Some(bytes);
+        }
+        let width = *prefix + spelling(tcx, field.did, field.name).len() + 1;
+        if let Some(list) = children(field.ty(tcx, *args), width) {
+            pending.push(list);
+        }
+    }
+    None
 }

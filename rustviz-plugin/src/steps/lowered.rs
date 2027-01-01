@@ -376,41 +376,53 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
-/// Require one named field, optionally after a built-in dereference. An overflow pair
-/// and a generated format tuple have private fields of their own.
+/// Require a nonempty chain of ordinary fields, optionally after a
+/// single built-in dereference. Generated fields are private to the
+/// readers for tuples in arithmetic and formatting.
 pub(super) fn member<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     p: Place<'tcx>,
-) -> Option<(usize, DefId, Ty<'tcx>)> {
+) -> Option<(Vec<usize>, DefId, Ty<'tcx>)> {
     let d = b.local_decls.get(p.local)?;
     if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
         return None;
     }
     use mir::ProjectionElem::{Deref, Field};
-    let (record, i, projected) = match p.projection.as_ref() {
-        [Field(i, t)] => (d.ty, i, t),
-        [Deref, Field(i, t)] => {
+    let (mut t, fields) = match p.projection.as_ref() {
+        [Deref, fields @ ..] => {
             let ty::Ref(_, inner, _) = *d.ty.kind() else {
                 return None;
             };
-            (inner, i, t)
+            (inner, fields)
         }
-        _ => return None,
+        fields => (d.ty, fields),
     };
-    let ty::Adt(def, args) = *record.kind() else {
-        return None;
-    };
-    if !def.is_struct()
-        || !def.did().is_local()
-        || def.non_enum_variant().ctor.is_some()
-        || (d.ty.is_ref() && def.repr().packed())
-    {
-        return None;
+    let mut path = vec![];
+    let mut leaf = None;
+    for projection in fields {
+        let Field(i, projected) = projection else {
+            return None;
+        };
+        let ty::Adt(def, args) = *t.kind() else {
+            return None;
+        };
+        if !def.is_struct()
+            || !def.did().is_local()
+            || def.non_enum_variant().ctor.is_some()
+            || (def.repr().packed() && (d.ty.is_ref() || fields.len() != 1))
+        {
+            return None;
+        }
+        let field = def.non_enum_variant().fields.get(*i)?;
+        t = field.ty(tcx, args);
+        if t != *projected || t.is_ref() {
+            return None;
+        }
+        path.push(i.index());
+        leaf = Some(field.did);
     }
-    let field = def.non_enum_variant().fields.get(*i)?;
-    let t = field.ty(tcx, args);
-    (t == *projected && !t.is_ref()).then_some((i.index(), field.did, t))
+    Some((path, leaf?, t))
 }
 
 pub(super) fn selection<'tcx>(
@@ -418,15 +430,35 @@ pub(super) fn selection<'tcx>(
     b: &Body<'tcx>,
     file: &File,
     p: Place<'tcx>,
-    token: Site,
+    tokens: (Site, Site),
+    family: &[super::history::Member],
     at: Span,
 ) -> Option<super::history::Selection> {
-    let (index, definition, t) = member(tcx, b, p)?;
+    use super::history::Family;
+    let (path, definition, t) = member(tcx, b, p)?;
+    let index = if family.is_empty() && path.len() == 1 {
+        path[0]
+    } else {
+        family.index_of(&path)?
+    };
+    let (root, token) = tokens;
+    let mut prefix = file.links(root, token)?;
+    if prefix.len() != path.len() || prefix.pop() != Some(token) {
+        return None;
+    }
+    let spelling = prefix
+        .iter()
+        .chain([&token])
+        .map(|&s| file.original_text(s))
+        .collect::<Option<Vec<_>>>()?
+        .join(".");
     Some(super::history::Selection {
+        path,
+        prefix,
         definition: definition.index.as_u32(),
         index,
         token,
-        spelling: file.original_text(token)?.to_owned(),
+        spelling,
         ty: classify(tcx, file, t, at).ok()?,
     })
 }

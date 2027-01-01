@@ -1262,7 +1262,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Field(FieldLimit::Number) => "a field is named by number",
         Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
         Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
-        Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
         Notice::Field(FieldLimit::Through) => {
             "a field needs a dereference other than through one reference variable"
         }

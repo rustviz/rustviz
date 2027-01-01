@@ -2,17 +2,20 @@
 //! which reaches a parent or a child as well as the loan's subject.
 use super::*;
 use crate::steps::words::{HeldPlace, RecordLine};
+use history::{Family, Subject};
 
 impl Book<'_> {
     pub(super) fn record(
         &self,
-        slot: Slot,
+        subject: Subject,
         name: String,
-        a: &history::Answer,
+        root: &history::Answer,
         hidden: Option<(String, String)>,
         links: &mut Vec<Site>,
     ) -> Line {
+        let slot = subject.slot;
         let owner = &self.f.bindings[slot];
+        let a = subject.field.map_or(root, |i| &root.fields[i]);
         let mut text = RecordLine {
             name,
             hidden,
@@ -23,7 +26,19 @@ impl Book<'_> {
             loans: vec![],
         };
         if matches!(a.state, State::Partial(_)) || (!a.read && a.hidden_by.is_none()) {
-            for (m, child) in owner.members.iter().zip(&a.fields) {
+            // Each list is a frontier. Saying the whole address
+            // moved also accounts for the street inside it.
+            for i in owner
+                .members
+                .subtree(subject.field)
+                .skip(usize::from(subject.field.is_some()))
+            {
+                let m = &owner.members[i];
+                let child = &root.fields[i];
+                let parent = owner.members.parent_of(i).map_or(root, |p| &root.fields[p]);
+                if matches!(parent.state, State::Moved(_)) {
+                    continue;
+                }
                 let place = format!("{}.{}", owner.label, m.name);
                 if let State::Moved(k) = child.state {
                     let Read {
@@ -40,10 +55,10 @@ impl Book<'_> {
                         text.refill.push(place.clone());
                     }
                 }
-                if child.read {
+                if child.read && !parent.read {
                     text.readable.push(place.clone());
                 }
-                if child.take == Some(true) {
+                if child.take == Some(true) && parent.take != Some(true) {
                     text.movable.push(place);
                 }
             }
@@ -185,7 +200,26 @@ impl Book<'_> {
                 links.push(other.token);
                 (b.spelling.clone(), other.label.clone())
             });
-            let line = if matches!(parent.state, State::Empty | State::Moved(_)) {
+            let ancestor = if let State::Moved(k) = answer.state {
+                self.h.events[k]
+                    .action
+                    .selection()
+                    .filter(|(_, s)| s.index != field.index)
+            } else {
+                None
+            };
+            let line = if let Some((source, prior)) = ancestor {
+                let State::Moved(k) = answer.state else {
+                    unreachable!()
+                };
+                links.extend([source.token, prior.token]);
+                Line::MissingRoot {
+                    field: name,
+                    owner: format!("{}.{}", b.label, b.members[prior.index].name),
+                    moved: Some(self.h.events[k].row),
+                    hidden,
+                }
+            } else if matches!(parent.state, State::Empty | State::Moved(_)) {
                 let moved = if let State::Moved(k) = parent.state {
                     if let Read { source, .. } = self.h.events[k].action {
                         links.push(source.token);
@@ -202,8 +236,14 @@ impl Book<'_> {
                 }
             } else if answer.invalid.is_some() {
                 self.invalid(answer, name, hidden, &mut links)
-            } else if !answer.demands.is_empty() {
-                self.record(slot, name, answer, hidden, &mut links)
+            } else if matches!(answer.state, State::Partial(_)) || !answer.demands.is_empty() {
+                self.record(
+                    Subject::member(slot, field.index),
+                    name,
+                    parent,
+                    hidden,
+                    &mut links,
+                )
             } else {
                 let when = match answer.state {
                     State::Moved(k) => {
@@ -278,19 +318,25 @@ impl Book<'_> {
     fn portion_names(&self, slot: Slot, kept: &[history::Portion]) -> Vec<String> {
         let b = &self.f.bindings[slot];
         kept.iter()
+            .filter(|p| {
+                b.members
+                    .parent_of(p.index)
+                    .is_none_or(|j| kept.binary_search_by_key(&j, |q| q.index).is_err())
+            })
             .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
             .collect()
     }
 
     pub(super) fn old_fields(&self, slot: Slot, drop: Id) -> Option<Vec<String>> {
-        let Drop {
-            value,
-            cause: Cause::Replace(_),
-        } = self.h.events[drop].action
-        else {
+        let Drop { value, cause } = self.h.events[drop].action else {
             return None;
         };
-        let due = self.h.parts.drops.get(&drop)?;
+        let b = &self.f.bindings[slot];
+        let index = match cause {
+            Cause::Replace(_) => None,
+            Cause::Field { index, .. } => Some(index),
+            _ => return None,
+        };
         self.h
             .parts
             .remaining
@@ -302,21 +348,42 @@ impl Book<'_> {
                     .field_change()
                     .is_some_and(|(p, _)| p.slot == slot)
             })
-            .filter(|(_, kept)| kept.len() < self.f.bindings[slot].members.len())
-            .map(|_| self.portion_names(slot, due))
+            .filter(|(_, kept)| match index {
+                None => kept.len() < self.f.bindings[slot].members.len(),
+                Some(i) => !kept.iter().any(|p| p.index == i),
+            })
+            .map(|(_, kept)| {
+                let paid = kept
+                    .iter()
+                    .filter(|p| {
+                        b.members.contains_path(index, p.index) && b.members[p.index].drops()
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>();
+                self.portion_names(slot, &paid)
+            })
     }
 
     pub(super) fn partial_exit(&self, slot: Slot, drop: Option<Id>) -> Exit {
         let b = &self.f.bindings[slot];
+        let mut drops = vec![];
         let left = self.h.parts.exit[&slot]
             .iter()
-            .zip(&b.members)
-            .filter(|(s, _)| matches!(s, State::Full(_)))
-            .map(|(_, m)| format!("{}.{}", b.label, m.name))
+            .enumerate()
+            .filter(|(i, s)| {
+                matches!(s, State::Full(_))
+                    && b.members
+                        .parent_of(*i)
+                        .is_none_or(|p| !matches!(self.h.parts.exit[&slot][p], State::Full(_)))
+            })
+            .map(|(i, _)| {
+                let name = format!("{}.{}", b.label, b.members[i].name);
+                if drop.is_some() && b.members[i].drops() {
+                    drops.push(name.clone());
+                }
+                name
+            })
             .collect();
-        let drops = drop.map_or_else(Vec::new, |k| {
-            self.portion_names(slot, &self.h.parts.drops[&k])
-        });
         Exit::Parts { left, drops }
     }
 

@@ -8,7 +8,9 @@ mod vector;
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Member, Selection, Shape, Subject};
+use super::history::{
+    Access, BorrowKind, Constant, Family, Field, Member, Selection, Shape, Subject,
+};
 use super::words::{FieldLimit, Ground, MethodLimit};
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -745,12 +747,12 @@ struct Changes {
 }
 
 impl Changes {
-    fn write(&mut self, field: Option<usize>) {
+    fn write(&mut self, members: &[Member], field: Option<usize>) {
         self.last += 1;
-        if let Some(i) = field {
-            self.fields[i] = self.last;
-        } else {
-            self.fields.fill(self.last);
+        for (i, stamp) in self.fields.iter_mut().enumerate() {
+            if members.meet(field, Some(i)) {
+                *stamp = self.last;
+            }
         }
     }
 
@@ -884,10 +886,22 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn selection(&self, e: &hir::Expr<'tcx>, role: FieldRole) -> Check<(Place, Selection)> {
-        let E::Field(base, name) = e.kind else {
-            unreachable!()
-        };
-        let why = || self.field_limit(e);
+        // A field used as the base of another field extends the
+        // projection. It does not produce a value or a separate loan.
+        let mut links = vec![];
+        let mut base = e;
+        while let E::Field(inner, name) = base.kind {
+            source(self.cx, base.hir_id, base.span)?;
+            if name.name.as_str().starts_with(|c: char| c.is_ascii_digit()) {
+                return Err((FieldUse(FieldLimit::Number), base.span));
+            }
+            if !links.is_empty() && !self.types.expr_adjustments(base).is_empty() {
+                return Err(self.field_limit(links.last().map(|&(outer, _)| outer).unwrap()));
+            }
+            links.push((base, name));
+            base = inner;
+        }
+        let why = || self.field_limit(links.last().unwrap().0);
         // receiver() has already checked the final autoref against
         // the instantiated Self. Other uses take the place as written.
         if !matches!(role, FieldRole::Receiver(_)) {
@@ -922,56 +936,75 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err(why()),
         };
-        let ty::Adt(def, args) = *record.kind() else {
-            return Err(why());
-        };
-        if !def.is_struct()
-            || !def.did().is_local()
-            || name.name.as_str().starts_with(|c: char| c.is_ascii_digit())
-        {
-            return Err(why());
-        }
         let binding = &self.bindings[source.slot];
-        // A final group of format addresses needs no separate
-        // permissions at a later break.
-        if binding.members.is_empty() && (role != FieldRole::Format || binding.ty.is_reference()) {
-            return Err((FieldUse(FieldLimit::Packed), e.span));
-        }
         if role.writable() && !binding.fields_mutable() {
             return Err((Projection, e.span));
         }
-        let index = self.types.field_index(e.hir_id);
-        let member = def
-            .non_enum_variant()
-            .fields
-            .get(index)
-            .ok_or((Projection, e.span))?;
-        let actual = self.types.expr_ty(e);
-        if member.name != name.name || member.ty(self.cx, args) != actual {
-            return Err((Projection, e.span));
+        let mut parent = record;
+        let mut path = Vec::new();
+        let mut prefix = Vec::new();
+        let mut spelling = String::new();
+        let mut definition = 0;
+        let direct_format =
+            links.len() == 1 && role == FieldRole::Format && !binding.ty.is_reference();
+        for (link, name) in links.into_iter().rev() {
+            let ty::Adt(def, args) = *parent.kind() else {
+                return Err(self.field_limit(link));
+            };
+            if !def.is_struct() || !def.did().is_local() || def.non_enum_variant().ctor.is_some() {
+                return Err(self.field_limit(link));
+            }
+            if def.repr().packed() && !direct_format {
+                return Err((FieldUse(FieldLimit::Packed), link.span));
+            }
+            let index = self.types.field_index(link.hir_id);
+            let member = def
+                .non_enum_variant()
+                .fields
+                .get(index)
+                .ok_or((Projection, link.span))?;
+            parent = self.types.expr_ty(link);
+            if member.name != name.name || member.ty(self.cx, args) != parent || parent.is_ref() {
+                return Err((Projection, link.span));
+            }
+            definition = member.did.index.as_u32();
+            path.push(index.index());
+            let token = self.file.written(name.span)?;
+            if !prefix.is_empty() {
+                spelling.push('.');
+            }
+            spelling.push_str(self.file.snippet(token));
+            let measured = self.file.snippet(source.token).len() + 1 + spelling.len();
+            if measured > Selection::MAX_BYTES {
+                return Err((SelectionLimit(measured), e.span));
+            }
+            prefix.push(token);
         }
+        let token = prefix.pop().ok_or((Projection, e.span))?;
         let ty = kind(
             self.cx,
             self.file,
             self.types.hir_owner.def_id,
-            actual,
+            parent,
             e.span,
         )?;
-        if ty.is_reference() {
-            return Err((Type, e.span));
-        }
-        let token = self.file.written(name.span)?;
-        let measured = self.file.snippet(source.token).len() + 1 + self.file.snippet(token).len();
-        if measured > Selection::MAX_BYTES {
-            return Err((SelectionLimit(measured), e.span));
-        }
+        let index = if binding.members.is_empty() && direct_format {
+            path[0]
+        } else {
+            binding
+                .members
+                .index_of(&path)
+                .ok_or((Projection, e.span))?
+        };
         Ok((
             source,
             Selection {
-                definition: member.did.index.as_u32(),
-                index: index.index(),
+                path,
+                prefix,
+                definition,
+                index,
                 token,
-                spelling: self.file.snippet(token).to_owned(),
+                spelling,
                 ty,
             },
         ))
@@ -986,8 +1019,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let why = if name.name.as_str().starts_with(|c: char| c.is_ascii_digit()) {
             FieldLimit::Number
-        } else if matches!(base.kind, E::Field(..)) {
-            FieldLimit::Nested
         } else if matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
             || self
                 .types
@@ -1022,14 +1053,15 @@ impl<'tcx> Reader<'_, 'tcx> {
             let path = if self.bindings[place.slot].ty.is_reference() {
                 TargetPath::Through(Some(field))
             } else {
-                self.changes[place.slot].write(Some(field.index));
+                self.changes[place.slot]
+                    .write(&self.bindings[place.slot].members, Some(field.index));
                 TargetPath::Field(field)
             };
             Ok(Target { place, path })
         } else {
             let place = self.place(e)?;
             self.installation(place.slot, e.span)?;
-            self.changes[place.slot].write(None);
+            self.changes[place.slot].write(&self.bindings[place.slot].members, None);
             Ok(Target::direct(place))
         }
     }
@@ -1634,7 +1666,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                     if !access.through
                         && forward.as_ref().map_or(access.kind, |f| f.kind) != BorrowKind::Shared
                     {
-                        self.changes[source.slot].write(field.as_ref().map(|f| f.index));
+                        self.changes[source.slot].write(
+                            &self.bindings[source.slot].members,
+                            field.as_ref().map(|f| f.index),
+                        );
                     }
                 }
             }

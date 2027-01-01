@@ -593,13 +593,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let (start, end, brace) = match links {
             [start, end, brace] => (start, end, brace),
             [start, key, end, brace] => {
-                assert_eq!(places.selected[&start[0]].0, key[0]);
+                assert_eq!(&places.selected[&start[0]].0, key);
                 (start, end, brace)
             }
             _ => panic!("incomplete transfer across a close"),
         };
         let key = [start[0], end[0], brace[0]];
-        assert!(links.iter().all(|l| l.len() == 1));
+        assert!([start, end, brace].iter().all(|l| l.len() == 1));
         assert_eq!(source.token(key[2]), "}");
         assert!(key[1] < key[0] && key[0] < key[2]);
         let row = number(dot, "data-rv-line");
@@ -824,9 +824,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let mut spelling = source.token(token);
                 if let Some(part) = field {
                     assert_eq!(details.pieces[1], [part.base]);
-                    assert_eq!(details.pieces[2], [part.member]);
+                    assert_eq!(details.pieces[2], part.member);
                     spelling.push('.');
-                    spelling.push_str(&source.token(part.member));
+                    spelling.push_str(&source.selectors(part.base, &part.member, part.name));
                 }
                 let prefix = if field.is_some() { 3 } else { 1 };
                 assert_eq!(details.pieces[0], [token]);
@@ -856,8 +856,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         if sentence.contains(&format!("{subject} moved on L"))
                             && details.pieces.contains(&vec![*site])
                         {
-                            assert!(details.pieces.contains(&vec![*part]));
-                            missing.push(source.bytes(*site).start..source.bytes(*part).end);
+                            assert!(details.pieces.contains(part));
+                            missing.push(
+                                source.bytes(*site).start..source.bytes(*part.last().unwrap()).end,
+                            );
                         }
                     }
                     if missing.is_empty() {
@@ -866,7 +868,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         let borrowed = places.selected.iter().any(|(site, (part, subject))| {
                             exclusive_issues.contains(site)
                                 && details.pieces.contains(&vec![*site])
-                                && details.pieces.contains(&vec![*part])
+                                && details.pieces.contains(part)
                                 && subject.starts_with(&format!("{name}."))
                                 && (sentence
                                     .contains(&format!("{subject} is borrowed mutably by "))
@@ -925,7 +927,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     let issue = &details.pieces[base];
                     let mut offset = base + 1;
                     if let Some((field, _)) = places.selected.get(&issue[0]) {
-                        assert_eq!(details.pieces[offset], [*field]);
+                        assert_eq!(details.pieces[offset], *field);
                         offset += 1;
                     }
                     let lost = places.lost(source, &details.pieces[offset..], sentence);
@@ -964,7 +966,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     places.referent(&details, sentence);
                 } else if reference && sentence.contains(" is an immutable reference to ") {
                     places.referent(&details, sentence);
-                } else if let Some(part) = field {
+                } else if let Some(part) = field.filter(|_| !incomplete) {
                     let n = prefix + usize::from(other.is_some());
                     let rest = &details.pieces[n..];
                     match rest {
@@ -974,7 +976,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 && source.token(by[0]) == source.token(token)
                         ),
                         [site, key] => {
-                            fields::same(&source.token(key[0]), part.name);
+                            let (selected, place) = &places.selected[&site[0]];
+                            assert_eq!(selected, key);
+                            let prior = place.split_once('.').unwrap().1;
+                            source.selectors(site[0], key, prior);
+                            assert!(
+                                part.name == prior || part.name.starts_with(&format!("{prior}."))
+                            );
                             fields::same(&source.token(site[0]), &source.token(token));
                             assert!(sentence.contains(" moved on L"));
                         }
@@ -1214,7 +1222,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Field(FieldLimit::Number) => "a field is named by number",
             Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
             Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
-            Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
             Notice::Field(FieldLimit::Through) => {
                 "a field needs a dereference other than through one reference variable"
             }

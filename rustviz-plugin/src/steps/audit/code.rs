@@ -30,6 +30,7 @@ impl Row {
 pub(super) struct Grid {
     rows: Vec<Row>,
     pub call_colors: BTreeMap<usize, usize>,
+    selectors: BTreeMap<(usize, usize), Vec<Site>>,
 }
 
 impl Grid {
@@ -60,6 +61,7 @@ impl Grid {
         Self {
             rows,
             call_colors: BTreeMap::new(),
+            selectors: BTreeMap::new(),
         }
     }
 
@@ -97,14 +99,21 @@ impl Grid {
 
     pub fn ranges(&self, s: Site) -> Result<Vec<[usize; 3]>> {
         let mut parts = vec![];
-        for (i, row) in self.rows[s.first - 1..s.last].iter().enumerate() {
-            let start = s.start.max(row.content);
-            let end = s.end.min(row.end);
-            if start < end {
-                parts.push([s.first + i, row.units(start), row.units(end)]);
+        let links = self
+            .selectors
+            .get(&(s.start, s.end))
+            .map_or(std::slice::from_ref(&s), Vec::as_slice);
+        for &s in links {
+            let before = parts.len();
+            for (i, row) in self.rows[s.first - 1..s.last].iter().enumerate() {
+                let start = s.start.max(row.content);
+                let end = s.end.min(row.end);
+                if start < end {
+                    parts.push([s.first + i, row.units(start), row.units(end)]);
+                }
             }
+            ensure!(before < parts.len(), "empty link");
         }
-        ensure!(!parts.is_empty(), "empty link");
         Ok(parts)
     }
 }
@@ -283,14 +292,28 @@ impl Links {
                         ..
                     } => {
                         add(source.token.start, Subject::Slot(source.slot));
-                        add(
-                            field.token.start,
-                            Subject::Slot(
-                                m.contract
-                                    .places
-                                    .column(history::Subject::member(source.slot, field.index)),
-                            ),
-                        )
+                        if !field.prefix.is_empty() {
+                            let key = (field.token.start, field.token.end);
+                            let mut selectors = field.prefix.clone();
+                            selectors.push(field.token);
+                            ensure!(
+                                grid.selectors
+                                    .entry(key)
+                                    .or_insert_with(|| selectors.clone())
+                                    == &selectors,
+                                "conflicting paths"
+                            );
+                        }
+                        for token in field.tokens() {
+                            add(
+                                token.start,
+                                Subject::Slot(
+                                    m.contract
+                                        .places
+                                        .column(history::Subject::member(source.slot, field.index)),
+                                ),
+                            )
+                        }
                     }
                     Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
                         add(source.token.start, Subject::Slot(source.slot))

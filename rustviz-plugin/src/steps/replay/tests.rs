@@ -787,7 +787,7 @@ fn the_second_reader_checks_the_projection_of_the_field_address() {
 fn a_whole_drop_means_all_and_only_the_glue_in_declaration_order() {
     use crate::steps::{compiler_test::with_compiler, written};
     with_compiler("61/records", |tcx, file| {
-        for (name, expected) in [("label", None), ("first", Some(vec![2, 3]))] {
+        for (name, expected) in [("label", None), ("first", Some(vec![vec![2], vec![3]]))] {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)
@@ -799,13 +799,15 @@ fn a_whole_drop_means_all_and_only_the_glue_in_declaration_order() {
             assert_eq!(good.retained.back().unwrap().fields, expected);
             good.observe(chain.normal.single().unwrap()).unwrap();
             for change in [
-                Some(vec![3, 2]),
-                Some(vec![0, 2, 3]),
-                Some(vec![1, 2, 3]),
-                Some(vec![2]),
+                Some(vec![vec![3], vec![2]]),
+                Some(vec![vec![0], vec![2], vec![3]]),
+                Some(vec![vec![1], vec![2], vec![3]]),
+                Some(vec![vec![2]]),
                 None,
             ] {
-                if change == expected || (name == "label" && change == Some(vec![0, 2, 3])) {
+                if change == expected
+                    || (name == "label" && change == Some(vec![vec![0], vec![2], vec![3]]))
+                {
                     continue;
                 }
                 let mut wrong = machine();
@@ -835,15 +837,15 @@ fn a_whole_replacement_and_a_field_replacement_owe_distinct_drops() {
         assert_eq!(good.retained.len(), 3);
         // Both drops in the assignment reach p.name. Only the
         // first is a surviving part of an earlier whole candidate.
-        assert_eq!(good.retained[0].fields, Some(vec![0]));
+        assert_eq!(good.retained[0].fields, Some(vec![vec![0]]));
         assert_eq!(good.retained[1].fields, None);
         good.observe(path).unwrap();
         for edit in 0..4 {
             let mut wrong = machine();
             match edit {
                 0 => wrong.retained.swap(0, 1),
-                1 => wrong.retained[0].fields = Some(vec![1]),
-                2 => wrong.retained[1].fields = Some(vec![0]),
+                1 => wrong.retained[0].fields = Some(vec![vec![1]]),
+                2 => wrong.retained[1].fields = Some(vec![vec![0]]),
                 _ => {
                     wrong.retained.remove(1).unwrap();
                 }

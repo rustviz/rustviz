@@ -317,9 +317,10 @@ impl Loans<'_> {
                 links.push(source.token);
                 let field = h.events[k].action.selection().map(|(_, s)| s);
                 ensure!(
-                    source
-                        .subject(field)
-                        .overlaps(h.shared.loans[&issue].place()),
+                    source.subject(field).overlaps(
+                        h.shared.loans[&issue].place(),
+                        &f.bindings[h.shared.loans[&issue].owner].members
+                    ),
                     "move of sibling"
                 );
                 links.extend(field.map(|s| s.token));
@@ -345,19 +346,20 @@ impl Loans<'_> {
                     }
                     | Action::WriteField { .. }
                     | Action::Write { .. } => {
-                        target
-                            .subject(written)
-                            .overlaps(h.shared.loans[&issue].place())
-                            && !initial.through
+                        target.subject(written).overlaps(
+                            h.shared.loans[&issue].place(),
+                            &f.bindings[h.shared.loans[&issue].owner].members,
+                        ) && !initial.through
                             && h.displaced.get(&(k, h.shared.loans[&issue].place()))
                                 == Some(&source)
                     }
                     _ => false,
                 };
                 ensure!(
-                    same && target
-                        .subject(written)
-                        .overlaps(h.shared.loans[&issue].place()),
+                    same && target.subject(written).overlaps(
+                        h.shared.loans[&issue].place(),
+                        &f.bindings[h.shared.loans[&issue].owner].members
+                    ),
                     "wrong replaced value"
                 );
                 links.push(target.token);
@@ -383,10 +385,10 @@ impl Loans<'_> {
                     bail!("missing borrow");
                 };
                 ensure!(
-                    source
-                        .subject(field.as_ref())
-                        .overlaps(h.shared.loans[&issue].place())
-                        && issue < k
+                    source.subject(field.as_ref()).overlaps(
+                        h.shared.loans[&issue].place(),
+                        &f.bindings[h.shared.loans[&issue].owner].members
+                    ) && issue < k
                         && k < gap.cut,
                     "wrong conflicting issue"
                 );
@@ -440,9 +442,10 @@ impl Loans<'_> {
                 links.push(source.token);
                 let field = h.events[k].action.selection().map(|(_, s)| s);
                 ensure!(
-                    source
-                        .subject(field)
-                        .overlaps(h.shared.loans[&issue].place()),
+                    source.subject(field).overlaps(
+                        h.shared.loans[&issue].place(),
+                        &f.bindings[h.shared.loans[&issue].owner].members
+                    ),
                     "read of sibling"
                 );
                 links.extend(field.map(|s| s.token));
@@ -482,9 +485,10 @@ impl Loans<'_> {
                 links.push(target.token);
                 let written = h.events[k].action.destination_field();
                 ensure!(
-                    target
-                        .subject(written)
-                        .overlaps(h.shared.loans[&issue].place()),
+                    target.subject(written).overlaps(
+                        h.shared.loans[&issue].place(),
+                        &f.bindings[h.shared.loans[&issue].owner].members
+                    ),
                     "update of a sibling"
                 );
                 links.extend(written.map(|s| s.token));
@@ -496,7 +500,7 @@ impl Loans<'_> {
             }
             Loss::Activation(call) => {
                 let mut ends=h.shared.ends.iter().filter(|e|matches!(e.by,Holder::Argument {call:c,..} if c==call) &&
-                                h.shared.loans[&e.issue].place().overlaps(h.shared.loans[&issue].place()) &&
+                                h.shared.loans[&e.issue].place().overlaps(h.shared.loans[&issue].place(),&f.bindings[h.shared.loans[&issue].owner].members) &&
                                 matches!(h.events[e.issue].action,Action::Borrow {access,..} if access.kind==BorrowKind::Reserved));
                 let reserved = ends.next().context("missing activation")?;
                 let after = reserved.after;
@@ -599,7 +603,15 @@ impl Loans<'_> {
                         matches!(h.events[k].action, Action::Borrow { access, .. }
                         if access.kind == BorrowKind::Mutable)
                     });
-                    self.record(c, slot, name, answer, &due, &until, &mut links)?
+                    self.record(
+                        c,
+                        history::Subject::root(slot),
+                        name,
+                        answer,
+                        &due,
+                        &until,
+                        &mut links,
+                    )?
                 } else if answer.invalid.is_some() {
                     self.invalid(c, gap, answer, name, hidden, &mut links)?
                 } else if !answer.demands.is_empty() {

@@ -323,7 +323,9 @@ fn transfer<'tcx>(
     )
 }
 
-/// Only an ordinary named struct exposes immediate edit questions.
+/// Unfold ordinary records along field edges only. A repeated type
+/// denotes another subtree. Bound the sum of expanded names before
+/// visiting the descendants, even for a very small shared type graph.
 /// In particular a reference to a packed field might be unaligned.
 pub(super) fn members<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -333,38 +335,47 @@ pub(super) fn members<'tcx>(
     at: Span,
 ) -> Check<Vec<super::history::Member>> {
     use super::history::Member;
-    let ty::Adt(d, args) = *t.peel_refs().kind() else {
-        return Ok(Vec::new());
-    };
-    if !d.did().is_local()
-        || !d.is_struct()
-        || d.non_enum_variant().ctor.is_some()
-        || d.repr().packed()
-    {
-        return Ok(Vec::new());
-    }
-    let fields = &d.non_enum_variant().fields;
-    let bytes = fields.iter().fold(0usize, |total, f| {
-        total
-            .saturating_add(name.as_str().len())
-            .saturating_add(f.name.as_str().len())
-            .saturating_add(Member::OVERHEAD)
-    });
-    if bytes > Member::BYTES {
-        return Err((Reason::MembersLimit(bytes), at));
-    }
+    let mut result = Vec::new();
+    let mut bytes = 0usize;
+    let mut stack = vec![(t.peel_refs(), Vec::new(), String::new(), true, 0)];
     let env = TypingEnv::non_body_analysis(tcx, owner);
-    fields
-        .iter()
-        .map(|f| {
-            Ok(Member {
-                name: spelling(tcx, f.did, f.name),
-                definition: f.did.index.as_u32(),
-                visible: f.vis.is_accessible_from(owner.to_def_id(), tcx),
-                transfer: transfer(tcx, env, f.ty(tcx, args), at)?,
-            })
-        })
-        .collect()
+    while let Some((record, mut path, prefix, visible, i)) = stack.pop() {
+        let ty::Adt(d, args) = *record.kind() else {
+            continue;
+        };
+        if !d.did().is_local()
+            || !d.is_struct()
+            || d.non_enum_variant().ctor.is_some()
+            || d.repr().packed()
+        {
+            continue;
+        }
+        let Some(f) = d.non_enum_variant().fields.raw.get(i) else {
+            continue;
+        };
+        bytes = bytes
+            .saturating_add(name.as_str().len())
+            .saturating_add(prefix.len())
+            .saturating_add(f.name.as_str().len())
+            .saturating_add(Member::OVERHEAD);
+        if bytes > Member::BYTES {
+            return Err((Reason::MembersLimit(bytes), at));
+        }
+        let field = format!("{prefix}{}", spelling(tcx, f.did, f.name));
+        stack.push((record, path.clone(), prefix, visible, i + 1));
+        path.push(i);
+        let visible = visible && f.vis.is_accessible_from(owner.to_def_id(), tcx);
+        let t = f.ty(tcx, args);
+        result.push(Member {
+            path: path.clone(),
+            name: field.clone(),
+            definition: f.did.index.as_u32(),
+            visible,
+            transfer: transfer(tcx, env, t, at)?,
+        });
+        stack.push((t, path, format!("{field}."), visible, 0));
+    }
+    Ok(result)
 }
 
 // The date belongs to the page. The spelling limit is charged on

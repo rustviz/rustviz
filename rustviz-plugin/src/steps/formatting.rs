@@ -255,10 +255,9 @@ impl Tokens {
             let (inside, tail) = rest.split_at(len);
             match (input, inside) {
                 (Address { field: None, .. }, [(K::Ident | K::RawIdent, at)]) if *at == start => {}
-                (
-                    Address { field: Some(_), .. },
-                    [(K::Ident | K::RawIdent, left), (K::Dot, _), (K::Ident | K::RawIdent, right)],
-                ) if *left == start && *right == end => {}
+                (Address{field:Some(f),..}, [(K::Ident|K::RawIdent, left),rest @ ..])
+                    if *left==start && rest.len()==2*f.path.len() && rest.chunks_exact(2).zip(f.tokens()).all(|(pair,site)|
+                    matches!(pair,[(K::Dot,_),(K::Ident|K::RawIdent,t)] if *t==site))=>{}
                 (Scalar(_), _)
                     if inside.first().map(|x| x.1.start) == Some(start.start)
                         && inside.last().map(|x| x.1.end) == Some(end.end) => {}

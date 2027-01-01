@@ -138,6 +138,39 @@ impl Frame<'_> {
             })
     }
 
+    // A leaf changes its entire subtree, if any, and may change
+    // completeness, never the installation of a proper ancestor.
+    fn change(&mut self, slot: Slot, i: usize, new: State) -> Check<()> {
+        let members = self.f.bindings[slot].owned();
+        let root = self.owner(slot)?;
+        let states = &mut self.fields[slot];
+        states[members.subtree(Some(i))].fill(new);
+        let mut up = members.parent_of(i);
+        while let Some(a) = up {
+            let (State::Full(k) | State::Partial(k)) = states[a] else {
+                return Err(Error::MissingReceipt(slot));
+            };
+            let full = members
+                .subtree(Some(a))
+                .skip(1)
+                .all(|j| matches!(states[j], State::Full(_)));
+            states[a] = if full {
+                State::Full(k)
+            } else {
+                State::Partial(k)
+            };
+            up = members.parent_of(a);
+        }
+        self.slots[slot] = if states.iter().all(|s| matches!(s, State::Full(_))) {
+            State::Full(root)
+        } else {
+            State::Partial(root)
+        };
+        let kept = self.contents(slot).collect();
+        self.parts.remaining.insert(self.events.len() - 1, kept);
+        Ok(())
+    }
+
     fn read(&mut self, source: Place, field: Option<&Selection>, mode: Mode) -> Check<Pending> {
         let place = source.subject(field);
         let slot = source.slot;
@@ -156,10 +189,7 @@ impl Frame<'_> {
         if moved {
             let hole = State::Moved(id);
             if let Some(index) = place.field {
-                self.slots[slot] = State::Partial(self.owner(slot)?);
-                self.fields[slot][index] = hole;
-                let kept = self.contents(slot).collect();
-                self.parts.remaining.insert(id, kept);
+                self.change(slot, index, hole)?;
             } else {
                 self.slots[slot] = hole;
                 self.fields[slot].fill(hole);
@@ -184,7 +214,7 @@ impl Frame<'_> {
         }
         let due: Vec<_> = self
             .contents(slot)
-            .filter(|piece| b.members[piece.index].drops())
+            .filter(|piece| b.members.leaf(piece.index) && b.members[piece.index].drops())
             .collect();
         if !due.is_empty() {
             let at = self.emit(row, Drop { value, cause });
@@ -213,8 +243,17 @@ impl Frame<'_> {
                 let slot = target.slot;
                 self.owner(slot)?;
                 let index = f.index;
-                if let State::Full(value) = self.fields[slot][index] {
-                    if f.ty.needs_drop() {
+                let family = self.f.bindings[slot].owned();
+                if let State::Full(value) | State::Partial(value) = self.fields[slot][index] {
+                    let due = self
+                        .contents(slot)
+                        .filter(|p| {
+                            family.contains_path(Some(index), p.index)
+                                && family.leaf(p.index)
+                                && family[p.index].drops()
+                        })
+                        .collect::<Vec<_>>();
+                    if !due.is_empty() {
                         let at = self.emit(
                             row,
                             Drop {
@@ -222,13 +261,7 @@ impl Frame<'_> {
                                 cause: Cause::Field { slot, index },
                             },
                         );
-                        self.parts.drops.insert(
-                            at,
-                            vec![Portion {
-                                index,
-                                receipt: value,
-                            }],
-                        );
+                        self.parts.drops.insert(at, due);
                     }
                 }
             }
@@ -260,7 +293,6 @@ impl Frame<'_> {
         match &dest.path {
             TargetPath::Field(field) => {
                 let slot = target.slot;
-                let root = self.owner(slot)?;
                 let k = self.emit(
                     row,
                     WriteField {
@@ -269,17 +301,7 @@ impl Frame<'_> {
                         input,
                     },
                 );
-                self.fields[slot][field.index] = State::Full(k);
-                let kept = self.contents(slot).collect();
-                self.parts.remaining.insert(k, kept);
-                self.slots[slot] = if self.fields[slot]
-                    .iter()
-                    .all(|s| matches!(s, State::Full(_)))
-                {
-                    State::Full(root)
-                } else {
-                    State::Partial(root)
-                };
+                self.change(slot, field.index, State::Full(k))?;
             }
             TargetPath::Through(field) => {
                 let receipt = self.receipt(target.slot)?;
@@ -902,12 +924,11 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
             match &event.action {
                 Read { source, field, .. } | Borrow { source, field, .. } => {
                     next[source.slot] = Some(Next::Demand);
-                    if let Some(f) = field {
-                        if let Some(item) = later[source.slot].get_mut(f.index) {
-                            *item = Some(Next::Demand);
+                    let members = f.bindings[source.slot].owned();
+                    for (i, need) in later[source.slot].iter_mut().enumerate() {
+                        if members.meet(field.as_ref().map(|s| s.index), Some(i)) {
+                            *need = Some(Next::Demand);
                         }
-                    } else {
-                        later[source.slot].fill(Some(Next::Demand));
                     }
                 }
                 Load { source, .. }
@@ -918,7 +939,14 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                     // An inserted move of the whole would prevent this
                     // store. Taking just its destination is repaired.
                     next[target.slot] = Some(Next::Demand);
-                    later[target.slot][field.index] = Some(Next::Store);
+                    let members = f.bindings[target.slot].owned();
+                    for (i, need) in later[target.slot].iter_mut().enumerate() {
+                        if members.contains_path(Some(field.index), i) {
+                            *need = Some(Next::Store);
+                        } else if members.contains_path(Some(i), field.index) {
+                            *need = Some(Next::Demand);
+                        }
+                    }
                 }
                 Write { target, .. } => {
                     next[target.slot] = Some(Next::Store);
@@ -987,7 +1015,10 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                     let mut receipts = Vec::new();
                     let reserved = shared.loans[&cut.at].place();
                     for d in readers {
-                        if !shared.loans[&d.issue].place().overlaps(reserved) {
+                        if !shared.loans[&d.issue]
+                            .place()
+                            .overlaps(reserved, &f.bindings[reserved.slot].members)
+                        {
                             continue;
                         }
                         // An older pending argument would need this
@@ -1071,7 +1102,11 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                         let held: Vec<_> = demands
                             .iter()
                             .copied()
-                            .filter(|d| shared.loans[&d.issue].place().overlaps(place))
+                            .filter(|d| {
+                                shared.loans[&d.issue]
+                                    .place()
+                                    .overlaps(place, &binding.members)
+                            })
                             .collect();
                         let read = usable
                             && invalid.is_none()
@@ -1090,7 +1125,15 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                             take: member.moves().then_some(
                                 !indirect && read && free && later[slot][i] != Some(Next::Demand),
                             ),
-                            assign: installed && usable && free && writable && invalid.is_none(),
+                            assign: installed
+                                && usable
+                                && free
+                                && writable
+                                && invalid.is_none()
+                                && (indirect
+                                    || binding.members.parent_of(i).is_none_or(|p| {
+                                        matches!(children[p], State::Full(_) | State::Partial(_))
+                                    })),
                         }
                     })
                     .collect();

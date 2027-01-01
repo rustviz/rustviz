@@ -207,7 +207,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // No silent input from x can survive the grant
                     // of write access to a new local reference to x.
                     self.exposed.insert(base.slot);
-                    self.changes[base.slot].write(field.as_ref().map(|f| f.index));
+                    self.changes[base.slot].write(
+                        &self.bindings[base.slot].members,
+                        field.as_ref().map(|f| f.index),
+                    );
                 }
                 self.lent(e, base, field, Access { kind, through }, forward)
             }

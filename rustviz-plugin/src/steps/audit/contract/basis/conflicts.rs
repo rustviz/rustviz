@@ -21,12 +21,13 @@ struct Hits {
 }
 
 #[derive(Default)]
-struct Next {
+struct Next<'a> {
+    members: &'a [history::Member],
     whole: Hits,
     children: Vec<Hits>,
 }
 
-impl Next {
+impl Next<'_> {
     fn record(&mut self, at: Id, child: Option<usize>, why: Loss, write: bool) -> Result<()> {
         let update = |hits: &mut Hits| {
             hits.exclusive = Some(((at, usize::MAX), why));
@@ -36,7 +37,14 @@ impl Next {
         };
         update(&mut self.whole);
         match child {
-            Some(i) => update(self.children.get_mut(i).context("absent child")?),
+            Some(i) => {
+                let path = &self.members.get(i).context("absent child")?.path;
+                for (m, hits) in self.members.iter().zip(&mut self.children) {
+                    if path.iter().zip(&m.path).all(|(a, b)| a == b) {
+                        update(hits);
+                    }
+                }
+            }
             None => self.children.iter_mut().for_each(update),
         }
         Ok(())
@@ -63,6 +71,7 @@ impl Basis<'_> {
             .bindings
             .iter()
             .map(|b| Next {
+                members: &b.members,
                 children: vec![Hits::default(); b.members.len()],
                 ..Next::default()
             })

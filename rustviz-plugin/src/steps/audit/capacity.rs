@@ -374,9 +374,10 @@ fn field_paths_are_charged_at_each_observation_and_break() {
         let mut rows = read(tcx, &mut file);
         rows.retain(|r| r.name == "change");
         evidence(tcx, &file, &mut rows, Trace::Page);
-        // 23 operations and 84 answers and demands. Two second
+        // 23 operations and 118 answers and demands, including
+        // the answers for game.scores.left and .right. Two second
         // selectors, repeated on eleven lines and five accesses.
-        let price = 23 + 84 + 2 + 11 + 5;
+        let price = 23 + 118 + 2 + 11 + 5;
         let low = reserve(&file, &rows, price - 1);
         assert_eq!(low.len(), 1);
         verify_work(&file, &rows, &low, price - 1).unwrap();

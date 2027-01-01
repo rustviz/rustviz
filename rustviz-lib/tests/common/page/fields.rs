@@ -9,7 +9,7 @@ pub(super) struct Field<'a> {
     pub root: &'a str,
     pub name: &'a str,
     pub base: Token,
-    pub member: Token,
+    pub member: Vec<Token>,
 }
 
 pub(super) struct Places<'a> {
@@ -17,7 +17,7 @@ pub(super) struct Places<'a> {
     declarations: BTreeMap<Token, &'a str>,
     pointees: BTreeMap<Token, String>,
     pub pointers: BTreeSet<&'a str>,
-    pub selected: BTreeMap<Token, (Token, String)>,
+    pub selected: BTreeMap<Token, (Vec<Token>, String)>,
 }
 
 impl<'a> Places<'a> {
@@ -60,11 +60,11 @@ impl<'a> Places<'a> {
                 let [base, key] = &caption.pieces[1..] else {
                     panic!("missing heading links")
                 };
-                let (&[base], &[key]) = (&base[..], &key[..]) else {
+                let &[base] = &base[..] else {
                     panic!("split token")
                 };
                 same(&source.token(base), &source.token(decl));
-                same(&source.token(key), member);
+                source.selectors(base, key, member);
                 assert!(fields
                     .insert(
                         slot,
@@ -72,7 +72,7 @@ impl<'a> Places<'a> {
                             root,
                             name: member,
                             base,
-                            member: key
+                            member: key.clone()
                         }
                     )
                     .is_none());
@@ -142,7 +142,7 @@ impl<'a> Places<'a> {
                     );
                     assert!(selected.iter().any(|(token, (field, place))| place == label
                         && evidence.pieces.contains(&vec![*token])
-                        && evidence.pieces.contains(&vec![*field])));
+                        && evidence.pieces.contains(field)));
                 }
                 continue;
             }
@@ -181,19 +181,15 @@ impl<'a> Places<'a> {
                 let (base, field) = selection(&evidence, item, receiving);
                 if side == 1 {
                     assert!(arrivals
-                        .insert((slot, event.unwrap()), (base, field))
+                        .insert((slot, event.unwrap()), (base, field.clone()))
                         .is_none());
                 }
                 same(&source.token(base), &source.token(decl));
-                let token = source.token(field);
-                same(&token, suffix);
+                let token = source.selectors(base, &field, suffix);
                 let written = format!("{root}.{token}");
                 if printed.is_some() {
                     assert_eq!(written, subject);
                 }
-                let a = source.bytes(base);
-                let b = source.bytes(field);
-                assert!(source.text[a.end..b.start].contains('.'));
                 if mark.attribute("data-rv-event") == Some("borrow") {
                     assert!(!receiving);
                     let shaft = mark
@@ -216,7 +212,7 @@ impl<'a> Places<'a> {
                             .contains(&format!(" borrows {written} immutably until it returns.")));
                     }
                 }
-                if let Some(old) = selected.insert(base, (field, subject.to_owned())) {
+                if let Some(old) = selected.insert(base, (field.clone(), subject.to_owned())) {
                     assert_eq!(old, (field, subject.to_owned()));
                 }
             }
@@ -252,7 +248,7 @@ impl<'a> Places<'a> {
         let mut route = Vec::new();
         for leg in &mut path {
             let (key, place) = &self.selected[&leg[0][0]];
-            assert_eq!(leg[1], [*key]);
+            assert_eq!(leg[1], *key);
             route.push(place.split_once('.').unwrap());
         }
         assert!(path.remainder().is_empty());
@@ -272,7 +268,7 @@ impl<'a> Places<'a> {
         } else {
             let mut names = what.split('.');
             assert_eq!(names.next(), Some(root));
-            for (_, member) in route {
+            for member in route.iter().flat_map(|(_, s)| s.split('.')) {
                 same(names.next().unwrap(), member);
             }
             assert!(names.next().is_none());
@@ -286,15 +282,20 @@ impl<'a> Places<'a> {
     // Which columns have this operation as a possible obstacle?
     // Include a sibling only for a borrow of the whole.
     pub fn affected(&self, from: &'a str) -> Vec<&'a str> {
-        let mut result = vec![from];
-        if let Some(field) = self.fields.get(from) {
-            result.push(field.root);
-        } else {
-            result.extend(
-                self.fields
-                    .iter()
-                    .filter_map(|(&s, f)| (f.root == from).then_some(s)),
-            );
+        let root = self.base(from);
+        let mut result = vec![root];
+        for (&key, other) in &self.fields {
+            if other.root == root
+                && self.fields.get(from).is_none_or(|field| {
+                    field
+                        .name
+                        .split('.')
+                        .zip(other.name.split('.'))
+                        .all(|(x, y)| x == y)
+                })
+            {
+                result.push(key);
+            }
         }
         result
     }
@@ -305,16 +306,16 @@ impl<'a> Places<'a> {
         };
         let mut lost = source.bytes(base[0]);
         if let Some((field, subject)) = self.selected.get(&base[0]) {
-            let (root, _) = subject.split_once('.').unwrap();
-            let subject = format!("{root}.{}", source.token(*field));
+            let (root, suffix) = subject.split_once('.').unwrap();
+            let subject = format!("{root}.{}", source.selectors(base[0], field, suffix));
             if let [member, path] = rest {
                 // For an activation the hover also links the method.
                 // rustc reports the call, not a use on the last row.
-                assert_eq!(member, &[*field]);
+                assert_eq!(member, field);
                 let [method] = path[..] else {
                     panic!("split method name")
                 };
-                assert!(*field < method);
+                assert!(*field.last().unwrap() < method);
                 let name = source.token(method);
                 assert!(
                     sentence.contains(&format!("{subject} was borrowed mutably on L{}", method[0]))
@@ -325,7 +326,7 @@ impl<'a> Places<'a> {
                 );
                 return source.bytes(method);
             }
-            assert_eq!(rest, &[vec![*field]]);
+            assert_eq!(rest, std::slice::from_ref(field));
             assert!(
                 sentence.contains(&format!(
                     "{subject} was borrowed immutably on L{}",
@@ -339,7 +340,7 @@ impl<'a> Places<'a> {
                     || sentence.contains(&format!("{subject} was updated on L")),
                 "{sentence}"
             );
-            lost.end = source.bytes(*field).end;
+            lost.end = source.bytes(*field.last().unwrap()).end;
         } else {
             assert!(rest.is_empty());
         }
@@ -367,31 +368,51 @@ fn labels<'a>(mark: Node<'a, '_>, same_column: bool) -> [Option<&'a str>; 2] {
     result
 }
 
-fn selection(evidence: &Details, item: &Item, receiving: bool) -> (Token, Token) {
+impl Source<'_> {
+    pub(super) fn selectors(&self, base: Token, chain: &[Token], suffix: &str) -> String {
+        let mut last = self.bytes(base);
+        let mut expected = suffix.split('.');
+        let mut names = Vec::new();
+        for &part in chain {
+            let next = self.bytes(part);
+            assert!(self.text[last.end..next.start].contains('.'));
+            let word = self.token(part);
+            same(&word, expected.next().unwrap());
+            names.push(word);
+            last = next;
+        }
+        assert!(expected.next().is_none());
+        names.join(".")
+    }
+}
+
+fn selection(evidence: &Details, item: &Item, receiving: bool) -> (Token, Vec<Token>) {
     let keys = &item.pieces;
     assert!(keys.len() >= 2);
-    let token = |at: usize| {
-        let [site] = evidence.pieces[keys[at] - 1][..] else {
-            panic!("split field token")
-        };
-        site
-    };
+    let piece = |at: usize| &evidence.pieces[keys[at] - 1];
     // A declaration of the object behind either operand can
     // follow the two selections. Read the first pair on the left
     // of the supplier, before looking at those extra witnesses.
     let i = if receiving {
         (1..keys.len() - 1)
-            .find(|&i| token(i) < token(i + 1) && token(i + 1) < token(0))
+            .find(|&i| {
+                piece(i).len() == 1
+                    && piece(i)[0] < piece(i + 1)[0]
+                    && *piece(i + 1).last().unwrap() < piece(0)[0]
+            })
             .unwrap_or_else(|| panic!("missing target in {}", item.text))
     } else {
         0
     };
-    let pair = (token(i), token(i + 1));
+    let [base] = piece(i)[..] else {
+        panic!("split base")
+    };
+    let pair = (base, piece(i + 1).clone());
     if receiving {
         // A destination is written before its supplier, even though
         // it receives the value only after that expression finishes.
         assert!(
-            i > 0 && pair.1 < evidence.pieces[keys[0] - 1][0],
+            i > 0 && *pair.1.last().unwrap() < piece(0)[0],
             "{}",
             item.text
         );

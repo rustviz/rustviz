@@ -127,9 +127,9 @@ pub(super) enum Constructor {
     Variant { index: usize, name: String },
 }
 
-/// Stable addresses use the declaration index. A token identifies
-/// one occurrence, including an explicit second use of the same field.
-/// A root is a prefix of every immediate field of the same binding.
+/// A subject indexes one binding's inventory. Indices are local
+/// to that inventory. Even two visits to the same field definition
+/// may have different indices, as in p.left.x and p.right.x.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) struct Subject {
     pub slot: Slot,
@@ -148,16 +148,16 @@ impl Subject {
         }
     }
 
-    pub fn overlaps(self, other: Self) -> bool {
-        self.slot == other.slot
-            && (self.field.is_none() || other.field.is_none() || self.field == other.field)
+    pub fn overlaps(self, other: Self, members: &[Member]) -> bool {
+        self.slot == other.slot && members.meet(self.field, other.field)
     }
 }
 
-/// Immediate named children, in declaration order, including those
-/// with no occurrence in the body and those without a MIR move path.
+/// All named descendants in preorder, including ones with no written
+/// occurrence or MIR move path. Path components are declaration indices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Member {
+    pub path: Vec<usize>,
     pub definition: u32,
     pub name: String,
     pub visible: bool,
@@ -179,11 +179,58 @@ impl Member {
     }
 }
 
+/// The root (None) is implicit. Each subtree occupies a single
+/// interval. These operations express only the shape, never availability,
+/// history or which portions have to be destroyed.
+pub(super) trait Family {
+    fn index_of(&self, path: &[usize]) -> Option<usize>;
+    fn parent_of(&self, i: usize) -> Option<usize>;
+    fn subtree(&self, at: Option<usize>) -> std::ops::Range<usize>;
+    fn leaf(&self, i: usize) -> bool;
+    fn contains_path(&self, outer: Option<usize>, inner: usize) -> bool;
+    fn meet(&self, a: Option<usize>, b: Option<usize>) -> bool;
+}
+
+impl Family for [Member] {
+    fn index_of(&self, path: &[usize]) -> Option<usize> {
+        self.binary_search_by(|m| m.path.as_slice().cmp(path)).ok()
+    }
+    fn parent_of(&self, i: usize) -> Option<usize> {
+        let (_, prefix) = self[i].path.split_last()?;
+        self.index_of(prefix)
+    }
+    fn subtree(&self, at: Option<usize>) -> std::ops::Range<usize> {
+        let Some(i) = at else { return 0..self.len() };
+        let n = self[i..].partition_point(|m| m.path.starts_with(&self[i].path));
+        i..i + n
+    }
+    fn leaf(&self, i: usize) -> bool {
+        self.get(i + 1)
+            .is_none_or(|m| m.path.len() <= self[i].path.len())
+    }
+    fn contains_path(&self, outer: Option<usize>, inner: usize) -> bool {
+        outer.is_none_or(|a| self[inner].path.starts_with(&self[a].path))
+    }
+    fn meet(&self, a: Option<usize>, b: Option<usize>) -> bool {
+        match (a, b) {
+            // A final format address of a packed field has no family.
+            (Some(i), Some(j)) if self.is_empty() => i == j,
+            (Some(i), Some(j)) => self.contains_path(Some(i.min(j)), i.max(j)),
+            _ => true,
+        }
+    }
+}
+
 /// A projection out of one particular struct. The two occurrences
 /// in `p.x, p.x` share a field definition but have distinct tokens.
 /// Keep the spelling from this use, including a possible `r#`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Selection {
+    /// The actual field projections. The index below selects this
+    /// path in the inventory of the base, never another binding.
+    pub path: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub prefix: Vec<Site>,
     pub definition: u32,
     pub index: usize,
     pub token: Site,
@@ -268,7 +315,11 @@ impl Place {
 }
 
 impl Selection {
-    /// Combined source bytes of the two identifiers and the dot.
+    pub fn tokens(&self) -> impl Iterator<Item = Site> + '_ {
+        self.prefix.iter().copied().chain([self.token])
+    }
+
+    /// Combined source bytes of the identifiers and dots.
     /// As with a type name, never expand an unbounded name at
     /// every break where it can explain a loss.
     pub const MAX_BYTES: usize = 512;
@@ -555,8 +606,10 @@ impl Object {
         Self { root, path: vec![] }
     }
 
-    pub fn select(mut self, index: Option<usize>) -> Self {
-        self.path.extend(index);
+    pub fn select(mut self, field: Option<&Selection>) -> Self {
+        if let Some(f) = field {
+            self.path.extend_from_slice(&f.path);
+        }
         self
     }
 

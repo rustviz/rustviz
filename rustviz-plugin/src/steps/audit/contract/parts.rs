@@ -108,14 +108,21 @@ impl Contract {
                     left.remove(&target.slot);
                 }
                 Action::Drop {
-                    cause: Cause::Replace(s),
+                    cause: cause @ (Cause::Replace(s) | Cause::Field { slot: s, .. }),
                     ..
                 } => {
                     let Some(kept) = left.get(&s) else { continue };
                     let b = &f.bindings[s];
-                    if kept.len() == b.members.len() {
-                        continue;
-                    }
+                    let prefix = match cause {
+                        Cause::Field { index, .. } => {
+                            if kept.iter().any(|p| p.index == index) {
+                                continue;
+                            }
+                            &b.members[index].path[..]
+                        }
+                        _ if kept.len() == b.members.len() => continue,
+                        _ => &[],
+                    };
                     let due = h
                         .parts
                         .drops
@@ -123,14 +130,28 @@ impl Contract {
                         .context("missing partial replacement")?;
                     ensure!(
                         !due.is_empty()
-                            && due
-                                .iter()
-                                .eq(kept.iter().filter(|p| b.members[p.index].drops())),
+                            && due.iter().eq(kept.iter().filter(|p| {
+                                let m = &b.members[p.index];
+                                m.path.starts_with(prefix)
+                                    && m.drops()
+                                    && b.members
+                                        .get(p.index + 1)
+                                        .is_none_or(|next| !next.path.starts_with(&m.path))
+                            })),
                         "wrong partial replacement"
                     );
                     self.replacing.insert(
                         id,
-                        due.iter()
+                        kept.iter()
+                            .filter(|p| {
+                                let m = &b.members[p.index];
+                                m.drops()
+                                    && m.path.starts_with(prefix)
+                                    && !kept.iter().any(|a| {
+                                        a.index < p.index
+                                            && m.path.starts_with(&b.members[a.index].path)
+                                    })
+                            })
                             .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
                             .collect(),
                     );
@@ -161,7 +182,7 @@ impl Contract {
             .iter()
             .enumerate()
         {
-            if let State::Moved(_) = state {
+            if let State::Moved(_) | State::Partial(_) = state {
                 continue;
             }
             let State::Full(receipt) = *state else {
@@ -169,9 +190,19 @@ impl Contract {
             };
             let member = &b.members[index];
             let name = format!("{}.{}", b.label, member.name);
-            left.push(name.clone());
-            if member.drops() {
-                drops.push(name);
+            if !b.members[..index].iter().enumerate().any(|(i, m)| {
+                member.path.starts_with(&m.path) && matches!(h.parts.exit[&slot][i], State::Full(_))
+            }) {
+                if member.drops() {
+                    drops.push(name.clone());
+                }
+                left.push(name);
+            }
+            if member.drops()
+                && b.members
+                    .get(index + 1)
+                    .is_none_or(|next| !next.path.starts_with(&member.path))
+            {
                 portions.push(history::Portion { index, receipt });
             }
         }
@@ -204,6 +235,14 @@ impl Contract {
             let changes = &mut self.columns[col].changes;
             let names = || {
                 kept.iter()
+                    .filter(|p| {
+                        !kept.iter().any(|other| {
+                            other.index < p.index
+                                && b.members[p.index]
+                                    .path
+                                    .starts_with(&b.members[other.index].path)
+                        })
+                    })
                     .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
                     .collect::<Vec<_>>()
             };

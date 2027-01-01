@@ -30,43 +30,70 @@ impl Basis<'_> {
         let mut children = Vec::new();
         for (slot, binding) in self.f.bindings.iter().enumerate() {
             let mut family = vec![];
-            for (index, member) in binding.owned().iter().enumerate() {
+            let declared = binding.owned();
+            for (index, member) in declared.iter().enumerate() {
                 let mut child = Child::default();
                 let mut state = State::Empty;
+                // Independently for this one path, retain the set of
+                // strict descendant moves not yet covered by a write.
+                // Retiring each child does not retire this receipt.
+                let mut holes = BTreeSet::<Vec<usize>>::new();
+                let leaf = declared
+                    .get(index + 1)
+                    .is_none_or(|next| !next.path.starts_with(&member.path));
+                let glue = leaf && member.drops();
                 let mut paid = None;
                 for (id, event) in self.events.iter().enumerate() {
+                    let installed = match state {
+                        State::Full(k) | State::Partial(k) => Some(k),
+                        _ => None,
+                    };
+                    let owed = glue && installed.is_some();
+                    let mut changed = false;
                     let next = match &event.action {
                         Enter { slot: s } if *s == slot => State::Full(id),
                         Empty { slot: s } if *s == slot => State::Empty,
                         Write { target, .. } if target.slot == slot => {
-                            let owes = member.drops() && matches!(state, State::Full(_));
                             ensure!(
-                                paid.take() == owes.then_some(Cause::Replace(slot)),
+                                paid.take() == owed.then_some(Cause::Replace(slot)),
                                 "field destruction at overwrite"
                             );
+                            holes.clear();
                             State::Full(id)
                         }
                         WriteField { target, field, .. } if target.slot == slot => {
-                            let kept = proof.remaining.entry(id).or_default();
-                            if field.index != index {
-                                if let State::Full(receipt) = state {
-                                    kept.push(Portion { index, receipt });
-                                }
-                                continue;
-                            }
+                            changed = true;
+                            let dest = declared.get(field.index).context("missing destination")?;
                             ensure!(
                                 binding.mutable
-                                    && member.visible
-                                    && member.definition == field.definition,
+                                    && dest.visible
+                                    && field.path == dest.path
+                                    && field.definition == dest.definition,
                                 "wrong field destination"
                             );
-                            let owes = member.drops() && matches!(state, State::Full(_));
-                            ensure!(
-                                paid.take() == owes.then_some(Cause::Field { slot, index }),
-                                "unpaid or spurious field replacement"
-                            );
-                            kept.push(Portion { index, receipt: id });
-                            State::Full(id)
+                            if member.path.starts_with(&dest.path) {
+                                ensure!(
+                                    paid.take()
+                                        == owed.then_some(Cause::Field {
+                                            slot,
+                                            index: field.index
+                                        }),
+                                    "unpaid or spurious field replacement"
+                                );
+                                holes.clear();
+                                State::Full(id)
+                            } else if dest.path.starts_with(&member.path) {
+                                let old = installed.context("absent enclosing field")?;
+                                child.last.insert(old, id);
+                                holes.retain(|p| !p.starts_with(&dest.path));
+                                if holes.is_empty() {
+                                    State::Full(old)
+                                } else {
+                                    State::Partial(old)
+                                }
+                            } else {
+                                state
+                            }
                         }
                         Read {
                             source,
@@ -80,93 +107,102 @@ impl Basis<'_> {
                             receipt,
                             ..
                         } if source.slot == slot => {
-                            let transfer = matches!(
+                            let moves = matches!(
                                 event.action,
                                 Read {
                                     mode: Mode::Move,
                                     ..
                                 }
                             );
-                            if let Some(selector) = field {
-                                if transfer {
-                                    let kept = proof.remaining.entry(id).or_default();
-                                    if selector.index != index {
-                                        if let State::Full(receipt) = state {
-                                            kept.push(Portion { index, receipt });
-                                        }
-                                    }
-                                }
-                                if selector.index != index {
-                                    continue;
-                                }
+                            changed = moves && field.is_some();
+                            let mut target = &[][..];
+                            if let Some(f) = field {
+                                let dest = declared.get(f.index).context("missing operand")?;
                                 ensure!(
-                                    selector.definition == member.definition && member.visible,
-                                    "access to a different or inaccessible field"
+                                    f.path == dest.path
+                                        && f.definition == dest.definition
+                                        && dest.visible,
+                                    "different or inaccessible field"
                                 );
                                 if let Read { mode, .. } = &event.action {
                                     ensure!(
                                         matches!(
-                                            (mode, member.moves()),
+                                            (mode, dest.moves()),
                                             (Mode::Move, true) | (Mode::Copy | Mode::Update, false)
                                         ),
                                         "wrong field transfer"
                                     );
                                 }
+                                target = &dest.path;
                             }
-                            // A whole use demands the current occupant
-                            // of *each* field. Its receipt names only the
-                            // root and need not be this child's receipt.
-                            let State::Full(supplier) = state else {
-                                bail!("missing field receipt")
-                            };
-                            ensure!(
-                                (field.is_none() || *receipt == supplier) && paid.is_none(),
-                                "wrong or already destroyed field"
-                            );
-                            child.last.insert(supplier, id);
-                            if !transfer {
-                                continue;
-                            }
-                            State::Moved(id)
-                        }
-                        Drop {
-                            value,
-                            cause: cause @ Cause::Field { slot: s, index: i },
-                        } if *s == slot && *i == index => {
-                            ensure!(
-                                member.drops()
-                                    && state == State::Full(*value)
-                                    && paid.replace(*cause).is_none(),
-                                "wrong old field"
-                            );
-                            proof.drops.entry(id).or_default().push(Portion {
-                                index,
-                                receipt: *value,
-                            });
-                            continue;
-                        }
-                        Drop { cause, .. } if matches!(cause,Cause::Replace(s)|Cause::Exit(s) if *s==slot) =>
-                        {
-                            let due = proof.drops.entry(id).or_default();
-                            if let State::Full(receipt) = state {
-                                if member.drops() {
-                                    ensure!(
-                                        paid.replace(*cause).is_none(),
-                                        "wrong departing field"
-                                    );
-                                    due.push(Portion { index, receipt });
+                            if member.path.starts_with(target) {
+                                let State::Full(k) = state else {
+                                    bail!("missing field receipt")
+                                };
+                                ensure!(
+                                    (target != member.path || *receipt == k) && paid.is_none(),
+                                    "wrong or already destroyed field"
+                                );
+                                child.last.insert(k, id);
+                                if moves {
+                                    holes.clear();
+                                    State::Moved(id)
+                                } else {
+                                    state
                                 }
+                            } else if target.starts_with(&member.path) {
+                                let k = installed.context("missing operand ancestor")?;
+                                child.last.insert(k, id);
+                                if moves {
+                                    holes.insert(target.to_vec());
+                                    State::Partial(k)
+                                } else {
+                                    state
+                                }
+                            } else {
+                                state
+                            }
+                        }
+                        Drop { value, cause } => {
+                            let root = match *cause {
+                                Cause::Field { slot: s, index: i } if s == slot => {
+                                    if index == i {
+                                        ensure!(installed == Some(*value), "wrong old field");
+                                    }
+                                    declared
+                                        .get(i)
+                                        .context("drop outside declaration")?
+                                        .path
+                                        .as_slice()
+                                }
+                                Cause::Replace(s) | Cause::Exit(s) if s == slot => &[][..],
+                                _ => continue,
+                            };
+                            let due = proof.drops.entry(id).or_default();
+                            if owed && member.path.starts_with(root) {
+                                ensure!(paid.replace(*cause).is_none(), "twice destroyed");
+                                due.push(Portion {
+                                    index,
+                                    receipt: installed.context("missing leaf")?,
+                                });
                             }
                             continue;
                         }
                         _ => continue,
                     };
-                    child.changes.push((id, next));
+                    if changed {
+                        let kept = proof.remaining.entry(id).or_default();
+                        if let State::Full(receipt) = next {
+                            kept.push(Portion { index, receipt });
+                        }
+                    }
+                    if next != state || child.changes.is_empty() {
+                        child.changes.push((id, next));
+                    }
                     state = next;
                 }
-                let owes = member.drops() && matches!(state, State::Full(_));
                 ensure!(
-                    paid == owes.then_some(Cause::Exit(slot)),
+                    paid == (glue && matches!(state, State::Full(_))).then_some(Cause::Exit(slot)),
                     "field destruction at close"
                 );
                 proof.exit.entry(slot).or_default().push(state);

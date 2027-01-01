@@ -882,7 +882,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (11, 0, 7),
+            (12, 0, 6),
         ),
         (
             "through_account",
@@ -932,7 +932,27 @@ fn moves_and_omissions_reach_the_library() {
         (
             "through_field_routes",
             include_str!("../../rustviz-plugin/steps/73/field_routes.rs"),
-            (4, 0, 8),
+            (5, 0, 7),
+        ),
+        (
+            "paths_post",
+            include_str!("../../rustviz-plugin/steps/74/post.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "paths_district",
+            include_str!("../../rustviz-plugin/steps/74/district.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "paths_prefix",
+            include_str!("../../rustviz-plugin/steps/74/prefix.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "paths_refill",
+            include_str!("../../rustviz-plugin/steps/74/refill.rs"),
+            (7, 0, 0),
         ),
         (
             "contacts",

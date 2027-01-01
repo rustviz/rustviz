@@ -393,7 +393,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         slots.copy(&mut proof, input.local, &[outer])?;
                         let mut trail = c.trail.clone();
                         let issue = if m.is_mut() {
-                            let (index, via, event) = self.reserve(h, start, issues)?;
+                            let (index, via, event) = self.reserve(tcx, h, start, issues)?;
                             if event != Some(k) || via != outer {
                                 return Err(bad(start, "projected format issue"));
                             }
@@ -443,7 +443,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         self.evidence.arguments.insert(k, input.local.index());
                         continue;
                     }
-                    let (index, outer, event) = self.reserve(h, start, issues)?;
+                    let (index, outer, event) = self.reserve(tcx, h, start, issues)?;
                     let by = event.map(|operand| Holder::Argument { operand, call });
                     self.packed.push(Held {
                         start,
@@ -521,7 +521,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
                 slots.records(&mut proof, op, p)?;
                 let start = slots.steps[&p.borrow];
-                let (index, array_issue, event) = self.reserve(h, start, issues)?;
+                let (index, array_issue, event) = self.reserve(tcx, h, start, issues)?;
                 if event.is_some()
                     || slots.definitions[&p.references[0]] != p.borrow
                     || start >= until

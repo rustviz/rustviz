@@ -8,29 +8,42 @@ impl Loans<'_> {
     pub(super) fn record(
         &self,
         c: &Contract,
-        slot: Slot,
+        subject: history::Subject,
         name: String,
-        a: &history::Answer,
+        root: &history::Answer,
         due: &BTreeSet<Id>,
         ends: &BTreeMap<Id, &history::LoanEnd>,
         links: &mut Vec<Site>,
     ) -> Result<Line> {
         let (f, h) = (self.f, self.h);
+        let slot = subject.slot;
         let b = &f.bindings[slot];
+        let a = subject.field.map_or(root, |i| &root.fields[i]);
         let mut missing = vec![];
         let mut readable = vec![];
         let mut movable = vec![];
         let mut refill = vec![];
         // A full parent can be unavailable because one of
         // its fields is borrowed mutably. Name only usable siblings.
-        if matches!(a.state, State::Partial(_))
-            || (!a.fields.is_empty() && a.hidden_by.is_none() && !a.read)
-        {
-            let (State::Partial(installed) | State::Full(installed)) = a.state else {
+        if matches!(a.state, State::Partial(_)) || (a.hidden_by.is_none() && !a.read) {
+            let (State::Partial(installed) | State::Full(installed)) = root.state else {
                 bail!("no parent for a live loan")
             };
             for (index, member) in b.members.iter().enumerate() {
-                let child = a.fields.get(index).context("missing answer for child")?;
+                if subject
+                    .field
+                    .is_some_and(|p| p == index || !member.path.starts_with(&b.members[p].path))
+                {
+                    continue;
+                }
+                let child = root.fields.get(index).context("missing answer for child")?;
+                let enclosing =
+                    |i: usize| i != index && member.path.starts_with(&b.members[i].path);
+                if (0..index)
+                    .any(|i| enclosing(i) && matches!(root.fields[i].state, State::Moved(_)))
+                {
+                    continue;
+                }
                 let field = format!("{}.{}", b.label, member.name);
                 // members() checked the exact supplier of every
                 // read. At this break require that supplier to be in
@@ -39,7 +52,7 @@ impl Loans<'_> {
                     id == installed
                         || (id > installed
                             && matches!(&h.events[id].action,
-                        Action::WriteField{target,field,..} if target.slot==slot && field.index==index))
+                        Action::WriteField{target,field,..} if target.slot==slot && member.path.starts_with(&field.path)))
                 };
                 match child.state {
                     State::Moved(k) => {
@@ -63,13 +76,17 @@ impl Loans<'_> {
                         }
                     }
                     State::Full(k) if supplied(k) => {
-                        if child.read {
+                        if child.read && !(0..index).any(|i| enclosing(i) && root.fields[i].read) {
                             readable.push(field.clone());
                         }
-                        if child.take == Some(true) {
+                        if child.take == Some(true)
+                            && !(0..index)
+                                .any(|i| enclosing(i) && root.fields[i].take == Some(true))
+                        {
                             movable.push(field);
                         }
                     }
+                    State::Partial(k) if supplied(k) => {}
                     _ => bail!("no field receipt"),
                 }
             }
@@ -224,7 +241,15 @@ impl Loans<'_> {
             let held: BTreeSet<_> = due
                 .iter()
                 .copied()
-                .filter(|k| h.shared.loans[k].field.is_none_or(|x| x == index))
+                .filter(|k| {
+                    h.shared.loans[k].field.is_none_or(|x| {
+                        b.members[x]
+                            .path
+                            .iter()
+                            .zip(&b.members[index].path)
+                            .all(|(a, b)| a == b)
+                    })
+                })
                 .collect();
             ensure!(
                 held == a.demands.iter().map(|d| d.issue).collect(),
@@ -234,6 +259,7 @@ impl Loans<'_> {
                 matches!(h.events[k].action,Action::Borrow{access,..}
                 if access.kind==BorrowKind::Mutable)
             });
+            let mut absent = None;
             let lost = match a.state {
                 State::Moved(k) => {
                     let Action::Read {
@@ -246,19 +272,47 @@ impl Loans<'_> {
                         bail!("no transfer of child")
                     };
                     ensure!(
-                        source.slot == slot && field.as_ref().is_none_or(|s| s.index == index),
+                        source.slot == slot
+                            && field
+                                .as_ref()
+                                .is_none_or(|s| b.members[index].path.starts_with(&s.path)),
                         "wrong departure"
                     );
                     links.push(source.token);
                     links.extend(field.iter().map(|s| s.token));
+                    if let Some(parent) = field.as_ref().filter(|s| s.index != index) {
+                        ensure!(
+                            root.fields[parent.index].state == a.state,
+                            "different ancestor move"
+                        );
+                        absent = Some(format!("{}.{}", b.label, b.members[parent.index].name));
+                    }
                     Some(h.events[k].row)
                 }
                 State::Full(_) | State::Empty => None,
-                State::Partial(_) => bail!("nested field"),
+                State::Partial(_) => None,
             };
-            let line = if !held.is_empty() {
-                ensure!(matches!(a.state, State::Full(_)), "loan over a hole");
-                self.record(c, slot, name, a, &held, ends, &mut links)?
+            let line = if !held.is_empty() || matches!(a.state, State::Partial(_)) {
+                ensure!(
+                    matches!(a.state, State::Full(_) | State::Partial(_)),
+                    "loan over a hole"
+                );
+                self.record(
+                    c,
+                    history::Subject::member(slot, index),
+                    name,
+                    root,
+                    &held,
+                    ends,
+                    &mut links,
+                )?
+            } else if let Some(owner) = absent {
+                Line::MissingRoot {
+                    owner,
+                    field: name,
+                    moved: lost,
+                    hidden,
+                }
             } else if matches!(root.state, State::Empty | State::Moved(_)) {
                 ensure!(a.state == root.state, "child outliving parent");
                 Line::MissingRoot {

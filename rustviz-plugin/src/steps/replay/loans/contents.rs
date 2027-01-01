@@ -63,7 +63,7 @@ impl Walk<'_, '_> {
                 } => live
                     .get_mut(&target.slot)
                     .ok_or(bad(id, "missing parent"))?
-                    .install(&[field.index], id),
+                    .install(&field.path, id),
                 Load {
                     source,
                     receipt,
@@ -88,7 +88,7 @@ impl Walk<'_, '_> {
                         .filter(|c| c.receipt == Some(receipt))
                         .and_then(|c| c.root.as_ref())
                         .ok_or(bad(id, "access through wrong pointer"))?;
-                    let p = base.clone().select(field.as_ref().map(|s| s.index));
+                    let p = base.clone().select(field.as_ref());
                     h.shared.contents.insert(id, reaching(&p)?);
                     if matches!(event.action, Store { .. }) {
                         live.get_mut(&p.root)
@@ -126,11 +126,14 @@ impl Walk<'_, '_> {
                     cause: Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. },
                 } if !self.outline.vars[slot].kind.is_reference() => {
                     let place = match &event.action {
-                        Read { field: Some(f), .. } => Object::root(slot).select(Some(f.index)),
+                        Read { field: Some(f), .. } => Object::root(slot).select(Some(f)),
                         Drop {
                             cause: Cause::Field { index, .. },
                             ..
-                        } => Object::root(slot).select(Some(*index)),
+                        } => Object {
+                            root: slot,
+                            path: self.outline.vars[slot].members[*index].path.clone(),
+                        },
                         _ => Object::root(slot),
                     };
                     let c = reaching(&place)?;

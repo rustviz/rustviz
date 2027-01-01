@@ -58,7 +58,8 @@ impl Basis<'_> {
                     m.definition == f.definition && m.visible && f.ty == Kind::Value(want.clone()),
                     "mistyped field address"
                 );
-                steps.push((f.index, &m.name, *source, f.token));
+                ensure!(f.path == m.path, "wrong chain of field indices");
+                steps.push((&m.path, &m.name, *source, f.token));
             } else {
                 let (Kind::Value(t) | Kind::Mutable(t) | Kind::Shared(t)) = &owner.ty;
                 ensure!(want == t, "incompatible pointee");
@@ -84,7 +85,7 @@ impl Basis<'_> {
         for (index, member, base, token) in steps.into_iter().rev() {
             name.push('.');
             name.push_str(member);
-            path.push(index);
+            path.extend_from_slice(index);
             links.extend([base.token, token]);
         }
         let referent = if reference(&b[root].ty) && !input_selected {
@@ -125,12 +126,13 @@ impl Basis<'_> {
         }
         let address = |id| targets.get(&id).cloned().context("untraceable address");
         for (id, e) in self.events.iter().enumerate() {
-            // Direct writes reach at most the first level. Only
-            // indirect operations can supersede that receipt.
+            // A field can keep its own receipt while a contained
+            // field gets a new one. Inspect both the actual receipt
+            // and the most recent change on any comparable path.
             let current = |object: Object| -> Result<Contents> {
                 let root = object.root;
                 let last = latest[root].context("no current contents")?;
-                let since = if let Some(i) = object.path.first() {
+                let since = if !object.path.is_empty() {
                     let base = if reference(&f.bindings[root].ty) {
                         ensure!(
                             root < f.parameters
@@ -139,8 +141,13 @@ impl Basis<'_> {
                         );
                         root
                     } else {
-                        let c = children[root].get(*i).context("missing field")?;
-                        let State::Full(k) = c.before(id)? else {
+                        let index = f.bindings[root]
+                            .members
+                            .iter()
+                            .position(|m| m.path == object.path)
+                            .context("unknown addressed field")?;
+                        let c = children[root].get(index).context("missing field")?;
+                        let (State::Full(k) | State::Partial(k)) = c.before(id)? else {
                             bail!("no contents in field")
                         };
                         k
@@ -164,6 +171,15 @@ impl Basis<'_> {
                     if !reference(&f.bindings[target.slot].ty) =>
                 {
                     latest[target.slot] = Some(id);
+                    if let WriteField { field, .. } = &e.action {
+                        opaque.insert(
+                            Object {
+                                root: target.slot,
+                                path: field.path.clone(),
+                            },
+                            id,
+                        );
+                    }
                 }
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
 
@@ -205,7 +221,7 @@ impl Basis<'_> {
                                 m.definition == s.definition && m.visible,
                                 "wrong projected object"
                             );
-                            root.path.push(s.index);
+                            root.path.extend_from_slice(&m.path);
                             label = label.map(|base| format!("{base}.{}", m.name));
                             s.ty.clone()
                         }
@@ -272,7 +288,17 @@ impl Basis<'_> {
                         } => Some(*index),
                         _ => None,
                     };
-                    let old = current(Object::root(*slot).select(index))?;
+                    let mut p = Object::root(*slot);
+                    if let Some(i) = index {
+                        p.path.clone_from(
+                            &f.bindings[*slot]
+                                .members
+                                .get(i)
+                                .context("absent selected contents")?
+                                .path,
+                        );
+                    }
+                    let old = current(p)?;
                     if old.since != *receipt {
                         need = Some(old);
                     }
@@ -315,7 +341,7 @@ impl Basis<'_> {
                                     Object::root(source.slot)
                                 };
                                 if let Some(field) = field {
-                                    p.path.push(field.index);
+                                    p.path.extend_from_slice(&field.path);
                                 }
                                 p
                             }

@@ -104,12 +104,14 @@ impl Basis<'_> {
                     };
                     last.insert(root, id);
                     let addr = Subject::member(slot, field.index);
-                    let child = children[slot]
-                        .get(field.index)
-                        .context("unknown destination")?;
                     let at = replaced.remove(&addr).unwrap_or(id);
-                    if let State::Full(k) = child.before(at)? {
-                        displaced.insert((at, addr), k);
+                    for (i, c) in children[slot].iter().enumerate() {
+                        let other = &f.bindings[slot].members[i].path;
+                        if field.path.iter().zip(other).all(|(x, y)| x == y) {
+                            if let State::Full(k) = c.before(at)? {
+                                displaced.insert((at, Subject::member(slot, i)), k);
+                            }
+                        }
                     }
                     displaced.insert((at, Subject::root(slot)), root);
                     let mut state = State::Full(root);

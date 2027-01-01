@@ -14,12 +14,15 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
         } => BorrowKind::Reserved,
         _ => return Err((UnsupportedValue, at)),
     };
-    let through = match p.projection.as_ref() {
-        [] | [mir::ProjectionElem::Field(..)] => false,
-        [mir::ProjectionElem::Deref]
-        | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(..)] => true,
-        _ => return Err((Projection, at)),
-    };
+    let through = p.is_indirect();
+    let fields = &p.projection[usize::from(through)..];
+    if (through && !matches!(p.projection.first(), Some(mir::ProjectionElem::Deref)))
+        || !fields
+            .iter()
+            .all(|x| matches!(x, mir::ProjectionElem::Field(..)))
+    {
+        return Err((Projection, at));
+    }
     Ok(Access { kind, through })
 }
 

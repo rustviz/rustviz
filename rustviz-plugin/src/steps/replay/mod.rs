@@ -153,20 +153,30 @@ impl<'tcx> Machine<'_, 'tcx> {
         let children = &self.children[slot];
         match field {
             Some(_) if self.outline.vars[slot].kind.is_reference() => Ok(root),
-            Some(f) => children
-                .get(f.index)
-                .copied()
-                .flatten()
-                .ok_or(Error::Ownership),
+            Some(f) => {
+                let tree = self.outline.vars[slot].members.subtree(Some(f.index));
+                if children[tree].iter().any(Option::is_none) {
+                    return Err(Error::Ownership);
+                }
+                children[f.index].ok_or(Error::Ownership)
+            }
             None if children.iter().all(Option::is_some) => Ok(root),
             None => Err(Error::Ownership),
         }
     }
 
-    fn field_at(&self, p: mir::Place<'tcx>, token: Site, at: Span) -> Check<Selection> {
-        let f = lowered::selection(self.tcx, self.body, self.file, p, token, at)
-            .ok_or(Error::Operand)?;
+    fn field_at(&self, p: mir::Place<'tcx>, base: Site, token: Site, at: Span) -> Check<Selection> {
         let slot = self.outline.named(p.local).ok_or(Error::Binding)?;
+        let f = lowered::selection(
+            self.tcx,
+            self.body,
+            self.file,
+            p,
+            (base, token),
+            &self.outline.vars[slot].members,
+            at,
+        )
+        .ok_or(Error::Operand)?;
         let d = self.outline.vars[slot]
             .members
             .get(f.index)
@@ -188,14 +198,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             (
                 TargetPath::Through(Some(site)),
-                [mir::PlaceElem::Deref, mir::PlaceElem::Field(..)],
+                [mir::PlaceElem::Deref, mir::PlaceElem::Field(..), ..],
             ) if matches!(self.outline.vars[slot].kind, Kind::Mutable(_)) => {
-                self.field_at(p, site, at).map(Some)
+                self.field_at(p, dest.place.token, site, at).map(Some)
             }
-            (TargetPath::Field(site), [mir::PlaceElem::Field(..)])
+            (TargetPath::Field(site), [mir::PlaceElem::Field(..), ..])
                 if self.outline.vars[slot].mutable =>
             {
-                self.field_at(p, site, at).map(Some)
+                self.field_at(p, dest.place.token, site, at).map(Some)
             }
             _ => Err(Error::Destination),
         }
@@ -214,7 +224,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             .file
             .projected(span, address, p.is_indirect())
             .ok_or(Error::Source)?;
-        Ok((base, self.field_at(p, token, span)?))
+        Ok((base, self.field_at(p, base, token, span)?))
     }
 
     fn operand(&mut self, operand: &Operand<'tcx>, span: Span) -> Check<Value> {
@@ -318,7 +328,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         let mode = if moved {
             if let Some(f) = &field {
-                self.children[slot][f.index] = None;
+                self.children[slot][self.outline.vars[slot].members.subtree(Some(f.index))]
+                    .fill(None);
             } else {
                 self.named[slot] = None;
             }
@@ -373,11 +384,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                     field: field.cloned(),
                     receipt: value,
                 },
-                [mir::PlaceElem::Field(i, _)] => Drop {
+                [mir::PlaceElem::Field(..), ..] => Drop {
                     value,
                     cause: Cause::Field {
                         slot,
-                        index: i.index(),
+                        index: field.ok_or(Error::Destination)?.index,
                     },
                 },
                 _ => return Err(Error::Destination),
@@ -474,7 +485,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                         input: value.input,
                     },
                 );
-                self.children[slot][i] = Some(k);
+                let members = &self.outline.vars[slot].members;
+                if members
+                    .parent_of(i)
+                    .is_some_and(|j| self.children[slot][j].is_none())
+                {
+                    return Err(Error::Ownership);
+                }
+                self.children[slot][members.subtree(Some(i))].fill(Some(k));
                 self.last_store = Some((target.token, row));
                 return Ok(());
             }
@@ -815,53 +833,79 @@ impl<'tcx> Machine<'_, 'tcx> {
         };
         let survives = kept.is_some();
         if let Some(slot) = self.outline.named(local) {
-            let live = if let (false, Some((index, _, _))) =
-                (through, lowered::member(self.tcx, self.body, p))
-            {
-                if self.named[slot].is_none()
-                    || kept.as_ref().is_some_and(|d| d.fields.is_some())
-                    || !self.outline.vars[slot]
-                        .members
-                        .get(index)
-                        .is_some_and(Member::drops)
-                {
-                    return Err(Error::RuntimeDrop);
-                }
-                self.children[slot][index].take()
-            } else if through {
+            let members = self.outline.vars[slot].owned();
+            let live = if through {
                 if kept.as_ref().is_some_and(|d| d.fields.is_some()) {
                     return Err(Error::RuntimeDrop);
                 }
                 Some(self.named[slot].ok_or(Error::Ownership)?)
             } else {
-                let root = self.named[slot].take();
-                let members = self.outline.vars[slot].owned();
-                if root.is_some() && !members.is_empty() {
-                    // An unexpanded Drop invokes precisely the
-                    // record's full glue. A move of a non-Copy tag
-                    // with no destructor leaves that list unchanged.
-                    let glue: Vec<_> = members
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, m)| m.drops().then_some(i))
-                        .collect();
-                    let due = glue
-                        .iter()
-                        .copied()
-                        .filter(|&i| self.children[slot][i].is_some());
-                    let actual = kept
-                        .as_ref()
-                        .map(|d| d.fields.as_deref().unwrap_or(&glue))
-                        .unwrap_or_default();
-                    if survives == actual.is_empty() || !actual.iter().copied().eq(due) {
+                let at = if p.projection.is_empty() {
+                    None
+                } else {
+                    let (path, _, _) =
+                        lowered::member(self.tcx, self.body, p).ok_or(Error::RuntimeDrop)?;
+                    let i = members.index_of(&path).ok_or(Error::RuntimeDrop)?;
+                    if !members[i].drops() || self.named[slot].is_none() {
                         return Err(Error::RuntimeDrop);
                     }
-                    root.filter(|_| survives)
+                    Some(i)
+                };
+                let receipt = match at {
+                    None => self.named[slot].take(),
+                    Some(i) => self.children[slot][i],
+                };
+                if receipt.is_some() && !members.is_empty() {
+                    // A retained instruction pays the glue of its entire
+                    // projected subtree. Two instructions may neither
+                    // overlap nor skip any remaining destructible leaf.
+                    let glue = |i: Option<usize>| {
+                        members
+                            .subtree(i)
+                            .filter(|&j| members.leaf(j) && members[j].drops())
+                    };
+                    let mut due = glue(at).filter(|&i| self.children[slot][i].is_some());
+                    let mut pay = |i| {
+                        let mut count = 0;
+                        for j in glue(i) {
+                            if due.next() != Some(j) {
+                                return Err(Error::RuntimeDrop);
+                            }
+                            count += 1;
+                        }
+                        if count == 0 {
+                            return Err(Error::RuntimeDrop);
+                        }
+                        Ok(())
+                    };
+                    if let Some(group) = &kept {
+                        if let Some(paths) = &group.fields {
+                            if paths.is_empty() {
+                                return Err(Error::RuntimeDrop);
+                            }
+                            for path in paths {
+                                let i = members.index_of(path).ok_or(Error::RuntimeDrop)?;
+                                if at == Some(i) || !members.contains_path(at, i) {
+                                    return Err(Error::RuntimeDrop);
+                                }
+                                pay(Some(i))?;
+                            }
+                        } else {
+                            pay(at)?;
+                        }
+                    }
+                    if due.next().is_some() {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    if let Some(i) = at {
+                        self.children[slot][members.subtree(Some(i))].fill(None);
+                    }
+                    receipt.filter(|_| survives)
                 } else {
                     if kept.as_ref().is_some_and(|d| d.fields.is_some()) {
                         return Err(Error::RuntimeDrop);
                     }
-                    root
+                    receipt
                 }
             };
             if survives != live.is_some() {

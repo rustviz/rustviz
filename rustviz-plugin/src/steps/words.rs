@@ -1307,7 +1307,6 @@ pub enum FieldLimit {
     Number,
     Update,
     Reference,
-    Nested,
     Through,
     Temporary,
     Packed,
@@ -1356,7 +1355,6 @@ impl Notice {
             Self::Field(FieldLimit::Number) => "a field is named by number",
             Self::Field(FieldLimit::Update) => "an update takes fields from another value",
             Self::Field(FieldLimit::Reference) => "a struct has a reference field",
-            Self::Field(FieldLimit::Nested) => "an access goes through two fields",
             Self::Field(FieldLimit::Through) => {
                 "a field needs a dereference other than through one reference variable"
             }

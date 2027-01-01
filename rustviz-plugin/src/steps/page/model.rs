@@ -187,6 +187,9 @@ pub(super) struct Body {
     pub omitted: std::collections::BTreeSet<Slot>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub tokens: Vec<(Site, Port)>,
+    // A field link has one logical number. Each selector on
+    // the way to the final token has its own source range.
+    pub prefixes: BTreeMap<(usize, usize), Vec<Site>>,
     pub moments: Vec<Moment>,
     pub intervals: Vec<Vec<Interval>>,
 }

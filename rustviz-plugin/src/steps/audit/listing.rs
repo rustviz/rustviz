@@ -403,7 +403,6 @@ fn expression(
                 (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
                 (_, E::Field(base, ident)) if self.at(e) => match why {
                     Number => ident.name.as_str().parse::<usize>().is_ok(),
-                    Nested => matches!(base.kind, E::Field(..)),
                     Packed => {
                         matches!(self.types.expr_ty_adjusted(base).kind(), rustc_middle::ty::Adt(d,_) if d.repr().packed())
                     }
@@ -544,23 +543,14 @@ fn expression(
             if !p.span.from_expansion() && (self.locate)(p.span) == Some(self.site) {
                 self.found = match self.reason {
                     Reason::MembersLimit(measured) => {
-                        use rustc_middle::ty;
                         let hir::PatKind::Binding(_, _, ident, _) = p.kind else {
                             return;
                         };
-                        let ty::Adt(d, _) = *self.types.pat_ty(p).peel_refs().kind() else {
-                            return;
-                        };
-                        d.is_struct()
-                            && d.did().is_local()
-                            && !d.repr().packed()
-                            && d.non_enum_variant().ctor.is_none()
-                            && d.all_fields().fold(0usize, |bytes, f| {
-                                bytes
-                                    .saturating_add(ident.name.as_str().len())
-                                    .saturating_add(f.name.as_str().len())
-                                    .saturating_add(crate::steps::history::Member::OVERHEAD)
-                            }) == measured
+                        fields::over_budget(
+                            self.tcx,
+                            self.types.pat_ty(p),
+                            ident.name.as_str().len(),
+                        ) == Some(measured)
                     }
                     Reason::FieldUse(FieldLimit::Pattern) => {
                         matches!(p.kind, hir::PatKind::Struct(..))

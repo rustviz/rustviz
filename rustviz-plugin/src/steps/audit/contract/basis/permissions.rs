@@ -138,7 +138,10 @@ impl Basis<'_> {
                         else {
                             bail!("missing field issue")
                         };
-                        if field.as_ref().is_some_and(|s| s.index != index) {
+                        if field
+                            .as_ref()
+                            .is_some_and(|s| s.path.iter().zip(&member.path).any(|(x, y)| x != y))
+                        {
                             continue;
                         }
                         relevant.push(*d);
@@ -150,6 +153,20 @@ impl Basis<'_> {
                     let take = member.moves().then(|| {
                         readable && free && matches!(here,State::Full(k) if child.is_some_and(|c| !c.needed(k,cut)))
                     });
+                    let installed = if child.is_none() || member.path.len() == 1 {
+                        matches!(state, State::Full(_) | State::Partial(_))
+                    } else {
+                        let path = &member.path[..member.path.len() - 1];
+                        let parent = b
+                            .members
+                            .iter()
+                            .position(|m| m.path == path)
+                            .context("missing parent")?;
+                        matches!(
+                            children[slot][parent].before(cut)?,
+                            State::Full(_) | State::Partial(_)
+                        )
+                    };
                     fields.push(Answer {
                         fields: vec![],
                         state: here,
@@ -165,7 +182,7 @@ impl Basis<'_> {
                             && free
                             && writable
                             && invalid.is_none()
-                            && matches!(state, State::Full(_) | State::Partial(_)),
+                            && installed,
                     });
                 }
                 slots.push(Answer {
@@ -224,7 +241,10 @@ impl Basis<'_> {
                     continue;
                 }
                 let prior = &s.loans[&end.issue];
-                if !prior.place().overlaps(loan.place()) {
+                if !prior
+                    .place()
+                    .overlaps(loan.place(), &f.bindings[loan.owner].members)
+                {
                     continue;
                 }
                 let held = match prior.field {
@@ -261,7 +281,11 @@ impl Basis<'_> {
                 let Some(at) = s.last.get(&receipt).copied() else {
                     continue;
                 };
-                if at <= id || !s.loans[&issue].place().overlaps(loan.place()) {
+                if at <= id
+                    || !s.loans[&issue]
+                        .place()
+                        .overlaps(loan.place(), &f.bindings[loan.owner].members)
+                {
                     continue;
                 }
                 ensure!(

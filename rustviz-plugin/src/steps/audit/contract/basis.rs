@@ -30,6 +30,7 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
+    pub f: &'a Function,
     pub events: &'a [Event],
     pub literal: Option<Site>,
     pub shared: Shared,
@@ -138,7 +139,7 @@ impl<'a> Basis<'a> {
                     .get(field.index)
                     .context("missing restored member")?
                     .before(i)?;
-                if matches!(old, State::Moved(_))
+                if matches!(old, State::Moved(_) | State::Partial(_))
                     && parts
                         .remaining
                         .get(&i)
@@ -178,6 +179,7 @@ impl<'a> Basis<'a> {
             ..
         } = sources;
         Ok(Facts {
+            f: self.f,
             events: self.events,
             literal: self.literal,
             gaps,

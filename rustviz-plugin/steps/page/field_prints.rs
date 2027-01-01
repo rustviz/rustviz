@@ -118,12 +118,11 @@ fn every_exclusion_here_has_its_own_written_witness() {
     for r in &rows {
         let why = match r["name"].as_str().unwrap() {
             "before" | "after" | "make" | "size" | "take" | "lend" | "write" | "earlier"
-            | "method" | "lend_mut" => {
+            | "method" | "lend_mut" | "nested" => {
                 assert_eq!(r["decision"], "Inside");
                 continue;
             }
             "number" => "Number",
-            "nested" => "Nested",
             "through" => {
                 assert_eq!(r["decision"], "Inside");
                 let operand = &r["values"]["Ok"]["events"][1];
@@ -154,7 +153,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
             .iter()
             .filter(|r| r["drawn"] == true)
             .count(),
-        11
+        12
     );
 }
 
@@ -194,7 +193,7 @@ fn the_declaration_inventory_has_its_own_limit() {
     let inv = v["inventory"].as_array().unwrap();
     assert_eq!(inv.len(), 2);
     assert_eq!(inv[0]["notice"], "TooLong");
-    assert_eq!(inv[0]["measured"], 4690);
+    assert_eq!(inv[0]["measured"], 4114);
     assert_eq!(inv[0]["limit"], 4096);
     assert_eq!(inv[1]["drawn"], true);
 }

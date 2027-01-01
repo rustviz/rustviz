@@ -249,7 +249,7 @@ fn transfer<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<Transfer> {
     })
 }
 
-pub(super) fn members<'tcx>(
+pub(in crate::steps) fn members<'tcx>(
     tcx: TyCtxt<'tcx>,
     owner: LocalDefId,
     t: Ty<'tcx>,
@@ -263,29 +263,43 @@ pub(super) fn members<'tcx>(
     } else {
         t
     };
-    if let ty::Adt(d, args) = *record.kind() {
-        if d.is_struct()
-            && d.did().is_local()
-            && !d.repr().packed()
-            && d.non_enum_variant().ctor.is_none()
-        {
-            let prefix = Member::OVERHEAD + base.as_str().len();
-            let bytes = d.all_fields().fold(0usize, |n, f| {
-                n.saturating_add(prefix)
-                    .saturating_add(f.name.as_str().len())
-            });
-            if bytes > Member::BYTES {
-                return Err((MembersLimit(bytes), at));
-            }
-            for field in d.all_fields() {
-                result.push(Member {
-                    definition: field.did.index.as_u32(),
-                    name: spelling(tcx, field.did, field.name),
-                    transfer: transfer(tcx, field.ty(tcx, args), at)?,
-                    visible: field.vis.is_accessible_from(owner.to_def_id(), tcx),
-                });
+    // Enumerate the projections of each type, then sort by projection
+    // sequence. Only structurally exposed fields start another level.
+    let mut queue = std::collections::VecDeque::from([(record, Vec::new(), String::new(), true)]);
+    let mut bytes = 0usize;
+    while let Some((t, path, prefix, accessible)) = queue.pop_front() {
+        if let ty::Adt(d, args) = *t.kind() {
+            if d.is_struct()
+                && d.did().is_local()
+                && !d.repr().packed()
+                && d.non_enum_variant().ctor.is_none()
+            {
+                for (i, field) in d.all_fields().enumerate() {
+                    bytes = bytes
+                        .saturating_add(Member::OVERHEAD + base.as_str().len())
+                        .saturating_add(prefix.len())
+                        .saturating_add(field.name.as_str().len());
+                    if bytes > Member::BYTES {
+                        return Err((MembersLimit(bytes), at));
+                    }
+                    let name = prefix.clone() + &spelling(tcx, field.did, field.name);
+                    let inner = field.ty(tcx, args);
+                    let visible =
+                        accessible && field.vis.is_accessible_from(owner.to_def_id(), tcx);
+                    let mut next = path.clone();
+                    next.push(i);
+                    queue.push_back((inner, next.clone(), format!("{name}."), visible));
+                    result.push(Member {
+                        path: next,
+                        definition: field.did.index.as_u32(),
+                        name,
+                        transfer: transfer(tcx, inner, at)?,
+                        visible,
+                    });
+                }
             }
         }
     }
+    result.sort_unstable_by(|a, b| a.path.cmp(&b.path));
     Ok(result)
 }

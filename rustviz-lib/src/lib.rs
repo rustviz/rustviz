@@ -541,7 +541,6 @@ pub enum FieldLimit {
     Number,
     Update,
     Reference,
-    Nested,
     Through,
     Temporary,
     Packed,

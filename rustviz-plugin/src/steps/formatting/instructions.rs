@@ -347,7 +347,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let operand = self.file.original_site(self.body.source_info(loc).span)?;
             let (token, field, target) = match place.projection.as_ref() {
                 [] => (operand, None, self.ty(source)),
-                [P::Field(..)] | [P::Deref, P::Field(..)] if named => {
+                [P::Field(..), ..] | [P::Deref, P::Field(..), ..] if named => {
                     if before_call
                         && !matches!(self.ty(source).peel_refs().kind(),ty::Adt(d,_) if d.is_struct() && !d.repr().packed())
                     {
@@ -363,7 +363,15 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                         self.body,
                         self.file,
                         place,
-                        token,
+                        (root, token),
+                        &lowered::types::members(
+                            self.tcx,
+                            self.body.source.def_id().as_local()?,
+                            self.ty(source),
+                            rustc_span::Symbol::intern(""),
+                            self.inv.span,
+                        )
+                        .ok()?,
                         self.inv.span,
                     )?;
                     let target = place.ty(&self.body.local_decls, self.tcx).ty;

@@ -25,8 +25,16 @@ impl Geometry {
                 .copied()
                 .context("missing record date")
         };
-        let touches = |other: Option<usize>| {
-            other.is_none() || subject.field.is_none() || subject.field == other
+        let touches = |other: Option<usize>| match (subject.field, other) {
+            (Some(i), Some(j)) => {
+                let members = &h.f.bindings[slot].members;
+                members[i]
+                    .path
+                    .iter()
+                    .zip(&members[j].path)
+                    .all(|(a, b)| a == b)
+            }
+            _ => true,
         };
         let mut occupancy = BTreeMap::from([(start, false)]);
         for (i, event) in h.events.iter().enumerate() {
@@ -40,12 +48,11 @@ impl Geometry {
                 Action::WriteField { target, field, .. }
                     if target.slot == slot && touches(Some(field.index)) =>
                 {
-                    // At a child this installs a value unconditionally.
-                    // At the root compare all current occupants with
-                    // the independently reconstructed declaration.
-                    let present = subject.field.is_some()
-                        || h.parts.remaining.get(&i).context("no field balance")?.len()
-                            == h.parts.exit[&slot].len();
+                    let kept = h.parts.remaining.get(&i).context("no field balance")?;
+                    let present = match subject.field {
+                        Some(j) => kept.iter().any(|p| p.index == j),
+                        None => kept.len() == h.parts.exit[&slot].len(),
+                    };
                     occupancy.insert(height(i)?, present);
                 }
                 Action::Read {

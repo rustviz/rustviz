@@ -2,7 +2,7 @@
 //! reached through the pointer are different questions. Check every named
 //! root against the analyses run by borrowck, even on a silent instruction.
 use super::{Check, Error, History, Machine};
-use crate::steps::history::{Action::*, Cause, Id, Mode};
+use crate::steps::history::{Action::*, Cause, Family, Id, Mode};
 use rustc_middle::mir::StatementKind;
 use rustc_mir_dataflow::{
     impls::{EverInitializedPlaces, MaybeUninitializedPlaces},
@@ -63,41 +63,55 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
             .find_local(var.local)
             .ok_or(Error::Binding)?;
         let mut children: Vec<_> = var.owned().iter().map(|_| Child::default()).collect();
-        let mut child = data.move_paths[path].first_child;
-        while let Some(k) = child {
-            let node = &data.move_paths[k];
-            let (index, _, _) =
-                super::lowered::member(m.tcx, b, node.place).ok_or(Error::Binding)?;
-            if node.place.local != var.local
-                || node.parent != Some(path)
-                || node.first_child.is_some()
-                || children
-                    .get_mut(index)
-                    .ok_or(Error::Binding)?
-                    .path
-                    .replace(k)
-                    .is_some()
-            {
-                return Err(Error::Binding);
-            }
-            for &write in &data.init_path_map[k] {
-                let InitLocation::Statement(loc) = data.inits[write].location else {
+        // Every tracked projection witnesses its own parent. The
+        // closest tracked prefix supplies untracked initialization
+        // bits, never the identity of the selected place.
+        let members = var.owned();
+        let mut todo = vec![(path, None)];
+        while let Some((parent, prefix)) = todo.pop() {
+            let mut child = data.move_paths[parent].first_child;
+            while let Some(k) = child {
+                let node = &data.move_paths[k];
+                let (route, _, _) =
+                    super::lowered::member(m.tcx, b, node.place).ok_or(Error::Binding)?;
+                let index = members.index_of(&route).ok_or(Error::Binding)?;
+                if node.place.local != var.local
+                    || node.parent != Some(parent)
+                    || members.parent_of(index) != prefix
+                    || children
+                        .get_mut(index)
+                        .ok_or(Error::Binding)?
+                        .path
+                        .replace(k)
+                        .is_some()
+                {
                     return Err(Error::Binding);
-                };
-                if let Some(&point) = after.get(&loc) {
-                    if installs.insert((point, slot, Some(index)), write).is_some() {
-                        return Err(Error::Order);
+                }
+                for &write in &data.init_path_map[k] {
+                    let InitLocation::Statement(loc) = data.inits[write].location else {
+                        return Err(Error::Binding);
+                    };
+                    if let Some(&point) = after.get(&loc) {
+                        if installs.insert((point, slot, Some(index)), write).is_some() {
+                            return Err(Error::Order);
+                        }
                     }
                 }
-            }
-            for &moved in &data.path_map[k] {
-                if let Some(&point) = after.get(&data.moves[moved].source) {
-                    if !takes.insert((point, slot, Some(index))) {
-                        return Err(Error::Order);
+                for &moved in &data.path_map[k] {
+                    if let Some(&point) = after.get(&data.moves[moved].source) {
+                        if !takes.insert((point, slot, Some(index))) {
+                            return Err(Error::Order);
+                        }
                     }
                 }
+                todo.push((k, Some(index)));
+                child = node.next_sibling;
             }
-            child = node.next_sibling;
+        }
+        for i in 0..children.len() {
+            if children[i].path.is_none() {
+                children[i].path = members.parent_of(i).and_then(|p| children[p].path);
+            }
         }
         for &index in &data.init_path_map[path] {
             let point = match data.inits[index].location {
@@ -188,7 +202,9 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                             .remove(&(step, slot, Some(field.index)))
                             .ok_or_else(|| bad(slot))?,
                     );
-                    child.receipt = Some(id);
+                    for i in m.outline.vars[slot].members.subtree(Some(field.index)) {
+                        root.children[i].receipt = Some(id);
+                    }
                 }
                 Read {
                     source,
@@ -202,8 +218,14 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                         return Err(bad(source.slot));
                     }
                     if let Some(i) = index {
-                        if root.children[i].receipt.take() != Some(receipt) {
+                        if root.children[i].receipt != Some(receipt) {
                             return Err(bad(source.slot));
+                        }
+                        for j in m.outline.vars[source.slot].members.subtree(Some(i)) {
+                            root.children[j]
+                                .receipt
+                                .take()
+                                .ok_or_else(|| bad(source.slot))?;
                         }
                     } else {
                         if !root.full() || root.installation != Some(receipt) {
@@ -217,9 +239,12 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     cause: Cause::Field { slot, index },
                 } => {
                     if roots[slot].installation.is_none()
-                        || roots[slot].children[index].receipt.take() != Some(value)
+                        || roots[slot].children[index].receipt != Some(value)
                     {
                         return Err(bad(slot));
+                    }
+                    for j in m.outline.vars[slot].members.subtree(Some(index)) {
+                        roots[slot].children[j].receipt = None;
                     }
                 }
                 Drop {
@@ -282,23 +307,45 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 if let rustc_middle::mir::TerminatorKind::Drop { place, .. } =
                     b[loc.block].terminator().kind
                 {
-                    if let Some(slot) = place.as_local().and_then(|l| m.outline.named(l)) {
+                    if let Some(slot) = m
+                        .outline
+                        .named(place.local)
+                        .filter(|_| !place.is_indirect())
+                    {
                         let root = &mut roots[slot];
-                        if root.installation.take().is_some()
-                            && (root.children.is_empty()
-                                || m.outline.vars[slot].members.iter().zip(&root.children).any(
-                                    |(member, child)| member.drops() && child.receipt.is_some(),
-                                ))
-                        {
-                            return Err(bad(slot));
+                        let members = m.outline.vars[slot].owned();
+                        let projected = if place.projection.is_empty() {
+                            None
+                        } else {
+                            let (route, _, _) =
+                                super::lowered::member(m.tcx, b, place).ok_or_else(|| bad(slot))?;
+                            Some(members.index_of(&route).ok_or_else(|| bad(slot))?)
+                        };
+                        let still_here = match projected {
+                            None => root.installation.take().is_some(),
+                            Some(i) => {
+                                root.installation.is_some() && root.children[i].receipt.is_some()
+                            }
+                        };
+                        if still_here {
+                            for j in members.subtree(projected) {
+                                if root.children[j].receipt.take().is_some()
+                                    && members.leaf(j)
+                                    && members[j].drops()
+                                {
+                                    return Err(bad(slot));
+                                }
+                            }
+                            if members.is_empty() {
+                                return Err(bad(slot));
+                            }
                         }
                     }
                 }
             }
         }
         for (slot, root) in roots.iter().enumerate() {
-            // If no child path exists, a separate move was impossible.
-            // In that case only the parent's own bit reaches this child.
+            // Compare every node's own bit, even at a partial ancestor.
             for child in &root.children {
                 let expected = root.installation.is_none() || child.receipt.is_none();
                 if expected != uninit.get().contains(child.path.unwrap_or(root.path))

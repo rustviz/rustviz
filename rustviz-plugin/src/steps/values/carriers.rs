@@ -6,15 +6,15 @@ use crate::steps::history::{Action::*, *};
 use crate::steps::written::Place;
 use std::collections::BTreeMap;
 
-#[derive(Default)]
-struct Conflicts {
+struct Conflicts<'a> {
+    members: &'a [Member],
     // An ordinary read and a reservation obstruct only the active
     // mutable loans. Activation or a move obstructs both lists.
     shared: Vec<(Id, Option<usize>)>,
     exclusive: Vec<(Id, Option<usize>)>,
 }
 
-impl Conflicts {
+impl Conflicts<'_> {
     fn access(&mut self, losses: &mut BTreeMap<Id, (Id, Loss)>, at: Id, cause: Loss) {
         self.touch(None, losses, at, cause)
     }
@@ -27,7 +27,7 @@ impl Conflicts {
         cause: Loss,
     ) {
         let mut keep = |&(issue, child): &(Id, Option<usize>)| {
-            if child.is_some() && field.is_some() && child != field {
+            if !self.members.meet(child, field) {
                 return true;
             }
             losses.insert(issue, (at, cause));
@@ -59,7 +59,15 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         .map(|b| vec![None; b.owned().len()])
         .collect();
     let mut due = vec![0usize; f.bindings.len()];
-    let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
+    let mut pending: Vec<Conflicts> = f
+        .bindings
+        .iter()
+        .map(|b| Conflicts {
+            members: &b.members,
+            shared: vec![],
+            exclusive: vec![],
+        })
+        .collect();
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
     let mut final_use = BTreeMap::new();
@@ -178,22 +186,38 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 cause: Cause::Field { slot, index },
                 value,
             } => {
-                if !f.bindings[*slot].members[*index].drops()
-                    || fields[*slot][*index].take() != Some(*value)
-                {
+                let members = f.bindings[*slot].owned();
+                let tree = members.subtree(Some(*index));
+                let count = tree
+                    .clone()
+                    .filter(|&i| {
+                        members.leaf(i) && members[i].drops() && fields[*slot][i].is_some()
+                    })
+                    .count();
+                if count == 0 || fields[*slot][*index] != Some(*value) {
                     return Err(Error::Carrier);
                 }
-                due[*slot] = due[*slot].checked_sub(1).ok_or(Error::Carrier)?;
+                fields[*slot][tree].fill(None);
+                due[*slot] = due[*slot].checked_sub(count).ok_or(Error::Carrier)?;
                 pending[*slot].touch(Some(*index), &mut losses, id, Loss::Replace(id));
                 continue;
             }
             WriteField { target, field, .. } => {
                 let slot = target.slot;
-                let old = fields[slot][field.index].replace(id);
-                if latest[slot].is_none() || (field.ty.needs_drop() && old.is_some()) {
+                let members = f.bindings[slot].owned();
+                let tree = members.subtree(Some(field.index));
+                if latest[slot].is_none() {
                     return Err(Error::Carrier);
                 }
-                due[slot] += usize::from(field.ty.needs_drop());
+                for i in tree {
+                    let old = fields[slot][i].replace(id);
+                    if members.leaf(i) && members[i].drops() {
+                        if old.is_some() {
+                            return Err(Error::Carrier);
+                        }
+                        due[slot] += 1;
+                    }
+                }
                 pending[slot].touch(Some(field.index), &mut losses, id, Loss::Replace(id));
                 continue;
             }
@@ -227,7 +251,11 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 due[slot] = if b.owned().is_empty() {
                     usize::from(b.ty.needs_drop())
                 } else {
-                    b.members.iter().filter(|m| m.drops()).count()
+                    b.members
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, m)| b.members.leaf(*i) && m.drops())
+                        .count()
                 };
                 if !b.ty.is_reference() {
                     continue;
@@ -257,11 +285,15 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 let loss = match mode {
                     Mode::Move => {
                         if let Some(field) = field {
-                            if fields[slot][field.index].take() != Some(*receipt) {
+                            let members = f.bindings[slot].owned();
+                            if fields[slot][field.index] != Some(*receipt) {
                                 return Err(Error::Carrier);
                             }
-                            if field.ty.needs_drop() {
-                                due[slot] = due[slot].checked_sub(1).ok_or(Error::Carrier)?;
+                            for i in members.subtree(Some(field.index)) {
+                                fields[slot][i].take().ok_or(Error::Carrier)?;
+                                if members.leaf(i) && members[i].drops() {
+                                    due[slot] = due[slot].checked_sub(1).ok_or(Error::Carrier)?;
+                                }
                             }
                         } else if latest[slot].take() != Some(*receipt) {
                             return Err(Error::Carrier);
@@ -413,7 +445,7 @@ fn supplied(shared: &Shared, action: &Action) -> Check<Object> {
     } else {
         Object::root(source.slot)
     };
-    Ok(base.select(field.as_ref().map(|s| s.index)))
+    Ok(base.select(field.as_ref()))
 }
 
 // A receipt answers "is it installed?". A different log answers
@@ -452,7 +484,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 }
             }
             WriteField { target, field, .. } => {
-                versions.push((Object::root(target.slot).select(Some(field.index)), id));
+                versions.push((Object::root(target.slot).select(Some(field)), id));
             }
             Load { receipt, field, .. }
             | DropThrough { receipt, field, .. }
@@ -462,7 +494,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                     .get(receipt)
                     .cloned()
                     .ok_or(Error::Carrier)?
-                    .select(field.as_ref().map(|x| x.index));
+                    .select(field.as_ref());
                 shared.contents.insert(id, at(object.clone())?);
                 if matches!(e.action, Store { .. }) {
                     versions.push((object, id));
@@ -500,7 +532,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 receipt,
                 ..
             } if !f.bindings[source.slot].ty.is_reference() => {
-                let c = at(Object::root(source.slot).select(field.as_ref().map(|s| s.index)))?;
+                let c = at(Object::root(source.slot).select(field.as_ref()))?;
                 if c.since != *receipt {
                     shared.contents.insert(id, c);
                 }
@@ -510,12 +542,11 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 cause:
                     cause @ (Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. }),
             } => {
-                let index = if let Cause::Field { index, .. } = cause {
-                    Some(*index)
-                } else {
-                    None
-                };
-                let c = at(Object::root(*slot).select(index))?;
+                let mut p = Object::root(*slot);
+                if let Cause::Field { index, .. } = cause {
+                    p.path.clone_from(&f.bindings[*slot].members[*index].path);
+                }
+                let c = at(p)?;
                 if c.since != *value {
                     shared.contents.insert(id, c);
                 }
