@@ -297,6 +297,18 @@ impl Basis<'_> {
             }
             changes[slot].push((id, state));
         }
+        if self.part.to.is_some() {
+            // The open frame still owes every occupied droppable
+            // receipt. Already charging it at the edge is an error.
+            for (slot, revisions) in changes.iter().enumerate().take(f.parameters) {
+                if let Some(&(_, State::Full(k))) = revisions.last() {
+                    ensure!(
+                        drops(&f.bindings[slot].ty) == due.remove(&k),
+                        "wrong outstanding destruction"
+                    );
+                }
+            }
+        }
         ensure!(due.is_empty(), "missing named destruction");
         let exit = changes
             .iter()

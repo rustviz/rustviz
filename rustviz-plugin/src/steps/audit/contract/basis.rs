@@ -22,9 +22,11 @@ mod coverage;
 mod edits;
 mod family;
 mod permissions;
+mod visits;
 
 struct Basis<'a> {
     f: &'a Function,
+    part: visits::Part,
     via: &'a [Choice],
     events: &'a [Event],
     positions: &'a [usize],
@@ -36,6 +38,8 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // Only operations themselves are borrowed. The view has no way to
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
+    pub first: usize,
+    pub boundaries: Vec<visits::Boundary>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
     pub literal: Option<Site>,
@@ -67,7 +71,8 @@ impl<'a> Facts<'a> {
         // subject to a complete check by projection in blocks.
         let mut claims = Vec::new();
         let mut walks = Vec::new();
-        for path in proof.iter() {
+        let parts = visits::parts(f, proof)?;
+        for (path, part) in proof.iter().zip(&parts) {
             let history::History {
                 piece,
                 events,
@@ -77,9 +82,9 @@ impl<'a> Facts<'a> {
                 closes,
                 exit,
             } = &path.value.observed;
-            ensure!(piece.is_none(), "truncated ordinary visit");
-            claims.push((turns, shared, gaps, closes, exit));
+            claims.push((turns, shared, gaps, closes, exit, piece));
             walks.push(Basis {
+                part: *part,
                 f,
                 via: &path.via,
                 events,
@@ -95,8 +100,14 @@ impl<'a> Facts<'a> {
             .unzip();
         family::intersect(&mut visits)?;
         edits::verify(file, &mut visits, &extra)?;
+        if f.iteration.is_some() {
+            visits::uses(&mut visits, &parts)?;
+        }
         let mut discarded = BTreeMap::new();
-        for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
+        for (facts, (turns, shared, gaps, closes, exit, piece)) in visits.iter().zip(claims) {
+            if let Some(p) = piece {
+                visits::compare(facts, p)?;
+            }
             if facts.turns != *turns {
                 for (t, claimed) in facts.turns.iter().zip(turns) {
                     ensure!(
@@ -207,6 +218,7 @@ impl<'a> Basis<'a> {
             turns,
             closes,
             breaks,
+            boundaries,
             forwarded,
             discards,
         } = self.syntax(file)?;
@@ -229,6 +241,16 @@ impl<'a> Basis<'a> {
             spans,
         } = self.coverage(&sources, &turns, &later, &all)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
+        let (sites, extra): (Vec<_>, Vec<_>) = boundaries.into_iter().unzip();
+        let boundaries = sites
+            .into_iter()
+            .zip(self.gaps(file, &extra, &sources, &keepers)?)
+            .map(|(before, gap)| visits::Boundary {
+                before,
+                gap,
+                needs: BTreeMap::new(),
+            })
+            .collect();
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
         let carried = later
             .iter()
@@ -248,6 +270,8 @@ impl<'a> Basis<'a> {
         } = sources;
         Ok((
             Facts {
+                first: self.part.first,
+                boundaries,
                 events: self.events,
                 positions: self.positions,
                 turns,

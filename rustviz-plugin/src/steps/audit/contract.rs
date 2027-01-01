@@ -1135,7 +1135,7 @@ impl Contract {
         let mut discards = h.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement: Option<(Slot, Id)> = None;
-        for (i, e) in h.events.iter().enumerate() {
+        for (i, e) in h.events.iter().enumerate().skip(h.first) {
             let mut row = e.row;
             if let Some(leaf) = e.arm_value {
                 // Through a choice the supplier can precede both
@@ -1639,6 +1639,7 @@ impl Contract {
             .events
             .iter()
             .enumerate()
+            .skip(h.first)
             .filter(|(i, _)| !seen.contains(i))
         {
             match &e.action {

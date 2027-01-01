@@ -682,7 +682,7 @@ pub(super) fn body(
         }
     }
     let mut dropped = vec![None; f.bindings.len()];
-    for (id, e) in h.events.iter().enumerate() {
+    for (id, e) in h.events.iter().enumerate().skip(h.first()) {
         match &e.action {
             // The implicit copy shares its single token with the write.
             Read {
@@ -1785,7 +1785,7 @@ impl Book<'_> {
         let mut closes = h.departures().peekable();
         let mut constants = construction::constants(h).into_iter().peekable();
         let mut ends = self.releases.iter().copied().enumerate().peekable();
-        for id in 0..=h.events.len() {
+        for id in h.first()..=h.events.len() {
             while let Some((rank, release)) =
                 ends.next_if(|&(_, k)| h.shared.ends[k].at(&h.turns) < (id, usize::MAX))
             {

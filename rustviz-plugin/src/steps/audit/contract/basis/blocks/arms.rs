@@ -26,7 +26,7 @@ impl Scan<'_> {
         let subject = self.expression(test)?;
         ensure!(self.result.turns.len() == n, "dispatch inside a test");
         let points = self.basis.positions;
-        let start = points.partition_point(|&p| p <= subject_site.end);
+        let start = self.basis.cut(|&p| p <= subject_site.end);
         let input = match subject {
             Some(k) if k >= start => bail!("late test result"),
             Some(k) if matches!(self.basis.events[k].action, Action::Compute { .. }) => {
@@ -65,7 +65,7 @@ impl Scan<'_> {
         // In 2024 the end of an if-let temporary is still on the leg,
         // even on a skip. That brace can also end an outer else-if.
         let limit = e.ungrouped.end;
-        let mut end = points.partition_point(|&p| p < limit);
+        let mut end = self.basis.cut(|&p| p < limit);
         if points.get(end) == Some(&limit) {
             if let Action::Drop {
                 cause: Cause::Test { turn, completed },

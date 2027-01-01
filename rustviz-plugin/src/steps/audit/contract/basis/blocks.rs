@@ -20,6 +20,7 @@ pub(super) struct Syntax {
     pub closes: Vec<Close>,
     pub discards: Vec<(Site, Kind)>,
     pub breaks: Vec<Break>,
+    pub boundaries: Vec<(usize, Break)>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
 
@@ -32,9 +33,15 @@ struct Scan<'a> {
 }
 
 impl Basis<'_> {
+    fn cut(&self, test: impl Fn(&usize) -> bool) -> Id {
+        self.part.first + self.positions[self.part.first..].partition_point(test)
+    }
+
     pub(super) fn syntax(&self, file: &File) -> Result<Syntax> {
         ensure!(
-            self.positions.len() == self.events.len() && self.positions.is_sorted(),
+            self.positions.len() == self.events.len()
+                && self.part.first <= self.events.len()
+                && self.positions[self.part.first..].is_sorted(),
             "missing or unordered positions"
         );
         let mut scan = Scan {
@@ -44,12 +51,22 @@ impl Basis<'_> {
             front: 0,
             result: Syntax::default(),
         };
-        for slot in 0..self.f.parameters {
-            scan.need(At::Enter(slot))?;
+        if self.part.entry == 0 {
+            for slot in 0..self.f.parameters {
+                scan.need(At::Enter(slot))?;
+            }
+        } else {
+            scan.operations
+                .nth(self.part.first.checked_sub(1).context("missing prefix")?);
+            scan.front = self.part.first;
         }
-        let result = scan.scope(&self.f.body, true, None)?;
-        if self.f.result != Kind::UNIT || result.is_some() {
-            scan.need(At::Return)?;
+        if let Some(s) = &self.f.iteration {
+            scan.while_piece(s)?;
+        } else {
+            let result = scan.scope(&self.f.body, true, None)?;
+            if self.f.result != Kind::UNIT || result.is_some() {
+                scan.need(At::Return)?;
+            }
         }
         ensure!(scan.next().is_none(), "extra operation on selected way");
         ensure!(
@@ -68,6 +85,19 @@ impl Scan<'_> {
         let body = self.basis.f.body.block;
         let text = fragment(file, body).context("missing body")?;
         self.margins.sort_unstable();
+        if self.basis.f.iteration.is_some() {
+            let row = |byte| file.lines.partition_point(|&p| p <= byte);
+            for &(from, before) in &self.margins {
+                self.result.boundaries.push((
+                    before,
+                    Break {
+                        first: row(from) + 1,
+                        last: row(before),
+                        cut: self.basis.cut(|&p| p <= from),
+                    },
+                ));
+            }
+        }
         let mut margins = self.margins.iter().copied().peekable();
         let mut end = body.start;
         let mut row = body.first;
@@ -86,7 +116,7 @@ impl Scan<'_> {
                 if p <= from {
                     continue;
                 }
-                let cut = self.basis.positions.partition_point(|&point| point < p);
+                let cut = self.basis.cut(|&point| point < p);
                 if let Some(prev) = self.result.breaks.last_mut() {
                     if prev.last + 1 == row && prev.cut == cut && file.lines[prev.last - 1] > from {
                         prev.last = row;
@@ -99,6 +129,46 @@ impl Scan<'_> {
                     cut,
                 });
             }
+        }
+        Ok(())
+    }
+
+    fn while_piece(&mut self, s: &crate::steps::loops::Syntax) -> Result<()> {
+        let b = self.basis;
+        let outer = &b.f.body;
+        let e = match (&outer.statements[..], &outer.tail) {
+            ([], Some(e)) => e,
+            ([stmt], None) => {
+                let written::Action::Evaluate(e) = &stmt.action else {
+                    bail!("expected while expression")
+                };
+                ensure!(
+                    stmt.complete == e.site && stmt.site == s.statement,
+                    "wrong detached semicolon"
+                );
+                e
+            }
+            _ => bail!("different outer block"),
+        };
+        ensure!(
+            e.site == s.expression && s.outer == outer.block,
+            "different loop extent"
+        );
+        if b.part.entry == 0 {
+            self.margins
+                .push((outer.block.start + 1, s.statement.start));
+            return Ok(());
+        }
+        self.expression(e)?;
+        if b.part.to.is_none() {
+            self.margins.push((e.site.end, outer.block.end - 1));
+            self.result.closes.push(Close {
+                block: outer.block,
+                statements: vec![s.statement],
+                cut: b.cut(|&p| p < outer.block.end),
+                slots: (0..b.f.parameters).collect(),
+                outer: true,
+            });
         }
         Ok(())
     }
@@ -177,7 +247,7 @@ impl Scan<'_> {
             slots.iter().all(|&s| f.bindings[s].scope == block),
             "different declaration block"
         );
-        let cut = self.basis.positions.partition_point(|&p| p < block.end);
+        let cut = self.basis.cut(|&p| p < block.end);
         self.result.closes.push(Close {
             block,
             statements,

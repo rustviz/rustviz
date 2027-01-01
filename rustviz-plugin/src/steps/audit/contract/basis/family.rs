@@ -29,7 +29,7 @@ impl Basis<'_> {
         for (n, t) in turns.iter().enumerate().rev() {
             let cut = t.start;
             for peer in peers {
-                if peer.via.get(..n) != Some(&self.via[..n]) {
+                if peer.part.entry != self.part.entry || peer.via.get(..n) != Some(&self.via[..n]) {
                     continue;
                 }
                 ensure!(
@@ -188,7 +188,12 @@ pub(super) fn intersect(facts: &mut [Facts<'_>]) -> Result<()> {
     let mut at = BTreeMap::<_, Vec<_>>::new();
     for f in facts {
         for g in &mut f.gaps {
-            at.entry(g.first).or_default().push(g);
+            at.entry((g.first, None)).or_default().push(g);
+        }
+        for b in &mut f.boundaries {
+            at.entry((b.gap.first, Some(b.before)))
+                .or_default()
+                .push(&mut b.gap);
         }
     }
     for group in at.values_mut() {

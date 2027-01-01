@@ -17,7 +17,7 @@ impl Basis<'_> {
             let mut visible = BTreeMap::new();
             let mut active = Vec::new();
             for (slot, b) in self.f.bindings.iter().enumerate() {
-                if !s.changes[slot].is_empty() && b.declared.last < first && first <= b.scope.last {
+                if !s.changes[slot].is_empty() && b.declared.last < first && last <= b.scope.last {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }

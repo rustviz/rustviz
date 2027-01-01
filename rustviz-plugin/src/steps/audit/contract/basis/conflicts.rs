@@ -41,7 +41,11 @@ impl Basis<'_> {
         ensure!(
             end.iter()
                 .zip(&s.changes)
-                .all(|(at, v)| at.is_none() == v.is_empty()),
+                .enumerate()
+                .all(|(slot,(at,v))| {
+                    let open = self.part.to.is_some() && self.f.bindings[slot].scope == self.f.body.block;
+                    at.is_none() == (v.is_empty() || open)
+                }),
             "missing or extra closing brace"
         );
         let mut next = vec![Next::default(); end.len()];
