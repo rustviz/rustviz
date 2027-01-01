@@ -1133,7 +1133,7 @@ impl Outline {
             borrows,
             loads,
             stores: stores.into(),
-            stages: stages(file, b, formats, &slot, choices, arguments)?,
+            stages: stages(file, b, program, &slot, choices, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -1177,7 +1177,7 @@ struct Argument {
 fn stages(
     file: &File,
     b: &Body<'_>,
-    formats: &crate::steps::formatting::instructions::Program,
+    program: &lowered::Program,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
     arguments: Vec<Argument>,
@@ -1249,10 +1249,9 @@ fn stages(
 
         // The same call can receive several selected values. Require
         // the exact operand position as well as the call token.
-        // No package operation consumes an argument choice. Its
-        // callee has a generated span and its operands belong to
-        // the expansion checked by the instruction reader.
-        if !by_call.is_empty() && !formats.steps.contains_key(&b.terminator_loc(block)) {
+        // A generated call has only its expansion's own inputs.
+        // The ordinary consumer must use a written callee.
+        if !by_call.is_empty() && program.invocation(b.terminator_loc(block)).is_none() {
             let TerminatorKind::Call {
                 func: Operand::Constant(callee),
                 args,

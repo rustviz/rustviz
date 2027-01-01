@@ -539,14 +539,14 @@ fn two_format_calls_share_a_destination_but_never_a_package() {
             }
             jumps += usize::from(role == Role::Leave);
             formats.steps.insert(at, (1 - id, role));
-            let error = formats.visits(&facts.body, &code.normal).unwrap_err();
+            let error =
+                lowered::same_visits(&facts.body, &code.normal, formats.parts()).unwrap_err();
             assert_eq!(error.1, facts.body.source_info(at).span);
             formats.steps.insert(at, (id, role));
         }
         assert!(jumps > 0);
         assert_eq!(storage, 2 * formats.private.len());
-        formats
-            .visits(&facts.body, &code.normal)
+        lowered::same_visits(&facts.body, &code.normal, formats.parts())
             .map_err(|e| e.0)
             .unwrap();
 

@@ -1658,6 +1658,21 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "one_item",
+            include_str!("../../rustviz-plugin/steps/46/one_item.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "which_bag",
+            include_str!("../../rustviz-plugin/steps/46/which_bag.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "nothing",
+            include_str!("../../rustviz-plugin/steps/46/nothing.rs"),
+            (2, 0, 0),
+        ),
+        (
             "unkept",
             include_str!("../../rustviz-plugin/steps/45/unkept.rs"),
             (2, 0, 0),

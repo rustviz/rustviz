@@ -489,6 +489,16 @@ fn scope(
             Action::Let { slot, .. } if bindings[*slot].ty.is_mutable_reference() => {
                 return Err((Branch, s.site))
             }
+            // With no fields and a direct initializer, the
+            // construction and the first receipt are adjacent.
+            Action::Let {
+                value:
+                    Some(Expr {
+                        form: Form::Build { fields, .. },
+                        ..
+                    }),
+                ..
+            } if fields.is_empty() => Cost::ONE,
             Action::Let { value: Some(e), .. } => {
                 expression(e, within(Position::Result), bindings)?
             }
