@@ -8,6 +8,7 @@ mod both;
 mod choices;
 mod grouping;
 mod inside;
+mod key;
 mod stops;
 
 fn draw(example: &str) -> Value {
@@ -19,6 +20,9 @@ fn draw(example: &str) -> Value {
     let mut ids = BTreeSet::new();
     for field in ["code_panel", "timeline_panel"] {
         let doc = Document::parse(page[field].as_str().unwrap()).unwrap();
+        if field == "timeline_panel" {
+            key::check_coverage(&doc);
+        }
         let height = format!("{}px", page["height"]);
         assert_eq!(
             doc.root_element().attribute("height"),
@@ -2495,7 +2499,7 @@ fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
         assert_eq!(
             header.attribute("data-tooltip-text"),
             Some(
-                "s can still have a value here, so the result of the `if` has a column of its own."
+                "s can still have a value here, so the result of the if expression has a column of its own."
             )
         );
         assert_eq!(
@@ -2634,7 +2638,9 @@ fn look_for_an_old_value_throughout_the_expression() {
         .unwrap();
     assert_eq!(
         header.attribute("data-tooltip-text"),
-        Some("s can have a value here, so the result of the `if` has a column of its own.")
+        Some(
+            "s can have a value here, so the result of the if expression has a column of its own."
+        )
     );
     assert_eq!(
         details(header)["pieces"],
@@ -2878,7 +2884,9 @@ fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
     .enumerate()
     {
         let h = heads[i];
-        let why=format!("s can still have a value here, so the result of the `{keyword}` has a column of its own.");
+        let why = format!(
+            "s can still have a value here, so the result of the {keyword} expression has a column of its own."
+        );
         assert_eq!(h.attribute("data-tooltip-text"), Some(why.as_str()));
         assert_eq!(
             details(h)["pieces"],

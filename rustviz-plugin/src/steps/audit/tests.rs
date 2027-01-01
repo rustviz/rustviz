@@ -1877,6 +1877,10 @@ fn an_empty_name_on_entry_needs_an_inner_write_to_explain_a_separate_column() {
         publish(tcx, &file, &records, draft()).unwrap();
         for (a, b) in [
             ("can have a value here", "can still have a value here"),
+            (
+                "the result of the if expression has a column",
+                "the result of the `if` has a column",
+            ),
             ("[[5,8,9]]", "[[8,8,9]]"),
             ("[[8,8,9]]", "[[5,8,9]]"),
         ] {

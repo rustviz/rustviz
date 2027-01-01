@@ -296,7 +296,7 @@ execution. [Nested blocks and shadowing](rustviz-plugin/steps/8-scopes.md)
 give each declaration its own column. A direct final `return e;` is
 treated like the function's last expression. [Arithmetic and comparisons](rustviz-plugin/steps/9-operators.md)
 show where the result goes. A read used only in a calculation or
-comparison has no mark. A compile error gives rustc's diagnostic.
+comparison has no arrow of its own. A compile error gives rustc's diagnostic.
 
 [Shared references](rustviz-plugin/steps/10-shared.md) can be copied
 and [passed to a function](rustviz-plugin/steps/11-calls.md).
@@ -427,11 +427,17 @@ holds a String whichever way you came.
 The stroke below the join answers for all ways through it. A hollow
 triangle marks a drop on some ways, a filled triangle a drop on every
 way through that dot. Point to a leg to follow it across the columns.
-Tap to keep the choice, tap again to release it or press Escape to clear.
+Click or tap to keep the choice. Repeat to release it or press Escape to clear.
 A hollow triangle gets a ring if all the selected ways reach the dot
 and drop there. The permissions below the join stay the same.
 [Printing](rustviz-plugin/steps/39-paper.md) shows all ways again,
 even when you have pinned one on screen.
+In the book and playground, **Drawing key** shows
+[the signs from the drawings](rustviz-plugin/steps/40-key.md).
+Compare the ring on a column with the one on the dashed arrow
+in [either](rustviz-plugin/steps/28/either_owner.rs).
+How many borrows end at `show`?
+
 A line on an arm answers for a new statement in that arm.
 Beside the other arm’s code the connection goes pale. At
 [the closing brace](rustviz-plugin/steps/35/ink_on_arms.rs)

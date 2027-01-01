@@ -1169,7 +1169,7 @@ impl Claim {
                 still,
             } => {
                 let qualifier = if *still { " still" } else { "" };
-                format!("{name} can{qualifier} have a value here, so the result of the `{keyword}` has a column of its own.")
+                format!("{name} can{qualifier} have a value here, so the result of the {keyword} expression has a column of its own.")
             }
             OldValue(name, ty) => {
                 let noun = if *ty == Kind::STRING {

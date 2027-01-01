@@ -737,7 +737,7 @@ impl Reader<'_> {
                     self.take(" still")?;
                 }
                 self.take(format!(
-                    " have a value here, so the result of the `{keyword}` has a column of its own"
+                    " have a value here, so the result of the {keyword} expression has a column of its own"
                 ))?;
             }
             OldValue(name, ty) => {

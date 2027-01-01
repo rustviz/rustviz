@@ -896,7 +896,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     details.pieces.len() == 2
                 );
                 assert!(details.items[0].text.ends_with(&format!(
-                    "the result of the `{word}` has a column of its own."
+                    "the result of the {word} expression has a column of its own."
                 )));
             }
             "header" => {
