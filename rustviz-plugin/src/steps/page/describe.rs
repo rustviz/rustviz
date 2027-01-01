@@ -203,18 +203,18 @@ impl Book<'_> {
             };
             let reference = &h.shared.references[&receipt];
             let origin = reference.origin;
-            let k = reference.obstacle().expect("lost public loan");
             let via = if let Origin::Result(id) = origin {
                 let call = self.via(origin, &mut links).expect("result supplier");
+                let k = reference.obstacle().expect("lost public loan");
+                for &other in &h.shared.results[&id] {
+                    if other != k {
+                        links.push(argument(h, other));
+                    }
+                }
                 Some((call, self.result_owners(id)))
             } else {
                 None
             };
-            for &other in origin.issues(&h.shared.results) {
-                if other != k {
-                    links.push(argument(h, other));
-                }
-            }
             links.extend([owner.token, loss.source.token, loss.site]);
             Claim::Invalid {
                 via,

@@ -685,7 +685,7 @@ impl Contract {
                                 ensure!(self.columns[q].kind == *shared, "changed shared target");
                                 Claim::SameValue(self.name(dest).into(), who)
                             }
-                            Call(_) => Claim::Copy(who, target),
+                            Call(_) | Caller => Claim::Copy(who, target),
                             _ => bail!("missing shared destination"),
                         }
                     }
@@ -1487,6 +1487,19 @@ impl Contract {
                         _ => None,
                     };
                     ensure!(supplied == written, "returned field");
+                    if let Read {
+                        source,
+                        mode: Mode::Share,
+                        ..
+                    } = h.events[*k].action
+                    {
+                        if !h.shared.slices.contains(k) {
+                            ensure!(
+                                f.bindings[source.slot].ty == f.result,
+                                "changed shared return"
+                            );
+                        }
+                    }
                     c.use_input(h, *k, Destination::Return, &mut seen)?
                 }
                 Return { input } => {

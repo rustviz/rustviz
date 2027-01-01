@@ -1393,7 +1393,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     // At a result, check the call and all its required loans.
                     // A plain reference instead follows the received pointers
                     // above, including the loan through each intermediate name.
-                    if !branching && evidence.len() > 3 {
+                    if !branching && results.contains_key(&evidence[0]) {
                         let [via, others @ .., _, _, _] = evidence else {
                             unreachable!()
                         };
@@ -1414,6 +1414,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         }
                     } else {
                         assert!(!sentence.contains(" would keep "));
+                        if !branching {
+                            assert_eq!(evidence.len(), 3, "{name} {sentence}");
+                        }
                     }
                     assert!(path.contains(&issued), "{name} {sentence}");
                     let was_mutable = exclusive_issues.contains(&issue[0]);

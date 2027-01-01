@@ -598,18 +598,21 @@ impl Loans<'_> {
                             owners.contains(&f.bindings[o.owner].label),
                             "missing invalidated owner"
                         );
+                        // A conflict on an ancestor of a reborrow
+                        // still has just one path. Only a result
+                        // can need another independent input here.
+                        for &input in witnesses::issues(h, &origin)? {
+                            if input != o.issue {
+                                let Action::Borrow { source, .. } = h.events[input].action else {
+                                    bail!("not a required loan")
+                                };
+                                links.push(source.token);
+                            }
+                        }
                         Some((call, owners.clone()))
                     } else {
                         None
                     };
-                    for &id in witnesses::issues(h, &origin)? {
-                        if id != o.issue {
-                            let Action::Borrow { source, .. } = h.events[id].action else {
-                                bail!("not a required loan")
-                            };
-                            links.push(source.token);
-                        }
-                    }
                     links.extend(o.links);
                     Claim::Invalid {
                         via,

@@ -46,6 +46,15 @@ of reborrows past the call. Each case gets a notice. An independent
 call elsewhere in the function can still return a reference.
 See the [nearby examples](joined.rs).
 
+**A reborrow through a shared address retains its supplier.**
+For `fn whole(r: &String) -> &String { &*r }`, the two private
+reborrows end in the return place. Under [19](19-pointers.md)
+this is the same address as a copy of `r`. The copy arrow can
+go to the caller. There is no new public loan of `r`. When a
+reborrow chain does lose its use, link the conflicting owner,
+the relevant borrow and the change. Only a result can add
+links for other required inputs.
+
 ## When can the borrow end?
 
 **A holder is needed until its own last use.** A named reference

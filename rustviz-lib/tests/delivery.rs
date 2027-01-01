@@ -214,7 +214,7 @@ fn accounting(
             assert!(!gap(r, "r", 8));
             assert!(rv
                 .timeline_panel_string()
-                .contains("so you can’t use old until you assign it a new value."));
+                .contains("s was borrowed mutably on L34, so you can’t use old’s old value."));
         }
         "copy_out" => {
             assert!(!gap(r, "x", 8) && gap(r, "x", 9));

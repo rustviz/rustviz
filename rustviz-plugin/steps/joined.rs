@@ -237,3 +237,30 @@ fn a_result_keeps_the_whole_input_and_the_date_of_its_call() {
         json!({"op":"Drop","cause":"Discard","value":4,"row":7})
     );
 }
+
+#[test]
+fn a_reborrow_from_a_shared_parameter_can_go_back_to_the_caller() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("shared.rs");
+    std::fs::write(&file, "fn whole(r: &String) -> &String { &*r }\n").unwrap();
+    let rows = trace_path("checked", "shared", &file);
+    assert_eq!(ledger(&rows), [("whole", "Inside")]);
+    let h = &rows[0]["values"]["Ok"];
+    assert_eq!(h["events"][1]["mode"], "Share");
+    assert_eq!(h["events"][2]["input"], json!({"From":1}));
+    let p = &rows[0]["proof"]["Ok"]["loans"];
+    assert_eq!(p["issues"], json!({}));
+    assert_eq!(p["reborrows"].as_object().unwrap().len(), 2);
+    let page = output("page", "shared", &file);
+    let doc = roxmltree::Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = doc
+        .descendants()
+        .filter(|n| n.attribute("data-rv-to") == Some("caller"))
+        .collect::<Vec<_>>();
+    assert_eq!(arrows.len(), 1);
+    assert_eq!(arrows[0].attribute("data-rv-label"), Some("r"));
+    assert_eq!(
+        arrows[0].attribute("data-tooltip-text"),
+        Some("r is copied to the caller.")
+    );
+}
