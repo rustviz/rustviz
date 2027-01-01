@@ -3,6 +3,7 @@
 //! cursors wait for the others. In particular the first mark after a
 //! fork is shared even when different numbers of instructions preceded
 //! it. A source span is never a substitute for an operand identity.
+mod after;
 mod gaps;
 mod order;
 mod qualifications;
@@ -346,6 +347,7 @@ pub(super) struct ResultColumn {
 #[derive(Default)]
 pub(super) struct Plan {
     pub last_read: BTreeMap<Slot, usize>,
+    pub after: after::After,
     end_order: BTreeMap<usize, usize>,
     stem: bool,
     // A read in arithmetic gets a dot when it is the first
@@ -379,6 +381,7 @@ impl Plan {
     pub(super) fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
         let mut result = Self {
             end_order: order::ranks(paths),
+            after: after::After::new(paths),
             stem: releases::stem(paths),
             ..Self::default()
         };

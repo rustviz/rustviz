@@ -173,7 +173,8 @@ impl Accesses {
                 ))
             }
         }
-        list.into_iter()
+        let mut reasons: Vec<_> = list
+            .into_iter()
             .map(|(mut o, w, fixed)| {
                 o.possible = !fixed && w != ways;
                 for (_, lines) in &mut o.causes {
@@ -183,7 +184,14 @@ impl Accesses {
                 o.causes.sort_by_key(|(_, rows)| rows[0]);
                 o
             })
-            .collect()
+            .collect();
+        // Put the subjects of each conjunction in written order.
+        // Keep separate sentences in first-witness order. A change
+        // inside an initializer can precede delivery to an earlier row.
+        for group in reasons.split_mut(|o| o.possible) {
+            group.sort_by_key(|o| o.causes[0].1[0]);
+        }
+        reasons
     }
 
     pub(super) fn answer(

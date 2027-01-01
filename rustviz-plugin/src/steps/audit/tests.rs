@@ -1380,10 +1380,10 @@ fn the_entrance_is_an_obligation_even_on_a_skip() {
         publish(tcx, &file, &records, draft()).unwrap();
         for (a, b) in [
             ("ends on L5 or L6", "ends on L6"),
-            ("On this way r isn’t used any more", "r was read here"),
+            ("In this branch, r isn’t used any more", "r was read here"),
             (
-                "the immutable borrow of x ends here",
-                "the immutable borrow of r ends here",
+                "this immutable borrow of x ends here",
+                "this immutable borrow of r ends here",
             ),
         ] {
             let mut p = draft();
@@ -1543,7 +1543,7 @@ fn the_two_origins_and_any_missing_value_have_to_be_read_back() {
     for (source, before, after) in [
         ("28/either_owner", "reference to a or b", "reference to a"),
         ("28/either_owner", "a may be borrowed", "a is borrowed"),
-        ("28/other_owner", "On the other way a", "On the other way b"),
+        ("28/other_owner", "Otherwise, a", "Otherwise, b"),
         (
             "28/other_owner",
             "can’t assign to a either",
@@ -1664,7 +1664,7 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
     for (example, from, to) in [
         (
             "29/last_on_a_leg",
-            "On this way r isn’t used after L5",
+            "In this branch, r isn’t used after L5",
             "r isn’t used after L5",
         ),
         (

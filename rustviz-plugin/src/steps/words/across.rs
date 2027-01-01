@@ -60,8 +60,21 @@ impl Keeper {
 }
 
 impl Obstruction {
-    fn explain(&self) -> String {
-        let mut text = subject(&self.owner, self.through);
+    fn explain(&self, prior: Option<&Self>) -> String {
+        let mut text = match prior {
+            None => subject(&self.owner, self.through),
+            Some(_) if self.through => format!("what {} points to", self.owner),
+            Some(_) => self.owner.clone(),
+        };
+        // In a conjunction of certainties, the preceding verb can
+        // govern this subject too. A named call stays with its date.
+        if let Some(p) = prior {
+            if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &self.causes[..]) {
+                if a == b && !matches!(b, Change::Activation(Some(_))) {
+                    return format!("{text} {}", dates(lines));
+                }
+            }
+        }
         text.push_str(if self.possible { " may have " } else { " " });
         for (i, (cause, lines)) in self.causes.iter().enumerate() {
             if i != 0 {
@@ -97,13 +110,13 @@ impl Across {
         if !self.moves.is_empty() {
             let mut moved = format!("{name} may have moved {}", dates(&self.moves));
             if self.opposite && !hidden {
-                moved.push_str(&format!(", so you can’t use {name} here"));
+                moved.push_str(&format!(", so you can’t use {name}"));
             }
             facts.push(moved);
         }
         if self.opposite {
             let who = &self.keepers[0].name;
-            let mut text = format!("On the other way {name} is borrowed immutably by {who}");
+            let mut text = format!("Otherwise, {name} is borrowed immutably by {who}");
             if !hidden && allowed.refuses_assignment() {
                 text.push_str(&format!(", so you can’t assign to {name} either"));
             }
@@ -113,7 +126,15 @@ impl Across {
                 facts.push(k.borrowing(name));
             }
         }
-        facts.extend(self.obstacles.iter().map(Obstruction::explain));
+        for group in self.obstacles.chunk_by(|a, b| !a.possible && !b.possible) {
+            let mut prior = None;
+            let mut clauses = Vec::new();
+            for reason in group {
+                clauses.push(reason.explain(prior));
+                prior = Some(reason);
+            }
+            facts.push(conjunction(&clauses));
+        }
         if let Some(e) = &self.extension {
             facts.push(e.explain(name));
         }

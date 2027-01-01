@@ -21,6 +21,7 @@ impl Payments {
 }
 
 struct Ends {
+    witness: (usize, Id),
     word: Sentence,
     row: usize,
     visits: Ways,
@@ -92,6 +93,7 @@ impl Family<'_> {
                         .position(|g| g.word == word)
                         .unwrap_or_else(|| {
                             group.push(Ends {
+                                witness: (i, k),
                                 row: change.row,
                                 word,
                                 visits: 0,
@@ -130,18 +132,18 @@ impl Family<'_> {
                     | Claim::Returned { still, .. }
                     | Claim::Ends { still, .. }
                     | Claim::Away { still, .. } => {
-                        *still = g.remaining.map(|mut r| {
-                            r.possible = g.on != g.visits;
-                            r
-                        });
+                        if let Some(mut r) = g.remaining {
+                            r.possible = g.on != g.visits
+                                || !remaining::throughout(
+                                    &self.visits,
+                                    g.witness,
+                                    g.crossing & !g.visits,
+                                    r.place,
+                                )?;
+                            *still = Some(r);
+                        }
                     }
                     _ => unreachable!(),
-                }
-                if let Claim::Release { on_way, .. }
-                | Claim::Ends { on_way, .. }
-                | Claim::Returned { on_way, .. } = &mut expected.claim
-                {
-                    *on_way |= g.visits != g.crossing;
                 }
                 let mut left = g.visits;
                 while left != 0 {

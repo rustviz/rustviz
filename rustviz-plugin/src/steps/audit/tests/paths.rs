@@ -673,3 +673,75 @@ fn a_lifetime_can_survive_a_move_and_a_store_can_change_a_later_read() {
         "wrong current contents",
     );
 }
+
+fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
+    with_compiler(path, move |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for &(from, to) in changes {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            assert!(text.contains(from), "{from}");
+            *text = text.replace(from, to);
+            Document::parse(text).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+        }
+    });
+}
+
+#[test]
+fn the_qualification_must_cover_the_claim_it_modifies() {
+    for (path, changes) in [
+        (
+            "67/both_choices",
+            [
+                ("but b may still be borrowed.", "but b is still borrowed."),
+                ("but a is still borrowed.", "but a may still be borrowed."),
+                (
+                    "In this arm, r isn’t used after L35",
+                    "r isn’t used after L35",
+                ),
+                (
+                    "In this arm, r isn’t used any more",
+                    "In this branch, r isn’t used any more",
+                ),
+            ],
+        ),
+        (
+            "67/after_both",
+            [
+                ("on L4 and b on L5", "on L4 or b on L5"),
+                ("on L4 and b on L5", "on L4 and a on L5"),
+                ("on L10 and b was read on L11", "on L10 and b on L11"),
+                ("on L20, b on L21, and c on L22", "on L20 and c on L22"),
+            ],
+        ),
+    ] {
+        refuse_phrases(path, &changes);
+    }
+}
+
+#[test]
+fn continuation_by_lifetime_alone_does_not_promise_a_value_use() {
+    for (file, from, to) in [
+        (
+            "70/base_ends",
+            "n stays borrowed for q.",
+            "n stays borrowed, because q is still used.",
+        ),
+        (
+            "67/tail_mention",
+            "a stays borrowed for p.",
+            "a stays borrowed, because p is still used.",
+        ),
+        (
+            "67/retiring_base",
+            "a or b stays borrowed, because q is still used.",
+            "a stays borrowed, because q is still used.",
+        ),
+    ] {
+        refuse_phrases(file, &[(from, to)]);
+    }
+}

@@ -77,16 +77,6 @@ impl End {
             .chain(m.arrow.iter_mut().map(|a| &mut a.word))
         {
             *remainder(w) = self.remaining;
-            if self.ways == out.ways {
-                continue;
-            }
-            match &mut w.claim {
-                Claim::Returned { on_way, .. }
-                | Claim::Release { on_way, .. }
-                | Claim::Ends { on_way, .. } => *on_way = true,
-                Claim::Away { .. } => {}
-                _ => unreachable!("not a release"),
-            }
         }
         out.stages.push(Stage::Point(self.payment, self.ways));
     }

@@ -5,7 +5,7 @@ mod conflicts;
 pub(in crate::steps::audit) use conflicts::extension;
 mod order;
 use super::*;
-use crate::steps::words::{BorrowedPlace, Line, Readers, Remaining};
+use crate::steps::words::{Alternative, BorrowedPlace, Line, Readers, Remaining};
 
 struct Loans<'a> {
     h: &'a Facts<'a>,
@@ -40,6 +40,14 @@ impl Contract {
 }
 
 impl Loans<'_> {
+    fn alternative(t: &history::Turn) -> Alternative {
+        if matches!(t.fork.arms[0].label, history::Label::Case { .. }) {
+            Alternative::Arm
+        } else {
+            Alternative::Branch
+        }
+    }
+
     fn keeps(&self, head: Id, issue: Id) -> bool {
         self.h
             .paths
@@ -739,6 +747,10 @@ impl Loans<'_> {
                                 reference.slot == r.slot && receipt < t.start,
                                 "wrong departing reference"
                             );
+                            ensure!(
+                                h.last.get(&receipt).is_none_or(|&op| op < t.start),
+                                "use after departing at this entrance"
+                            );
                             detached |= !matches!(reference.origin,Origin::Issue(head) if self.keeps(head,k));
                         } else {
                             ensure!(
@@ -766,13 +778,16 @@ impl Loans<'_> {
                     }
                     let claim = if detached {
                         Claim::Ends {
-                            on_way: false,
                             access,
                             owner: label,
                             still,
                         }
                     } else {
                         Claim::Away {
+                            here: departed
+                                .iter()
+                                .any(|r| self.reads_through[r.slot] > row)
+                                .then(|| Self::alternative(t)),
                             access,
                             owner: label,
                             names,
@@ -803,7 +818,6 @@ impl Loans<'_> {
                             let mut word = Sentence::at(
                                 Fact::Release(id),
                                 Claim::Ends {
-                                    on_way: false,
                                     access,
                                     owner: label,
                                     still,
@@ -846,8 +860,22 @@ impl Loans<'_> {
                                 bail!("missing final holder")
                             };
                             ensure!(r.slot == s && self.keeps(head, k), "bad release endpoints");
+                            ensure!(
+                                !h.named_after(receipt, l.after),
+                                "holder used again after release"
+                            );
+                            let here = h
+                                .turns
+                                .iter()
+                                .filter(|t| {
+                                    t.start <= l.after
+                                        && l.after < t.end
+                                        && self.reads_through[s] > row
+                                })
+                                .map(Self::alternative)
+                                .next_back();
                             let claim = Claim::Release {
-                                on_way: self.reads_through[s] > row,
+                                here,
                                 access,
                                 still,
                                 last: f.bindings[s].label.clone(),
@@ -873,7 +901,6 @@ impl Loans<'_> {
                             );
                             let (name, path) = &c.calls[&call];
                             let claim = Claim::Returned {
-                                on_way: false,
                                 access,
                                 still,
                                 call: name.clone(),

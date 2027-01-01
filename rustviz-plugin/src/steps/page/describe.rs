@@ -1225,6 +1225,21 @@ impl Book<'_> {
         Some(word)
     }
 
+    fn qualifier(
+        &self,
+        t: &history::Turn,
+        row: usize,
+        mut slots: impl Iterator<Item = Slot>,
+    ) -> Option<crate::steps::words::Alternative> {
+        use crate::steps::words::Alternative;
+        slots
+            .any(|s| self.plan.last_read.get(&s).is_some_and(|&k| k > row))
+            .then(|| match t.fork.arms[t.arm].label {
+                history::Label::Case { .. } => Alternative::Arm,
+                _ => Alternative::Branch,
+            })
+    }
+
     fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
@@ -1252,6 +1267,12 @@ impl Book<'_> {
         if direct && self.join_return(id, end, owner, after, still) {
             return;
         }
+        // The short return sentence names this particular borrow.
+        // Its extra clause, if present, describes the whole point.
+        let still = still.map(|r| Remaining {
+            possible: !self.plan.after.certain(self.h, end, owner, r.place),
+            ..r
+        });
         let label = self.body.columns[owner].label.clone();
         let Borrow { source, access, .. } = self.h.events[issue].action else {
             unreachable!()
@@ -1277,13 +1298,13 @@ impl Book<'_> {
             });
             let claim = if detached {
                 Claim::Ends {
-                    on_way: false,
                     access,
                     owner: label,
                     still,
                 }
             } else {
                 Claim::Away {
+                    here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
                     access,
                     names,
                     owner: label,
@@ -1336,7 +1357,6 @@ impl Book<'_> {
                 let mut word = Word::new(
                     Fact::Release(id),
                     Claim::Ends {
-                        on_way: false,
                         access,
                         owner: label,
                         still,
@@ -1358,11 +1378,15 @@ impl Book<'_> {
                 Port::Column(s),
                 Claim::Release {
                     access,
-                    on_way: self
-                        .plan
-                        .last_read
-                        .get(&s)
-                        .is_some_and(|&row| row > self.h.events[end.after].row),
+                    here: self
+                        .h
+                        .turns
+                        .iter()
+                        .rev()
+                        .find(|t| (t.start..t.end).contains(&end.after))
+                        .and_then(|t| {
+                            self.qualifier(t, self.h.events[end.after].row, std::iter::once(s))
+                        }),
                     still,
                     last: self.body.columns[s].label.clone(),
                     line: self.h.events[end.after].row,
@@ -1372,7 +1396,6 @@ impl Book<'_> {
             Holder::Argument { call, .. } => (
                 Port::Function(call),
                 Claim::Returned {
-                    on_way: false,
                     access,
                     still,
                     call: self.body.calls[&call].0.clone(),

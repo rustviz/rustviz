@@ -394,6 +394,10 @@ impl Arrivals<'_> {
                         .collect(),
                 });
             }
+            for conjuncts in obstacles.chunk_by_mut(|a, b| !a.possible && !b.possible) {
+                conjuncts
+                    .sort_by_key(|o| o.causes.iter().flat_map(|(_, rows)| rows).min().copied());
+            }
             let keepers = keepers
                 .into_iter()
                 .map(|(mut k, w)| {

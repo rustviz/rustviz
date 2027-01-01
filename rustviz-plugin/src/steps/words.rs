@@ -601,6 +601,21 @@ pub enum Join {
     },
 }
 
+/// A competing use can be written farther down in a different arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Alternative {
+    Branch,
+    Arm,
+}
+
+fn qualifier(here: Option<Alternative>) -> &'static str {
+    match here {
+        None => "",
+        Some(Alternative::Arm) => "In this arm, ",
+        Some(Alternative::Branch) => "In this branch, ",
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     AtBreak(Line, Permissions),
@@ -641,7 +656,6 @@ pub enum Claim {
         still: Option<Remaining>,
     },
     Returned {
-        on_way: bool,
         access: Borrowing,
         call: String,
         owner: String,
@@ -651,12 +665,12 @@ pub enum Claim {
     OneReturn(String),
     SelectedEnd(String),
     Ends {
-        on_way: bool,
         access: Borrowing,
         owner: String,
         still: Option<Remaining>,
     },
     Away {
+        here: Option<Alternative>,
         access: Borrowing,
         names: Vec<String>,
         owner: String,
@@ -671,7 +685,7 @@ pub enum Claim {
     },
     Read(String),
     Release {
-        on_way: bool,
+        here: Option<Alternative>,
         access: Borrowing,
         still: Option<Remaining>,
         last: String,
@@ -1230,7 +1244,6 @@ impl Claim {
                 text
             }
             Returned {
-                on_way,
                 call,
                 owner,
                 access,
@@ -1238,13 +1251,12 @@ impl Claim {
             } => {
                 let target = access.target(owner);
                 match access.kind {
-                    BorrowKind::Shared | BorrowKind::Mutable if *on_way => format!("{call} has returned. On this way {}",end_of_borrow(owner,*access,*still).replacen("this ","one ",1)),
                     BorrowKind::Shared | BorrowKind::Mutable => format!("{call} has returned, so {}", end_of_borrow(owner, *access, *still)),
                     BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
                 }
             }
             OneReturn(call) => format!("{call} has returned. One immutable borrow ends here."),
-            SelectedEnd(owner) => format!("The immutable borrow of {owner} ends here on this way."),
+            SelectedEnd(owner) => format!("This immutable borrow of {owner} ends here."),
             Survives { possible, owners, lifetime, held, waiting } => {
                 let what=if matches!(owners.as_slice(),[None]){
                     "What it pointed to".to_owned()
@@ -1275,17 +1287,15 @@ impl Claim {
                 owner,
                 line,
                 still,
-                on_way,
+                here,
             } => format!(
                 "{}{last} isn’t used after L{line}, so {}",
-                if *on_way { "On this way " } else { "" },
+                qualifier(*here),
                 end_of_borrow(owner, *access, *still)
             ),
-            Ends {access,owner,still,on_way} => {
-                let end=end_of_borrow(owner,*access,*still);
-                if *on_way{format!("On this way {}",end.replacen("this ","one ",1))}else{end.replacen("this ","This ",1)}
-            },
+            Ends {access,owner,still} => end_of_borrow(owner,*access,*still).replacen("this ","This ",1),
             Away {
+                here,
                 access,
                 names,
                 owner,
@@ -1297,12 +1307,8 @@ impl Claim {
                 } else {
                     "aren’t"
                 };
-                let end = if still.is_some() || *access != Borrowing::SHARED {
-                    end_of_borrow(owner, *access, *still)
-                } else {
-                    format!("the immutable borrow of {owner} ends here.")
-                };
-                format!("On this way {last} {verb} used any more, so {end}")
+                let end = end_of_borrow(owner, *access, *still);
+                format!("{}{last} {verb} used any more, so {end}",qualifier(*here))
             }
             Test(x) => format!("{x} is read here."),
             Mention { name, reference, pointer_moves } => {
@@ -1699,7 +1705,6 @@ mod tests {
         assert_eq!(reserve(Some(Readers::Present { lifetime:false, holders: vec!["r".into(),"q".into()], loans: 2 })),"push reserves a mutable borrow of v. That’s allowed while r and q borrow v, because both immutable borrows end before push uses its mutable borrow.");
         assert_eq!(
             Returned {
-                on_way: false,
                 access: Borrowing::SHARED,
                 call: "see".into(),
                 still: None,
@@ -1754,7 +1759,7 @@ mod tests {
         );
         assert_eq!(
             Release {
-                on_way: false,
+                here: None,
                 access: Borrowing::SHARED,
                 last: r(),
                 still: Some(Remaining{place:BorrowedPlace::Binding,possible:false}),

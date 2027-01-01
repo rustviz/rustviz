@@ -597,7 +597,7 @@ fn accounting(
             assert!(gap(r, "r", 5) && gap(r, "r", 7) && gap(r, "r", 8));
             assert!(rv
                 .timeline_panel_string()
-                .contains("On this way r isn’t used after L5"));
+                .contains("In this branch, r isn’t used after L5"));
         }
         "may_change" | "one_verb" => {
             if name == "one_verb" {
@@ -804,6 +804,20 @@ fn accounting(
         "mentioned_pointer" => {
             assert!(!gap(r, "n", 33) && gap(r, "n", 34));
             assert!(!gap(r, "p", 40) && gap(r, "p", 42) && !gap(r, "p", 43));
+        }
+        "after_both" => {
+            for row in [4, 5, 10, 11, 20, 21, 22] {
+                assert!(!gap(r, "r", row));
+            }
+            for row in [3, 9, 19] {
+                assert!(gap(r, "r", row));
+            }
+        }
+        "both_choices" => {
+            for row in [13, 14, 15, 27, 28, 29] {
+                assert!(gap(r, "p", row) && gap(r, "q", row));
+            }
+            assert!(gap(r, "r", 33) && gap(r, "r", 38));
         }
         "alternative_loss" => {
             assert!(gap(r, "old", 6) && !gap(r, "old", 12));
@@ -1697,6 +1711,16 @@ fn moves_and_omissions_reach_the_library() {
             "passing_it_on",
             include_str!("../../rustviz-plugin/steps/36/passing_it_on.rs"),
             (6, 0, 0),
+        ),
+        (
+            "after_both",
+            include_str!("../../rustviz-plugin/steps/67/after_both.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "both_choices",
+            include_str!("../../rustviz-plugin/steps/67/both_choices.rs"),
+            (4, 0, 0),
         ),
         (
             "alternative_loss",

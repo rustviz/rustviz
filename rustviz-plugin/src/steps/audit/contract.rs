@@ -325,7 +325,7 @@ enum Destination<'a> {
 
 // Compare a change at the start of an arm even with a close at
 // the same event cut. The byte within the cut gives their order.
-fn completion(h: &Facts<'_>, end: &history::LoanEnd) -> (Id, usize) {
+pub(super) fn completion(h: &Facts<'_>, end: &history::LoanEnd) -> (Id, usize) {
     match end.point {
         history::End::Use(u) => (u.after, usize::MAX),
         history::End::Entry { turn, .. } => {

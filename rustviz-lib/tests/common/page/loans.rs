@@ -25,9 +25,8 @@ struct Conflict {
 }
 
 impl Conflict {
-    fn past(&mut self, phrase: &str, mutable: bool) {
-        let possible = phrase.contains(" may have ");
-        for (certain, alternative, code) in [
+    fn past(&mut self, sentence: &str, owner: &str, mutable: bool) {
+        let verbs = [
             (" moved on L", " moved on L", "E0505"),
             (" was reassigned on L", " been reassigned on L", "E0506"),
             (
@@ -51,22 +50,72 @@ impl Conflict {
                 " been borrowed immutably on L",
                 "E0502",
             ),
-        ] {
-            if phrase.contains(if possible { alternative } else { certain }) {
-                if code == "E0503" {
-                    assert!(mutable)
+        ];
+        for text in sentence.split(". ") {
+            // Conjuncts divide at dates, never at the comma between
+            // an activation and its date. Disjunctions within a single
+            // reason are read together.
+            let mut rest = text.split_once(", so ").map_or(text, |(p, _)| p);
+            let mut prior = None;
+            while !rest.is_empty() {
+                // A comma after a date also occurs before “or”.
+                // A series of subjects always has a final “and”.
+                let boundary = rest.match_indices(" on L").find_map(|(n, _)| {
+                    if !rest.contains(" and ") {
+                        return None;
+                    }
+                    let tail = rest[n + 5..].trim_start_matches(|c: char| c.is_ascii_digit());
+                    [", and ", ", ", " and "].into_iter().find_map(|delim| {
+                        tail.strip_prefix(delim)
+                            .map(|next| (&rest[..rest.len() - tail.len()], next))
+                    })
+                });
+                let (phrase, next) = boundary.unwrap_or((rest, ""));
+                let subject = phrase.starts_with(&format!("{owner} "))
+                    || phrase.starts_with(&format!("What {owner} points to "))
+                    || phrase.starts_with(&format!("what {owner} points to "));
+                let possible = phrase.contains(" may have ");
+                let mut last = None;
+                for (certain, alternative, code) in verbs {
+                    if phrase.contains(if possible { alternative } else { certain }) {
+                        if subject {
+                            if code == "E0503" {
+                                assert!(mutable)
+                            }
+                            self.codes.insert(code);
+                        }
+                        if !possible {
+                            last = Some(code)
+                        }
+                    }
                 }
-                self.codes.insert(code);
+                if subject && phrase.contains("’s arguments were ready, on L") {
+                    assert!(!mutable);
+                    assert!(phrase.contains(if possible {
+                        " been borrowed mutably once "
+                    } else {
+                        " was borrowed mutably once "
+                    }));
+                    self.codes.insert("E0502");
+                }
+                if let Some(inherited) = prior {
+                    if last.is_none() && !phrase.contains("’s arguments were ready, on L") {
+                        if subject {
+                            assert!(
+                                phrase.starts_with(&format!("{owner} on L"))
+                                    || phrase.starts_with(&format!("what {owner} points to on L"))
+                            );
+                            if inherited == "E0503" {
+                                assert!(mutable)
+                            }
+                            self.codes.insert(inherited);
+                        }
+                        last = Some(inherited);
+                    }
+                }
+                prior = last;
+                rest = next;
             }
-        }
-        if phrase.contains("’s arguments were ready, on L") {
-            assert!(!mutable);
-            assert!(phrase.contains(if possible {
-                " been borrowed mutably once "
-            } else {
-                " was borrowed mutably once "
-            }));
-            self.codes.insert("E0502");
         }
     }
 
@@ -227,11 +276,11 @@ impl<'a> Loans<'a> {
             assert!(details.pieces.len() >= 2);
             let conditional = sentence.contains(" may be borrowed ")
                 || sentence.contains("Rust may still need ")
-                || sentence.contains(". On the other way ");
+                || sentence.contains(". Otherwise, ");
             if conditional {
                 assert!(visits.len() >= 2);
             }
-            if sentence.contains(". On the other way ") {
+            if sentence.contains(". Otherwise, ") {
                 assert_eq!(visits.len(), 2);
                 assert!(active_shared && !active_mut);
             }
@@ -313,13 +362,7 @@ impl<'a> Loans<'a> {
                 };
                 let mutable = self.exclusive.contains(site);
                 let mut claims = Conflict::default();
-                for phrase in sentence.split(". ") {
-                    if phrase.starts_with(&format!("{label} "))
-                        || phrase.starts_with(&format!("What {label} points to "))
-                    {
-                        claims.past(phrase, mutable);
-                    }
-                }
+                claims.past(sentence, label, mutable);
                 if claims.codes.is_empty() {
                     break;
                 }
@@ -355,7 +398,7 @@ impl<'a> Loans<'a> {
                     claims.push(site);
                 }
                 assert!(!claims.is_empty(), "{sentence}");
-                if sentence.contains(". On the other way ") {
+                if sentence.contains(". Otherwise, ") {
                     assert_eq!(claims.len(), 1);
                     assert_eq!(active.len(), 1);
                     assert_eq!(details.pieces.len(), 5);

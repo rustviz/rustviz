@@ -4,8 +4,9 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden, Join,
-    Line, Pointee, Product, ReadFor, Referent, Remaining, Restriction, Supply, To, WriteFrom,
+    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground,
+    Hidden, Join, Line, Pointee, Product, ReadFor, Referent, Remaining, Restriction, Supply, To,
+    WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -253,6 +254,14 @@ impl Reader<'_> {
             })?;
         }
         Ok(())
+    }
+
+    fn qualifier(&mut self, here: Option<Alternative>) -> Result<()> {
+        match here {
+            Some(Alternative::Branch) => self.take("In this branch, "),
+            Some(Alternative::Arm) => self.take("In this arm, "),
+            None => Ok(()),
+        }
     }
 
     fn subject(&mut self, owner: &str, through: bool) -> Result<()> {
@@ -1186,14 +1195,13 @@ impl Reader<'_> {
                 }
             }
             Returned {
-                on_way,
                 call,
                 owner,
                 access,
                 still,
             } => match access.kind {
                 BorrowKind::Reserved => {
-                    ensure!(!*on_way && still.is_none(), "outstanding activation");
+                    ensure!(still.is_none(), "outstanding activation");
                     self.take(call)?;
                     self.take(" borrows ")?;
                     self.target(owner, access.through)?;
@@ -1203,37 +1211,32 @@ impl Reader<'_> {
                 }
                 BorrowKind::Shared | BorrowKind::Mutable => {
                     self.take(call)?;
-                    if *on_way {
-                        self.take(" has returned. On this way one ")?;
-                        self.borrow_end(owner, *access, *still)?;
-                    } else {
-                        self.take(" has returned, so ")?;
-                        self.end(owner, *access, *still)?;
-                    }
+                    self.take(" has returned, so ")?;
+                    self.end(owner, *access, *still)?;
                 }
             },
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,
-            SelectedEnd(owner) => self.take(format!(
-                "The immutable borrow of {owner} ends here on this way"
-            ))?,
+            SelectedEnd(owner) => {
+                self.take(format!("This immutable borrow of {owner} ends here"))?
+            }
             Ends {
                 access,
                 owner,
                 still,
-                on_way,
             } => {
-                self.take(if *on_way { "On this way one " } else { "This " })?;
+                self.take("This ")?;
                 self.borrow_end(owner, *access, *still)?;
             }
             Away {
+                here,
                 access,
                 names,
                 owner,
                 still,
             } => {
-                self.take("On this way ")?;
+                self.qualifier(*here)?;
                 self.list(names)?;
                 self.take(if names.len() == 1 {
                     " isn’t"
@@ -1241,11 +1244,7 @@ impl Reader<'_> {
                     " aren’t"
                 })?;
                 self.take(" used any more, so ")?;
-                if still.is_some() || access.through || access.kind != BorrowKind::Shared {
-                    self.end(owner, *access, *still)?;
-                } else {
-                    self.take(format!("the immutable borrow of {owner} ends here"))?;
-                }
+                self.end(owner, *access, *still)?;
             }
             Survives {
                 possible,
@@ -1299,12 +1298,10 @@ impl Reader<'_> {
                 line,
                 owner,
                 still,
-                on_way,
+                here,
                 access,
             } => {
-                if *on_way {
-                    self.take("On this way ")?;
-                }
+                self.qualifier(*here)?;
                 self.take(format!("{last} isn’t used after L{line}, so "))?;
                 self.end(owner, *access, *still)?;
             }

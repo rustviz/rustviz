@@ -4,9 +4,23 @@ use super::*;
 use crate::steps::words::{Across, Extension, Keeper, Obstruction};
 
 impl Reader<'_> {
-    fn conflict(&mut self, o: &Obstruction) -> Result<()> {
+    fn conflict(&mut self, o: &Obstruction, before: Option<&Obstruction>) -> Result<()> {
         ensure!(!o.causes.is_empty(), "missing cause of loss");
-        self.subject(&o.owner, o.through)?;
+        if let Some(prev) = before {
+            ensure!(
+                !o.possible && !prev.possible,
+                "uncertain action in conjunction"
+            );
+            self.target(&o.owner, o.through)?;
+            let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
+                bail!("a disjunction cannot account for all arrivals alongside a second reason");
+            };
+            if !matches!(verb, Change::Activation(Some(_))) && verb == current {
+                return self.dates(rows);
+            }
+        } else {
+            self.subject(&o.owner, o.through)?;
+        }
         if o.possible {
             self.take(" may have")?;
         }
@@ -127,10 +141,10 @@ impl Reader<'_> {
                 "not complementary"
             );
             if !hidden {
-                self.take(format!(", so you can’t use {x} here"))?;
+                self.take(format!(", so you can’t use {x}"))?;
             }
             next(self)?;
-            self.take(format!("On the other way {x} is borrowed immutably by "))?;
+            self.take(format!("Otherwise, {x} is borrowed immutably by "))?;
             self.take(&a.keepers[0].name)?;
             if !hidden {
                 self.take(format!(", so you can’t assign to {x} either"))?;
@@ -141,9 +155,21 @@ impl Reader<'_> {
                 self.keeper(x, k)?;
             }
         }
-        for o in &a.obstacles {
-            next(self)?;
-            self.conflict(o)?;
+        let mut run = 0;
+        for (i, o) in a.obstacles.iter().enumerate() {
+            if run == 0 || o.possible {
+                next(self)?;
+                self.conflict(o, None)?;
+            } else {
+                let more = a.obstacles.get(i + 1).is_some_and(|r| !r.possible);
+                self.take(match (more, run) {
+                    (true, _) => ", ",
+                    (false, 1) => " and ",
+                    _ => ", and ",
+                })?;
+                self.conflict(o, Some(&a.obstacles[i - 1]))?;
+            }
+            run = if o.possible { 0 } else { run + 1 };
         }
         if let Some(e) = &a.extension {
             next(self)?;

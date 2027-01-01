@@ -393,7 +393,9 @@ fn a_base_can_close_before_the_alternatives_for_its_reborrow() {
     );
     assert_eq!(
         close.attribute("data-tooltip-text"),
-        Some("p goes out of scope. n stays borrowed, because q is still used.")
+        // On the skip the last demand is an entrance. There is
+        // no subsequent use of the value in that history.
+        Some("p goes out of scope. n stays borrowed for q.")
     );
 }
 
@@ -557,5 +559,73 @@ fn the_first_conflict_needs_the_same_read_on_every_arrival() {
                 .any(|r| r["slot"] == slot && r["lost"]["Read"].is_number());
             assert_eq!(read, visiting == j);
         }
+    }
+}
+
+#[test]
+fn the_second_borrow_is_a_statement_at_the_whole_return() {
+    let p = draw("67/both_choices");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let end = |row: &str, owner: &str| {
+        marks(&d, "arrow")
+            .find(|n| {
+                n.attribute("data-rv-event") == Some("end_borrow")
+                    && n.attribute("data-rv-line") == Some(row)
+                    && n.attribute("data-rv-to-label") == Some(owner)
+            })
+            .unwrap()
+            .attribute("data-tooltip-text")
+            .unwrap()
+    };
+    for x in ["a", "b"] {
+        assert_eq!(end("14",x),format!("see has returned, so this immutable borrow of {x} ends here, but {x} may still be borrowed."));
+        assert_eq!(
+            end("15", x),
+            format!("see has returned, so this immutable borrow of {x} ends here.")
+        );
+    }
+    assert_eq!(
+        end("28", "a"),
+        "see has returned, so this immutable borrow of a ends here, but a is still borrowed."
+    );
+    assert_eq!(
+        end("28", "b"),
+        "see has returned, so this immutable borrow of b ends here."
+    );
+    assert_eq!(
+        end("35", "a"),
+        "In this arm, r isn’t used after L35, so this immutable borrow of a ends here."
+    );
+    assert_eq!(
+        end("36", "a"),
+        "In this arm, r isn’t used any more, so this immutable borrow of a ends here."
+    );
+    assert_eq!(
+        end("37", "a"),
+        "r isn’t used after L37, so this immutable borrow of a ends here."
+    );
+}
+
+#[test]
+fn the_actions_are_certain_even_if_the_first_conflict_isnt() {
+    let p = draw("67/after_both");
+    let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, text, count) in [
+        ("5", "a was borrowed mutably on L4 and b on L5", 2),
+        ("11", "a was updated on L10 and b was read on L11", 2),
+        ("22", "a was read on L20, b on L21, and c on L22", 3),
+    ] {
+        let line = marks(&d, "line").find(|&n| at(n, row, "r")).unwrap();
+        assert_eq!(
+            line.attribute("data-tooltip-text").unwrap(),
+            format!("{text}, so you can’t use r.")
+        );
+        assert_eq!(
+            details(line)["items"][0]["pieces"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1 + count * 3
+        );
     }
 }
