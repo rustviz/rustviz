@@ -419,6 +419,7 @@ the right leg skips the block. In a `match` follow the order of
 the patterns. Take the same leg in every column with those rings.
 If no column brings the legs together, look for a
 [bare fork](rustviz-plugin/steps/34-joins.md) at the right.
+[Which grey lines carry a value?](rustviz-plugin/steps/52-forks.md)
 Nothing changes hands on it. It can lead to another one inside a leg.
 In [choose](rustviz-plugin/steps/23/choose_one.rs), `z` starts at
 a dot on each leg and has just a lower ring. Below that ring, `z`

@@ -81,16 +81,14 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
         // Where its state is settled a join looks like an answer. The
         // page check decides where. Only an answer promises a hover.
         "connector" | "rail" if !mark.has_attribute("opacity") => {
-            match mark.attribute("data-rv-state").unwrap() {
-                "control" => "split",
-                state => state,
-            }
+            mark.attribute("data-rv-state").unwrap()
         }
         "scope" | "connector" | "rail" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
             assert!(!mark.has_attribute("data-rv-state"));
             "faded"
         }
+        "leg" if mark.has_attribute("data-rv-control") => "control",
         "leg" => "split",
         "fork" => "ring",
         "stem" => forks::end(mark),
@@ -248,7 +246,7 @@ fn borrowed_dot<'a>(mark: Node<'a, 'a>, slot: &str, y: usize) -> Node<'a, 'a> {
 
 fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     match sample.attribute("data-sample").unwrap() {
-        "split" | "ring" => return forks::column(svg, sample, mark),
+        "split" | "ring" | "control" => return forks::column(svg, sample, mark),
         "result" => return forks::result(svg, sample, mark),
         _ => check_crop(sample, mark),
     }
@@ -353,9 +351,9 @@ fn key_samples_match_rendered_marks() {
                 m.has_attribute("data-rv-kind")
                     && kind(*m) == name
                     && match name {
-                        "split" => {
+                        "split" | "control" => {
                             m.attribute("data-rv-kind") == Some("leg")
-                                && m.has_attribute("data-rv-control")
+                                && m.has_attribute("data-rv-control") == (name == "control")
                         }
                         "result" => m.attribute("data-rv-kind") == Some("connector"),
                         "faded" => true,
@@ -513,6 +511,7 @@ fn each_kind_has_its_own_visible_explanation() {
             "Faded short dashes",
             "Fork with two legs",
             "Ring on a column",
+            "Grey fork with no name",
             "Thin grey line from a dot",
             "Dot",
             "Thick arrow",
@@ -549,6 +548,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
         ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
         ("ring", "The ways part or meet here."),
+        ("control", "A grey fork with no name shows the ways through the code. It carries no value."),
         ("result", "A thin grey line from a dot carries the result of an expression."),
         ("dot", "Something happens here."),
         ("move", "A value moves, for example a String."),

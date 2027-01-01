@@ -261,8 +261,10 @@ The [drawing key](../../rustviz-lib/src/key/key.html) uses crops of these same g
 A dashed arrow includes the dot on the borrowed column. The two
 outgoing samples reflect the whole crop to keep this dot on the left.
 See [what the signs promise](../steps/19-key.md) and
-[which ways count](../steps/40-key.md). The fork sample takes
-both legs and their verticals from one choice. The ring sample
+[which ways count](../steps/40-key.md). The [two fork
+samples](../steps/52-forks.md) each take both legs and their
+verticals from one choice. The first includes a move of a named
+value. The second has no heading or dot. The ring sample
 shows a variable with its incoming line. A thin grey stroke comes
 with its receipt dot. A dashed stem and both its tips share
 the entry for a returning arrow. On each visit read just one tip
