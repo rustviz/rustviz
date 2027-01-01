@@ -5,6 +5,7 @@
 mod construction;
 mod excerpt;
 mod literals;
+mod permissions;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
@@ -637,7 +638,9 @@ impl Contract {
             until.keys().eq(h.shared.loans.keys()),
             "wrong set of releases"
         );
+        let mut questions = permissions::Questions::new(f, h);
         for (i, gap) in h.gaps.iter().enumerate() {
+            questions.advance(gap)?;
             // Derive the number of loans from the transitions. Two
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
@@ -654,6 +657,7 @@ impl Contract {
                     due == answer.demands.iter().map(|d| d.issue).collect(),
                     "incomplete loan set"
                 );
+                let permission = questions.check(gap, slot, answer, &due)?;
                 let mut blocked = false;
                 let other = answer.hidden_by.map(|s| &f.bindings[s]);
                 let hidden = other.map(|v| (b.spelling.clone(), v.label.clone()));
@@ -726,15 +730,24 @@ impl Contract {
                         Loss::Activation(call) => {
                             let mut ends=h.shared.ends.iter().filter(|e|matches!(e.by,Holder::Argument {call:c,..} if c==call) &&
                                 matches!(h.events[e.issue].action,Action::Borrow {source,access,..} if source.slot==x && access.kind==BorrowKind::Reserved));
-                            let after = ends.next().context("missing activation")?.after;
+                            let reserved = ends.next().context("missing activation")?;
+                            let after = reserved.after;
                             ensure!(
                                 ends.next().is_none()
                                     && after < gap.cut
                                     && matches!(h.events[after].action,Action::Complete { call:c } if c==call),
                                 "wrong activation"
                             );
-                            links.push(Self::last_token(f, h, after)?);
-                            (Why::Activation, h.events[after].row)
+                            let path = Self::last_token(f, h, after)?;
+                            links.push(path);
+                            let Action::Borrow { source, .. } = h.events[reserved.issue].action
+                            else {
+                                bail!("missing receiver");
+                            };
+                            let date = h.events[after].row;
+                            let call = (path.first < date || source.token.first < date)
+                                .then(|| self.calls[&call].0.clone());
+                            (Why::Activation(call), date)
                         }
                         Loss::Close(s) => {
                             ensure!(s == x, "wrong end of storage");
@@ -752,7 +765,7 @@ impl Contract {
                 } else if !answer.demands.is_empty() {
                     let mut holders = vec![];
                     let mut restriction = Restriction {
-                        replace: answer.assign,
+                        replace: permission.replace,
                         ..Default::default()
                     };
                     let mut waiting = BTreeSet::new();
@@ -861,19 +874,6 @@ impl Contract {
                         State::Full(_) => Claim::Full(name, b.ty.clone()),
                     }
                 };
-                let state = match (answer.read, answer.exclusive) {
-                    (false, false)
-                        if other.is_some()
-                            && matches!(answer.state, State::Full(_))
-                            && answer.invalid.is_none()
-                            && !blocked =>
-                    {
-                        Access::Hidden
-                    }
-                    (true, true) => Access::ReadWrite,
-                    (true, false) => Access::Read,
-                    _ => Access::None,
-                };
                 let mut word =
                     Sentence::at(Fact::Gap(i, slot), claim, b.token).to(other.map(|v| v.token));
                 for site in links {
@@ -882,7 +882,7 @@ impl Contract {
                 self.columns[slot].intervals.push(Interval {
                     first: gap.first,
                     last: gap.last,
-                    state,
+                    state: permission.line,
                     word,
                 });
             }

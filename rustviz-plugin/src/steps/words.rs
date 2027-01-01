@@ -242,13 +242,14 @@ pub enum Referent {
     Literal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Change {
     Move,
     Assignment,
     End,
     Borrow,
-    Activation,
+    /// Name the call when the end of its arguments is on a later row.
+    Activation(Option<String>),
 }
 
 /// A written `&mut` excludes readers immediately. A reservation
@@ -432,6 +433,14 @@ pub enum Claim {
     TemporaryEnd(Kind, usize),
 }
 
+fn subject(owner: &str, through: bool) -> String {
+    if through {
+        format!("What {owner} points to")
+    } else {
+        owner.to_owned()
+    }
+}
+
 fn end_of_borrow(owner: &str, still: bool) -> String {
     let mut end = format!("this immutable borrow of {owner} ends here");
     if still {
@@ -541,7 +550,7 @@ impl Claim {
                 match access.kind {
                     BorrowKind::Shared => format!("{call} has returned, so {}", end_of_borrow(&target, *still)),
                     BorrowKind::Mutable => format!("{call} has returned, so this mutable borrow of {target} ends here."),
-                    BorrowKind::Reserved => format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),
+                    BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
                 }
             }
             Reference(name, referent) | MutableReference(name, referent) => {
@@ -566,11 +575,7 @@ impl Claim {
             } => {
                 let mut loan = Vec::new();
                 let through = restriction.through;
-                let target = if through {
-                    format!("what {owner} points to")
-                } else {
-                    owner.clone()
-                };
+                let what = subject(owner, through);
                 if !holders.is_empty() {
                     let names = match holders.as_slice() {
                         [first] => first.clone(),
@@ -578,24 +583,21 @@ impl Claim {
                         [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
                         [] => unreachable!(),
                     };
-                    loan.push(if through {
-                        format!("The value behind {owner} is borrowed immutably by {names}.")
-                    } else {
-                        format!("{owner} is borrowed immutably by {names}.")
-                    });
+                    loan.push(format!("{what} is borrowed immutably by {names}."));
                 }
                 let mut active = false;
+                let mut reservation = None;
                 if let Some((by, kind)) = &restriction.mutable {
                     active = *kind == BorrowKind::Mutable;
                     loan.push(if active {
-                        if through {
-                            format!("The value behind {owner} is borrowed mutably by {by}.")
-                        } else if hidden.is_some() {
-                            format!("{owner} is borrowed mutably by {by}.")
+                        if through || hidden.is_some() {
+                            format!("{what} is borrowed mutably by {by}.")
                         } else {
                             format!("{owner} is borrowed mutably by {by}, so you can’t use {owner} here.")
                         }
                     } else {
+                        reservation = Some(by);
+                        let target = Borrowing { through, kind: *kind }.target(owner);
                         format!("{by} has reserved a mutable borrow of {target}.")
                     });
                 }
@@ -611,20 +613,20 @@ impl Claim {
                     "This borrow"
                 };
                 loan.push(format!("{end} ends on L{until}."));
-                if through {
+                if let Some(call) = reservation.filter(|_| !restriction.replace) {
+                    loan.push(if through {
+                        format!("Until {call} begins, you can only read through {owner} or borrow what it points to immutably.")
+                    } else {
+                        format!("Until {call} begins, you can only read {owner} or borrow it immutably.")
+                    });
+                } else if through {
                     loan.push(match (active, restriction.replace) {
                         (true, true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
                         (true, false) => format!("You can’t move {owner} or read or write through it here."),
                         (false, true) => format!("You can reassign {owner} and read through it, but you can’t write through it or move it here."),
                         (false, false) => format!("You can read through {owner}, but you can’t write through it or move it here."),
                     });
-                } else if active {
-                    return loan.join(" ");
-                } else if restriction.mutable.is_some() {
-                    loan.push(format!(
-                        "You can still read {owner}, but you can’t change or move it here."
-                    ));
-                } else {
+                } else if !active {
                     loan.push(format!(
                         "While it’s borrowed, you can only read {owner} or borrow it immutably."
                     ));
@@ -651,10 +653,13 @@ impl Claim {
                     Change::Move => "moved",
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
-                    Change::Borrow => "was borrowed mutably",
-                    Change::Activation => "was borrowed exclusively",
+                    Change::Borrow | Change::Activation(_) => "was borrowed mutably",
                 };
-                let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
+                let mut sentence = format!("{owner} {change}");
+                if let Change::Activation(Some(call)) = cause {
+                    sentence.push_str(&format!(" once {call}’s arguments were ready,"));
+                }
+                sentence.push_str(&format!(" on L{line}, so you can’t use {name}"));
                 if let Some((spelling, by)) = hidden {
                     sentence.push_str(&format!(", and here {spelling} means {by}"));
                 }

@@ -45,6 +45,16 @@ fn held(f: &Function, slot: Slot) -> Brush {
     }
 }
 
+// Find the saved argument whose activation conflicts with an old reference.
+// Its issue and end name the same call, even with several mutable arguments.
+fn reservation(h: &History, owner: Slot, call: Id) -> (usize, &history::LoanEnd) {
+    h.shared.ends.iter().enumerate().find(|(_, end)| {
+        h.shared.loans[&end.issue].owner == owner
+            && matches!(end.by, Holder::Argument{call: c,..} if c == call)
+            && matches!(h.events[end.issue].action, Borrow{access,..} if access.kind == BorrowKind::Reserved)
+    }).expect("a reservation has one end")
+}
+
 // A reference keeps the same supplier. Its column can nevertheless
 // become unusable at a dot on a different column, even within a row.
 fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
@@ -57,12 +67,7 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
                 unreachable!()
             };
             let owner = h.shared.loans[&issue].owner;
-            let release=h.shared.ends.iter().position(|e|
-                h.shared.loans[&e.issue].owner==owner &&
-                matches!(e.by, Holder::Argument{call: c,..} if c==call) &&
-                matches!(h.events[e.issue].action,Borrow{access,..} if access.kind==BorrowKind::Reserved)
-            ).expect("a reservation has one end");
-            Fact::Release(release)
+            Fact::Release(reservation(h, owner, call).0)
         }
         Loss::Replace(id) => match h.events[id].action {
             Write {
@@ -134,7 +139,17 @@ impl Book<'_> {
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
                 Loss::Borrow(i) => (Change::Borrow, h.events[i].row, argument(h, i)),
-                Loss::Activation(i) => (Change::Activation, h.events[i - 1].row, body.calls[&i].1),
+                Loss::Activation(i) => {
+                    let (name, path) = &body.calls[&i];
+                    let (_, end) = reservation(h, h.shared.loans[&k].owner, i);
+                    let row = h.events[end.after].row;
+                    let first = path.first.min(argument(h, end.issue).first);
+                    (
+                        Change::Activation((first < row).then(|| name.clone())),
+                        row,
+                        *path,
+                    )
+                }
             };
             let Borrow { source, .. } = h.events[k].action else {
                 unreachable!()

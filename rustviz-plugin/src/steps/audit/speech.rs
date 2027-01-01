@@ -217,6 +217,16 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn subject(&mut self, owner: &str, through: bool) -> Result<()> {
+        if through {
+            self.take("What ")?;
+            self.take(owner)?;
+            self.take(" points to")
+        } else {
+            self.take(owner)
+        }
+    }
+
     fn demands(
         &mut self,
         x: &str,
@@ -225,10 +235,7 @@ impl Reader<'_> {
         hidden: bool,
     ) -> Result<()> {
         if !readers.is_empty() {
-            if limit.through {
-                self.take("The value behind ")?;
-            }
-            self.take(x)?;
+            self.subject(x, limit.through)?;
             self.take(" is borrowed immutably by ")?;
             self.list(readers)?;
         }
@@ -248,10 +255,7 @@ impl Reader<'_> {
                     self.target(x, limit.through)?;
                 }
                 BorrowKind::Mutable => {
-                    if limit.through {
-                        self.take("The value behind ")?;
-                    }
-                    self.take(x)?;
+                    self.subject(x, limit.through)?;
                     self.take(" is borrowed mutably by ")?;
                     self.take(y)?;
                     if !limit.through && !hidden {
@@ -266,15 +270,23 @@ impl Reader<'_> {
     }
 
     fn permission(&mut self, x: &str, limit: &Restriction) -> Result<()> {
+        if let Some((call, BorrowKind::Reserved)) = &limit.mutable {
+            if !limit.replace {
+                self.take(". Until ")?;
+                self.take(call)?;
+                self.take(" begins, you can only read ")?;
+                return if limit.through {
+                    self.take(format!("through {x} or borrow what it points to immutably"))
+                } else {
+                    self.take(format!("{x} or borrow it immutably"))
+                };
+            }
+        }
         let exclusive = matches!(limit.mutable, Some((_, BorrowKind::Mutable)));
         if !limit.through {
             if limit.mutable.is_none() {
                 self.take(format!(
                     ". While it’s borrowed, you can only read {x} or borrow it immutably"
-                ))?;
-            } else if !exclusive {
-                self.take(format!(
-                    ". You can still read {x}, but you can’t change or move it here"
                 ))?;
             }
         } else if exclusive {
@@ -555,11 +567,12 @@ impl Reader<'_> {
                 still,
             } => match access.kind {
                 BorrowKind::Reserved => {
-                    self.take("The borrow of ")?;
+                    self.take(call)?;
+                    self.take(" borrows ")?;
                     self.target(owner, access.through)?;
-                    self.take(format!(
-                        " becomes exclusive for the call and ends when {call} returns"
-                    ))?;
+                    self.take(" mutably for the call. That borrow ends when ")?;
+                    self.take(call)?;
+                    self.take(" returns")?;
                 }
                 BorrowKind::Mutable => {
                     self.take(format!("{call} has returned, so this mutable borrow of "))?;
@@ -633,9 +646,13 @@ impl Reader<'_> {
                     Change::Move => " moved",
                     Change::Assignment => " was reassigned",
                     Change::End => " went out of scope",
-                    Change::Borrow => " was borrowed mutably",
-                    Change::Activation => " was borrowed exclusively",
+                    Change::Borrow | Change::Activation(_) => " was borrowed mutably",
                 })?;
+                if let Change::Activation(Some(call)) = cause {
+                    self.take(" once ")?;
+                    self.take(call)?;
+                    self.take("’s arguments were ready,")?;
+                }
                 self.take(format!(" on L{line}, so you can’t use {name}"))?;
                 if let Some((spelling, by)) = hidden {
                     self.take(format!(", and here {spelling} means {by}"))?;

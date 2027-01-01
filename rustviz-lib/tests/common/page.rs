@@ -633,7 +633,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     } else if sentence.contains(" was reassigned on L") {
                         "E0506"
                     } else if sentence.contains(" was borrowed mutably on L")
-                        || sentence.contains(" was borrowed exclusively on L")
+                        || sentence.contains(" was borrowed mutably once ")
+                            && sentence.contains("’s arguments were ready, on L")
                     {
                         "E0502"
                     } else {
