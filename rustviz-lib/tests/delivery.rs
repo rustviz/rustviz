@@ -960,6 +960,20 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
+        "trimmed" => {
+            assert!(gap(r, "word", 6) && !gap(r, "word", 7));
+            assert!(gap(r, "line", 6) && !gap(r, "line", 7));
+        }
+        "length" => {
+            assert!(gap(r, "s", 9) && !gap(r, "s", 10));
+            assert!(gap(r, "n", 10));
+        }
+        "trim_receivers" => {
+            assert!(gap(r, "view", 13) && !gap(r, "view", 14));
+        }
+        "other_trim" => {
+            assert!(!gap(r, "book", 13) && gap(r, "title", 13));
+        }
         "grouped_inputs" => {
             assert!(gap(r, "page", 10) && !gap(r, "page", 11));
             assert!(gap(r, "copy", 18) && !gap(r, "copy", 19));
@@ -3001,6 +3015,26 @@ fn moves_and_omissions_reach_the_library() {
         (
             "choice_name",
             include_str!("../../rustviz-plugin/steps/50/choice_name.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "trimmed",
+            include_str!("../../rustviz-plugin/steps/52/trimmed.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "length",
+            include_str!("../../rustviz-plugin/steps/52/length.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "trim_receivers",
+            include_str!("../../rustviz-plugin/steps/52/trim_receivers.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "other_trim",
+            include_str!("../../rustviz-plugin/steps/52/other_trim.rs"),
             (2, 0, 0),
         ),
         (

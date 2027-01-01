@@ -2158,6 +2158,7 @@ mod receivers;
 mod shared_results;
 mod slices;
 mod temporary;
+mod trim;
 mod vectors;
 mod wholes;
 mod witnesses;

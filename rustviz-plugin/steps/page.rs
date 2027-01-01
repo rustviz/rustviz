@@ -835,6 +835,40 @@ fn omitted_drawings_keep_all_rows_and_all_original_dates() {
 }
 
 #[test]
+fn trim_names_the_owner_and_the_call_that_finishes_using_it() {
+    let page = draw("52/length");
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let select = |kind, words: &str| {
+        let mut found = marks(&timeline, kind)
+            .filter(|n| n.attribute("data-tooltip-text").unwrap().contains(words));
+        let mark = found.next().unwrap();
+        assert!(found.next().is_none());
+        details(mark)["pieces"].clone()
+    };
+    assert_eq!(
+        select(
+            "arrow",
+            "Its result is passed to len, so this borrow ends on L9."
+        ),
+        json!([[[9, 12, 13]], [[9, 14, 18]], [[9, 21, 24]]])
+    );
+    assert_eq!(
+        select(
+            "fn",
+            "The immutable reference that trim returns is passed to len."
+        ),
+        json!([[[9, 14, 18]], [[9, 21, 24]], [[9, 12, 13]]])
+    );
+    assert_eq!(
+        select(
+            "arrow",
+            "len has returned, so this immutable borrow of s ends here."
+        ),
+        json!([[[9, 21, 24]], [[9, 12, 13]], [[9, 14, 18]]])
+    );
+}
+
+#[test]
 fn nested_results_stand_by_the_call_they_feed() {
     let page = draw("2/results");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

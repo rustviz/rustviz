@@ -70,7 +70,8 @@ Explore the alternatives of an
 [borrow the result of a choice](steps/36-joined.md). For an
 [unused reference](steps/37-unused.md), hover over the call's ƒ.
 Compare [the end of a borrow with the loss of a returned reference](steps/51-joined.md)
-when a call needs two inputs.
+when a call needs two inputs. Follow [a slice through trim and len](steps/52-trim.md)
+when no name is given to the slice.
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal

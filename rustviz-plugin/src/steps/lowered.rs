@@ -674,6 +674,7 @@ fn instructions<'tcx>(
                 }
             } else if id.is_local()
                 || container(tcx, b, id, params, args, result)
+                || borrowing::str_call(tcx, b, id, params, args, result)
                 || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
             {
                 if id.is_local() {

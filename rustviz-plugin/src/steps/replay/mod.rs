@@ -81,6 +81,8 @@ pub(super) struct Proof {
     pub(super) loans: loans::Evidence,
     #[serde(skip)]
     pub(super) string_view: Option<rustc_hir::def_id::DefId>,
+    #[serde(skip)]
+    pub(super) str_trim: Option<rustc_hir::def_id::DefId>,
     /// Retain the compiler history as the independent source of
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
@@ -1315,7 +1317,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     };
                     let mut requires = vec![];
                     if result.is_reference() {
-                        let selected = if slice_of.is_some() {
+                        let selected = if slice_of.is_some()
+                            || (!id.is_local()
+                                && self
+                                    .tcx
+                                    .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id))
+                        {
                             vec![0]
                         } else {
                             let local = id.as_local().ok_or(Error::Operand)?;
@@ -1582,6 +1589,9 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
             drops,
             loans,
+            str_trim: self
+                .tcx
+                .get_diagnostic_item(rustc_span::Symbol::intern("str_trim")),
             string_view: self
                 .tcx
                 .get_diagnostic_item(rustc_span::Symbol::intern("string_as_str")),

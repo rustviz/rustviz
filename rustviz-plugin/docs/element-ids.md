@@ -88,6 +88,13 @@ Its pieces identify the callee, destination and sole argument.
 The `slice` event delivers a slice through an existing shared
 reference to a String.
 
+For [a call of trim](../steps/52-trim.md) on a named String, the
+`borrow` arrow describes the conversion to a string slice. A call
+on a shared str uses a copy. When the returned reference goes
+straight to len, the ƒ for the result links trim, len and the
+receiver. The `end_borrow` arrow identifies len as the last call
+using this borrow if there is no later holder.
+
 For [an address of a field](../steps/50-field-slices.md), the
 arrow from self to the caller has event `borrow`. Its two pieces
 are the receiver and the field name or tuple index. When the

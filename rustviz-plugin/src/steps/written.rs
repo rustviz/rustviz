@@ -848,10 +848,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return self.program_call(local, path, f.span, ty, None, args);
             }
             DefKind::AssocFn
-                if !id.is_local()
-                    && self
-                        .cx
-                        .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id) =>
+                if self.on_str(id)
+                    || (!id.is_local()
+                        && self.cx.is_diagnostic_item(
+                            rustc_span::Symbol::intern("string_as_str"),
+                            id,
+                        )) =>
             {
                 let [receiver] = args else {
                     return Err((Call, f.span));
@@ -861,6 +863,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 };
                 if def != id || !params.is_empty() || segment.args().span_ext().is_some() {
                     return Err((Call, f.span));
+                }
+                if self.on_str(id) {
+                    return self.str_call(path, id, ty, receiver);
                 }
                 return self.string_view(path, id, ty, receiver);
             }

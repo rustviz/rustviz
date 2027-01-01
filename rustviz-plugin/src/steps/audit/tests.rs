@@ -1513,6 +1513,32 @@ fn the_page_needs_every_operand_even_when_their_origins_agree() {
 }
 
 #[test]
+fn trimming_needs_its_operand_but_has_no_as_str_guarantee() {
+    use history::Action::Call;
+    alter_both("52/trimmed", "main", "missing required argument", |h| {
+        let Call { requires, .. } = &mut h.events[4].action else {
+            panic!()
+        };
+        assert_eq!(requires.len(), 1);
+        requires.clear();
+    });
+    alter_both("52/trimmed", "main", "wrong String guarantee", |h| {
+        let Call { slice_of, .. } = &mut h.events[4].action else {
+            panic!()
+        };
+        assert!(slice_of.replace(0).is_none());
+    });
+    alter_both("52/length", "main", "incomplete saved arguments", |h| {
+        assert!(h.shared.arguments.remove(&4).is_some());
+    });
+    reject_word_change(
+        "52/length",
+        "len has returned, so this immutable borrow of s ends here.",
+        "trim has returned, so this immutable borrow of s ends here.",
+    );
+}
+
+#[test]
 fn only_the_resolved_method_and_conversion_supply_slice_claims() {
     use history::Action::Call;
     alter_both("32/namesake", "separate", "wrong String guarantee", |h| {

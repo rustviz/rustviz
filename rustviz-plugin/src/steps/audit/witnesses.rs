@@ -81,7 +81,7 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             // of its display name or an inferred origin.
             let standard = !a.definition.is_local() && Some(a.definition) == proof.string_view;
             ensure!(
-                a.definition.is_local() || standard,
+                a.definition.is_local() || standard || Some(a.definition) == proof.str_trim,
                 "unexpected reference operation"
             );
             let supplier = if standard {

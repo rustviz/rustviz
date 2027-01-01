@@ -194,6 +194,62 @@ pub(super) fn check<'tcx>(
     Ok(())
 }
 
+// A str receiver may be a previous call result or a literal.
+// Allow exactly a shared input, and for trim require the same
+// late-bound lifetime in the output. The replay checks every
+// actual region and the producer of the receiver at this call.
+pub(super) fn str_call<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    id: DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    args: &[rustc_span::Spanned<Operand<'tcx>>],
+    dest: Ty<'tcx>,
+) -> bool {
+    let [arg] = args else {
+        return false;
+    };
+    if id.is_local() || tcx.def_kind(id) != DefKind::AssocFn || !params.is_empty() {
+        return false;
+    }
+    let Some(imp) = tcx.inherent_impl_of_assoc(id) else {
+        return false;
+    };
+    if !tcx
+        .type_of(imp)
+        .instantiate_identity()
+        .skip_norm_wip()
+        .is_str()
+    {
+        return false;
+    }
+    let sig = tcx
+        .fn_sig(id)
+        .instantiate(tcx, params)
+        .skip_norm_wip()
+        .skip_binder();
+    let [formal] = sig.inputs() else {
+        return false;
+    };
+    let ty::Ref(r, view, mir::Mutability::Not) = *formal.kind() else {
+        return false;
+    };
+    if !view.is_str()
+        || !matches!(arg.node.ty(&b.local_decls, tcx).kind(),
+        ty::Ref(_, t, mir::Mutability::Not) if *t == view)
+    {
+        return false;
+    }
+    if tcx.is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id) {
+        matches!(*sig.output().kind(), ty::Ref(s, t, mir::Mutability::Not) if s == r && t == view)
+            && matches!(*dest.kind(), ty::Ref(_, t, mir::Mutability::Not) if t == view)
+    } else {
+        tcx.item_name(id) == rustc_span::sym::len
+            && sig.output() == tcx.types.usize
+            && dest == sig.output()
+    }
+}
+
 pub(super) fn method<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,

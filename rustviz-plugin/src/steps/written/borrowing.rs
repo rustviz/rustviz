@@ -378,6 +378,98 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
+    // Check the owner of len as well as the name. Vec, String
+    // and a local type can each have a method with this name.
+    pub(super) fn on_str(&self, id: DefId) -> bool {
+        !id.is_local()
+            && (self
+                .cx
+                .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id)
+                || (self.cx.item_name(id) == rustc_span::sym::len
+                    && self.cx.inherent_impl_of_assoc(id).is_some_and(|imp| {
+                        self.cx
+                            .type_of(imp)
+                            .instantiate_identity()
+                            .skip_norm_wip()
+                            .is_str()
+                    })))
+    }
+
+    // A String in method notation needs the same conversion as
+    // an explicit &s argument. The shared address has no written &.
+    fn string_receiver(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let [Step {
+            kind: Adjust::Deref(DerefAdjustKind::Overloaded(op)),
+            target: view,
+        }, Step {
+            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+            target,
+        }] = self.types.expr_adjustments(e)
+        else {
+            return Err((Adjustment, e.span));
+        };
+        let source = self.local(e)?;
+        if op.mutbl.is_mut()
+            || self.bindings[source.slot].ty != Kind::STRING
+            || !view.is_str()
+            || !matches!(target.kind(), ty::Ref(_, inner, hir::Mutability::Not) if inner == view)
+        {
+            return Err((Adjustment, e.span));
+        }
+        self.charge(source.token);
+        let site = self.file.written(e.span)?;
+        let ungrouped = self.file.ungrouped(e)?;
+        let loan = Expr {
+            site,
+            ungrouped,
+            ty: Kind::Shared(Ground::String),
+            form: Form::Borrow {
+                source,
+                access: Access::SHARED,
+                forward: None,
+            },
+        };
+        Ok(Expr {
+            site,
+            ungrouped,
+            ty: Kind::STR,
+            form: Form::Slice(Box::new(loan)),
+        })
+    }
+
+    pub(super) fn str_call(
+        &mut self,
+        path: Site,
+        id: DefId,
+        result: Kind,
+        receiver: &hir::Expr<'tcx>,
+    ) -> Check<Form> {
+        let trim = self
+            .cx
+            .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
+        let arg = if self.types.expr_ty(receiver).is_ref() {
+            self.expr(receiver, Use::Argument)?
+        } else {
+            self.string_receiver(receiver)?
+        };
+        let expected = if trim {
+            Kind::STR
+        } else {
+            Kind::Value(Ground::Usize)
+        };
+        if result != expected || arg.ty != Kind::STR {
+            return Err((Type, receiver.span));
+        }
+        Ok(Form::Call {
+            path,
+            definition: self.cx.def_path_str(id),
+            args: vec![arg],
+            selected: if trim { vec![0] } else { vec![] },
+            slice_of: None,
+            text: None,
+        })
+    }
+
     pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind, usage: Use) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
@@ -400,6 +492,14 @@ impl<'tcx> Reader<'_, 'tcx> {
             let path = self.file.written(segment.ident.span)?;
             self.charge(path);
             return self.program_call(local, path, e.span, result, Some(receiver), rest);
+        }
+        if self.on_str(id) {
+            if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
+                return Err((Call, e.span));
+            }
+            let path = self.file.written(segment.ident.span)?;
+            self.charge(path);
+            return self.str_call(path, id, result, receiver);
         }
         if self.cx.inherent_impl_of_assoc(id).is_some()
             && self

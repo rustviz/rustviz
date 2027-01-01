@@ -806,8 +806,9 @@ impl Outline {
             return Err(Error::Binding);
         }
         // An ordinary method loan borrows the receiver. An existing
-        // &T sent to a local shared receiver or String::as_str supplies
-        // the argument by copy. A written & contributes its own place.
+        // &T sent to a local shared receiver, String::as_str or
+        // str::trim or len supplies the argument by copy. A written
+        // & contributes its own place.
         for &e in &syntax.calls {
             let E::MethodCall(_, receiver, _, _) = e.kind else {
                 continue;
@@ -822,7 +823,13 @@ impl Outline {
                 types.expr_ty(receiver).kind(),
                 rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
             ) && (method.is_local()
-                || tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), method));
+                || tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), method)
+                || tcx.inherent_impl_of_assoc(method).is_some_and(|imp| {
+                    tcx.type_of(imp)
+                        .instantiate_identity()
+                        .skip_norm_wip()
+                        .is_str()
+                }));
             if !copy {
                 syntax.addresses.push(receiver);
             }
