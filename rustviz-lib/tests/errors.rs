@@ -86,10 +86,16 @@ fn a_valid_loop_guard_has_one_notice_and_no_panic() {
         assert!(!stderr.contains(noise), "{noise:?} leaked into stderr:\n{stderr}");
     }
     let page = render(GUARD_ASSIGNS_REFERENCE_IN_LOOP).unwrap();
-    assert_eq!(page.notes(), &["Not drawn, because RustViz doesn't cover everything used here yet: `main`."]);
+    assert_eq!(page.notes(), &["Not drawn, because this version doesn’t show loops: `main`."]);
     assert_eq!(page.inventory().len(), 1);
     let main = &page.inventory()[0];
     assert_eq!(main.name, "main");
+    assert_eq!(main.notice, Some(rustviz_lib::Notice::Loop));
+    let at = main.notice_site.as_ref().unwrap();
+    assert_eq!((at.first, at.last), (5, 10));
+    let source = GUARD_ASSIGNS_REFERENCE_IN_LOOP;
+    assert_eq!(at.start, source.find("for n in 0..2").unwrap());
+    assert_eq!(at.end, source.rfind("\n}").unwrap());
     assert_eq!(main.decision, rustviz_lib::Decision::Outside);
     assert!(!main.drawn);
     assert!(!page.timeline_panel_string().contains("data-rv-owner="));

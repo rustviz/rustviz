@@ -473,8 +473,8 @@ pub struct Function {
     pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
-    /// A specific source obstruction in a function with a choice, when
-    /// independently recovered. Uses the same coordinates as `heading`.
+    /// An independently recovered obstruction, when available.
+    /// Uses the same coordinates as `heading`.
     pub notice_site: Option<Heading>,
 }
 

@@ -22,7 +22,7 @@ struct Index<'a, 'tcx> {
     types: &'tcx TypeckResults<'tcx>,
     tcx: TyCtxt<'tcx>,
     body: &'tcx hir::Body<'tcx>,
-    reassignment: Option<Obstacle>,
+    independent: Option<Obstacle>,
     positions: std::collections::HashMap<hir::HirId, usize>,
     result: Option<Obstacle>,
 }
@@ -67,7 +67,7 @@ pub(super) fn find(
         types: tcx.typeck(def),
         tcx,
         body: tcx.hir_body_owned_by(def),
-        reassignment: None,
+        independent: None,
         result: None,
     };
     let mut choices = false;
@@ -134,7 +134,7 @@ pub(super) fn find(
         }
     }
     if !choices {
-        return index.reassignment;
+        return index.independent;
     }
     for param in generics.params {
         if let Lifetime {
@@ -199,16 +199,16 @@ impl Index<'_, '_> {
         }
         let Some(site) = (self.at)(at) else { return };
         let next = Obstacle { kind, site };
-        if kind == Notice::SecondReference {
-            self.reassignment = [self.reassignment, Some(next)]
+        let earlier = |old| {
+            [old, Some(next)]
                 .into_iter()
                 .flatten()
-                .min_by_key(|o| (o.site.start, o.site.end));
+                .min_by_key(|x| (x.site.start, x.site.end, x.kind))
+        };
+        if matches!(kind, Notice::And | Notice::Or | Notice::SecondReference) {
+            self.independent = earlier(self.independent)
         }
-        self.result = [self.result, Some(next)]
-            .into_iter()
-            .flatten()
-            .min_by_key(|x| (x.site.start, x.site.end, x.kind));
+        self.result = earlier(self.result);
     }
 
     fn pattern(&mut self, p: &hir::Pat<'_>) -> Option<Test> {

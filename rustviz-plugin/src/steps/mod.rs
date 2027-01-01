@@ -156,8 +156,8 @@ struct Record {
 }
 
 impl Record {
-    // Prefer an independently locatable obstruction in a function
-    // with a choice. Otherwise retain only specific source refusals.
+    // Prefer an independently locatable obstruction. Otherwise
+    // retain only specific source refusals.
     fn outside_notice(&self) -> words::Notice {
         use words::Notice;
         if let Some(o) = self.obstacle {

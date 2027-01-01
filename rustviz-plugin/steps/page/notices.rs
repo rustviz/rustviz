@@ -153,3 +153,25 @@ fn zero_repetitions_are_not_a_list_of_elements() {
         ],
     );
 }
+
+#[test]
+fn a_prefix_of_one_operand_can_stand_first_in_the_test() {
+    examples(
+        "53/whole_test",
+        include_str!("../53/whole_test.rs"),
+        &[
+            ("reverse", "", ""),
+            ("first", "NotPosition", "!a"),
+            ("left", "NotPosition", "!a"),
+            ("right", "And", "&&"),
+            ("alone", "Or", "||"),
+            ("chain", "And", "&&"),
+            ("twice", "", ""),
+        ],
+    );
+    // Keep the membership failure although the displayed reason
+    // detects a short circuit in the whole let chain.
+    let records = super::super::checked("53/whole_test");
+    assert_eq!(records[5]["written"]["Err"]["reason"], "PatternBinding");
+    assert_eq!(records[5]["obstacle"]["kind"], "And");
+}

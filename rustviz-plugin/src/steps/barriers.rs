@@ -1,4 +1,5 @@
-//! Positive witnesses for notices in a body with a decision.
+//! Positive witnesses for notices. Some obstructions suffice even
+//! without a written if or match. Keep that minimum separately.
 //!
 //! The membership reader is entitled to stop, e.g. at the type of
 //! an enclosing block. Look for a sufficient obstacle in source
@@ -48,7 +49,7 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
             .filter_map(|p| holders::binding(p.pat))
             .collect(),
         part: false,
-        reassignment: None,
+        independent: None,
         types: tcx.typeck(def),
         choice: false,
         first: None,
@@ -80,7 +81,7 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
     if scan.choice {
         scan.first
     } else {
-        scan.reassignment
+        scan.independent
     }
 }
 
@@ -93,7 +94,7 @@ struct Search<'a, 'tcx> {
     parameters: HashSet<rustc_span::Symbol>,
     initialized: HashSet<hir::HirId>,
     part: bool,
-    reassignment: Option<Obstacle>,
+    independent: Option<Obstacle>,
     types: &'tcx TypeckResults<'tcx>,
     choice: bool,
     first: Option<Obstacle>,
@@ -122,8 +123,8 @@ impl Search<'_, '_> {
                     *slot = Some(Obstacle { site, kind })
                 }
             };
-            if kind == Notice::SecondReference {
-                insert(&mut self.reassignment)
+            if matches!(kind, Notice::SecondReference | Notice::And | Notice::Or) {
+                insert(&mut self.independent)
             }
             insert(&mut self.first);
         }

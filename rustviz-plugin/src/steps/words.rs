@@ -1408,7 +1408,7 @@ impl Notice {
             Self::PatternOr => "a pattern uses `|`",
             Self::PatternRange => "a pattern uses a range",
             Self::PatternConstant => "a pattern names a constant",
-            Self::CoveredArm => "a `match` arm is unreachable because of earlier patterns",
+            Self::CoveredArm => "earlier patterns already cover a `match` arm",
             Self::WildSubject => "this version shows a lone `_` arm only when matching a variable",
             Self::WildValue => {
                 "this version shows a lone `_` arm only when the `match` has type `()`"
@@ -1416,7 +1416,7 @@ impl Notice {
             Self::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
-            Self::ChosenUse => "this version needs just one call after the choice, with the chosen reference as its only argument",
+            Self::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
             Self::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
             Self::ExistingReference => "an arm passes on an existing reference",
             Self::MissingElse => "an `if` without an `else` assigns a reference",
@@ -1430,7 +1430,7 @@ impl Notice {
             Self::Unreachable => "this version doesn’t show `unreachable!`",
             Self::EmptyTest => "this version doesn’t show the `is_empty` method",
             Self::StringComparison => "this version doesn’t show comparisons of strings",
-            Self::NotPosition => "this version shows `!` only at the start of an `if` condition",
+            Self::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
             Self::TestChoice => "an `if` or `match` occurs inside another test",
             Self::CalculationChoice => "an `if` or `match` is part of a calculation",
             Self::AssignmentValue => "a `let` uses an assignment containing an `if` or `match` as its value",

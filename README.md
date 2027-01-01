@@ -465,6 +465,7 @@ In [basket](rustviz-plugin/steps/46/one_item.rs), trace the
 One line goes around the block in [perhaps](rustviz-plugin/steps/21/perhaps.rs).
 [Which line](rustviz-plugin/steps/47-beside.md) answers just above the closing brace?
 [Why skip one function](rustviz-plugin/steps/48-notices.md) beside another with the same `if`?
+[What does `!` apply to?](rustviz-plugin/steps/53-sites.md)
 [What can follow](rustviz-plugin/steps/49-holders.md) a choice of reference?
 [Why can a name help](rustviz-plugin/steps/50-expressions.md) when printing the length of a vector?
 In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare

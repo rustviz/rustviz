@@ -1583,7 +1583,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::PatternOr => "a pattern uses `|`",
             Notice::PatternRange => "a pattern uses a range",
             Notice::PatternConstant => "a pattern names a constant",
-            Notice::CoveredArm => "a `match` arm is unreachable because of earlier patterns",
+            Notice::CoveredArm => "earlier patterns already cover a `match` arm",
             Notice::WildSubject => {
                 "this version shows a lone `_` arm only when matching a variable"
             }
@@ -1593,7 +1593,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
-            Notice::ChosenUse => "this version needs just one call after the choice, with the chosen reference as its only argument",
+            Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
             Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
             Notice::ExistingReference => "an arm passes on an existing reference",
             Notice::MissingElse => "an `if` without an `else` assigns a reference",
@@ -1607,7 +1607,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Unreachable => "this version doesn’t show `unreachable!`",
             Notice::EmptyTest => "this version doesn’t show the `is_empty` method",
             Notice::StringComparison => "this version doesn’t show comparisons of strings",
-            Notice::NotPosition => "this version shows `!` only at the start of an `if` condition",
+            Notice::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
             Notice::TestChoice => "an `if` or `match` occurs inside another test",
             Notice::CalculationChoice => "an `if` or `match` is part of a calculation",
             Notice::AssignmentValue => "a `let` uses an assignment containing an `if` or `match` as its value",
