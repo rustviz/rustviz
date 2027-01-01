@@ -7,7 +7,7 @@ use super::{
 };
 use serde::Serialize;
 
-pub(super) type Id = usize;
+pub(super) use super::answer::{Answer, Demand, Holder, Id, Loss, State, Through};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
@@ -289,13 +289,6 @@ pub(super) enum Cause {
     Discard,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(super) enum State {
-    Empty,
-    Full(Id),
-    Moved(Id),
-}
-
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Gap {
     pub first: usize,
@@ -311,32 +304,6 @@ pub(super) struct Gap {
 
 fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Answer {
-    pub state: State,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hidden_by: Option<Slot>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub demands: Vec<Demand>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub invalid: Option<Loss>,
-    pub read: bool,
-    pub exclusive: bool,
-    /// Copy types use the read question instead.
-    pub take: Option<bool>,
-    pub assign: bool,
-    /// Access to the pointee is independent of binding mutability
-    /// and of the permission to replace the reference in the slot.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub through: Option<Through>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub(super) struct Through {
-    pub read: bool,
-    pub write: bool,
 }
 
 /// Receipts, loans and ends have independent identities. The current
@@ -427,24 +394,6 @@ pub(super) enum Origin {
     Issue(Id),
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
-pub(super) enum Loss {
-    Move(Id),
-    /// First conflicting operation. A retained replacing drop when
-    /// present, otherwise the write itself. Both use the same dot.
-    Replace(Id),
-    Close(Slot),
-    Borrow(Id),
-    /// Activation of a reservation at this call.
-    Activation(Id),
-    /// A mutable loan can no longer extend across even a shared
-    /// access, unlike a shared loan which survives a reservation.
-    Read(Id),
-    SharedBorrow(Id),
-    Reservation(Id),
-    Update(Id),
-}
-
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Reference {
     pub slot: Slot,
@@ -498,30 +447,14 @@ pub(super) struct Loan {
     pub parent: Option<Id>,
 }
 
-/// The cause is the final demand at `after` (a read, installation,
-/// inspection or call completion) together with its specific holder.
+/// The restriction on the place ends at `after`. Normally this is
+/// the last demand with its specific holder. Storage death can cut
+/// the restriction short without changing when the value is last used.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct LoanEnd {
     pub issue: Id,
     pub after: Id,
     pub by: Holder,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(super) enum Holder {
-    Named {
-        slot: Slot,
-        receipt: Id,
-    },
-    Argument {
-        operand: Id,
-        call: Id,
-    },
-    /// Death of the base can end the *restriction* on it before
-    /// a derived reference's last use. No receipt is read here.
-    Storage {
-        slot: Slot,
-    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
@@ -532,10 +465,4 @@ pub(super) struct Waiting {
     /// the existing loan behind the reference in r.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Id>,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct Demand {
-    pub issue: Id,
-    pub by: Holder,
 }

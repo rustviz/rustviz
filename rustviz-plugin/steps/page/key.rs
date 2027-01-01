@@ -411,8 +411,11 @@ fn each_kind_has_its_own_visible_explanation() {
         .any(|n| n.has_tag_name("template") || n.has_attribute("hidden")));
     assert_eq!(
         text(section("p")),
-        "Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what you can do with the variable. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
+        "Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what that one statement can do with the variable. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
     );
+    assert!(section("p")
+        .children()
+        .any(|n| n.has_tag_name("b") && n.text() == Some("that one statement")));
     let parts: Vec<_> = panel
         .children()
         .filter(Node::is_element)

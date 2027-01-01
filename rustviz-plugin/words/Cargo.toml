@@ -5,9 +5,9 @@ edition = "2021"
 license = "MIT"
 publish = false
 
-# Test the exact file shipped in the plugin, with no compiler crates.
+# Test the exact files shipped in the plugin, with no compiler crates.
 [lib]
-path = "../src/steps/words.rs"
+path = "lib.rs"
 
 [dependencies]
 serde = {version = "1", features = ["derive", "rc"]}
