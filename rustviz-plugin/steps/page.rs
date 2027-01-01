@@ -4,6 +4,7 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod grouping;
 mod key;
 
 fn draw(example: &str) -> Value {
@@ -2114,28 +2115,14 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     );
     // No insertion inside the comment. The line still joins up at
     // exactly the same height, but the scope sentence stops here.
-    let ends = |node: Node<'_, '_>| {
-        node.first_element_child()
-            .unwrap()
-            .attribute("points")
-            .unwrap()
-            .split(' ')
-            .map(|p| p.split_once(',').unwrap().1.parse::<usize>().unwrap())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(ends(scopes[0]), [center(start), ends(next)[0]]);
+    assert_eq!(ends(scopes[0]), (center(start), ends(next).0));
     let last = ends(scopes[3]);
     assert!(marks(&doc, "connector")
-        .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m)[0] == last[1]));
+        .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m).0 == last.1));
 }
 
-#[test]
-fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
-    let page = draw("15/joins");
-    let src = include_str!("15/joins.rs");
-    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
-    let lasts: Vec<usize> = std::iter::once(0)
+fn last_tracks(code: &Document<'_>) -> Vec<usize> {
+    std::iter::once(0)
         .chain(
             code.descendants()
                 .filter(|n| n.attribute("data-rv-kind") == Some("code_line"))
@@ -2144,17 +2131,23 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
                     read("y") - 5 + 18 * (read("data-rv-tracks") - 1)
                 }),
         )
-        .collect();
-    let ends = |mark: Node<'_, '_>| {
-        let path = mark.children().find(|p| !p.has_attribute("class"));
-        let points = path.unwrap().attribute("points").unwrap();
-        let y = |p: &str| p.split_once(',').unwrap().1.parse::<usize>().unwrap();
-        let (a, b) = points.split_once(' ').unwrap();
-        (y(a), y(b))
-    };
-    // Every row above which one of these lines passes.
+        .collect()
+}
+
+fn ends(mark: Node<'_, '_>) -> (usize, usize) {
+    let path = mark.children().find(|p| !p.has_attribute("class"));
+    let points = path.unwrap().attribute("points").unwrap();
+    let y = |p: &str| p.split_once(',').unwrap().1.parse::<usize>().unwrap();
+    let (a, b) = points.split_once(' ').unwrap();
+    (y(a), y(b))
+}
+
+// Row, column, shared and mutable borrows of that variable, faded ink.
+type Join<'a> = (usize, &'a str, (bool, bool), bool);
+
+fn read_joins<'a>(doc: &'a Document<'a>, lasts: &[usize]) -> Vec<Join<'a>> {
     let mut joins = vec![];
-    for mark in marks(&doc, "connector").chain(marks(&doc, "scope")) {
+    for mark in marks(doc, "connector").chain(marks(doc, "scope")) {
         let (a, b) = ends(mark);
         let paths: Vec<_> = mark
             .children()
@@ -2176,6 +2169,50 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
         }
     }
     joins.sort_unstable();
+    joins
+}
+
+#[test]
+fn a_borrow_for_a_call_ends_before_any_grouping_around_the_call() {
+    let page = draw("11/returns");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let joins = read_joins(&doc, &last_tracks(&code));
+    let src = include_str!("11/returns.rs");
+    for (row, writable) in [(39, false), (40, false), (41, true), (44, true), (47, true)] {
+        assert!(
+            joins.contains(&(row, "book", (true, writable), false)),
+            "{row}: {joins:?}"
+        );
+    }
+    for edit in ["&book", "&mut book"] {
+        // In a later argument the first call is still waiting.
+        let next = src.replace("title, //", &format!("{{ let _ = {edit}; title }}, //"));
+        super::check_compiler(
+            &next,
+            if edit == "&book" {
+                &[]
+            } else {
+                &[("E0502", 39, 38)]
+            },
+        );
+        // Immediately before each outer ')' it has already returned.
+        for row in [41, 44, 47] {
+            let mut lines: Vec<_> = src.lines().map(str::to_owned).collect();
+            lines[row - 1].insert_str(0, &format!(", {{ let _ = {edit}; }}"));
+            super::check_compiler(&lines.join("\n"), &[]);
+        }
+    }
+}
+
+#[test]
+fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
+    let page = draw("15/joins");
+    let src = include_str!("15/joins.rs");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let lasts = last_tracks(&code);
+    let joins = read_joins(&doc, &lasts);
     let pale: Vec<_> = joins
         .iter()
         .filter(|j| j.3)

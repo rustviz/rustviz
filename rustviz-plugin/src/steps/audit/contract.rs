@@ -976,6 +976,26 @@ impl Contract {
         Ok(())
     }
 
+    // In an explicit return the operand can have grouping of its own.
+    fn return_end(file: &File, mut s: Site) -> Result<Option<usize>> {
+        let text = fragment(file, s).context("last statement")?;
+        let mut at = 0;
+        for token in tokenize(text, FrontmatterAllowed::No) {
+            let start = at;
+            at += token.len as usize;
+            match token.kind {
+                K::OpenParen | K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                K::Ident if &text[start..at] == "return" => {
+                    ensure!(text.ends_with(';'), "missing semicolon");
+                    s.end -= 1;
+                    return Ok(Some(end_row(file, s, s.start + start)?));
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
     // Compare each dot with the place in the source where its change
     // happens. Follow the required states down the column. An equal
     // state on both sides is true in between, whatever its reason.
@@ -991,20 +1011,12 @@ impl Contract {
         };
         // The borrow checker skips a statement after a return.
         let body = h.closes.iter().find(|c| c.outer).context("no body")?;
-        let dead = match body.statements.last() {
-            Some(&s) => {
-                let text = fragment(file, s).context("last statement")?;
-                let mut at = 0;
-                tokenize(text, FrontmatterAllowed::No)
-                    .any(|t| {
-                        let start = at;
-                        at += t.len as usize;
-                        t.kind == K::Ident && &text[start..at] == "return"
-                    })
-                    .then_some((s.last, body.block.last))
-            }
+        let end = match body.statements.last() {
+            Some(&s) => Self::return_end(file, s)?,
             None => None,
         };
+        ensure!(end == f.body.return_end(), "wrong end of return");
+        let dead = end.map(|row| (row, body.block.last));
         for (slot, b) in f.bindings.iter().enumerate() {
             let mut rows = Vec::from_iter(dead);
             let mut before = Access::None;

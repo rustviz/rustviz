@@ -41,6 +41,33 @@ fn fragment(file: &File, site: Site) -> Option<&str> {
     file.text.get(site.start..site.end)
 }
 
+// From a constructor, call name or return keyword, a ')' without
+// a corresponding open can only close grouping that started before
+// this head. Keep every matched ')' including the tuple's own close.
+// The last remaining token determines the completion row.
+fn end_row(file: &File, site: Site, head: usize) -> Result<usize> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let text = fragment(file, site).context("missing expression")?;
+    let mut at = head.checked_sub(site.start).context("early head")?;
+    let suffix = text.get(at..).context("missing head")?;
+    let mut depth = 0usize;
+    let mut last = None;
+    for t in tokenize(suffix, FrontmatterAllowed::No) {
+        at += t.len as usize;
+        match t.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => continue,
+            K::OpenParen => depth += 1,
+            K::CloseParen if depth == 0 => continue,
+            K::CloseParen => depth -= 1,
+            _ => (),
+        }
+        last = Some(at);
+    }
+    ensure!(depth == 0, "unclosed expression");
+    let end = last.context("empty expression")?;
+    Ok(site.first + text[..end].matches('\n').count())
+}
+
 #[derive(Serialize)]
 struct Verified<'a> {
     code_panel: String,

@@ -20,6 +20,8 @@ pub(super) struct File {
     pub names: BTreeMap<u32, Option<whole::Title>>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
+    // Opening parenthesis to (end of pair, end of contents).
+    parentheses: BTreeMap<usize, (usize, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -113,6 +115,7 @@ impl File {
             author: Default::default(),
             names: BTreeMap::new(),
             before_close: BTreeMap::new(),
+            parentheses: BTreeMap::new(),
         };
         selected.index();
         Some(selected)
@@ -123,10 +126,20 @@ impl File {
     fn index(&mut self) {
         let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
         let mut last = offset;
+        let mut opens = Vec::new();
         for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
             let end = offset + token.len as usize;
-            if token.kind == K::CloseBrace {
-                self.before_close.insert(offset, last);
+            match token.kind {
+                K::CloseBrace => {
+                    self.before_close.insert(offset, last);
+                }
+                K::OpenParen => opens.push(offset),
+                K::CloseParen => {
+                    if let Some(open) = opens.pop() {
+                        self.parentheses.insert(open, (end, last));
+                    }
+                }
+                _ => (),
             }
             match token.kind {
                 K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
@@ -134,6 +147,45 @@ impl File {
             }
             offset = end;
         }
+    }
+
+    // An expression owns its arguments, field list or tuple delimiters.
+    // Peel only pairs enclosing the entire expression. A tuple, including
+    // (), keeps its innermost enclosing pair. The lexical extent elsewhere
+    // still includes all the grouping, e.g. for a statement or field.
+    pub fn ungrouped(&self, e: &rustc_hir::Expr<'_>) -> Check<Site> {
+        let site = self.written(e.span)?;
+        let tuple = matches!(e.kind, rustc_hir::ExprKind::Tup(_));
+        let missing = (Reason::MissingSource, e.span);
+        let mut pair = None;
+        let mut at = site.start;
+        let mut end = site.end;
+        for t in tokenize(self.snippet(site), FrontmatterAllowed::No) {
+            if at >= end {
+                break;
+            }
+            let start = at;
+            at += t.len as usize;
+            if matches!(
+                t.kind,
+                K::Whitespace | K::BlockComment { .. } | K::LineComment { .. }
+            ) {
+                continue;
+            }
+            let here = self.range(start, end).ok_or(missing)?;
+            if let Some(&(close, last)) = self.parentheses.get(&start) {
+                if close == end {
+                    pair = Some(here);
+                    end = last;
+                    continue;
+                }
+            }
+            if !tuple {
+                return Ok(here);
+            }
+            break;
+        }
+        pair.filter(|_| tuple).ok_or(missing)
     }
 
     fn line(&self, byte: usize) -> usize {
