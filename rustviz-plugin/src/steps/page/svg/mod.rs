@@ -609,6 +609,11 @@ impl Artist<'_> {
         let angle = ((y as f64) - (v as f64))
             .atan2((x as f64) - (u as f64))
             .to_degrees();
-        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/></g>"#).unwrap();
+        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/>"#).unwrap();
+        if let Some(name) = arrow.field() {
+            let cx = usize::midpoint(a.item.start, a.item.end) + 6;
+            write!(self.out,r#"<text class="label" style="font-size:12px" text-anchor="middle" x="{cx}" y="{}">{}</text>"#,a.y-7,xml(name)).unwrap();
+        }
+        self.out.push_str("</g>");
     }
 }

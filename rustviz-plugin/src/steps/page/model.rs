@@ -157,6 +157,13 @@ pub(super) struct Arrow {
 }
 
 impl Arrow {
+    pub fn field(&self) -> Option<&str> {
+        match &self.word.claim {
+            Claim::FieldBorrow { place, .. } => Some(place),
+            _ => None,
+        }
+    }
+
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
             Claim::CallBorrow { access, .. }

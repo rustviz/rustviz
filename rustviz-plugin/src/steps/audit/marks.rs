@@ -567,6 +567,8 @@ fn arrows(
             .with_context(|| format!("route of event {id}"))?;
         let (up, down) = if t.from == t.to {
             (16, 16)
+        } else if matches!(t.word.claim, Claim::FieldBorrow { .. }) {
+            (20, 6)
         } else if t.from == Subject::Caller || t.to == Subject::Caller {
             (14, 6)
         } else {
