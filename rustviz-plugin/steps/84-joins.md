@@ -155,3 +155,35 @@ super. The existing file selection test compiled it with its
 enclosing program. The plugin's 296 library and 575 lesson
 tests passed. The comparison concerns presence. The page
 reader checks content separately on each drawing.
+
+## The operand positions in the table of 75
+
+Left and right are ordered fields of the HIR binary node.
+A short-circuit left operand must supply a decision and
+finish its own temporaries. Its right operand is the body
+of one alternative. Neither passes a pending calculation
+to the other. Give these fields separate positions in
+[the table](75-roles.md), each entering the value reader
+with Finish. Other binary operators still enter with
+Calculation. A logical expression *inside* another operand
+has the role prescribed by its parent. Only its own children
+get the logical positions.
+
+The operand of a leading Boolean negation of a condition
+inherits the condition's test. The operand of a value
+negation is a calculation. Decide the distinction while
+descending. The case of an if test is the base. Only a
+negation with the test role can transmit that role. A
+nested expression or an intervening block ends the chain.
+The reader using the compiler's parents can check the same
+induction on the ancestors. A swapped left and right, or
+a negation of a value claimed as part of the test, must
+fail even when no marks or scopes change.
+
+An address can borrow a freshly produced value, including
+a macro expansion. Its first reader must inspect the target
+and its adjustments before requiring a place. Pass a
+temporary's production to the ordinary expression reader
+with the receiver adjustment already accounted for. This
+applies both to a written address and to a dot receiver.
+No extra field is introduced by the compiler's autoref.
