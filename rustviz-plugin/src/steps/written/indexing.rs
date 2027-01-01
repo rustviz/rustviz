@@ -34,6 +34,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Projection, e.span));
         }
         let receiver = self.local(base)?;
+        self.positions.require(base, Entry::Path)?;
         let through = self.types.expr_ty(base).is_ref();
         let borrow = self.lent(
             base,
@@ -46,11 +47,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         )?;
         let mut args = vec![borrow];
         let range = if vector && self.types.expr_ty(key) == tcx.types.usize {
-            args.push(self.expr(key, Use::Argument)?);
+            args.push(self.expr(key)?);
             None
         } else if text && self.types.expr_ty(e).is_str() {
             let bad = (Projection, key.span);
             let fields = bounds.ok_or(bad)?;
+            self.positions.require(key, Entry::Range)?;
             let ty::Adt(d, _) = *self.types.expr_ty(key).kind() else {
                 return Err(bad);
             };
@@ -79,7 +81,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if self.types.expr_ty(field.expr) != tcx.types.usize {
                     return Err(bad);
                 }
-                args.push(self.expr(field.expr, Use::Argument)?);
+                args.push(self.expr(field.expr)?);
             }
             Some(shape)
         } else {

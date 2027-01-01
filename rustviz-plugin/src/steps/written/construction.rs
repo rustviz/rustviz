@@ -73,7 +73,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // Each input costs a position even if a direct literal needs
         // no mark. A calculation is delivered before the next field.
-        let value = self.expr(arg, Use::Field)?;
+        let value = self.expr_in(arg, Some(Use::Field))?;
         self.charge(value.site);
         let field = Field {
             index,

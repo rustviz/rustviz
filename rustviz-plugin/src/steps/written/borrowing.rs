@@ -16,6 +16,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.plain(field)?;
         source(self.cx, base.hir_id, base.span)?;
         let place = self.local(base)?;
+        self.positions.require(base, Entry::Path)?;
         let bad = (Projection, field.span);
         let ty::Ref(_, owner, hir::Mutability::Not) = *self.types.expr_ty(base).kind() else {
             return Err(bad);
@@ -200,6 +201,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     (self.dereference(target, m.is_mut())?, true)
                 } else {
                     let base = self.place(target)?;
+                    self.positions.require(target, Entry::Address)?;
                     if self.bindings[base.slot].ty.is_reference() {
                         return Err((Type, e.span));
                     }
@@ -271,7 +273,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // A shared pointer is an argument like any other. For
             // an owner require one implicit loan of the named place.
             args.push(if self.types.expr_ty(r).is_ref() {
-                self.expr(r, Use::Argument)?
+                self.expr(r)?
             } else {
                 let place = self.local(r)?;
                 if self.autoref(r)? != (owner, BorrowKind::Shared) {
@@ -281,7 +283,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         for arg in rest {
-            args.push(self.expr(arg, Use::Argument)?);
+            args.push(self.expr(arg)?);
         }
         Ok(Form::Call {
             path,
@@ -307,7 +309,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if result != Kind::STR {
             return Err((Call, receiver.span));
         }
-        let arg = self.expr(receiver, Use::Argument)?;
+        let arg = self.expr(receiver)?;
         if arg.ty != Kind::Shared(Ground::String) {
             return Err((Type, receiver.span));
         }
@@ -337,10 +339,10 @@ impl<'tcx> Reader<'_, 'tcx> {
     // of push_str. Its String is dropped at this statement.
     fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
         let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) = e.kind else {
-            return self.expr(e, Use::Argument);
+            return self.expr(e);
         };
         if !matches!(place.kind, E::MethodCall(..)) || !self.string_slice(e) {
-            return self.expr(e, Use::Argument);
+            return self.expr(e);
         }
         source(self.cx, e.hir_id, e.span)?;
         let site = self.file.written(e.span)?;
@@ -353,7 +355,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Expression, e.span));
         }
-        let value = self.expr(place, Use::Argument)?;
+        let value = self.expr(place)?;
+        self.positions.require(place, Entry::Address)?;
         if value.ty != Kind::STRING || !matches!(value.form, Form::Call { .. }) {
             return Err((Type, place.span));
         }
@@ -444,7 +447,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             .cx
             .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
         let arg = if self.types.expr_ty(receiver).is_ref() {
-            self.expr(receiver, Use::Argument)?
+            self.expr(receiver)?
         } else {
             self.string_receiver(receiver)?
         };
@@ -472,6 +475,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, e.span));
         };
         source(self.cx, receiver.hir_id, receiver.span)?;
+        self.positions.require(receiver, Entry::Receiver)?;
         let id = self
             .types
             .type_dependent_def_id(e.hir_id)
@@ -567,7 +571,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         // gets the same inner borrow and outer adjustment as it
         // would in the argument list of an ordinary function.
         let first = if matches!(receiver.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-            self.expr(receiver, Use::Argument)?
+            self.expr(receiver)?
         } else {
             let source = if matches!(receiver.kind, E::Unary(hir::UnOp::Deref, _)) {
                 self.dereference(receiver, mode != BorrowKind::Shared)?
@@ -586,7 +590,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Use::MethodStatement(stmt) if string && mode == BorrowKind::Reserved => {
                     self.pushed_slice(a, stmt)?
                 }
-                _ => self.expr(a, Use::Argument)?,
+                _ => self.expr(a)?,
             });
         }
         let path = self.file.written(segment.ident.span)?;

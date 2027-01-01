@@ -29,7 +29,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         input: &hir::Expr<'tcx>,
         bad: (crate::steps::Reason, Span),
     ) -> Check<(Box<Expr>, Option<usize>)> {
-        let test = Box::new(self.expr(input, Use::Finish)?);
+        let test = Box::new(self.expr(input)?);
         let count = match *self.types.expr_ty(input).kind() {
             ty::Bool => Some(2),
             ty::Int(..) | ty::Uint(..) | ty::Char => None,
@@ -99,7 +99,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     // installation must be legal after *every* arm.
     fn arm(&mut self, e: &hir::Expr<'tcx>, installed: &mut BTreeSet<Slot>) -> Check<Expr> {
         let before = self.references.start();
-        let value = self.expr(e, Use::Finish)?;
+        let value = self.expr(e)?;
         self.references.leave(before, installed);
         Ok(value)
     }
@@ -135,7 +135,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Ok(Form::Mention {
                 source,
                 pattern,
-                body: Box::new(self.expr(a.body, Use::Finish)?),
+                body: Box::new(self.expr(a.body)?),
             });
         }
         if alternatives.is_empty() {
@@ -221,6 +221,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut negated = None;
         let (test, first) = if let E::Let(l) = test.kind {
             self.plain(test)?;
+            self.positions.require(test, Entry::Condition)?;
             let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
             if l.ty.is_some() || selector == Selector::Rest {
                 return Err((If, at));
@@ -240,6 +241,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             let mut operand = test;
             while let E::Unary(hir::UnOp::Not, arg) = operand.kind {
                 let whole = self.plain(operand)?;
+                self.positions.require(operand, Entry::Condition)?;
                 let inner = self.file.ungrouped(operand)?;
                 let at = operand.span.lo() + BytePos((inner.start - whole.start) as u32);
                 if self.types.type_dependent_def_id(operand.hir_id).is_some()
@@ -252,7 +254,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 negated.get_or_insert(whole);
                 operand = arg;
             }
-            (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
+            (Box::new(self.expr(operand)?), Label::Then)
         };
         let mut installed = BTreeSet::new();
         let yes = self.arm(yes, &mut installed)?;
