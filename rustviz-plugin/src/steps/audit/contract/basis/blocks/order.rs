@@ -109,12 +109,11 @@ impl Scan<'_> {
 
     // A declaration puts a receipt into its own slot. An
     // assignment can also change the object behind a pointer.
-    pub(super) fn store(&mut self, target: written::Target) -> Result<()> {
+    pub(super) fn store(&mut self, target: written::Target) -> Result<Id> {
         self.need(if target.through {
             At::Store(target.place)
         } else {
             At::Write(target.place)
-        })?;
-        Ok(())
+        })
     }
 }

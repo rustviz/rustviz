@@ -55,6 +55,9 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub targets: BTreeMap<Id, Slot>,
     /// Which returned reference supplies this reborrow?
     pub returned_by: BTreeMap<Id, Id>,
+    /// Consumer of each reference result in the written expression.
+    /// None records a discarded result, even when there is no drop.
+    pub recipients: BTreeMap<Id, Option<Id>>,
     pub(super) last: BTreeMap<Id, Id>,
 }
 
@@ -221,9 +224,14 @@ impl<'a> Basis<'a> {
             breaks,
             forwarded,
             discards,
+            recipients,
             slices,
         } = self.syntax(file, program)?;
         let mut sources = self.sources()?;
+        ensure!(
+            recipients.keys().eq(sources.results.keys()),
+            "reference result without a written destination"
+        );
         let destruction = self.departures(&closes, &sources.exit)?;
         let contents::Objects {
             contents,
@@ -269,6 +277,7 @@ impl<'a> Basis<'a> {
             indirect,
             targets,
             returned_by,
+            recipients,
             shared: Shared {
                 slices,
                 returned,

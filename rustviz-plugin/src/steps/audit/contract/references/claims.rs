@@ -1,0 +1,314 @@
+//! The destination of a returned reference comes from the enclosing
+//! expression. Even an unused result and a result with no local loans
+//! owe a sentence. Check the claims actually assigned to the marks,
+//! after the choice of a sign and the combination of a borrow and end.
+use super::*;
+
+struct Application<'a> {
+    file: &'a File,
+    f: &'a Function,
+    h: &'a Facts<'a>,
+}
+
+impl Application<'_> {
+    fn name(&self, path: Site) -> Result<String> {
+        Ok(spelling(
+            fragment(self.file, path).context("missing call name")?,
+            self.f,
+        ))
+    }
+
+    fn target(&self, k: Id, to: &Receipt) -> Result<Option<Site>> {
+        let user = self
+            .h
+            .recipients
+            .get(&k)
+            .context("no such reference result")?;
+        let action = user.map(|i| &self.h.events[i].action);
+        match (to, action) {
+            (Receipt::Unused, None) | (Receipt::Caller, Some(Action::Return { .. })) => Ok(None),
+            (Receipt::Argument(name), Some(Action::Call { path, .. }))
+                if *name == self.name(*path)? =>
+            {
+                Ok(Some(*path))
+            }
+            (Receipt::Binding(x) | Receipt::Element(x), Some(Action::Write { target, .. })) => {
+                let b = &self.f.bindings[target.slot];
+                ensure!(
+                    *x == b.label && matches!(to, Receipt::Binding(_)) == reference(&b.ty),
+                    "wrong reference or element recipient"
+                );
+                Ok(Some(target.token))
+            }
+            _ => bail!("wrong result destination"),
+        }
+    }
+
+    fn result(&self, k: Id, word: &Sentence) -> Result<()> {
+        let Claim::ReferenceResult {
+            to,
+            form,
+            call,
+            owners,
+        } = &word.claim
+        else {
+            bail!("missing result claim")
+        };
+        let Action::Call {
+            path,
+            result,
+            requires,
+            slice_of,
+            ..
+        } = &self.h.events[k].action
+        else {
+            bail!("not a call")
+        };
+        let h = self.h;
+        ensure!(
+            *call == self.name(*path)?,
+            "wrong function returning a reference"
+        );
+        let target = self.target(k, to)?;
+        // The operand sites have already been matched to the complete
+        // HIR expressions. Do not collapse two uses of the same value.
+        let sites = std::iter::once(*path)
+            .chain(target)
+            .chain(requires.iter().map(|r| r.site));
+        ensure!(sites.eq(word.sites.iter().copied()), "wrong result links");
+        let mut seen = BTreeSet::new();
+        let mut labels = owners.iter();
+        for issue in h.issues(&Origin::Result(k))? {
+            let Action::Borrow { source, .. } = h.events[*issue].action else {
+                bail!("no borrowed owner")
+            };
+            if seen.insert(source.slot) {
+                ensure!(
+                    labels.next() == Some(&self.f.bindings[source.slot].label),
+                    "missing or wrong result owner"
+                );
+            }
+        }
+        ensure!(labels.next().is_none(), "extra result owner");
+        let view = slice_of
+            .filter(|_| matches!(to, Receipt::Binding(_)))
+            .map(|s| &self.f.bindings[s]);
+        let converted = h.shared.slices.contains(&k);
+        let valid = match form {
+            ResultForm::Mutable => matches!(result, Kind::Mutable(_)),
+            ResultForm::Converted => converted,
+            ResultForm::Into(x) => view.is_some_and(|b| *x == b.label && b.ty == Kind::STRING),
+            ResultForm::Through(x) => {
+                view.is_some_and(|b| *x == b.label && b.ty == Kind::Shared(Ground::String))
+            }
+            ResultForm::Original => {
+                matches!(result, Kind::Shared(_)) && view.is_none() && !converted
+            }
+        };
+        ensure!(valid, "wrong kind of returned reference");
+        Ok(())
+    }
+
+    fn argument(&self, k: Id, word: &Sentence) -> Result<()> {
+        let h = self.h;
+        let saved = h
+            .shared
+            .arguments
+            .get(&k)
+            .context("missing saved operand")?;
+        let Some(issues) = h.shared.results.get(&saved.call) else {
+            ensure!(
+                !matches!(
+                    word.claim,
+                    Claim::CallBorrow {
+                        result: Some(_),
+                        ..
+                    }
+                ),
+                "no reference result"
+            );
+            return Ok(());
+        };
+        let Claim::CallBorrow {
+            owner,
+            call,
+            access,
+            as_slice,
+            result,
+            ..
+        } = &word.claim
+        else {
+            bail!("missing argument claim")
+        };
+        let Action::Call { path, .. } = h.events[saved.call].action else {
+            bail!("missing destination call")
+        };
+        let Action::Borrow {
+            source,
+            access: kind,
+            ..
+        } = h.events[k].action
+        else {
+            bail!("not a borrow")
+        };
+        ensure!(
+            self.f
+                .bindings
+                .get(source.slot)
+                .is_some_and(|b| *owner == b.label)
+                && *call == self.name(path)?
+                && *access == kind
+                && *as_slice == h.shared.slices.contains(&k),
+            "wrong borrow for call"
+        );
+        // A fresh issue can reach the result only through this
+        // operand. Every argument must last through the call itself.
+        ensure!(
+            result.is_some() == issues.contains(&k),
+            "wrong continuation of argument"
+        );
+        if let Some(c) = result {
+            let to = self.target(saved.call, &c.to)?;
+            let holder = Holder::Argument {
+                call: saved.call,
+                operand: k,
+            };
+            let end = *h
+                .through_use
+                .get(&holder)
+                .context("missing end through result")?;
+            ensure!(
+                c.slice_result == h.shared.slices.contains(&saved.call)
+                    && c.until == h.date(end)?.0,
+                "wrong adjustment or date through result"
+            );
+            // The end can be an inspection at the target or the
+            // completion of the same call. One link then suffices.
+            ensure!(end.1 == usize::MAX, "result borrow lost on entry");
+            let last = Contract::last_token(self.file, self.f, h, end.0)?;
+            let mut links = vec![source.token, path];
+            links.extend(to);
+            if !links.contains(&last) {
+                links.push(last);
+            }
+            ensure!(
+                word.sites == links,
+                "wrong evidence of last use through result"
+            );
+        }
+        Ok(())
+    }
+
+    fn release(&self, i: usize, claim: &Claim) -> Result<()> {
+        let h = self.h;
+        let end = h.shared.ends.get(i).context("no such release")?;
+        let Some(history::LastUse {
+            by: Holder::Argument { call, .. },
+            after,
+        }) = end.last()
+        else {
+            bail!("no call behind end")
+        };
+        let Action::Call { path, .. } = h.events[call].action else {
+            bail!("missing call at release")
+        };
+        let Action::Borrow {
+            source,
+            access: kind,
+            ..
+        } = h.events[end.issue].action
+        else {
+            bail!("missing borrowed argument")
+        };
+        let Claim::Returned {
+            call: name,
+            owner,
+            access,
+            unused,
+            ..
+        } = claim
+        else {
+            bail!("missing release by call")
+        };
+        let Some(user) = h.recipients.get(&call) else {
+            ensure!(!unused, "no result to discard");
+            return Ok(());
+        };
+        ensure!(
+            matches!(h.events[after].action,Action::Complete{call:k} if k==call)
+                && *name == self.name(path)?
+                && self
+                    .f
+                    .bindings
+                    .get(source.slot)
+                    .is_some_and(|b| *owner == b.label)
+                && *access == kind,
+            "wrong release by call"
+        );
+        let discarded = user.is_none() && h.shared.results[&call].contains(&end.issue);
+        ensure!(*unused == discarded, "wrong reason for release");
+        Ok(())
+    }
+}
+
+impl Contract {
+    pub(in crate::steps::audit) fn result_claims(
+        &self,
+        file: &File,
+        f: &Function,
+        h: &Facts<'_>,
+    ) -> Result<()> {
+        let check = Application { file, f, h };
+        let mut shown = BTreeSet::new();
+        let words = self
+            .transfers
+            .values()
+            .flat_map(|t| std::iter::once(&t.word).chain(&t.sign))
+            .chain(self.free.values().map(|s| &s.word))
+            .chain(
+                self.columns
+                    .iter()
+                    .flat_map(|c| &c.changes)
+                    .flat_map(|c| &c.words),
+            );
+        for word in words {
+            match (word.fact, &word.claim) {
+                (Fact::Event(k), _) if h.recipients.contains_key(&k) => {
+                    check.result(k, word)?;
+                    shown.insert(k);
+                }
+                (Fact::Function(k), Claim::ReferenceResult { .. }) => {
+                    ensure!(
+                        h.recipients.get(&k) == Some(&None),
+                        "unexpected result at function sign"
+                    );
+                    check.result(k, word)?;
+                    shown.insert(k);
+                }
+                (Fact::Event(k) | Fact::Direct(k, _), claim)
+                    if matches!(claim, Claim::CallBorrow { .. })
+                        || h.shared.loans.contains_key(&k)
+                            && h.shared
+                                .arguments
+                                .get(&k)
+                                .is_some_and(|a| h.recipients.contains_key(&a.call)) =>
+                {
+                    check.argument(k, word)?;
+                }
+                (Fact::Release(i), Claim::Returned { .. }) => check.release(i, &word.claim)?,
+                (
+                    _,
+                    Claim::ReferenceResult { .. }
+                    | Claim::CallBorrow { .. }
+                    | Claim::Returned { .. },
+                ) => bail!("wrong fact for call"),
+                _ => {}
+            }
+        }
+        ensure!(
+            shown.iter().eq(h.recipients.keys()),
+            "missing result sentence"
+        );
+        Ok(())
+    }
+}

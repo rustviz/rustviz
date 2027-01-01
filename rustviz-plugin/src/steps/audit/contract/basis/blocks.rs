@@ -21,6 +21,7 @@ pub(super) struct Syntax {
     pub closes: Vec<Close>,
     pub discards: Vec<(Site, Kind)>,
     pub slices: BTreeSet<Id>,
+    pub recipients: BTreeMap<Id, Option<Id>>,
     pub breaks: Vec<Break>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
@@ -57,7 +58,10 @@ impl Basis<'_> {
         }
         let result = scan.scope(&self.f.body, true)?;
         if self.f.result != Kind::UNIT || result.is_some() {
-            scan.need(At::Return)?;
+            let k = scan.need(At::Return)?;
+            if reference(&self.f.result) {
+                scan.deliver(result, k)?;
+            }
         }
         ensure!(scan.temporary.is_none(), "undiscarded temporary");
         ensure!(scan.next().is_none(), "extra operation on selected way");
@@ -138,18 +142,7 @@ impl Scan<'_> {
                             token: b.token,
                         }))?;
                         if reference(&b.ty) || matches!(e.form, Form::Element(_)) {
-                            let Action::Write { input, .. } = &self.basis.events[installed].action
-                            else {
-                                unreachable!()
-                            };
-                            ensure!(
-                                match input {
-                                    Input::From(i) => Some(*i) == supplied,
-                                    Input::Constant => supplied.is_none(),
-                                    _ => false,
-                                },
-                                "different reference supplier"
-                            );
+                            self.deliver(supplied, installed)?;
                         }
                         if reference(&b.ty) {
                             self.need(At::Inspect(*slot))?;
@@ -160,6 +153,7 @@ impl Scan<'_> {
                 }
                 written::Action::Evaluate(e) => {
                     let result = self.expression(e)?;
+                    self.recipient(result, None)?;
                     let discarded = if let Some(owner) = self.temporary.take() {
                         ensure!(e.ty == Kind::UNIT, "borrowed temporary outside statement");
                         Some((owner, Kind::STRING))
@@ -322,8 +316,11 @@ impl Scan<'_> {
                 return Ok(None);
             }
             Form::Assign { target, value } => {
-                self.operand(value)?;
-                self.store(*target)?;
+                let supplied = self.operand(value)?;
+                let installed = self.store(*target)?;
+                if reference(&value.ty) || matches!(value.form, Form::Element(_)) {
+                    self.deliver(supplied, installed)?;
+                }
                 return Ok(None);
             }
             Form::Format {

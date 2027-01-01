@@ -1784,6 +1784,7 @@ impl Contract {
         }
         c.settle(file, f, h)?;
         c.statements(file, f, h)?;
+        c.result_claims(file, f, h)?;
         Ok(c)
     }
 }

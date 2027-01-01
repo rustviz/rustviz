@@ -6,6 +6,32 @@ use super::*;
 use declarations::Callee;
 
 impl Scan<'_> {
+    // Follow the syntax outwards. The enclosing expression, not
+    // the presence of any loans, determines the recipient.
+    pub(super) fn recipient(&mut self, producer: Option<Id>, user: Option<Id>) -> Result<()> {
+        if let Some(k) = producer {
+            if matches!(&self.basis.events[k].action,Action::Call{result,..} if reference(result)) {
+                ensure!(
+                    self.result.recipients.insert(k, user).is_none(),
+                    "second use of one call"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn deliver(&mut self, source: Option<Id>, user: Id) -> Result<()> {
+        let input = match &self.basis.events[user].action {
+            Action::Write { input, .. } | Action::Return { input } => input,
+            _ => bail!("not a reference destination"),
+        };
+        ensure!(
+            *input == source.map_or(Input::Constant, Input::From),
+            "different reference supplier"
+        );
+        self.recipient(source, Some(user))
+    }
+
     pub(super) fn application(&mut self, e: &Expr) -> Result<Id> {
         let Form::Call {
             path,
@@ -112,6 +138,11 @@ impl Scan<'_> {
             self.need(At::Complete)?;
         }
         let k = self.need(At::Call(*path))?;
+        for input in &inputs {
+            if let Input::From(i) = *input {
+                self.recipient(Some(i), Some(k))?;
+            }
+        }
         let Action::Call {
             definition: callee,
             args: actual,

@@ -1,6 +1,7 @@
 //! A result arrow has one supplier. Check the lifetime requirements
 //! separately, by the operand at each selected position in replay.
 use super::*;
+mod claims;
 use crate::steps::words::{Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {

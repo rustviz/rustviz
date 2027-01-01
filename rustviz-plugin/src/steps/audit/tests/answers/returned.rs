@@ -1,10 +1,28 @@
 //! A lifetime, a saved operand and a loan need different keys.
 use super::*;
+use crate::steps::audit::captions::{Fact, Sentence};
 use crate::steps::{
     words::{Line, Referent},
     written,
 };
 use history::Action::Call;
+
+#[test]
+fn a_static_result_is_still_supplied_by_this_call() {
+    reject(
+        "35/literals",
+        "send",
+        |h| {
+            let history::Action::Return { input } = &mut h.events.last_mut().unwrap().action else {
+                panic!()
+            };
+            assert!(matches!(input, history::Input::From(_)));
+            *input = history::Input::Constant;
+        },
+        "different reference supplier",
+        None,
+    );
+}
 
 #[test]
 fn neither_copy_of_the_choice_can_replace_the_declaration() {
@@ -306,5 +324,180 @@ fn a_holder_needs_the_call_that_returned_this_reference() {
         },
         "using that value would keep date borrowed.",
         "sentence contradicts the answer",
+    );
+}
+
+// Change every copy of the sentence and print the new words from
+// that very claim. The grammar must still accept them. Ask separately
+// whether the delivered reference could have justified that sentence.
+fn wrong_delivery(
+    example: &str,
+    name: &str,
+    id: Id,
+    edit: fn(&mut Sentence),
+    text: &str,
+    why: &str,
+) {
+    with_compiler(example, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter().find(|r| r.name == name).unwrap();
+        let mut m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
+        let [c] = m.contracts.as_mut_slice() else {
+            panic!()
+        };
+        let words = c
+            .columns
+            .iter_mut()
+            .flat_map(|c| &mut c.changes)
+            .flat_map(|c| &mut c.words)
+            .chain(c.free.values_mut().map(|s| &mut s.word))
+            .chain(
+                c.transfers
+                    .values_mut()
+                    .flat_map(|t| t.sign.iter_mut().chain([&mut t.word])),
+            );
+        let mut found = false;
+        for word in words.filter(|w| matches!(w.fact,Fact::Event(k)|Fact::Direct(k,_) if k==id)) {
+            edit(word);
+            let shown = word.claim.say();
+            assert!(shown.contains(text), "{shown}");
+            speech::check(&word.claim, &shown).unwrap();
+            found = true;
+        }
+        assert!(found, "missing event {id} in {name} of {example}");
+        let err = c.result_claims(&file, m.f, &m.visits[0]).unwrap_err();
+        assert!(format!("{err:#}").contains(why), "{err:#}");
+    });
+}
+
+#[test]
+fn a_static_result_does_not_extend_the_input_borrow() {
+    use crate::steps::words::{Continuation, Receipt};
+    wrong_delivery(
+        "31/permanent",
+        "use_it",
+        1,
+        |w| {
+            let Claim::CallBorrow { result, joined, .. } = &mut w.claim else {
+                panic!()
+            };
+            assert!(result.is_none() && *joined);
+            *joined = false;
+            *result = Some(Continuation {
+                slice_result: false,
+                to: Receipt::Binding("a".into()),
+                until: 10,
+            });
+        },
+        "Its result goes to a, so this borrow ends on L10.",
+        "wrong continuation of argument",
+    );
+    wrong_delivery(
+        "35/literals",
+        "show",
+        1,
+        |w| {
+            let Claim::ReferenceResult { to, .. } = &mut w.claim else {
+                panic!()
+            };
+            assert_eq!(*to, Receipt::Unused);
+            *to = Receipt::Caller;
+        },
+        "goes to the caller.",
+        "wrong result destination",
+    );
+}
+
+#[test]
+fn a_result_arrow_must_prove_the_destination_and_each_owner() {
+    use crate::steps::words::Receipt;
+    wrong_delivery(
+        "56/two_sources",
+        "main",
+        6,
+        |w| {
+            let Claim::ReferenceResult { to, .. } = &mut w.claim else {
+                panic!()
+            };
+            *to = Receipt::Argument("Index::index".into());
+        },
+        "is passed to Index::index",
+        "wrong result destination",
+    );
+    wrong_delivery(
+        "56/two_sources",
+        "main",
+        11,
+        |w| {
+            let Claim::ReferenceResult { owners, .. } = &mut w.claim else {
+                panic!()
+            };
+            assert_eq!(owners.pop().unwrap(), "month");
+        },
+        "using heading keeps day borrowed.",
+        "missing or wrong result owner",
+    );
+    wrong_delivery(
+        "56/two_positions",
+        "main",
+        11,
+        |w| {
+            let x = w.sites.last_mut().unwrap();
+            x.start += 1;
+            x.end -= 1;
+        },
+        "using text keeps card borrowed.",
+        "wrong result links",
+    );
+}
+
+#[test]
+fn a_namesake_with_the_same_signature_cannot_supply_the_guarantee() {
+    use crate::steps::words::ResultForm;
+    wrong_delivery(
+        "32/namesake",
+        "separate",
+        8,
+        |w| {
+            let Claim::ReferenceResult { form, .. } = &mut w.claim else {
+                panic!()
+            };
+            *form = ResultForm::Into("s".into());
+        },
+        "b is assigned an immutable reference into s.",
+        "wrong kind of returned reference",
+    );
+}
+
+#[test]
+fn the_incoming_arrow_needs_the_last_use_through_the_result() {
+    wrong_delivery(
+        "56/next_count",
+        "count",
+        1,
+        |w| {
+            let Claim::CallBorrow { result, .. } = &mut w.claim else {
+                panic!()
+            };
+            let c = result.as_mut().unwrap();
+            assert_eq!(c.until, 11);
+            c.until = 10;
+        },
+        "goes to current, so this borrow ends on L10.",
+        "wrong adjustment or date through result",
+    );
+    wrong_delivery(
+        "56/next_count",
+        "count",
+        1,
+        |w| {
+            let Claim::CallBorrow { result, .. } = &mut w.claim else {
+                panic!()
+            };
+            *result = None;
+        },
+        "until it returns.",
+        "wrong continuation of argument",
     );
 }
