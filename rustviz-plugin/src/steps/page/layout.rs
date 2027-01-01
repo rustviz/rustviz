@@ -8,14 +8,16 @@ use unicode_width::UnicodeWidthStr;
 const PITCH: usize = 36;
 const SIDE: usize = 34;
 const MARGIN: usize = 12;
-const NEXT_SIGN: usize = 24;
+const CALL_RADIUS: usize = 10;
+
+mod calls;
 
 // A numbered diamond needs room for the digits even halfway
 // between its centre and either tip. Its hit box includes the ink.
 pub(super) fn radius(port: Port) -> usize {
     match port {
         Port::Build(_, n) => 15 + 6 * n.ilog10() as usize,
-        Port::Function(_) => 10,
+        Port::Function(_) => CALL_RADIUS,
         _ => 6,
     }
 }
@@ -255,12 +257,12 @@ impl Track {
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
-    fn busy(&self, dots: &[Dot], route: Option<&Route>, x: &[usize]) -> bool {
+    fn busy(&self, ink: &calls::Ink, x: &[usize]) -> bool {
         // A release can follow the inspection of a completed let.
         // Even an unrelated drop inside the initializer must stand
         // above it. Do not coalesce the next effect into it either.
         // A direct call borrow ends with just a dot on the owner.
-        if Self::separate(dots) || self.closed {
+        if Self::separate(&ink.dots) || self.closed {
             return true;
         }
         let crosses = |lo, hi| {
@@ -269,8 +271,7 @@ impl Track {
                 .next_back()
                 .is_some_and(|(_, &b)| b > lo)
         };
-        if let Some(r) = route {
-            let (lo, hi) = r.extent();
+        if let Some((lo, hi)) = ink.extent {
             if crosses(lo, hi)
                 || self
                     .dots
@@ -281,7 +282,7 @@ impl Track {
                 return true;
             }
         }
-        dots.iter().any(|d| {
+        ink.dots.iter().any(|d| {
             let at = x[d.slot];
             // A receipt can lead a chain but cannot join one in
             // progress. This includes literal writes without arrows.
@@ -293,20 +294,13 @@ impl Track {
         })
     }
 
-    fn add(
-        &mut self,
-        dots: Vec<Dot>,
-        route: Option<Route>,
-        signs: Vec<Sign>,
-        x: &[usize],
-        edge: &mut usize,
-    ) {
+    fn add(&mut self, ink: calls::Ink, x: &[usize]) {
         // Sibling arguments may share a track. A result or
         // replacement must stand below the last of them.
         self.closed = self.closed
-            || Self::separate(&dots)
-            || route.as_ref().is_some_and(|r| !r.arrow.returns.is_empty());
-        for mut d in dots {
+            || Self::separate(&ink.dots)
+            || ink.routes.iter().any(|r| !r.arrow.returns.is_empty());
+        for mut d in ink.dots {
             let at = x[d.slot];
             if let Some(previous) = self.dots.get_mut(&at) {
                 previous.words.append(&mut d.words);
@@ -316,51 +310,23 @@ impl Track {
                 self.dots.insert(at, d);
             }
         }
-        for (i, sign) in signs.into_iter().enumerate() {
-            let at = match &route {
-                Some(r) if sign.port == r.arrow.to => r.end,
-                Some(r) => r.start + i * NEXT_SIGN,
-                None => {
-                    let room = radius(sign.port) + 5;
-                    *edge += 2 * room;
-                    *edge - room
-                }
-            };
-            self.signs.push((at, sign));
-        }
-        if let Some(r) = route {
-            let (lo, hi) = r.extent();
+        self.signs.extend(ink.signs);
+        if let Some((lo, hi)) = ink.extent {
             self.spans.insert(lo, hi);
-            self.arrows.push(r);
         }
+        self.arrows.extend(ink.routes);
     }
 }
 
 impl Plan {
-    fn build(mut body: Body, rows: &mut [Row], left: usize) -> (Self, usize) {
+    fn build(mut body: Body, history: &History, rows: &mut [Row], left: usize) -> (Self, usize) {
         let mut right = left;
         let mut x = vec![];
-        // A same-row argument stands to the right of the consuming
-        // call's result sign. Reserve the largest group in each column.
-        let mut extra = vec![0; body.columns.len()];
+        let runs = calls::runs(std::mem::take(&mut body.moments), history);
+        let mut extra = vec![(0, 0); body.columns.len()];
         let mut arms = vec![52; body.columns.len()];
-        for m in &body.moments {
-            if let Some(a) = &m.arrow {
-                use Port::*;
-                if let (Column(s), p @ (Build(..) | Function(_)))
-                | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
-                {
-                    arms[s] = arms[s].max(arm(p, a) + radius(p) + 4);
-                }
-            }
-            if let Some(Arrow {
-                from: Port::Function(_),
-                to: Port::Column(s),
-                ..
-            }) = &m.arrow
-            {
-                extra[*s] = extra[*s].max((m.signs.len() - 1) * NEXT_SIGN);
-            }
+        for r in &runs {
+            r.reserve(&mut arms, &mut extra);
         }
         for (slot, ((col, pad), space)) in body.columns.iter().zip(extra).zip(arms).enumerate() {
             if body.omitted.contains(&slot) {
@@ -369,34 +335,26 @@ impl Plan {
             }
             // Allow a 16px cell for bold fallback fonts at 14px.
             let half = (8 * col.label.width() + 4).max(space);
-            x.push(right + half);
-            right += 2 * half + pad;
+            x.push(right + pad.0 + half);
+            right += 2 * half + pad.0 + pad.1;
         }
         let end = right;
         rows[body.top].header |= right > left;
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
-        for m in std::mem::take(&mut body.moments) {
-            let single = m.construction();
-            let edge = extras.entry(m.row).or_insert(end);
-            let route = m.arrow.map(|a| Route::new(a, &x, edge));
-            if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
-                *edge += m.signs.len().saturating_sub(1) * NEXT_SIGN;
-            }
-            let tracks = bands.entry(m.row).or_default();
-            if tracks
-                .last()
-                .is_none_or(|t| single || t.busy(&m.dots, route.as_ref(), &x))
-            {
+        for run in runs {
+            let row = run.first().row;
+            let single = run.first().construction();
+            let edge = extras.entry(row).or_insert(end);
+            let ink = run.place(&x, edge);
+            let tracks = bands.entry(row).or_default();
+            if tracks.last().is_none_or(|t| single || t.busy(&ink, &x)) {
                 tracks.push(Track {
                     closed: single,
                     ..Track::default()
                 });
             }
-            tracks
-                .last_mut()
-                .unwrap()
-                .add(m.dots, route, m.signs, &x, edge);
+            tracks.last_mut().unwrap().add(ink, &x);
             right = right.max(*edge);
         }
         for (&row, tracks) in &bands {
@@ -644,7 +602,7 @@ impl Figure {
     }
 }
 
-pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
+pub(super) fn place(file: &File, bodies: Vec<(Body, &History)>) -> Scene {
     let mut width = 128;
     let mut rows: Vec<_> = (0..=file.lines.len()).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
@@ -654,13 +612,13 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
     // until it is uncovered, then it too can be popped. This handles
     // both repeated modules and definitions inside written types.
     let mut occupied: Vec<(usize, usize)> = vec![];
-    for body in bodies {
+    for (body, h) in bodies {
         while occupied.last().is_some_and(|&(end, _)| end < body.top) {
             occupied.pop();
         }
         let left = occupied.last().map_or(MARGIN, |&(_, right)| right);
         let last = body.bottom;
-        let (plan, right) = Plan::build(body, &mut rows, left);
+        let (plan, right) = Plan::build(body, h, &mut rows, left);
         occupied.push((last, right));
         width = width.max(right + MARGIN);
         plans.push(plan);

@@ -141,7 +141,6 @@ pub(super) struct Transfer {
     pub to: Subject,
     pub moves: bool,
     pub word: Sentence,
-    pub sign: Vec<Sentence>,
 }
 
 pub(super) struct Diamond {
@@ -158,7 +157,7 @@ pub(super) struct Contract {
     pub transfers: BTreeMap<Id, Transfer>,
     // History end index -> position among releases on the page.
     pub release_rank: Vec<usize>,
-    pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
+    pub unused: BTreeMap<Id, (usize, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
@@ -378,9 +377,7 @@ impl Contract {
         Ok(())
     }
 
-    // A consumer already required a transfer for this operand.
-    // Its endpoints and row determine whether it can also date
-    // a forwarded result or the end of a borrow.
+    // Only a column input can also date the end of a borrow.
     fn column_input(&self, id: Id, call: Id, row: usize) -> Option<&Transfer> {
         self.transfers.get(&id).filter(|input| {
             matches!(input.from, Subject::Slot(_))
@@ -591,42 +588,6 @@ impl Contract {
             .to(source.and_then(|p| p.1))
             .to(indirect.and_then(|p| p.1));
 
-        if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
-            // Only a direct argument read immediately before the
-            // return can date both the input and the forwarded value.
-            let last = args.iter().find_map(|v| match *v {
-                Input::From(k)
-                    if k + 1 == id
-                        && !h.shared.ends.iter().any(|end| end.after == k)
-                        && h.closes
-                            .iter()
-                            .all(|end| end.slots.is_empty() || end.cut != id)
-                        && self.column_input(k, id, row).is_some() =>
-                {
-                    Some(k)
-                }
-                _ => None,
-            });
-            if let Some(k) = last {
-                let arrow = self
-                    .transfers
-                    .get_mut(&k)
-                    .context("missing incoming transfer")?;
-                arrow.sign = vec![arrow.word.clone(), word];
-            } else {
-                self.free.insert(id, (row, Some(consumer), word));
-            }
-            return Ok(());
-        }
-        let mut sign = vec![];
-        if let (Call(i), _) | (_, Call(i)) = (from, dest) {
-            let (name, path) = &self.calls[&i];
-            sign.push(Sentence::at(
-                Fact::Function(i),
-                Claim::Function(name.clone()),
-                *path,
-            ));
-        }
         if let Slot(s) = from {
             if from != dest {
                 let col = &mut self.columns[s];
@@ -670,7 +631,6 @@ impl Contract {
                 to: dest,
                 moves,
                 word,
-                sign,
             },
         );
         Ok(())
@@ -939,7 +899,6 @@ impl Contract {
                             to: Subject::Slot(*slot),
                             moves: takes(&b.ty),
                             word,
-                            sign: vec![],
                         },
                     );
                 }
@@ -1157,7 +1116,7 @@ impl Contract {
                                 Claim::UnusedResult(c.calls[&id].0.clone(), kind.clone()),
                                 *path,
                             );
-                            c.free.insert(id, (e.row, None, word));
+                            c.unused.insert(id, (e.row, word));
                         }
                         Load {
                             implicit: false, ..
@@ -1227,7 +1186,6 @@ impl Contract {
                             to: Subject::Caller,
                             moves: false,
                             word: Sentence::event(i, Claim::Return(f.result.clone()), token),
-                            sign: vec![],
                         },
                     );
                 }

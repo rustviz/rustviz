@@ -4,6 +4,8 @@
 use super::captions::Fact;
 use super::*;
 
+mod calls;
+
 type Point = (Px, Px);
 type Stamp = (Id, usize, usize);
 
@@ -59,10 +61,10 @@ pub(super) struct Geometry {
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
     signs: BTreeMap<Px, BTreeMap<Px, Px>>,
     pending: BTreeMap<Point, (Subject, Id)>,
-    // Calls with a result sign, keyed independently of the incoming
-    // arrows. A free sign can be adjacent to a later result sign.
-    results: BTreeMap<(Id, usize), Point>,
-    free: Vec<(Id, Option<Id>, usize, Point)>,
+    /// Endpoints of each delivered call result, in source and target order.
+    passing: BTreeMap<Id, (Px, Px)>,
+    /// Later of two successive transfers meeting at one sign -> call.
+    meetings: BTreeMap<Id, Id>,
 }
 
 impl Geometry {
@@ -125,8 +127,9 @@ impl Geometry {
             barriers: h
                 .closes
                 .iter()
-                .filter(|c| !c.slots.is_empty())
                 .map(|c| c.cut)
+                .chain(h.gaps.iter().map(|g| g.cut))
+                .chain(h.shared.ends.iter().map(|e| e.after + 1))
                 .collect(),
             closing: h
                 .closes
@@ -138,8 +141,8 @@ impl Geometry {
             spans: BTreeMap::new(),
             signs: BTreeMap::new(),
             pending: BTreeMap::new(),
-            results: BTreeMap::new(),
-            free: vec![],
+            passing: BTreeMap::new(),
+            meetings: BTreeMap::new(),
         })
     }
 
@@ -326,28 +329,30 @@ impl Geometry {
             ensure!(port == expected, "wrong arrow sign");
             Ok(Some(id))
         } else {
-            if matches!(port, Subject::Build(..)) {
-                ensure!(
-                    self.columns
-                        .last_key_value()
-                        .is_none_or(|(_, &c)| c + 52 < x - half),
-                    "floating construction among columns"
-                );
-            }
+            // A construction without an incoming transfer and
+            // an unkept result each stand on their own at the edge.
+            ensure!(
+                self.columns
+                    .last_key_value()
+                    .is_none_or(|(_, &c)| c + 52 < x - half),
+                "detached sign among columns"
+            );
             Ok(None)
         }
     }
 
-    pub fn forward(&mut self, call: Id, dest: Option<Id>, row: usize, x: Px, y: Px) {
-        self.results.insert((call, row), (x, y));
-        self.free.push((call, dest, row, (x, y)));
-    }
-
     fn anchor(&mut self, port: Subject, event: Id, x: Px, y: Px) -> Result<()> {
-        ensure!(
-            self.pending.insert((x, y), (port, event)).is_none(),
-            "two arrows need one sign"
-        );
+        if let Some((old, prior)) = self.pending.insert((x, y), (port, event)) {
+            let Subject::Call(id) = port else {
+                bail!("two arrows at one diamond")
+            };
+            ensure!(
+                old == port
+                    && prior.abs_diff(event) == 1
+                    && self.meetings.insert(prior.max(event), id).is_none(),
+                "invalid shared sign"
+            );
+        }
         Ok(())
     }
 
@@ -416,6 +421,22 @@ impl Geometry {
             (Call(_) | Caller | Build(..), Slot(d)) => {
                 let (x, y) = self.axis(d, id)?;
                 ((x + arm(t.from, &t.word.claim), y), x)
+            }
+            (Call(source), Call(_)) => {
+                let [(x, y), (u, v)] = points[..] else {
+                    bail!("bent call transfer")
+                };
+                ensure!(
+                    id == source && v == y && (u - x).abs() == 24,
+                    "short or misplaced call transfer"
+                );
+                let inset = (u - x).signum() * 10;
+                let (a, b) = (x - inset, u + inset);
+                ensure!(
+                    self.passing.insert(id, (a, b)).is_none(),
+                    "repeated call transfer"
+                );
+                ((a, y), b)
             }
             (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
                 let &(x, y) = points.first().context("empty sign transfer")?;
@@ -507,17 +528,10 @@ impl Geometry {
                 self.anchor(port, id, x, y)?;
             }
         }
-        if let Call(call) = t.from {
-            if !matches!(t.word.fact, Fact::Release(_))
-                && !matches!(t.word.claim, Claim::Contribute { .. })
-            {
-                self.results.insert((call, t.row), (a, y));
-            }
-        }
         Ok(y)
     }
 
-    pub fn finish(mut self, width: Px) -> Result<Bounds> {
+    pub fn finish(mut self, width: Px, c: &Contract) -> Result<Bounds> {
         use std::ops::Bound::Excluded;
         ensure!(
             self.bounds.left >= 12 && self.bounds.right <= width - 12,
@@ -580,27 +594,7 @@ impl Geometry {
                 previous = Some(x + half);
             }
         }
-        for (call, consumer, row, (x, y)) in self.free {
-            if let Some(&(u, v)) = consumer
-                .filter(|&dest| dest == call + 1 && !self.barriers.contains(&dest))
-                .and_then(|dest| self.results.get(&(dest, row)))
-            {
-                let previous = self.signs[&y]
-                    .range(..x)
-                    .next_back()
-                    .context("isolated result")?
-                    .0;
-                ensure!(
-                    y == v && x > u && matches!(x - previous, 24 | 30),
-                    "detached result sign"
-                );
-            } else {
-                ensure!(
-                    positions.last().is_none_or(|c| x > *c + 52),
-                    "unpaired sign among columns"
-                );
-            }
-        }
+        self.calls(c)?;
         for (y, spans) in &mut self.spans {
             spans.sort_unstable();
             let mut end = 0;

@@ -116,6 +116,8 @@ Project each occurrence as follows.
   reborrow. A numbered diamond identifies a construction.
   A function sign identifies a call, including the call made
   by a formatting macro. Several signs can have the same call.
+  A solid arrow [between two such signs](19-arrows.md) carries
+  the first call’s result into the second as an argument.
 * For a dashed arrow find the borrowed place. It can be x or
   `*r`. On issue the arrow leaves its column. Thin means shared.
   Thick means a mutable borrow. For a two-phase borrow this

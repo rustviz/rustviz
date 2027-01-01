@@ -4,6 +4,7 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod calls;
 mod grouping;
 mod inside;
 mod key;
@@ -71,13 +72,15 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
-fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
+fn an_unkept_result_has_a_column_and_an_onward_move_has_an_arrow() {
     let page = draw("4/book");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert_eq!(marks(&timeline, "temporary").count(), 1);
-    assert!(
-        marks(&timeline, "fn").any(|n| n.attribute("data-tooltip-text")
-            == Some("s moves into keep. keep moves a String into take."))
+    calls::through(
+        &timeline,
+        "19",
+        "s moves into keep.",
+        "keep moves a String into take.",
     );
     let replacement = marks(&timeline, "dot").find(|&n| at(n, "14", "x")).unwrap();
     assert_eq!(replacement.attribute("data-rv-drop"), Some("true"));
@@ -208,7 +211,7 @@ fn nested_results_stand_by_the_call_they_feed() {
             (coord("x"), coord("y"))
         };
         let (x, y) = sign("id");
-        assert_eq!(sign("String::from"), (x + 24, y));
+        assert_eq!(sign("String::from"), (x + 44, y));
     }
 }
 
@@ -473,30 +476,23 @@ fn forwarding_does_not_step_over_an_assignment() {
     assert!(page.get("notes").is_none());
     let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let result = |row, text| {
-        let n = marks(&tl, "fn")
-            .find(|n| {
-                n.attribute("data-rv-line") == Some(row)
-                    && n.attribute("data-tooltip-text") == Some(text)
-            })
-            .unwrap();
-        n.last_element_child()
-            .unwrap()
-            .attribute("y")
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
-            - 6
+        calls::height(
+            marks(&tl, "arrow")
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(row)
+                        && n.attribute("data-tooltip-text") == Some(text)
+                })
+                .unwrap(),
+        )
     };
     let dot = |row, text| {
-        marks(&tl, "dot")
-            .find(|&n| at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text))
-            .unwrap()
-            .first_element_child()
-            .unwrap()
-            .attribute("cy")
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
+        center(
+            marks(&tl, "dot")
+                .find(|&n| {
+                    at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text)
+                })
+                .unwrap(),
+        )
     };
     let after = result("7", "keep moves a String into keep.");
     let receipt = dot("7", "String::from moves a String into s.");
@@ -616,8 +612,9 @@ fn a_silent_call_still_separates_an_input_from_the_forwarded_result() {
     for (mark, text, fact) in [
         (arrow, "s moves into with.", json!({"Event":1})),
         (signs[0], "with", json!({"Function":3})),
+        (signs[1], "with", json!({"Function":3})),
         (
-            signs[1],
+            marks(&tl, "arrow").find(|&n| at(n, "21", "with")).unwrap(),
             "with moves a String into take.",
             json!({"Event":3}),
         ),
@@ -836,11 +833,20 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
 fn a_close_without_a_drop_still_separates_two_signs() {
     let p = draw("8/operands");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (line, count) in [("35", 3), ("39", 2)] {
+    // The earlier close separates an input from its result on
+    // L35. On L39 it separates the two results instead.
+    for (line, repeated) in [("35", 9), ("39", 4)] {
         let signs = marks(&doc, "fn")
             .filter(|&n| at(n, line, "pass"))
             .collect::<Vec<_>>();
-        assert_eq!(signs.len(), count);
+        assert_eq!(signs.len(), 3);
+        assert_eq!(
+            signs
+                .iter()
+                .filter(|&&s| details(s)["pieces"][0][0][1] == repeated)
+                .count(),
+            2
+        );
         assert!(signs
             .iter()
             .all(|&n| details(n)["items"].as_array().unwrap().len() == 1));
@@ -1098,19 +1104,14 @@ fn a_joint_mark_never_crosses_a_move() {
         "x",
         "pass has returned, so this immutable borrow of x ends here.",
     );
-    let result = marks(&doc, "fn")
-        .find(|n| {
-            n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
-                && n.attribute("data-rv-line") == Some("32")
-        })
-        .unwrap()
-        .last_element_child()
-        .unwrap()
-        .attribute("y")
-        .unwrap()
-        .parse::<usize>()
-        .unwrap()
-        - 6;
+    let result = calls::height(
+        marks(&doc, "arrow")
+            .find(|n| {
+                n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
+                    && n.attribute("data-rv-line") == Some("32")
+            })
+            .unwrap(),
+    );
     assert!(start <= moved && moved < end && end < result);
 }
 
@@ -2217,10 +2218,12 @@ fn skip_is_closed_under_every_mark_link_and_name() {
     assert!(group("preserved")
         .children()
         .any(|n| n.attribute("data-rv-kind") == Some("temporary")));
-    assert!(group("joint")
-        .children()
-        .any(|n| n.attribute("data-tooltip-text")
-            == Some("t moves into relay. relay moves a String into take.")));
+    calls::through(
+        &timeline,
+        "15",
+        "t moves into relay.",
+        "relay moves a String into take.",
+    );
     assert!(group("diamonds")
         .children()
         .any(|n| n.attribute("data-rv-label") == Some("◇2")));

@@ -637,7 +637,6 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         }
     }
     book.events(&dropped);
-    book.group_results();
     book.body
 }
 
@@ -766,66 +765,6 @@ impl Book<'_> {
             arrow,
             signs,
         });
-    }
-
-    // Only consecutive events can share a sign. A later argument
-    // can install another value before this call returns.
-    fn forward(&mut self, id: Id, row: usize, word: Word) {
-        if let Some(m) = self.body.moments.last_mut().filter(|m| {
-            m.column_input(id, row)
-                .is_some_and(|a| matches!(a.word.fact, Fact::Event(k) if k + 1 == id))
-        }) {
-            let incoming = m.arrow.as_ref().unwrap().word.clone();
-            m.signs[0].words = vec![incoming, word];
-        } else {
-            let mut m = Moment::dots(row, vec![]);
-            m.signs.push(Sign {
-                port: Port::Function(id),
-                words: vec![word],
-            });
-            self.body.moments.push(m);
-        }
-    }
-
-    // Group only a chain of consecutive results on one row.
-    // Moving a free sign over an intervening event could delay
-    // the first argument until after a write in a later argument.
-    fn group_results(&mut self) {
-        let mut anchor = BTreeMap::new();
-        let moments = &mut self.body.moments;
-        for i in (0..moments.len()).rev() {
-            let m = &mut moments[i];
-            if m.construction() {
-                continue;
-            }
-            let Some(Port::Function(call)) = m.signs.first().map(|s| s.port) else {
-                continue;
-            };
-            let key = (call, m.row);
-            if let Some(a) = &m.arrow {
-                if a.from == Port::Function(call) && !matches!(a.word.fact, Fact::Release(_)) {
-                    anchor.insert(key, i);
-                }
-                continue;
-            }
-            let Destination::Argument(consumer) = self.to[call] else {
-                // An unkept result can receive a forwarded argument.
-                anchor.insert(key, i);
-                continue;
-            };
-            if let Some(&at) = anchor
-                .get(&(consumer, m.row))
-                // Even an exit with no destructor has its own dot.
-                .filter(|_| consumer == call + 1 && self.h.departures().all(|c| c.cut != consumer))
-            {
-                let sign = m.signs.pop().unwrap();
-                moments[at].signs.push(sign);
-                anchor.insert(key, at);
-            } else {
-                anchor.insert(key, i);
-            }
-        }
-        moments.retain(|m| m.arrow.is_some() || !m.signs.is_empty() || !m.dots.is_empty());
     }
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
@@ -1228,10 +1167,7 @@ impl Book<'_> {
         if let Some((write, _)) = store {
             word = self.link_owner(write, word);
         }
-        if let (Port::Function(_), Port::Function(_)) = (from, dest) {
-            if ty.marked_result() {
-                self.forward(id, row, word);
-            }
+        if matches!((from, dest), (Port::Function(_), Port::Function(_))) && !ty.marked_result() {
             return;
         }
         let mut dots = vec![];

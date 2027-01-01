@@ -144,19 +144,6 @@ impl Contract {
         Ok(Subject::Build(id, sign.number))
     }
 
-    fn bare_call(&self, port: Subject) -> Vec<Sentence> {
-        if let Subject::Call(i) = port {
-            let (name, site) = &self.calls[&i];
-            vec![Sentence::at(
-                Fact::Function(i),
-                Claim::Function(name.clone()),
-                *site,
-            )]
-        } else {
-            vec![]
-        }
-    }
-
     pub(super) fn fields(&mut self, h: &Facts<'_>, id: Id, seen: &mut BTreeSet<Id>) -> Result<()> {
         let Action::Build { shape, fields, .. } = &h.events[id].action else {
             bail!("no fields")
@@ -304,7 +291,6 @@ impl Contract {
                         if moves { Access::None } else { col.full },
                     );
                 }
-                let sign = self.bare_call(port);
                 ensure!(
                     self.transfers
                         .insert(
@@ -315,7 +301,6 @@ impl Contract {
                                 to,
                                 moves,
                                 word,
-                                sign
                             }
                         )
                         .is_none(),
@@ -463,7 +448,6 @@ impl Contract {
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
             _ => {}
         }
-        let sign = self.bare_call(to);
         ensure!(
             self.transfers
                 .insert(
@@ -474,7 +458,6 @@ impl Contract {
                         to,
                         moves: takes(result),
                         word,
-                        sign
                     }
                 )
                 .is_none(),
