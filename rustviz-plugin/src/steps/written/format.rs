@@ -232,6 +232,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let definition = self.cx.def_path_str(inv.definition);
         Ok(Expr {
             site,
+            ungrouped: site,
             ty,
             form: Form::Format {
                 path: tokens.path,

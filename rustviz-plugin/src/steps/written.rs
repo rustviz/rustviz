@@ -55,18 +55,26 @@ pub(super) struct Scope {
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Enclosure {
-    Terminal(Site),
+    Terminal {
+        #[serde(flatten)]
+        statement: Site,
+        #[serde(skip)]
+        end: usize,
+    },
     TailStatement(Site),
 }
 
 impl Scope {
-    pub fn ends_in_return(&self) -> bool {
-        matches!(self.enclosure, Some(Enclosure::Terminal(_)))
+    pub fn return_end(&self) -> Option<usize> {
+        match self.enclosure {
+            Some(Enclosure::Terminal { end, .. }) => Some(end),
+            _ => None,
+        }
     }
 
     pub fn tail_extent(&self) -> Option<Site> {
         match self.enclosure {
-            Some(Enclosure::Terminal(s) | Enclosure::TailStatement(s)) => Some(s),
+            Some(Enclosure::Terminal { statement: s, .. } | Enclosure::TailStatement(s)) => Some(s),
             None => None,
         }
     }
@@ -111,6 +119,9 @@ pub(super) enum Action {
 #[derive(Serialize)]
 pub(super) struct Expr {
     pub site: Site,
+    /// The expression itself, without any surrounding grouping.
+    #[serde(skip)]
+    pub ungrouped: Site,
     pub ty: Kind,
     pub form: Form,
 }
@@ -680,24 +691,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    // Grouping changes an expression span without changing the
-    // spelling of the path or the leading sign of a negative literal.
-    fn start(&self, span: Span) -> Check<Span> {
-        let s = self.file.written(span)?;
-        let mut at = span.lo();
-        for t in tokenize(self.file.snippet(s), FrontmatterAllowed::No) {
-            let end = at + rustc_span::BytePos(t.len);
-            if !matches!(
-                t.kind,
-                K::OpenParen | K::Whitespace | K::BlockComment { .. } | K::LineComment { .. }
-            ) {
-                return Ok(span.with_lo(at).with_hi(end));
-            }
-            at = end;
-        }
-        Err((MissingSource, span))
-    }
-
     fn generated_call(
         &self,
         e: &hir::Expr<'tcx>,
@@ -758,6 +751,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         f: &hir::Expr<'tcx>,
         args: &[hir::Expr<'tcx>],
         ty: Kind,
+        ungrouped: Site,
     ) -> Check<Form> {
         self.plain(f)?;
         let E::Path(ref q) = f.kind else {
@@ -767,14 +761,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, f.span));
         };
         if matches!(role, DefKind::Ctor(_, hir::def::CtorKind::Fn)) {
-            return self.construction(e);
+            return self.construction(e, ungrouped);
         }
-        let segment = match q {
-            hir::QPath::Resolved(_, path) => path.segments.last().ok_or((MissingSource, f.span))?,
-            hir::QPath::TypeRelative(_, segment) => *segment,
-        };
-        let end = segment.args().span_ext().unwrap_or(segment.ident.span);
-        let path = self.file.written(self.start(f.span)?.to(end))?;
+        let path = self.file.ungrouped(f)?;
         // Even a constructor with a simple result type can contain
         // a const block in the path, with other definitions and names
         // of its own. That is not one callable name for this lesson.
@@ -949,7 +938,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             let (operand, enclosure) = match e.kind {
                 E::Ret(Some(arg)) if outer => {
                     source(self.cx, e.hir_id, e.span)?;
-                    (arg, Enclosure::Terminal(extent))
+                    (
+                        arg,
+                        Enclosure::Terminal {
+                            statement: extent,
+                            end: self.file.ungrouped(e)?.last,
+                        },
+                    )
                 }
                 _ => (e, Enclosure::TailStatement(extent)),
             };
@@ -1122,6 +1117,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.reference(e, ty);
         }
         let site = self.plain(e)?;
+        let ungrouped = self.file.ungrouped(e)?;
         let form = match e.kind {
             E::Path(ref q)
                 if matches!(
@@ -1129,7 +1125,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     Res::Def(DefKind::Ctor(_, hir::def::CtorKind::Const), _)
                 ) =>
             {
-                self.construction(e)?
+                self.construction(e, ungrouped)?
             }
             E::Path(_) => {
                 let place = self.place(e)?;
@@ -1150,13 +1146,15 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Form::Load(place)
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
-            E::Tup([]) => Form::Literal(site),
-            E::Tup(_) | E::Struct(_, _, hir::StructTailExpr::None) => self.construction(e)?,
+            E::Tup([]) => Form::Literal(ungrouped),
+            E::Tup(_) | E::Struct(_, _, hir::StructTailExpr::None) => {
+                self.construction(e, ungrouped)?
+            }
             E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_)) => {
                 self.plain(arg)?;
                 // The leading minus dates the value. Include its
                 // operand in the link, even when it starts later.
-                Form::Literal(self.file.written(self.start(e.span)?.to(arg.span))?)
+                Form::Literal(ungrouped)
             }
             E::Unary(hir::UnOp::Neg, _) | E::Binary(..) | E::AssignOp(..) => {
                 self.calculation(e, ty.clone())?
@@ -1171,7 +1169,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 let target = self.destination(left)?;
                 Form::Assign { value, target }
             }
-            E::Call(f, args) => self.call(e, f, args, ty.clone())?,
+            E::Call(f, args) => self.call(e, f, args, ty.clone(), ungrouped)?,
             E::MethodCall(..) => self.method(e, ty.clone())?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
@@ -1200,7 +1198,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         if usage == Use::Finish || ty.marked_result() {
             self.finish(base)?;
         }
-        Ok(Expr { site, ty, form })
+        Ok(Expr {
+            site,
+            ungrouped,
+            ty,
+            form,
+        })
     }
 }
 
@@ -1250,7 +1253,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
-        }] if scope.ends_in_return()
+        }] if scope.return_end().is_some()
             && r.types.expr_ty(e).is_never()
             && kind(tcx, file, def, *target, e.span)? == result => {}
         _ => return Err((Adjustment, e.span)),

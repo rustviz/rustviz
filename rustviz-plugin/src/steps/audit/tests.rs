@@ -1291,8 +1291,16 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
 }
 
 #[test]
-fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
-    with_compiler("15/lines", |tcx, mut file| {
+fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
+    // Both examples have each kind of line. The second one has the
+    // joins that must stay faded beside those that must not.
+    for name in ["15/lines", "15/joins"] {
+        ink(name);
+    }
+}
+
+fn ink(name: &'static str) {
+    with_compiler(name, move |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -1305,7 +1313,8 @@ fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
             let Some(kind @ ("line" | "scope" | "connector")) = el.attribute("data-rv-kind") else {
                 continue;
             };
-            kinds.insert(kind);
+            let faded = el.has_attribute("opacity");
+            kinds.insert((kind, faded));
             // The failure must be on the stroke itself. The separate
             // group size check would catch some changes as well.
             let reject = |replacement: String| {
@@ -1318,7 +1327,7 @@ fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
             };
             let group = &xml[el.range()];
             let fade = r#" opacity="0.32""#;
-            if kind == "line" {
+            if !faded {
                 reject(group.replacen("<g", &format!("<g{fade}"), 1));
             } else {
                 reject(group.replace(fade, ""));
@@ -1333,7 +1342,15 @@ fn full_ink_requires_an_insertion_and_every_insertion_requires_full_ink() {
                 }
             }
         }
-        assert_eq!(kinds, BTreeSet::from(["connector", "scope", "line"]));
+        assert_eq!(
+            kinds,
+            BTreeSet::from([
+                ("connector", false),
+                ("connector", true),
+                ("line", false),
+                ("scope", true)
+            ])
+        );
         publish(tcx, &file, &records, good).unwrap();
     });
 }
@@ -1469,4 +1486,55 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
         let err = publish(tcx, &file, &records, page).unwrap_err();
         assert!(format!("{err:#}").contains("wrong mutable arguments"));
     });
+}
+
+#[test]
+fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
+    use crate::steps::written::Enclosure;
+    // Move the entire group of actions, including delivery. Neither
+    // agreement between histories nor order within a group can help.
+    for (example, name, row, reason) in [
+        ("11/returns", "grouped", 40, "wrong call completion"),
+        ("15/parentheses", "pack", 34, "wrong completion"),
+        ("15/parentheses", "leaving", 13, "wrong end of return"),
+        (
+            "18/last_write",
+            "read_later",
+            46,
+            "wrong date of copy through a pointer",
+        ),
+    ] {
+        with_compiler(example, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|r| r.drawn));
+            publish(tcx, &file, &records, good).unwrap();
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            if name == "leaving" {
+                let body = &mut r.written.as_mut().ok().unwrap().body;
+                let Some(Enclosure::Terminal { end, .. }) = &mut body.enclosure else {
+                    panic!("expected an explicit return")
+                };
+                assert_eq!(*end, row);
+                *end += 1;
+            } else {
+                let values = r.values.as_mut().unwrap().as_mut().unwrap();
+                let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+                for h in [values.single_mut(), &mut proof.single_mut().observed] {
+                    let mut found = false;
+                    for e in &mut h.events {
+                        if e.row == row {
+                            e.row += 1;
+                            found = true;
+                        }
+                    }
+                    assert!(found);
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{name}: {err:#}");
+        });
+    }
 }

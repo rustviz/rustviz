@@ -70,6 +70,10 @@ impl Grid {
         self.rows[row - 1].last
     }
 
+    pub fn row(&self, y: Px) -> usize {
+        self.rows.partition_point(|r| r.last < y) + 1
+    }
+
     pub fn use_track(&mut self, row: usize, y: Px) -> Result<()> {
         let r = &mut self.rows[row - 1];
         ensure!(

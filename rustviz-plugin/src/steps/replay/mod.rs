@@ -169,7 +169,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
             let outer = site(self.file, span)?;
             let mut reads = self.outline.loads.range(outer.start..outer.end);
-            let (&at, &source) = reads.next().ok_or(Error::Operand)?;
+            let (&at, &(source, row)) = reads.next().ok_or(Error::Operand)?;
             if reads.next().is_some()
                 || source.token.end > outer.end
                 || self.outline.named(local) != Some(source.slot)
@@ -179,7 +179,6 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             self.outline.loads.remove(&at);
             let receipt = self.named[source.slot].ok_or(Error::Ownership)?;
-            let row = source.token.first;
             let id = self.record(
                 source.token.end,
                 row,
@@ -831,7 +830,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     head: op.path,
                     constructor: Constructor::EmptyVector,
                 };
-                let value = self.product(op.site, shape, vec![], op.result.clone());
+                let value = self.product(op.site, op.site.last, shape, vec![], op.result.clone());
                 self.store(destination, value, op.invocation.span)?;
                 bb = next;
                 continue;

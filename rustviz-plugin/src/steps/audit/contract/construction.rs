@@ -42,7 +42,7 @@ impl Contract {
                 continue;
             };
             ensure!(
-                event.row == site.last
+                event.row == end_row(file, *site, shape.head.start)?
                     && matches!(result, Kind::Value(Ground::Whole(_)))
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,

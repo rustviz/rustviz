@@ -32,8 +32,8 @@ with the extensions of 14 and 15. A place for this step is
 exactly `*r` for a name r with type `&T` or `&mut T`. Require
 one built-in dereference of that name, with no coercion of the
 base, user operation, field, subscript or further projection.
-Parentheses are immaterial. The earlier reborrow forms retain
-their own rule.
+Grouping is allowed round either the name or the whole
+expression. The earlier reborrow forms retain their own rule.
 
 * Read this place by value exactly for Copy T. Allow the same
   consumers as for a named copy, including a field of a value
@@ -240,7 +240,13 @@ nor an alias map. The following checks supplement those of 17.
    written dereferences. Subtract assignment targets and address
    operands by expression identity. A projected copy must match
    one remaining base token of the right declaration in the
-   operand span. Consume it once. Match destinations by their
+   operand span. Consume it once. For the date of this copy take
+   the last row of the base expression in HIR. The source walk
+   takes the last token left on removing grouping round the
+   **dereference**. The two agree because `*` has a single operand
+   and no closing token. Independently [count parentheses from the
+   star](delivery-proof.md) before publication.
+   Match destinations by their
    complete places and inside-out completion order. Recognize
    arithmetic groups with their actual result type, checking all
    guard constants, repeated operands and scratch uses as in 9.
@@ -386,6 +392,41 @@ write each address *both* pointers. Following these links, then
 the identity of each address, reaches both ground variables.
 Keeping just y therefore retains all four columns in `keep`.
 All four disappear together in `omit`.
+
+### Which lines wait for the write?
+
+In [replace](18/last_write.rs), while computing the right operand
+it is still possible to use `old`. That use would extend a shared
+reborrow, compatible with reading through r. It would not extend
+as far as the store. Meanwhile `&price` would conflict with the
+exclusive borrow needed to perform the store. Right after the
+assignment the two answers are reversed.
+
+Apply the [row criterion](delivery-proof.md) to each affected
+column separately. A write through r requires r through the
+evaluation of its right side. A replacing drop precedes the
+store without an intervening operand. The read for an update
+follows the right side too. Thus any loss at the drop, the
+implicit read or the write can be displayed too early at the
+store dot. So can the end of each loan needed to reach that
+place. Use the interval from that dot through the enclosing
+statement for each such change. The write installs no pointer
+and on its own cannot change the line of r. In `waiting` the
+change on r comes from the end of a loan through it, despite
+the fixed binding.
+
+In `read_first` the copy through r has already taken place
+above line 40. The outer parenthesis merely closes a group.
+In `read_later` compare lines 46 and 47. At the first break
+the value supplied is an address. The copy still needs it.
+At the second it is the integer. Using that integer cannot
+extend a loan. Thus at 46 only a shared borrow of `price`
+works and at 47 either works. With `&mut price` neither works
+at 53 and both work at 54. The [test](page/inside.rs) pairs
+the supplied operand with a short borrow and projects it
+back for the original consumer. This keeps the required
+use of the address in the first case and carries only a
+ground value forward in the second.
 
 ## E and F · Accounting in both directions
 

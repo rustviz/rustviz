@@ -122,7 +122,7 @@ initializers. The [independent check](../src/steps/audit/marks.rs)
 takes the union of all later active declarations of that spelling.
 The union covers exactly the same breaks. Intersect this mask with
 the dot states and gap endpoints to check every stroke. An unfaded
-stroke gives an insertion answer. A [scope hover](4-page.md) on a
+stroke with a hover gives an insertion answer. A [scope hover](4-page.md) on a
 faded stroke can explain where the binding begins. The [edit test](../../rustviz-lib/tests/common/page.rs)
 requires every hidden link to end at a selected declaration and probes
 that declaration with its original source token.

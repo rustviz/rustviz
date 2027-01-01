@@ -316,3 +316,28 @@ order of issues, activations and ends.
 suffix. Separate tests remove a private issue, shift the reborrow
 edge, alter both result inventories or change the delivered dashes
 and dates. These are finite challenges to the argument.
+
+### Before a call has finished
+
+Extend the [argument about settled lines](delivery-proof.md).
+Consider the whole binding, even when it holds a reference. An
+immediate mutable address removes both kinds of access at its
+operand. A reservation removes only exclusive access there. Each
+input is evaluated before the next. No admissible access or
+insertion comes between activation at the call terminator and
+return on the single normal path. The end of the reservation and
+the loss of any older shared reference across activation can
+therefore have one date. It is the closing parenthesis of the
+[argument list](11-calls.md), even inside grouping. The delivery
+of a unit result can have a later date.
+
+In [reserved](16/last_input.rs) try `&old` and `&mut pages`
+while supplying the number, then again just inside the outer `)`.
+First only `&old` works. Then only `&mut pages` works. In
+`immediate` even `&book` fails while supplying the number.
+In `through` the reservation is on `*r`. It permits `&r` but
+blocks `&mut r`. In `at_brace` the borrow and the activation
+are already past above line 36, before the unit reaches `delivered`.
+The old exception for a loan ending at inspection or a write
+still concerns shared loans here. All new mutable addresses
+supply a call.
