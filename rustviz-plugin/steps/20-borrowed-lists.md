@@ -299,3 +299,35 @@ ties and links. Without that evidence keep the ordinary
 restriction and date. A later borrow of a different vector, a
 different receipt in the same slot, or just two methods named
 pop and push cannot license this reason.
+
+## What is the last use?
+
+In best_book the page said that best was never used after
+the first Some. Rustc sees a write on the next line and a
+read of its result. The old claim required the same name to
+have one value for its entire life. The end date was already
+a date for a particular receipt. Reading that date twice
+could never establish the stronger sentence.
+
+There are two possible reasons on an arrow from a name.
+Keep the old last-use line only in the absence of another
+installation. Otherwise give the line of the next write to
+the very same binding, even if the old value has been moved
+out first. The arrow and its link still date the last use of
+the old value. Count uses on a right hand side before delivery
+to the left hand side. Shadowing has a different binding.
+
+The page reader requires every named use to give the receipt
+in force at that point. Inspect, read, borrow, load and store
+each advance its last access. A destructor is separate. Check
+the last access against the arrow and take consecutive full
+states in the record of each binding, skipping moves. This
+proves both absence of any use of the value after the arrow
+and absence of any use of the binding before the next write.
+Without such a write there can be no further use of that
+binding. Check which reason is said as well as its date.
+
+A use named at a storage end is already a use of the old
+receipt after the end. Permissions at a break concern the
+receipt installed at that break. Neither can use the new
+installation as evidence about the old one.

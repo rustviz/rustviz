@@ -60,8 +60,11 @@ of all these types to implementations is checked by rustc.
 A checked scalar constant can also decide the zero test by
 its bits. This includes a float's sign bit. For other conditional
 inputs, including a variable length and a value constructed by
-a call, report the type's permission to fill without clone.
-Do not claim a count that depends on a runtime test. If a
+a call, leave out the clone count. For both an actual fill
+and an undecided fill, leave out the implementation detail
+about filling too. The element, its transfer and any known
+length still belong on the page. The zero and one cases
+remain independent of which method was chosen. If a
 variable length can consume a value with drop glue at zero,
 require that explanation as well.
 
