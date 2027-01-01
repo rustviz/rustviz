@@ -203,3 +203,57 @@ fn individually_correct_arrows_do_not_authorize_a_detached_pair() {
         );
     });
 }
+
+// Exchange the two suppliers of a label. Keep the identities, hit
+// areas, widths, heads, captions, links and shared receiver intact.
+#[test]
+fn the_visible_order_is_owed_even_if_every_arrow_is_true() {
+    with_compiler("19/call_order", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        let original = draft().timeline_panel;
+        let doc = Document::parse(&original).unwrap();
+        for row in ["10", "11"] {
+            let mut edits = Vec::new();
+            for kind in ["arrow", "fn"] {
+                let ends: Vec<_> = doc
+                    .descendants()
+                    .filter(|n| {
+                        n.attribute("data-rv-line") == Some(row)
+                            && n.attribute("data-rv-kind") == Some(kind)
+                            && matches!(
+                                n.attribute("data-rv-label"),
+                                Some("String::from" | "corner")
+                            )
+                    })
+                    .collect();
+                let [a, b] = ends[..] else { panic!() };
+                for (p, q) in a.children().zip(b.children()) {
+                    for key in ["x", "points", "transform"] {
+                        if let (Some(l), Some(r)) = (p.attribute_node(key), q.attribute_node(key)) {
+                            // The polygon's local points are identical.
+                            // Only its transform moves the head.
+                            if l.value() != r.value() {
+                                edits.push((l.range_value(), r.value()));
+                                edits.push((r.range_value(), l.value()));
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(edits.len(), 10);
+            let mut page = draft();
+            edits.sort_by_key(|e| e.0.start);
+            for (range, value) in edits.into_iter().rev() {
+                page.timeline_panel.replace_range(range, value);
+            }
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("reversed call arguments"),
+                "{err:#}"
+            );
+        }
+    });
+}

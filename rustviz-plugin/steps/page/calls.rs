@@ -159,3 +159,38 @@ fn each_end_of_a_multiline_result_uses_its_own_call() {
     assert_eq!(details(first)["pieces"][0], super::json!([[27, 8, 12]]));
     assert_eq!(height(first), height(next));
 }
+
+#[test]
+fn two_anonymous_inputs_bracket_the_receiver_in_source_order() {
+    let p = draw("19/call_order");
+    assert!(p.get("notes").is_none(), "{:?}", p.get("notes"));
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let x = |row: &str, name: &str| {
+        let sign = marks(&doc, "fn").find(|&n| at(n, row, name)).unwrap();
+        sign.last_element_child()
+            .unwrap()
+            .attribute("x")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+    };
+    for (row, first, receiver, second, mode) in [
+        ("10", "String::from", "label", "corner", "move"),
+        ("11", "corner", "pin", "String::from", "copy"),
+        ("12", "keep", "label", "corner", "move"),
+    ] {
+        let mut args = marks(&doc, "arrow").filter(|a| {
+            a.attribute("data-rv-line") == Some(row)
+                && a.attribute("data-rv-to-label") == Some(receiver)
+        });
+        let a = args.next().unwrap();
+        let b = args.next().unwrap();
+        assert!(args.next().is_none());
+        assert_eq!(height(a), height(b));
+        assert_eq!(a.attribute("data-rv-event"), Some(mode));
+        assert_ne!(a.attribute("data-rv-event"), b.attribute("data-rv-event"));
+        assert!(x(row, first) < x(row, receiver) && x(row, receiver) < x(row, second));
+    }
+    assert!(x("12", "String::from") < x("12", "keep"));
+    assert!(x("26", "String::from") < x("26", "corner"));
+}

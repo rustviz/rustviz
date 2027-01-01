@@ -139,8 +139,10 @@ impl Run {
             .and_then(|i| self.items[i].arrow.take())
             .map(|a| Route::new(a, x, edge));
         let extra = STEP * (self.items.len() - 1);
-        // Work in event order, walking left. Only a final second
-        // input reverses the arrow on this walk.
+        // A free path with a second input has two anonymous
+        // suppliers. Walk it from the left, so they bracket the
+        // receiver in argument order. A column fixes its own side.
+        let forward = anchor.is_none() && self.items.len() > 1 && self.open.is_none();
         let mut at = match &main {
             Some(r) if anchor == Some(0) => r.end,
             Some(r) => {
@@ -151,8 +153,13 @@ impl Run {
             }
             None if anchor.is_none() => {
                 let room = CALL_RADIUS + 5;
+                let first = *edge + room;
                 *edge += 2 * room + extra + STEP;
-                *edge - room
+                if forward {
+                    first
+                } else {
+                    *edge - room
+                }
             }
             None => 0,
         };
@@ -169,12 +176,13 @@ impl Run {
                 main.take()
             } else {
                 let arrow = m.arrow.unwrap();
+                let next = if forward { at + STEP } else { at - STEP };
                 let (start, end) = if prior == Some((arrow.to, at)) {
-                    (at - STEP, at)
+                    (next, at)
                 } else {
-                    (at, at - STEP)
+                    (at, next)
                 };
-                at -= STEP;
+                at = next;
                 Some(Route { arrow, start, end })
             };
             for s in m.signs {

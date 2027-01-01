@@ -50,17 +50,33 @@ component cannot create adjacency or free an occupied side.
 
 The [placement](../src/steps/page/layout/calls.rs) starts with
 one transfer. A column input into a call, or a result sent from
-one call to another, leaves the receiving sign open to its left.
-Extend the run at that sign only.
+one call to another, leaves its receiving sign available. Extend
+the run at that sign only.
 
-1. If the next arrow passes the result of this call to another,
-   continue left. The new sign takes over as the open end.
-2. If it brings a second call's result into the same call, put
-   the supplier to the left and point right. Both sides of the
-   receiving sign are now occupied. Stop.
+1. If the next arrow carries this call's result to another,
+   the new sign takes over as the available end.
+2. If it brings a second call's result into the same call, the
+   two arguments occupy both sides of the receiving sign. Stop.
 3. If the run consists solely of arrows between calls, it may
    meet the final call's result arrow to a column or the caller.
    End the run here. Place the preceding signs to its right.
+
+**Which argument is which?** In [different_widths](19/call_order.rs)
+the String moves and the pair is copied. On line 10 the thick
+shaft must be on the left and on line 11 it must be on the
+right. In each case the first supplier is to the left of the
+receiving sign and the second to the right. Extend this order
+back through the calls supplying the first argument, as on
+line 12. In other words, traverse this entire free run from the
+left. Only the last arrow points against the traversal.
+
+A variable already identifies an operand by its column. As in
+every column input, the call is to the left of that column.
+On line 16 the first input leaves s and the second arrives from
+the opposite side. On line 17 the second leaves t. The earlier
+pair has its own sign for pin. On line 21 follow the path from
+s through keep. In these cases the column fixes the side. All
+runs other than the free two-input case above still extend left.
 
 Otherwise start afresh. Thus inside a run at most one transfer
 touches a column or the caller and it is at an end. No run has
@@ -78,7 +94,7 @@ radius 10. Take the largest required extension separately on each
 side of a column. A run without a column goes into fresh space at
 the right, allowing for the turn to the caller if any. The
 horizontal interiors are disjoint by monotonicity of the sign
-positions even when the last arrow points right. Their union
+positions even when the last arrow points against the others. Their union
 including the common endpoints is a single interval. Apply the
 ordinary occupied-interval test to this interval as a unit. Only
 the ordinary transfer can bring dots. A fresh track therefore
@@ -98,19 +114,33 @@ would use the same side and overlap. A spare sign must pay an
 independently owed unused result. All such results must be paid.
 
 The [reader](../src/steps/audit/tracks/calls.rs) has no runs or
-arm reservations. Inspect the measured arrows in event order.
-A column input offers the left side of its target. A preceding
-arrow between calls offers that side exactly when it points
-left. This is the induction invariant. Apply the cut and incidence
-tests to this immediate predecessor. If it offers the matching
-call, require the actual meeting and distinguish continuation
-from a second input by direction. Otherwise the arrow starts
-afresh and must point left. Carry one bit recording whether the
-chain already reaches a column input. If it does not, check at
-its last arrow for the required meeting with a result to a
-column or caller. With neither attachment the leftmost sign must
-clear the columns. Reject any meeting left over. This proves
-the invariant for the next arrow and exhausts the cases above.
+arm reservations. Require direct call suppliers in argument order
+to be increasing in both event number and source position. The
+arguments are disjoint source expressions evaluated from left to
+right. A nested call inside an argument is dealt with under its
+own consumer. Comparing names, widths or colours cannot establish
+this order.
+
+Inspect the measured arrows in event order. A column input offers
+its target. A preceding arrow between calls offers its target
+unless it already brought a second input. Apply the cut and
+incidence tests to this predecessor. If it offers the matching
+call, require the meeting. Otherwise start afresh. Determine
+exhaustion by the identities of the receivers, independently of
+which side the arrows come from.
+
+At a continuation require equal direction. At a second input
+on a path without a column, compare the two supplier centres
+with the common receiver centre, requiring first supplier,
+receiver and second supplier strictly from left to right. With a column input require the ordinary leftward
+path and the second input from the other side. At a path end
+with no second input require an ordinary leftward transfer and
+any owed meeting with the result to a column or caller. With
+neither attachment the least coordinate must clear the columns.
+Separate free groups for the same call on one row also occur
+from left to right, since each uses fresh space at the edge.
+Reject any meeting left over. This proves both the availability
+invariant for the next arrow and the order above.
 
 The dates on the arrows still occur in the global ordering test.
 For example, moving an entire detached pair with both signs,
