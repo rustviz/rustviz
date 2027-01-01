@@ -43,6 +43,7 @@ pub(super) struct Var {
 }
 
 pub(super) struct Between {
+    pub left: Option<Site>,
     pub start: usize,
     pub row: usize,
     pub next: Site,
@@ -701,10 +702,15 @@ impl Outline {
                     S::Item(_) => return Err(Error::Source),
                 };
                 let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
-                statements.push(next);
                 if entered {
-                    intervals.push(Between { start, row, next });
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: statements.last().copied(),
+                    });
                 }
+                statements.push(next);
                 // An ungrouped unit expression with block already
                 // completes a statement. A following semicolon can
                 // stand alone. Still check the full compiled extent.
@@ -757,10 +763,15 @@ impl Outline {
             if let Some(e) = frame.expr {
                 let anchor = site(file, e.span.source_callsite())?;
                 let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
-                statements.push(next);
                 if entered {
-                    intervals.push(Between { start, row, next });
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: statements.last().copied(),
+                    });
                 }
+                statements.push(next);
                 (start, row) = (next.end, next.last);
                 // A statement can intercept an inner block's unit
                 // tail. This is a property of the result and its
@@ -777,7 +788,12 @@ impl Outline {
             {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
                 if entered {
-                    intervals.push(Between { start, row, next });
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: None,
+                    });
                 }
             }
         }

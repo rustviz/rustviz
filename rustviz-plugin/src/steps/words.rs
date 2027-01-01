@@ -472,7 +472,7 @@ impl Pointee {
             None => format!("What {r} points to{} is copied{dest}", self.options()),
         }
     }
-    fn receive(&self, verb: &str, drop: bool) -> String {
+    fn receive(&self, verb: &str, drop: bool, event: bool) -> String {
         let r = &self.pointer;
         let target = match &self.owner {
             Some(x) => format!("{x} through {r}"),
@@ -480,7 +480,7 @@ impl Pointee {
         };
         let transfer = format!("{verb} into {target}.");
         if drop {
-            replacement(self.owner.as_deref(), transfer)
+            replacement(self.owner.as_deref(), transfer, event)
         } else {
             transfer
         }
@@ -489,9 +489,13 @@ impl Pointee {
 
 // A combined claim orders the destruction and the installation.
 // Its supplier may already have moved out of the source binding.
-fn replacement(owner: Option<&str>, transfer: String) -> String {
+fn replacement(owner: Option<&str>, transfer: String, event: bool) -> String {
     let place = owner.map_or_else(String::new, |x| format!(" of {x}"));
-    format!("The old value{place} is dropped. Then {transfer}")
+    if event {
+        format!("{transfer} The old value{place} is dropped first.")
+    } else {
+        format!("The old value{place} is dropped. Then {transfer}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -563,6 +567,150 @@ pub enum Line {
         name: String,
         line: usize,
     },
+}
+
+/// One fact inside an expression. This vocabulary has neither
+/// permissions nor an edit position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Stretch {
+    Parameter(Kind),
+    Full(Kind),
+    Receiving(Kind),
+    Waiting {
+        name: String,
+        keyword: &'static str,
+    },
+    Subject {
+        call: String,
+        keyword: &'static str,
+    },
+    Building,
+    Empty,
+    Moved {
+        lines: Vec<usize>,
+        call: Option<String>,
+    },
+    Borrow {
+        access: Borrowing,
+        until: Vec<usize>,
+    },
+    Reserved {
+        through: bool,
+        call: String,
+    },
+    Conflict(Change, usize),
+    Blocked(Vec<usize>),
+    Temporary(usize),
+    Returning,
+}
+
+fn holding(x: &str, ty: &Kind) -> String {
+    format!("{x} {} {}.", ty.possession(), ty.at_gap())
+}
+
+impl Stretch {
+    fn possible(&self, x: &str) -> String {
+        match self {
+            Self::Moved { lines, .. } => format!("{x} may have moved {}.", dates(lines)),
+            Self::Empty => format!("{x} may have no value yet."),
+            Self::Borrow { access, until } => {
+                let kind = if access.kind == BorrowKind::Shared {
+                    "an immutable"
+                } else {
+                    "a mutable"
+                };
+                format!(
+                    "On some paths {kind} borrow of {} ends {}.",
+                    access.target(x),
+                    dates(until)
+                )
+            }
+            Self::Reserved { through, call } => {
+                let what = if *through {
+                    format!("what {x} points to")
+                } else {
+                    x.to_owned()
+                };
+                format!("{call} may have reserved a mutable borrow of {what}.")
+            }
+            Self::Conflict(_, line) => {
+                format!("The borrow behind {x} may be blocked by the action on L{line}.")
+            }
+            Self::Blocked(lines) => format!(
+                "The borrow behind {x} may be blocked by an action {}.",
+                dates(lines)
+            ),
+            Self::Receiving(ty) => {
+                format!("On some paths this assignment gives {x} {}.", ty.at_gap())
+            }
+            _ => unreachable!("different roles on one column"),
+        }
+    }
+
+    fn say(&self, x: &str) -> String {
+        match self {
+            Self::Parameter(ty) => format!("{x} is a parameter of type {}.", ty.spelling()),
+            Self::Full(ty) => holding(x, ty),
+            Self::Receiving(ty) => format!("This assignment gives {x} {}.", ty.at_gap()),
+            Self::Waiting { name, keyword } => {
+                format!("The {keyword} result is waiting for the assignment to {name}.")
+            }
+            Self::Subject { call, keyword } => {
+                format!("The {keyword} still holds the result of {call}.")
+            }
+            Self::Building => format!("The value for {x} is still being built."),
+            Self::Empty => format!("{x} has no value yet."),
+            Self::Moved { lines, call } => {
+                let to = call
+                    .as_ref()
+                    .map_or(String::new(), |f| format!(" into {f}"));
+                format!("{x} moved{to} {}. It has no value here.", dates(lines))
+            }
+            Self::Borrow { access, until } => {
+                let kind = if access.kind == BorrowKind::Shared {
+                    "immutable"
+                } else {
+                    "mutable"
+                };
+                format!(
+                    "This {kind} borrow of {} ends {}.",
+                    access.target(x),
+                    dates(until)
+                )
+            }
+            Self::Reserved { through, call } => {
+                let what = if *through {
+                    format!("what {x} points to")
+                } else {
+                    x.to_owned()
+                };
+                format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
+            }
+            Self::Blocked(lines) => format!(
+                "The borrow behind {x} can’t extend past an action {}.",
+                dates(lines)
+            ),
+            Self::Conflict(cause, line) => {
+                let what = match cause {
+                    Change::Move => "move",
+                    Change::Assignment => "assignment",
+                    Change::End => "closing brace",
+                    Change::Borrow => "mutable borrow",
+                    Change::Activation(Some(call)) => return format!(
+                        "Once {call}’s arguments are ready on L{line}, the borrow behind {x} can’t continue."
+                    ),
+                    Change::Activation(None) => "call",
+                    Change::Read => "read",
+                    Change::Update => "update",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Reservation => "reservation",
+                };
+                format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
+            }
+            Self::Temporary(end) => format!("The value in {x} is dropped on L{end}."),
+            Self::Returning => format!("{x} goes out of scope as the function returns."),
+        }
+    }
 }
 
 /// First conflicts on one and the same place. A reborrow can
@@ -687,6 +835,8 @@ pub enum EndCause {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Between(String, Stretch),
+    Possible(String, Stretch),
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
@@ -1106,7 +1256,7 @@ impl Line {
                 }
                 words
             }
-            Empty(x) => format!("{x} has no value yet."),
+            Empty(x) => Stretch::Empty.say(x),
             Reference(name, referent) | MutableReference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x.clone(),
@@ -1181,7 +1331,7 @@ impl Line {
                 sentence.push('.');
                 sentence
             }
-            Full(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
+            Full(x, ty) => holding(x, ty),
             Lost { name, line } => {
                 format!("{name} moved on L{line}, {}.", unavailable(name, allowed))
             }
@@ -1204,9 +1354,21 @@ impl Line {
 
 impl Claim {
     pub fn say(&self) -> String {
+        self.sentence(false)
+    }
+
+    // Only a straight drawing uses a local event number. Here
+    // the transfer itself explains the dot and its replacement.
+    pub fn at_event(&self) -> String {
+        self.sentence(true)
+    }
+
+    fn sentence(&self, event: bool) -> String {
         use Claim::*;
         match self {
             AtBreak(line, allowed) => line.say(*allowed),
+            Between(x, fact) => fact.say(x),
+            Possible(x, fact) => fact.possible(x),
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
@@ -1219,10 +1381,10 @@ impl Claim {
             IndirectWrite(target, ty, from) => {
                 let drop = ty.needs_drop();
                 let how = match from {
-                    WriteFrom::Binding(y) if drop => format!("the value from {y} moves"),
+                    WriteFrom::Binding(y) if drop && !event => format!("the value from {y} moves"),
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
-                    WriteFrom::Call(f) if drop => format!("the result of {f} moves"),
+                    WriteFrom::Call(f) if drop && !event => format!("the result of {f} moves"),
                     WriteFrom::Through(p) => p.copied(""),
                     WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
                     WriteFrom::Call(f) => format!("The result of {f} goes"),
@@ -1230,7 +1392,7 @@ impl Claim {
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
                 };
-                target.receive(&how, drop)
+                target.receive(&how, drop, event)
             }
             SavedCopy { pointer, owner } => {
                 format!("The copy read through {pointer} goes into {owner}.")
@@ -1270,11 +1432,11 @@ impl Claim {
                 let verb = if ty.moves() { "moves" } else { "goes" };
                 match to {
                     Delivery::Through(p) => {
-                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop())
+                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop(), event)
                     }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
                     Delivery::Replace(x) => {
-                        replacement(Some(x), format!("◇{number} moves into {x}."))
+                        replacement(Some(x), format!("◇{number} moves into {x}."), event)
                     }
                     Delivery::Call(f) => format!("{complete} It {verb} to {f}."),
                     Delivery::Caller => format!("{complete} It {verb} to the caller."),
@@ -1415,7 +1577,7 @@ impl Claim {
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),
             Arm(index) => format!("Arm {index}."),
-            Empty(x) => format!("{x} has no value yet."),
+            Empty(x) => Stretch::Empty.say(x),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }
@@ -1592,10 +1754,16 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+    InternalError,
 }
 
 impl Notice {
     pub fn say(self, names: &[String]) -> String {
+        let list = names
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let one = names.len() == 1;
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
@@ -1664,12 +1832,10 @@ impl Notice {
             Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
+            Self::InternalError => {
+                return format!("Not drawn because of an error in RustViz: {list}.")
+            }
         };
-        let list = names
-            .iter()
-            .map(|n| format!("`{n}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
         format!("Not drawn, because {reason}: {list}.")
     }
 }
@@ -2329,6 +2495,11 @@ mod tests {
                 Notice::TooLong,
                 "Not drawn, because it’s too long: `a`.",
                 "Not drawn, because they’re too long: `a`, `m::b`.",
+            ),
+            (
+                Notice::InternalError,
+                "Not drawn because of an error in RustViz: `a`.",
+                "Not drawn because of an error in RustViz: `a`, `m::b`.",
             ),
             (
                 Notice::Unchecked,

@@ -134,7 +134,7 @@ pub(super) fn check(
                     .remove(&k)
                     .unwrap_or_else(|| panic!("extra mark {k:?} on row {r:?} of {}", record.name));
                 positions.insert(at, j);
-                if !t.packing.signs.contains_key(&at) {
+                if !t.packing.products.contains_key(&at) {
                     assert!(
                         anchor.replace((at, shape)).is_none(),
                         "two independent marks combined in {} {r:?}",
@@ -147,6 +147,12 @@ pub(super) fn check(
             }
             let (at, shape) =
                 anchor.unwrap_or_else(|| panic!("no free anchor {seen:?} in {}", record.name));
+            assert_eq!(
+                m.arrow.as_ref().is_some_and(|a| a.continuation),
+                t.packing.chains.contains(&at),
+                "call chain in {} {r:?}",
+                record.name
+            );
             let original = match &m.arrow {
                 Some(a) => Shape::Transfer {
                     from: port(a.from),
@@ -163,15 +169,10 @@ pub(super) fn check(
             );
         }
         assert!(want.is_empty(), "missing in {} {r:?} {want:?}", record.name);
-        for (&at, placement) in &t.packing.signs {
+        for (&at, &to) in &t.packing.products {
             if t.columns[at].visits.get(r).is_none() {
                 continue;
             }
-            let to = match *placement {
-                packing::Attach::Product(k)
-                | packing::Attach::Result(k)
-                | packing::Attach::Input(k) => k,
-            };
             assert_eq!(
                 positions[&at], positions[&to],
                 "packing in {} {r:?}",
@@ -407,7 +408,7 @@ fn levels(
                     dots.insert(ports[&dot.slot]);
                 }
                 if let Some(a) = &m.arrow {
-                    restores.extend(a.returns.iter().copied().map(Port::Binding));
+                    restores.extend(a.returns.iter().map(|&(s, _)| Port::Binding(s)));
                 }
             }
             let mut cuts = losses

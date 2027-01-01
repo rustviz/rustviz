@@ -153,7 +153,8 @@ impl Marks {
                     Use::Test(key) if result.needs_drop() => {
                         return Ok(Some(flow(Function(at), Tested(key), result.moves())))
                     }
-                    Use::Call(_) | Use::Selected(_) | Use::Test(_) | Use::Unused => {
+                    Use::Call(_) | Use::Selected(_) if !result.marked_result() => return silent,
+                    Use::Test(_) | Use::Unused => {
                         return Ok(result.marked_result().then_some(At(Function(at))))
                     }
                     Use::Calculation => return silent,

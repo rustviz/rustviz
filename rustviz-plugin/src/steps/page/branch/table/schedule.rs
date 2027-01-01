@@ -3,7 +3,6 @@
 //! the ink can have fewer visits than the stroke crossing it.
 use super::*;
 use marks::{Port, Shape};
-use packing::Attach;
 use payments::Reason;
 use stops::Stop::{self, *};
 
@@ -124,10 +123,7 @@ impl Table<'_> {
         let mut out = vec![];
         for d in 0..self.columns.len() {
             if self.marks.ordinary.contains_key(&d) {
-                let anchor = match self.packing.signs.get(&d) {
-                    Some(&Attach::Product(i) | &Attach::Result(i) | &Attach::Input(i)) => i,
-                    None => d,
-                };
+                let anchor = self.packing.products.get(&d).copied().unwrap_or(d);
                 out.push((Ordinary(d), Ordinary(anchor)));
             }
             for (n, e) in self.payments.ends.get(&d).into_iter().flatten().enumerate() {
@@ -162,8 +158,8 @@ impl Schedule {
         );
         let mut levels = BTreeMap::new();
         let mut order = vec![];
-        // A forwarded sign can itself receive the preceding
-        // one. Resolve all such chains before taking contacts.
+        // A storage end on a departing name can itself belong
+        // to a group. Resolve carriers before taking contacts.
         for (part, mut root) in groups {
             if part == root {
                 order.push(root);

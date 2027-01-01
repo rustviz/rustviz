@@ -105,6 +105,7 @@ fn driver(
         ])
         .args(flags)
         .arg(source)
+        .env("RUSTVIZ_STRICT", "1")
         .env("CARGO_PRIMARY_PACKAGE", "1")
         .env("CARGO_CRATE_NAME", &name)
         .env("CARGO_PKG_NAME", &name)
@@ -291,6 +292,7 @@ fn cargo_answers_once_for_the_selected_file_even_on_a_repeat() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"));
         cmd.current_dir(root)
             .env("CARGO_TARGET_DIR", root.join("target"))
+            .env("RUSTVIZ_STRICT", "1")
             .env("CARGO_NET_OFFLINE", "true")
             .args(["rv-plugin", "--lesson", "membership"]);
         if !file.is_empty() {
@@ -408,7 +410,7 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
 }
 
 #[test]
-fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions() {
+fn skip_covers_all_starts_but_hide_refuses_shared_rows_and_nested_items() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/1/authors.rs");
     let page = output("page", "1/authors", &file);
     let rows = page["inventory"].as_array().unwrap();
@@ -418,10 +420,10 @@ fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions(
             ("first", "Author"),
             ("second", "Author"),
             ("private", "Inside"),
-            ("intact", "Author"),
-            ("helper", "Author"),
-            ("outer", "Author"),
-            ("outer::nested", "Author"),
+            ("intact", "Inside"),
+            ("helper", "Inside"),
+            ("outer", "Outside"),
+            ("outer::nested", "Inside"),
             ("end", "Inside"),
             ("remark", "Inside"),
             ("expression", "Inside"),
@@ -429,11 +431,11 @@ fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions(
         ],
         "{rows:?}"
     );
-    for i in [0, 1, 3, 4, 5, 6, 10] {
+    for i in [0, 1, 10] {
         assert_eq!(rows[i]["hidden"], false);
     }
-    assert_eq!(rows[4]["line"], 9);
-    assert_eq!(rows[6]["line"], 11);
+    assert_eq!(page["author_warnings"][0][0], 9);
+    assert_eq!(page["author_warnings"][1][0], 11);
     let readings = trace("membership", "1/authors");
     for (i, r) in readings.iter().enumerate() {
         assert_eq!(r["decision"], if i == 5 { "Outside" } else { "Inside" });
@@ -488,7 +490,11 @@ fn gap(h: &Value, row: u64) -> &Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|g| g["first"].as_u64().unwrap() <= row && row <= g["last"].as_u64().unwrap())
+        .find(|g| {
+            g["inline"].is_null()
+                && g["first"].as_u64().unwrap() <= row
+                && row <= g["last"].as_u64().unwrap()
+        })
         .unwrap();
     &g["slots"]
 }
@@ -659,13 +665,20 @@ fn assignment_results_keep_their_dates_and_literals_return_at_the_token() {
         ]
     );
     let g = &h[3]["gaps"];
-    assert_eq!(g.as_array().unwrap().len(), 3);
+    assert_eq!(g.as_array().unwrap().len(), 4);
+    assert_eq!(g[2]["first"], 22);
     assert_eq!(
-        (g[2]["first"].as_u64(), g[2]["last"].as_u64()),
+        g[2]["inline"],
+        include_str!("2/dates.rs").find("; x = 4").unwrap() + 1
+    );
+    assert_eq!(g[2]["cut"], 5);
+    assert_eq!(g[2]["slots"][0]["state"], json!({"Full":4}));
+    assert_eq!(
+        (g[3]["first"].as_u64(), g[3]["last"].as_u64()),
         (Some(23), Some(24))
     );
-    assert_eq!(g[2]["cut"], 6);
-    assert_eq!(g[2]["slots"][0]["state"], json!({"Full":5}));
+    assert_eq!(g[3]["cut"], 6);
+    assert_eq!(g[3]["slots"][0]["state"], json!({"Full":5}));
 }
 
 #[test]

@@ -8,7 +8,7 @@ use rustviz_lib::Rustviz;
 fn gap(r: &Report, name: &str, row: usize) -> bool {
     r.gaps
         .iter()
-        .find(|g| g.name == name && g.row == row)
+        .find(|g| g.inline.is_none() && g.name == name && g.row == row)
         .unwrap_or_else(|| panic!("no state for {name} after L{row}"))
         .full
 }
@@ -30,7 +30,18 @@ fn accounting(
             assert!(gap(r, "price", 6));
             assert!(!gap(r, "total", 29));
             assert!(gap(r, "total", 30));
-            assert!(!r.gaps.iter().any(|g| g.row == 23 || g.row == 36));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| g.inline.is_none() && (g.row == 23 || g.row == 36)));
+            let date = include_str!("../../rustviz-plugin/steps/15/lines.rs")
+                .find("; let label")
+                .unwrap()
+                + 1;
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "title" && g.row == 23 && g.inline == Some(date) && g.full));
         }
         "gaps" => {
             assert!(!gap(r, "fixed", 11));
@@ -46,7 +57,7 @@ fn accounting(
             let exclusive = |name: &str, row| {
                 r.gaps
                     .iter()
-                    .find(|g| g.name == name && g.row == row)
+                    .find(|g| g.inline.is_none() && g.name == name && g.row == row)
                     .unwrap()
                     .exclusive
             };
@@ -75,7 +86,7 @@ fn accounting(
             let writable = |row| {
                 r.gaps
                     .iter()
-                    .find(|g| g.name == "x" && g.row == row)
+                    .find(|g| g.inline.is_none() && g.name == "x" && g.row == row)
                     .unwrap()
                     .exclusive
             };
@@ -203,9 +214,9 @@ fn accounting(
         "through" => {
             assert!(!gap(r, "x", 5) && gap(r, "r", 5));
             assert!(gap(r, "x", 6) && gap(r, "r", 6));
-            assert!(rv.timeline_panel_string().contains(
-                "The old value of x is dropped. Then the value from y moves into x through r."
-            ));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("y moves into x through r. The old value of x is dropped first."));
         }
         "sequence" => {
             assert!(!gap(r, "r", 5) && gap(r, "q", 5));
@@ -1365,9 +1376,25 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(rv.notes()[0].ends_with("one line: `busy`."));
             assert!(rv.code_panel_string().contains("flow"));
-            assert!(rv.code_panel_string().contains("hidden"));
+            assert!(!rv.code_panel_string().contains("hidden"));
         }
         "order" => {
+            let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
+            let left = src.find("a; a = b").unwrap() + 2;
+            let right = src.find("b; b = t").unwrap() + 2;
+            for (name, expected) in [
+                ("a", [false, true]),
+                ("b", [true, false]),
+                ("t", [true, true]),
+            ] {
+                let edits = r
+                    .gaps
+                    .iter()
+                    .filter(|g| g.name == name && g.row == 4)
+                    .filter_map(|g| Some((g.inline?, g.full)))
+                    .collect::<Vec<_>>();
+                assert_eq!(edits, [(left, expected[0]), (right, expected[1])]);
+            }
             assert!(!gap(r, "t", 4));
             assert!(gap(r, "a", 4) && gap(r, "b", 4));
         }
@@ -1378,6 +1405,31 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "return_a_book",
+            include_str!("../../rustviz-plugin/steps/90/return_a_book.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_moves",
+            include_str!("../../rustviz-plugin/steps/90/two_moves.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "borrow_a_book",
+            include_str!("../../rustviz-plugin/steps/90/borrow_a_book.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "close_the_library",
+            include_str!("../../rustviz-plugin/steps/90/close_the_library.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_helper",
+            include_str!("../../rustviz-plugin/steps/90/one_helper.rs"),
+            (2, 1, 0),
+        ),
         (
             "braces",
             include_str!("../../rustviz-plugin/steps/21/braces.rs"),
@@ -2556,7 +2608,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (4, 7, 0),
+            (7, 3, 1),
         ),
         (
             "gaps",
@@ -2999,6 +3051,11 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "strokes",
+            include_str!("../../rustviz-plugin/steps/19/strokes.rs"),
+            (11, 0, 0),
+        ),
+        (
             "one_statement",
             include_str!("../../rustviz-plugin/steps/19/one_statement.rs"),
             (8, 0, 0),
@@ -3021,6 +3078,26 @@ fn moves_and_omissions_reach_the_library() {
         assert!(labels.insert(label), "ambiguous control {label}");
     }
     common::run("controls", &examples, "RV_JOBS", accounting);
+}
+
+#[test]
+fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
+    let source = "#!/usr/bin/env rust-script\n\
+                  fn r#type() {} // rustviz: hide\n\
+                  fn cafe\u{301}() {} // rustviz: hide\n\
+                  fn read(mut book: String) { r#type(); café(); let next = book; }\n";
+    let rv = common::plugin::render(source).unwrap();
+    let r = page::verify(source, &rv, common::enabled("RV3_ORACLE"));
+    assert_eq!((r.author, r.drawn), (2, 1));
+    assert!(rv.author_warnings().is_empty());
+    let cuts: Vec<_> = r
+        .gaps
+        .iter()
+        .filter(|g| g.name == "book" && g.full && g.exclusive)
+        .filter_map(|g| g.inline)
+        .collect();
+    let calls: Vec<_> = source.match_indices("();").map(|(at, _)| at + 3).collect();
+    assert_eq!(cuts, calls);
 }
 
 #[test]

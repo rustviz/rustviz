@@ -370,17 +370,19 @@ impl<'tcx> Machine<'_, 'tcx> {
         if turns.len() != self.visits.len() || g.cut > self.points.len() {
             return Err(Error::Choices);
         }
+        let start = g.byte(&self.file.lines);
+        let end_of_gap = g.inline.unwrap_or(self.file.lines[g.last - 1]);
         let mut first = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
         let mut last = self.path.len().checked_sub(1).ok_or(Error::Order)?;
         let mut join = None;
         for (turn, visit) in turns.iter().zip(&self.visits) {
-            if g.first > turn.fork.extent.last {
+            if start >= turn.fork.extent.end {
                 first = first.max(visit.after);
-            } else if g.last <= turn.fork.test.last {
+            } else if end_of_gap < turn.fork.test.end {
                 last = last.min(visit.first.checked_sub(1).ok_or(Error::Order)?);
             } else if turn.fork.arms[turn.arm]
                 .body
-                .is_some_and(|arm| arm.first < g.first && g.last <= arm.last)
+                .is_some_and(|arm| arm.start < start && end_of_gap < arm.end)
             {
                 first = first.max(visit.entry);
                 last = last.min(visit.after);
@@ -393,9 +395,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         // after a nested scope beyond all its silent deaths.
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
-                if v.scope.last < g.first {
+                if v.scope.end <= start {
                     first = first.max(dead);
-                } else if g.last <= v.scope.last {
+                } else if end_of_gap < v.scope.end {
                     last = last.min(dead - 1);
                 } else {
                     return Err(Error::Scope);
@@ -409,9 +411,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             let loc = self.path[after - 1];
             let original = site(self.file, self.body.source_info(loc).span)?;
             let end = self.outline.completion(original);
-            if end.last < g.first {
+            if end.end <= start {
                 first = first.max(after);
-            } else if g.last <= end.last {
+            } else if end_of_gap < end.end {
                 last = last.min(after - 1);
             } else {
                 return Err(Error::Scope);
@@ -430,7 +432,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let v = &self.outline.vars[target.slot];
                     if v.kind != Kind::UNIT
                         || v.uninitialized
-                        || v.token.first >= g.first
+                        || v.token.start >= start
                         || g.active.contains(&target.slot)
                     {
                         return Err(Error::Order);
@@ -666,10 +668,12 @@ pub(super) fn join(
             let prefix = h
                 .turns
                 .iter()
-                .take_while(|t| t.fork.test.last < g.first)
+                .take_while(|t| {
+                    (t.fork.test.last, t.fork.test.end) < (g.first, g.inline.unwrap_or(0))
+                })
                 .map(|t| t.arm)
                 .collect::<Vec<_>>();
-            let frontier = visits.entry((g.first, g.last)).or_insert_with(|| Frontier {
+            let frontier = visits.entry(g.key()).or_insert_with(|| Frontier {
                 points: BTreeMap::new(),
                 slots: g
                     .active
@@ -731,7 +735,7 @@ pub(super) fn join(
     }
     for proof in proofs.values_mut() {
         for g in &mut proof.observed.gaps {
-            let slots = &visits[&(g.first, g.last)].slots;
+            let slots = &visits[&g.key()].slots;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];

@@ -150,8 +150,8 @@ impl Arrival<'_> {
         }
         for (i, g) in h.gaps.iter().enumerate() {
             if g.cut >= self.first {
-                let at = file.lines[g.first - 1];
-                sequence.push(((g.cut, at, 0), O::Question(at), Local::Question(i)));
+                let at = g.byte(&file.lines);
+                sequence.push(((g.cut, at, 4), O::Question(at), Local::Question(i)));
             }
         }
         for (k, e) in h.events.iter().enumerate().skip(self.first) {

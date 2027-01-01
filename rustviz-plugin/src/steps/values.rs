@@ -76,6 +76,7 @@ impl Delivery {
 }
 
 struct Cut {
+    inline: Option<usize>,
     first: usize,
     last: usize,
     at: usize,
@@ -106,8 +107,9 @@ impl Frame<'_> {
         id
     }
 
-    fn observe(&mut self, first: usize, last: usize) {
+    fn observe(&mut self, first: usize, last: usize, inline: Option<usize>) {
         self.cuts.push(Cut {
+            inline,
             first,
             last,
             at: self.events.len(),
@@ -116,20 +118,25 @@ impl Frame<'_> {
         });
     }
 
-    fn gap(&mut self, previous: usize, next: usize) {
-        if previous >= next {
-            return;
-        }
-        let f = self.f;
-        let mut first = previous + 1;
-        for &row in f.in_comment.range(first..=next) {
-            if first < row {
-                self.observe(first, row - 1);
+    fn gap(&mut self, previous: usize, next: usize, left: Option<Site>) {
+        if previous < next {
+            let f = self.f;
+            let mut first = previous + 1;
+            for &row in f.in_comment.range(first..=next) {
+                if first < row {
+                    self.observe(first, row - 1, None);
+                }
+                first = row + 1;
             }
-            first = row + 1;
+            if first <= next {
+                self.observe(first, next, None);
+            }
         }
-        if first <= next {
-            self.observe(first, next);
+        // An ungrouped block can be complete before a detached
+        // semicolon. A line start can precede it, but an inline
+        // insertion follows the whole written statement.
+        if let Some(item) = left.filter(|s| s.last == next) {
+            self.observe(next, next, Some(item.end));
         }
     }
 
@@ -893,15 +900,17 @@ impl Frame<'_> {
     ) -> Check<Option<Pending>> {
         let base = if outer { 0 } else { self.active.len() };
         let mut last = body.block.first;
+        let mut previous = None;
         for s in &body.statements {
-            self.gap(last, s.site.first);
+            self.gap(last, s.site.first, previous);
+            previous = Some(s.site);
             self.statement(&s.action, s.complete)?;
             last = s.complete.last;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && body.return_end().is_none();
         if let Some(extent) = body.tail_extent() {
-            self.gap(last, extent.first);
+            self.gap(last, extent.first, previous);
             last = extent.last;
         }
         // An adjusted block fills a private place. Only the
@@ -916,7 +925,7 @@ impl Frame<'_> {
         {
             let pending = self.arm(e, inner)?;
             if after {
-                self.gap(last, end);
+                self.gap(last, end, None);
             }
             pending
         } else {
@@ -932,7 +941,7 @@ impl Frame<'_> {
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
             if after {
-                self.gap(last, end);
+                self.gap(last, end, None);
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
@@ -1068,7 +1077,7 @@ fn meet(paths: &mut Paths<History>) {
     for path in paths.iter() {
         for gap in &path.value.gaps {
             for (&s, a) in gap.active.iter().zip(&gap.slots) {
-                let p = all.entry((gap.first, gap.last, s)).or_insert(Permissions {
+                let p = all.entry((gap.key(), s)).or_insert(Permissions {
                     read: true,
                     exclusive: true,
                     take: true,
@@ -1089,8 +1098,9 @@ fn meet(paths: &mut Paths<History>) {
     }
     for h in paths.values_mut() {
         for gap in &mut h.gaps {
+            let key = gap.key();
             for (&s, a) in gap.active.iter().zip(&mut gap.slots) {
-                let p = &all[&(gap.first, gap.last, s)];
+                let p = &all[&(key, s)];
                 a.read = p.read;
                 a.exclusive = p.exclusive;
                 a.take = a.take.map(|_| p.take);
@@ -1144,7 +1154,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
         for &slot in &cut.active {
             meanings.insert(&f.bindings[slot].name, slot);
         }
-        let (first, last) = (cut.first, cut.last);
+        let (first, last, inline) = (cut.first, cut.last, cut.inline);
         let slots = cut
             .active
             .iter()
@@ -1166,7 +1176,13 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                     | Loss::SharedBorrow(k)
                     | Loss::Reservation(k)
                     | Loss::Update(k) => k < cut.at,
-                    Loss::Close(owner) => f.bindings[owner].scope.last < first,
+                    Loss::Close(owner) => {
+                        let scope = f.bindings[owner].scope;
+                        match inline {
+                            Some(byte) => scope.end <= byte,
+                            None => scope.last < first,
+                        }
+                    }
                 });
                 let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
                 let through = binding
@@ -1192,6 +1208,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
             })
             .collect();
         gaps.push(Gap {
+            inline,
             first,
             last,
             cut: cut.at,

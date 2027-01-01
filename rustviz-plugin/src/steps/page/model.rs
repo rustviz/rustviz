@@ -46,6 +46,12 @@ pub(super) enum Fact {
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
+    Inline(usize, Slot),
+    /// Column and supporting event, never a statement answer.
+    Between(Slot, Id),
+    /// Column and the visitors supporting this particular sentence.
+    Along(Slot, u64),
+    Departure(Slot),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,13 +78,38 @@ impl Word {
     }
 }
 
+// Ordered by event. A receipt can precede its statement's end,
+// when only the fact about the assignment itself is warranted.
+pub(super) struct Revision {
+    pub event: Id,
+    pub word: Word,
+    pub early: Option<(usize, Word)>,
+}
+
+pub(super) struct Loan {
+    pub issue: Id,
+    pub end: Fact,
+    pub word: Word,
+    pub priority: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Inside {
+    pub revisions: Vec<Revision>,
+    pub initial: Option<Word>,
+    pub loans: Vec<Loan>,
+    pub conflicts: BTreeMap<Id, (Fact, Word)>,
+    pub leaving: Option<(usize, Word)>,
+}
+
 pub(super) struct Column {
+    pub inside: Inside,
     pub label: String,
     pub heading: Vec<Word>,
     pub scope: Option<(Site, Word)>,
     // Receipt -> point at which this value ceases to be usable.
     pub invalid: BTreeMap<Id, Fact>,
-    pub hidden: Vec<(usize, Option<usize>)>,
+    pub hidden: Vec<(Site, Option<Site>)>,
     // Rows after the first and up to the last of each pair lie
     // between a change's mark and the change itself.
     pub unsettled: Vec<(usize, usize)>,
@@ -176,7 +207,8 @@ pub(super) struct Arrow {
     pub to: Port,
     pub moved: bool,
     // The final input dates these direct returns, even when it is a copy.
-    pub returns: Vec<Slot>,
+    pub returns: Vec<(Slot, Id)>,
+    pub continuation: bool,
     pub word: Word,
 }
 
@@ -240,6 +272,7 @@ impl Moment {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub brush: Brush,
@@ -247,7 +280,38 @@ pub(super) struct Interval {
     pub word: Word,
 }
 
+impl Interval {
+    pub fn key(&self) -> history::Position {
+        (self.first, self.inline)
+    }
+
+    // Add the left terminator once, after all reasons and witnesses
+    // for this position have been assembled.
+    pub fn anchor(&mut self) {
+        if let Some(end) = self.inline {
+            let left = Site {
+                first: self.first,
+                last: self.last,
+                start: end - 1,
+                end,
+            };
+            if !self.word.pieces.contains(&left) {
+                self.word.pieces.push(left);
+            }
+        }
+    }
+}
+
+/// A statement may be inserted at `byte`, after the first `before`
+/// retained moments. Two such positions can even have the same cut.
+pub(super) struct Divider {
+    pub row: usize,
+    pub byte: usize,
+    pub before: usize,
+}
+
 pub(super) struct Body {
+    pub dividers: Vec<Divider>,
     pub owner: u32,
     pub top: usize,
     pub bottom: usize,

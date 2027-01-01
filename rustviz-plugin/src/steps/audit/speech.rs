@@ -577,13 +577,20 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn replacement(&mut self, owner: Option<&str>) -> Result<()> {
+    fn replacement(&mut self, owner: Option<&str>, event: bool) -> Result<()> {
+        if event {
+            self.take(". ")?;
+        }
         self.take("The old value")?;
         if let Some(x) = owner {
             self.take(" of ")?;
             self.take(x)?;
         }
-        self.take(" is dropped. Then ")
+        self.take(if event {
+            " is dropped first"
+        } else {
+            " is dropped. Then "
+        })
     }
 
     fn stored(&mut self, p: &Pointee) -> Result<()> {
@@ -630,28 +637,37 @@ impl Reader<'_> {
         self.take(")")
     }
 
-    fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery) -> Result<()> {
-        match to {
-            Delivery::Through(p) if drops(t) => self.replacement(p.owner.as_deref())?,
+    fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery, event: bool) -> Result<()> {
+        let place = match to {
+            Delivery::Through(p) if drops(t) => Some(p.owner.as_deref()),
             Delivery::Replace(x) => {
                 ensure!(drops(t) && takes(t), "replacement without glue");
-                self.replacement(Some(x))?;
+                Some(Some(x.as_str()))
             }
-            _ => {}
+            _ => None,
+        };
+        if let Some(target) = place.filter(|_| !event) {
+            self.replacement(target, false)?;
         }
         self.take(format!("◇{n}"))?;
         match to {
             Delivery::Through(p) => {
                 self.take(" ")?;
                 self.take(verb(t))?;
-                return self.stored(p);
+                self.stored(p)?;
             }
-            Delivery::Replace(x) => return self.take(format!(" moves into {x}")),
+            Delivery::Replace(x) => self.take(format!(" moves into {x}"))?,
             Delivery::Unused => {
                 ensure!(!drops(t), "lost drop");
                 return self.take(" is complete and isn’t kept");
             }
             Delivery::Named(_) | Delivery::Call(_) | Delivery::Caller => {}
+        }
+        if matches!(to, Delivery::Through(_) | Delivery::Replace(_)) {
+            if let Some(target) = place.filter(|_| event) {
+                self.replacement(target, true)?;
+            }
+            return Ok(());
         }
         self.take(" is complete. It ")?;
         self.take(verb(t))?;
@@ -940,10 +956,124 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn sentence(&mut self, claim: &Claim) -> Result<()> {
+    fn stretch(&mut self, x: &str, fact: &crate::steps::words::Stretch) -> Result<()> {
+        use crate::steps::words::Stretch::*;
+        match fact {
+            Parameter(ty) => self.take(format!("{x} is a parameter of type {}", spelled(ty))),
+            Full(ty) => {
+                self.take(format!("{x} {} ", possession(ty)))?;
+                self.noun(ty, false, true)
+            }
+            Receiving(ty) => {
+                self.take(format!("This assignment gives {x} "))?;
+                self.noun(ty, false, true)
+            }
+            Waiting { name, keyword } => self.take(format!(
+                "The {keyword} result is waiting for the assignment to {name}"
+            )),
+            Subject { call, keyword } => {
+                self.take(format!("The {keyword} still holds the result of {call}"))
+            }
+            Building => self.take(format!("The value for {x} is still being built")),
+            Empty => self.take(format!("{x} has no value yet")),
+            Moved { lines, call } => {
+                self.take(format!("{x} moved"))?;
+                if let Some(name) = call {
+                    self.take(format!(" into {name}"))?;
+                }
+                self.dates(lines)?;
+                self.take(". It has no value here")
+            }
+            Borrow { access, until } => {
+                self.take("This ")?;
+                self.take(match access.kind {
+                    BorrowKind::Shared => "immutable",
+                    BorrowKind::Mutable => "mutable",
+                    BorrowKind::Reserved => bail!("reservation described as active"),
+                })?;
+                self.take(" borrow of ")?;
+                self.target(x, access.through)?;
+                self.take(" ends")?;
+                self.dates(until)
+            }
+            Reserved { through, call } => {
+                self.take(format!("{call} reserves a mutable borrow of "))?;
+                self.target(x, *through)?;
+                self.take(format!(". That borrow ends when {call} returns"))
+            }
+            Blocked(lines) => {
+                self.take(format!("The borrow behind {x} can’t extend past an action"))?;
+                self.dates(lines)
+            }
+            Conflict(cause, line) => {
+                if let Change::Activation(Some(call)) = cause {
+                    self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
+                    return self.take(format!("the borrow behind {x} can’t continue"));
+                }
+                self.take(format!("The borrow behind {x} can’t extend past this "))?;
+                self.take(match cause {
+                    Change::End => "closing brace",
+                    Change::Activation(_) => "call",
+                    Change::Reservation => "reservation",
+                    Change::Borrow => "mutable borrow",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Move => "move",
+                    Change::Update => "update",
+                    Change::Read => "read",
+                    Change::Assignment => "assignment",
+                })?;
+                self.take(format!(" on L{line}"))
+            }
+            Temporary(row) => self.take(format!("The value in {x} is dropped on L{row}")),
+            Returning => self.take(format!("{x} goes out of scope as the function returns")),
+        }
+    }
+
+    fn sentence(&mut self, claim: &Claim, event: bool) -> Result<()> {
         use Claim::*;
         match claim {
             AtBreak(line, allowed) => self.line(line, *allowed)?,
+            Between(name, fact) => self.stretch(name, fact)?,
+            Possible(name, fact) => {
+                use crate::steps::words::Stretch;
+                match fact {
+                    Stretch::Moved { lines, .. } => {
+                        self.take(format!("{name} may have moved"))?;
+                        self.dates(lines)?;
+                    }
+                    Stretch::Empty => self.take(format!("{name} may have no value yet"))?,
+                    Stretch::Borrow { access, until } => {
+                        self.take("On some paths ")?;
+                        self.take(match access.kind {
+                            BorrowKind::Shared => "an immutable",
+                            BorrowKind::Mutable => "a mutable",
+                            _ => bail!("reservation as active loan"),
+                        })?;
+                        self.take(" borrow of ")?;
+                        self.target(name, access.through)?;
+                        self.take(" ends")?;
+                        self.dates(until)?;
+                    }
+                    Stretch::Reserved { through, call } => {
+                        self.take(format!("{call} may have reserved a mutable borrow of "))?;
+                        self.target(name, *through)?;
+                    }
+                    Stretch::Blocked(lines) => {
+                        self.take(format!(
+                            "The borrow behind {name} may be blocked by an action"
+                        ))?;
+                        self.dates(lines)?;
+                    }
+                    Stretch::Conflict(_, line) => self.take(format!(
+                        "The borrow behind {name} may be blocked by the action on L{line}"
+                    ))?,
+                    Stretch::Receiving(ty) => {
+                        self.take(format!("On some paths this assignment gives {name} "))?;
+                        self.noun(ty, false, true)?;
+                    }
+                    _ => bail!("column changed roles"),
+                }
+            }
             Function(f) => return self.take(f),
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {
@@ -957,10 +1087,10 @@ impl Reader<'_> {
                 self.take(rest)?;
             }
             IndirectWrite(p, t, from) => {
-                let drop = drops(t);
+                let drop = drops(t) && !event;
                 if drop {
                     ensure!(takes(t), "copy with a destructor");
-                    self.replacement(p.owner.as_deref())?;
+                    self.replacement(p.owner.as_deref(), false)?;
                 }
                 match from {
                     WriteFrom::Binding(x) => {
@@ -984,6 +1114,9 @@ impl Reader<'_> {
                     WriteFrom::Saved(r) => self.take(format!("The copy read through {r} goes"))?,
                 }
                 self.stored(p)?;
+                if event && drops(t) {
+                    self.replacement(p.owner.as_deref(), true)?;
+                }
             }
             SavedCopy { pointer, owner } => {
                 self.take(format!("The copy read through {pointer} goes into {owner}"))?;
@@ -1385,15 +1518,20 @@ impl Reader<'_> {
                 self.take(format!("◇{n} is "))?;
                 self.product(p)?;
             }
-            Finish { number, ty, to } => self.delivered(*number, ty, to)?,
+            Finish { number, ty, to } => self.delivered(*number, ty, to, event)?,
         }
         self.take(".")
     }
 }
 
+#[cfg(test)]
 pub(super) fn check(claim: &Claim, text: &str) -> Result<()> {
+    caption(claim, text, false)
+}
+
+pub(super) fn caption(claim: &Claim, text: &str, event: bool) -> Result<()> {
     let mut input = Reader(text);
-    let parsed = input.sentence(claim).and_then(|_| input.done());
+    let parsed = input.sentence(claim, event).and_then(|_| input.done());
     if matches!(claim, Claim::AtBreak(Line::Shadow { .. }, _)) {
         parsed.context("wrong hidden declaration or selected name")
     } else {
@@ -1405,7 +1543,11 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
     let mut input = Reader(text);
     let several = names.len() > 1;
     ensure!(!names.is_empty(), "empty reason");
-    input.take("Not drawn, because ")?;
+    input.take(if reason == Notice::InternalError {
+        "Not drawn because "
+    } else {
+        "Not drawn, because "
+    })?;
     input.take(match reason {
         Notice::Outside => "RustViz doesn't cover everything used here yet",
         Notice::Impl if several => "each is inside an `impl`",
@@ -1469,6 +1611,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::PageLimit => "the page would be too large",
         Notice::Unchecked if several => "RustViz couldn’t check them",
         Notice::Unchecked => "RustViz couldn’t check it",
+        Notice::InternalError => "of an error in RustViz",
     })?;
     for (i, name) in names.iter().enumerate() {
         input.take(if i == 0 { ": `" } else { ", `" })?;

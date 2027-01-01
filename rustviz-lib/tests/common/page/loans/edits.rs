@@ -46,7 +46,7 @@ impl Question<'_> {
         );
     }
 
-    pub(in super::super) fn check(&self, source: &Source<'_>, row: usize, op: &str) {
+    pub(in super::super) fn check(&self, source: &Source<'_>, offset: usize, op: &str) {
         let name = self.spelling;
         // A leading separator finishes a unit tail. A discarded
         // reference expression exercises a real use by value.
@@ -59,7 +59,7 @@ impl Question<'_> {
             (_, false) => self.read,
         };
         let mut edit = source.text.to_owned();
-        let offset = source.physical[row];
+        let row = source.file_line(offset);
         edit.insert_str(offset, &stmt);
         let mut errors = diagnostics(&edit).unwrap();
         let mut annotation = None;
@@ -119,7 +119,7 @@ impl Question<'_> {
                     format!("{} {spans:?}", e["code"]["code"])
                 })
                 .collect::<Vec<_>>();
-            format!("after row {row}, {stmt}expected allowed={allowed}, got {diagnoses:?}")
+            format!("at L{row} byte {offset}, {stmt}expected allowed={allowed}, got {diagnoses:?}")
         };
         assert_eq!(errors.is_empty(), allowed, "{}", context());
         let mut expired = BTreeSet::new();

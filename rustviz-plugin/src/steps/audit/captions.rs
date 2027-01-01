@@ -37,6 +37,11 @@ pub(super) enum Fact {
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
+    Inline(usize, Slot),
+    Between(Slot, Id),
+    /// Column and the visitors supporting this particular sentence.
+    Along(Slot, u64),
+    Departure(Slot),
 }
 
 impl Fact {
@@ -192,11 +197,23 @@ impl Caption {
                 sentence.fact
             );
             ensure!(
-                matches!(item.fact, Fact::Gap(..)) == matches!(sentence.claim, Claim::AtBreak(..)),
+                matches!(item.fact, Fact::Gap(..) | Fact::Inline(..))
+                    == matches!(sentence.claim, Claim::AtBreak(..)),
                 "statement explanation on the wrong mark"
             );
-            speech::check(&sentence.claim, &item.text)
-                .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
+            ensure!(
+                matches!(
+                    item.fact,
+                    Fact::Between(..) | Fact::Departure(_) | Fact::Along(..)
+                ) == matches!(sentence.claim, Claim::Between(..) | Claim::Possible(..)),
+                "expression fact on the wrong mark"
+            );
+            speech::caption(
+                &sentence.claim,
+                &item.text,
+                matches!(sentence.fact, Fact::Event(_)),
+            )
+            .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
             ensure!(item.pieces.len() == sentence.sites.len(), "link count");
             for (&n, &site) in item.pieces.iter().zip(&sentence.sites) {
                 let next = numbers.len() + 1;

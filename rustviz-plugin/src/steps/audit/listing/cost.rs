@@ -20,6 +20,7 @@ use rustc_middle::{
 struct Rows {
     by_row: BTreeMap<usize, usize>,
     exposed: BTreeSet<usize>,
+    inline: usize,
 }
 
 impl Rows {
@@ -29,6 +30,13 @@ impl Rows {
     }
 
     fn block(&mut self, b: &Scope, arithmetic: bool) {
+        let mut next = b.tail_extent().map(|at| at.first);
+        for stmt in b.statements.iter().rev() {
+            if next == Some(stmt.site.last) {
+                self.inline = self.inline.saturating_add(1);
+            }
+            next = Some(stmt.site.first);
+        }
         for stmt in &b.statements {
             match &stmt.action {
                 Action::Let { value: Some(e), .. } | Action::Evaluate(e) => self.term(e, false),
@@ -111,14 +119,21 @@ impl Rows {
         }
     }
 
-    fn busiest(f: &Function) -> Option<(usize, usize)> {
+    fn measure(f: &Function) -> Self {
         let mut sum = Self::default();
         for b in f.bindings.iter().take(f.parameters) {
             sum.add(b.token.first, 1);
         }
         sum.block(&f.body, false);
-        let high = *sum.by_row.values().max()?;
-        sum.by_row.into_iter().find(|p| p.1 == high)
+        sum
+    }
+
+    fn busiest(&self) -> Option<(usize, usize)> {
+        let high = *self.by_row.values().max()?;
+        self.by_row
+            .iter()
+            .find(|&(_, &n)| n == high)
+            .map(|(&row, &n)| (row, n))
     }
 }
 
@@ -136,6 +151,7 @@ fn machine(
     record: &Record,
     program: Option<&Program>,
     ways: usize,
+    inline: usize,
 ) -> Result<Decision> {
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, record.def);
     let body = &facts.body;
@@ -230,10 +246,8 @@ fn machine(
             width = width.saturating_add(writes[local.index()].saturating_sub(paid));
         }
     }
-    let ancestry_cells = locations
-        .max(rows)
-        .saturating_mul(carriers)
-        .saturating_mul(width);
+    let ancestry_width = carriers.saturating_mul(width);
+    let height = rows.saturating_add(inline).max(locations);
     if let Some(chain) = program {
         ensure!(
             chain.size
@@ -245,20 +259,18 @@ fn machine(
                     occurrences: uses,
                     path_cells,
                     loan_cells,
-                    ancestry_cells,
+                    ancestry_width,
                 },
             "MIR cost differs"
         );
     }
-    let a = usize::max(rows, locations)
-        .saturating_mul(locals.max(1))
-        .saturating_mul(ways);
+    let a = height.saturating_mul(locals.max(1)).saturating_mul(ways);
     let b = usize::max(uses, locations)
         .saturating_mul(uses)
         .saturating_mul(ways);
     let path_cells = path_cells.saturating_mul(ways);
     let loan_cells = loan_cells.saturating_mul(ways);
-    let ancestry_cells = ancestry_cells.saturating_mul(ways);
+    let ancestry_cells = ancestry_width.saturating_mul(height).saturating_mul(ways);
     Ok(if a > 1_200_000 {
         Decision::TooLarge {
             dimension: "grid",
@@ -446,7 +458,7 @@ pub(super) fn inspect(
                 extent.excess().is_none() && extent.ways == ways && ways > 1,
                 "unexpected early MIR bound"
             );
-            let exact = machine(tcx, r, None, ways)?;
+            let exact = machine(tcx, r, None, ways, 0)?;
             ensure!(
                 exact
                     == Decision::TooLarge {
@@ -460,7 +472,9 @@ pub(super) fn inspect(
         }
         (Ok(_), Err(_)) => Decision::Unchecked,
         (Ok(f), Ok(chain)) => {
-            let row = Rows::busiest(f);
+            let cost = Rows::measure(f);
+            ensure!(cost.inline == f.inline, "different number of inline edits");
+            let row = cost.busiest();
             ensure!(row == f.busiest, "different number of transfers");
             let extent = routes::Extent::of(tcx, r);
             ensure!(
@@ -496,7 +510,7 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(chain), extent.ways)?
+                machine(tcx, r, Some(chain), extent.ways, cost.inline)?
             }
         }
     };

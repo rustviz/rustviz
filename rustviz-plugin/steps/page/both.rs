@@ -99,9 +99,13 @@ fn two_names_keep_one_loan_to_the_inner_call() {
             .iter()
             .map(|p| p[0][0].as_u64().unwrap())
             .collect();
-        // The two names, the outer and inner calls, both uses
-        // and the two supplying writes. The test supplies no loan.
-        let first = if row == 8 { 5 } else { 16 };
+        // The straight answer links the names. In the choice
+        // keep both uses and both routes to the issue as well.
+        if row == 18 {
+            assert_eq!(links, [18, 18, 16, 17]);
+            continue;
+        }
+        let first = 5;
         assert_eq!(
             links,
             [
@@ -166,7 +170,7 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
             Some(if slot == "book" {
                 "The String that book owned is dropped here. a moves into book."
             } else {
-                "The old value of book is dropped. Then the result of title moves into book through p."
+                "title moves a String into book through p. The old value of book is dropped first."
             })
         );
         let y = center(dot);
@@ -276,14 +280,14 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "5",
         "r",
         true,
-        "The old value of x is dropped. Then the value from y moves into x through r.",
+        "y moves into x through r. The old value of x is dropped first.",
     );
     check(
         &doc,
         "11",
         "r",
         true,
-        "The old value is dropped. Then the value from y moves into what r points to.",
+        "y moves into what r points to. The old value is dropped first.",
     );
     check(&doc, "34", "r", false, "next moves into what r points to.");
 
@@ -294,7 +298,7 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "5",
         "place",
         true,
-        "The old value of boxful is dropped. Then ◇1 moves into boxful through place.",
+        "◇1 moves into boxful through place. The old value of boxful is dropped first.",
     );
     for row in ["10", "14"] {
         check(
@@ -302,7 +306,7 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
             row,
             "place",
             true,
-            "The old value is dropped. Then ◇1 moves into what place points to.",
+            "◇1 moves into what place points to. The old value is dropped first.",
         );
     }
     check(
@@ -310,7 +314,7 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "24",
         "r",
         true,
-        "The old value of s is dropped. Then the result of give moves into s through r.",
+        "give moves a String into s through r. The old value of s is dropped first.",
     );
 }
 

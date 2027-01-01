@@ -3,11 +3,12 @@
 pub(super) mod construction;
 mod indirect;
 pub(super) mod loss;
+mod stretches;
 
 use super::{model::*, *};
 use crate::steps::words::{
     temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Keeper, KeptBy, Line, Need,
-    Pointee, ReadFor, Readers, Referent, Remaining, Restriction, To, WriteFrom,
+    Pointee, ReadFor, Readers, Referent, Remaining, Restriction, Stretch, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
@@ -83,6 +84,12 @@ impl Book<'_> {
     // A saved argument can itself be a copy. Several trails can share
     // a prefix, so visit each receipt only once, in history order.
     fn suppliers(&self, demands: &[history::Demand], links: &mut Vec<Site>) {
+        // Alternative sources can reach the same name across a
+        // choice. On a straight walk keep the original links to
+        // the named keeper and last use.
+        if self.h.turns.is_empty() {
+            return;
+        }
         let events = &self.h.events;
         let mut names = std::collections::BTreeSet::new();
         for d in demands {
@@ -179,7 +186,11 @@ impl Book<'_> {
             if seen.insert(r.slot) {
                 holders.push(self.f.bindings[r.slot].label.clone());
             }
-            links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+            if h.turns.is_empty() {
+                links.push(self.f.bindings[r.slot].token);
+            } else {
+                links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+            }
             demands.push(d);
         }
         self.suppliers(&demands, links);
@@ -412,6 +423,16 @@ struct Book<'a> {
     releases: &'a [Id],
 }
 
+fn statement_end(h: &History, token: Site) -> usize {
+    h.closes
+        .iter()
+        .flat_map(|c| &c.statements)
+        .filter(|s| s.start <= token.start && token.end <= s.end)
+        .min_by_key(|s| s.end - s.start)
+        .expect("an assignment is in a statement")
+        .last
+}
+
 // The dashed or solid arrow on an arm dates the supply. A common
 // adjustment can put the actual installation after the join. Keep
 // that later date in the history, including for the end of a loan.
@@ -457,15 +478,7 @@ fn unsettled(
     if let Some(end) = f.body.return_end() {
         rows.fill(vec![(end, f.body.block.last)]);
     }
-    let finish = |token: Site| {
-        h.closes
-            .iter()
-            .flat_map(|c| &c.statements)
-            .filter(|s| s.start <= token.start && token.end <= s.end)
-            .min_by_key(|s| s.end - s.start)
-            .expect("an assignment is in a statement")
-            .last
-    };
+    let finish = |token| statement_end(h, token);
     let mut full = vec![false; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
         match e.action {
@@ -532,6 +545,7 @@ pub(super) fn body(
     builds: BTreeMap<Id, construction::Mount>,
 ) -> Body {
     let mut b = Body {
+        dividers: vec![],
         owner,
         top: heading.first,
         bottom: f.body.block.last,
@@ -586,8 +600,8 @@ pub(super) fn body(
                 && v.declared.end <= var.declared.start
                 && var.declared.start < v.scope.end
         }) {
-            let restore = (var.scope != f.bindings[old].scope).then_some(var.scope.last);
-            b.columns[old].hidden.push((var.declared.last, restore));
+            let restore = (var.scope != f.bindings[old].scope).then_some(var.scope);
+            b.columns[old].hidden.push((var.declared, restore));
         }
         let scope = (slot >= f.parameters && var.declared.first < var.declared.last).then(|| {
             let word = Word::new(
@@ -599,6 +613,7 @@ pub(super) fn body(
             (var.declared, word)
         });
         b.columns.push(Column {
+            inside: Inside::default(),
             label,
             heading,
             scope,
@@ -611,6 +626,7 @@ pub(super) fn body(
 
     for result in &plan.columns {
         b.columns.push(Column {
+            inside: Inside::default(),
             label: result.label.clone(),
             heading: vec![result.heading.clone()],
             scope: None,
@@ -636,6 +652,7 @@ pub(super) fn body(
     {
         let slot = b.columns.len();
         b.columns.push(Column {
+            inside: Inside::default(),
             label: temporary(kind, i + 1),
             heading: vec![],
             scope: None,
@@ -791,6 +808,7 @@ pub(super) fn body(
                 Brush::Missing
             };
             book.body.intervals[slot].push(Interval {
+                inline: gap.inline,
                 first: gap.first,
                 last: gap.last,
                 // An added read can extend a different loan. The ink
@@ -822,7 +840,8 @@ pub(super) fn body(
             }
         }
     }
-    book.group_results();
+    book.stretches();
+    layout::calls::join(&mut book.body.moments, h);
     book.body
 }
 
@@ -963,6 +982,7 @@ impl Book<'_> {
             to,
             moved,
             returns: vec![],
+            continuation: false,
             word,
         });
         self.body.moments.push(Moment {
@@ -971,70 +991,6 @@ impl Book<'_> {
             arrow,
             signs,
         });
-    }
-
-    // Only consecutive events can share a sign. A later argument
-    // can install another value before this call returns.
-    fn forward(&mut self, id: Id, row: usize, word: Word) {
-        if let Some(m) = self.body.moments.last_mut().filter(|m| {
-            m.column_input(id, row)
-                .is_some_and(|a| matches!(a.word.fact, Fact::Event(k) if k + 1 == id && !self.plan.end_after(self.h,k)))
-        }) {
-            let incoming = m.arrow.as_ref().unwrap().word.clone();
-            m.signs[0].words = vec![incoming, word];
-        } else {
-            let mut m = Moment::dots(row, vec![]);
-            m.signs.push(Sign {
-                port: Port::Function(id),
-                words: vec![word],
-            });
-            self.body.moments.push(m);
-        }
-    }
-
-    // Group only a chain of consecutive results on one row.
-    // Moving a free sign over an intervening event could delay
-    // the first argument until after a write in a later argument.
-    fn group_results(&mut self) {
-        let mut anchor = BTreeMap::new();
-        let moments = &mut self.body.moments;
-        for i in (0..moments.len()).rev() {
-            let m = &mut moments[i];
-            if m.construction()
-                || m.signs
-                    .iter()
-                    .any(|s| matches!(s.words[0].claim, Claim::SuppliesArgument { .. }))
-            {
-                continue;
-            }
-            let Some(Port::Function(call)) = m.signs.first().map(|s| s.port) else {
-                continue;
-            };
-            let key = (call, m.row);
-            if let Some(a) = &m.arrow {
-                if a.from == Port::Function(call) && !matches!(a.word.fact, Fact::Release(_)) {
-                    anchor.insert(key, i);
-                }
-                continue;
-            }
-            let Destination::Argument(consumer) = self.to[call] else {
-                // An unkept result can receive a forwarded argument.
-                anchor.insert(key, i);
-                continue;
-            };
-            if let Some(&at) = anchor
-                .get(&(consumer, m.row))
-                // Even an exit with no destructor has its own dot.
-                .filter(|_| consumer == call + 1 && self.h.departures().all(|c| c.cut != consumer))
-            {
-                let sign = m.signs.pop().unwrap();
-                moments[at].signs.push(sign);
-                anchor.insert(key, at);
-            } else {
-                anchor.insert(key, i);
-            }
-        }
-        moments.retain(|m| m.arrow.is_some() || !m.signs.is_empty() || !m.dots.is_empty());
     }
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
@@ -1116,7 +1072,12 @@ impl Book<'_> {
                 return false;
             }
         }
-        moments[last].arrow.as_mut().unwrap().returns.push(owner);
+        moments[last]
+            .arrow
+            .as_mut()
+            .unwrap()
+            .returns
+            .push((owner, id));
         let m = &mut moments[first];
         let arrow = m.arrow.as_mut().unwrap();
         let both = Fact::Direct(issue, id);
@@ -1670,10 +1631,7 @@ impl Book<'_> {
         if let Some((write, _)) = store {
             word = self.link_owner(write, word);
         }
-        if let (Port::Function(_), Port::Function(_)) = (from, dest) {
-            if ty.marked_result() {
-                self.forward(id, row, word);
-            }
+        if matches!((from, dest), (Port::Function(_), Port::Function(_))) && !ty.marked_result() {
             return;
         }
         let mut dots = vec![];
@@ -2122,6 +2080,12 @@ impl Book<'_> {
                         slot - f.bindings.len() - self.plan.columns.len() + 1,
                     );
                     let token = last_byte(statement);
+                    let col = &mut self.body.columns[slot];
+                    col.inside.initial = Some(Word::new(
+                        Fact::Between(slot, id),
+                        Claim::Between(col.label.clone(), Stretch::Temporary(token.last)),
+                        token,
+                    ));
                     Dot {
                         slot,
                         install: None,
@@ -2159,4 +2123,58 @@ impl Book<'_> {
             self.body.moments.push(Moment::dots(row, vec![dot]));
         }
     }
+}
+
+// Separate adjacent items only after choosing the excerpt. Retained
+// moments are already in execution order. At equal event counts,
+// closing braces and literal payments also have a byte address.
+pub(super) fn divide(h: &History, body: &mut Body) {
+    let mut edits = h
+        .gaps
+        .iter()
+        .filter_map(|g| {
+            let byte = g.inline?;
+            g.active
+                .iter()
+                .any(|s| !body.omitted.contains(s))
+                .then_some((g.cut, byte, g.first))
+        })
+        .peekable();
+    if edits.peek().is_none() {
+        return;
+    }
+    let closes: BTreeMap<_, _> = h
+        .departures()
+        .flat_map(|c| c.slots.iter().map(|&s| (s, (c.cut, c.block.end))))
+        .collect();
+    let mut divide = |before, time| {
+        while let Some((_, byte, row)) = edits.next_if(|&(cut, p, _)| (cut, p) < time) {
+            body.dividers.push(Divider { row, byte, before });
+        }
+    };
+    for (i, moment) in body.moments.iter().enumerate() {
+        let word = moment
+            .arrow
+            .as_ref()
+            .map(|a| &a.word)
+            .or_else(|| moment.dots.first().map(|d| &d.words[0]))
+            .unwrap_or_else(|| &moment.signs[0].words[0]);
+        let time = match word.fact {
+            Fact::End(s) => closes[&s],
+            Fact::Element(k, n) => {
+                let Build { fields, .. } = &h.events[k].action else {
+                    unreachable!()
+                };
+                let history::Element::Constant { cut, .. } = fields[n].element else {
+                    unreachable!()
+                };
+                (cut, fields[n].field.expression.end)
+            }
+            Fact::Release(k) => h.shared.ends[k].at(&h.turns),
+            Fact::Event(k) | Fact::Direct(k, _) | Fact::Function(k) => (k, usize::MAX),
+            _ => unreachable!("not a primary moment"),
+        };
+        divide(i, time);
+    }
+    divide(body.moments.len(), (usize::MAX, usize::MAX));
 }

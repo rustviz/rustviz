@@ -37,6 +37,7 @@ impl Contract {
         };
         loans.releases(self)?;
         loans.gaps(self)?;
+        loans.stretches(self)?;
         loans.reservations(self)?;
         loans.storage(self)
     }
@@ -222,7 +223,11 @@ impl Loans<'_> {
             };
             trail.push([token, f.bindings[target.slot].token]);
         }
-        links.extend(trail.into_iter().rev().flatten());
+        // Even a straight walk has to lead back to the issue.
+        // Print the extra route only in a choice.
+        if !h.turns.is_empty() {
+            links.extend(trail.into_iter().rev().flatten());
+        }
         Ok(())
     }
     fn reservations(&self, c: &mut Contract) -> Result<()> {
@@ -274,7 +279,11 @@ impl Loans<'_> {
                     bail!("missing read at reservation")
                 };
                 ensure!(source.slot == slot, "wrong reader");
-                links.extend([source.token, self.last_token(end.after)?]);
+                if h.turns.is_empty() {
+                    links.push(f.bindings[slot].token);
+                } else {
+                    links.extend([source.token, self.last_token(end.after)?]);
+                }
                 demands.push(d);
             }
             let names = Readers::Present {
@@ -393,9 +402,75 @@ impl Loans<'_> {
         Ok(out)
     }
 
+    // The last demand can be later than the close of the pointer
+    // through which the object was borrowed. Read its actual token.
+    fn stretches(&self, c: &mut Contract) -> Result<()> {
+        use crate::steps::words::Stretch;
+        let (h, f) = (self.h, self.f);
+        for end in &h.shared.ends {
+            let i = end.issue;
+            let Action::Borrow { source, access, .. } = h.events[i].action else {
+                bail!("issue without a borrow")
+            };
+            let slot = h.shared.loans[&i].owner;
+            ensure!(slot == source.slot, "wrong owner of a loan");
+            let (token, row) = match end.requirement() {
+                history::Requirement::Use(last) => (self.last_token(last)?, h.events[last].row),
+                history::Requirement::Entrance { turn } => {
+                    let step = &h.turns[turn];
+                    let (_, site) = arm_label(self.file, self.grid, &step.fork, step.arm)?;
+                    (site, site.first)
+                }
+            };
+            let detail = match access.kind {
+                BorrowKind::Shared | BorrowKind::Mutable => Stretch::Borrow {
+                    access,
+                    until: vec![row],
+                },
+                BorrowKind::Reserved => {
+                    let saved = h
+                        .shared
+                        .arguments
+                        .get(&i)
+                        .context("reservation without a call")?;
+                    let (call, _) = c.calls.get(&saved.call).context("unknown reservation")?;
+                    Stretch::Reserved {
+                        through: access.through,
+                        call: call.clone(),
+                    }
+                }
+            };
+            let word = Sentence::at(
+                Fact::Between(slot, i),
+                Claim::Between(f.bindings[slot].label.clone(), detail),
+                source.token,
+            )
+            .to(Some(token));
+            ensure!(
+                c.loans_inside.insert(i, word).is_none(),
+                "duplicate loan date"
+            );
+        }
+        Ok(())
+    }
+
     fn gaps(&self, c: &mut Contract) -> Result<()> {
         let (h, f, file) = (self.h, self.f, self.file);
         let conflicts = self.conflicts(c)?;
+        for (&receipt, loss) in &conflicts {
+            let slot = loss.slot;
+            let name = &f.bindings[slot];
+            let word = Sentence::at(
+                Fact::Between(slot, receipt),
+                Claim::Between(
+                    name.label.clone(),
+                    crate::steps::words::Stretch::Conflict(loss.cause.clone(), loss.line),
+                ),
+                name.token,
+            )
+            .with_sites(&loss.links);
+            c.conflicts.insert(receipt, word);
+        }
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
             ensure!(until.insert(e.issue, e).is_none(), "two ends on a chain");
@@ -414,7 +489,7 @@ impl Loans<'_> {
                     history::End::Use(u) => gap.cut <= u.after,
                     history::End::Entry { turn, .. } => {
                         let t = &h.turns[turn];
-                        gap.cut < t.start || (gap.cut == t.start && gap.first <= t.fork.test.last)
+                        (gap.cut, gap.byte(&file.lines)) <= (t.start, t.fork.test.end)
                     }
                 };
                 if active {
@@ -430,7 +505,9 @@ impl Loans<'_> {
                     "incomplete loan set"
                 );
                 let loss = match answer.state {
-                    State::Full(receipt) => conflicts.get(&receipt).filter(|x| x.precedes(gap)),
+                    State::Full(receipt) => {
+                        conflicts.get(&receipt).filter(|x| x.precedes(gap, file))
+                    }
                     _ => None,
                 };
                 ensure!(
@@ -703,7 +780,17 @@ impl Loans<'_> {
                 for site in links {
                     word = word.to(Some(site));
                 }
+                if let Some(end) = gap.inline {
+                    let token = file
+                        .range(end.checked_sub(1).context("no terminator")?, end)
+                        .context("bad inline edit")?;
+                    ensure!(
+                        matches!(fragment(file, token), Some(";" | "}")),
+                        "incomplete item"
+                    );
+                }
                 c.columns[slot].intervals.push(Interval {
+                    inline: gap.inline,
                     first: gap.first,
                     last: gap.last,
                     state: if answer.hidden_by.is_some()
@@ -791,7 +878,6 @@ impl Loans<'_> {
                     issued,
                 }
             };
-            let mut sign = vec![];
             let (row, word, from) = match &end.point {
                 history::End::Entry { turn, departed } => {
                     let t = &h.turns[*turn];
@@ -1052,7 +1138,7 @@ impl Loans<'_> {
                                 matches!(h.events[l.after].action,Action::Complete{call:c} if c==call),
                                 "wrong call end"
                             );
-                            let (name, path) = &c.calls[&call];
+                            let (name, _) = &c.calls[&call];
                             let claim = payment(EndCause::Call(name.clone()));
                             let mut word =
                                 Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
@@ -1117,11 +1203,6 @@ impl Loans<'_> {
                             if k == operand && access.kind == BorrowKind::Shared {
                                 (word, None)
                             } else {
-                                sign.push(Sentence::at(
-                                    Fact::Function(call),
-                                    Claim::Function(name.clone()),
-                                    *path,
-                                ));
                                 (word, Some(Subject::Call(call)))
                             }
                         }
@@ -1140,7 +1221,6 @@ impl Loans<'_> {
                         to: Subject::Slot(owner),
                         moves: false,
                         word,
-                        sign,
                     },
                 );
             }

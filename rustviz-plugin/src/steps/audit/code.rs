@@ -28,20 +28,25 @@ impl Row {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Heights with a checked access through a reference.
+    pub stars: BTreeSet<Px>,
+    // A statement break has no track in its interior.
+    pub inline: BTreeSet<(Px, Px)>,
+    // Leave 16 px after the two endpoint dots on a column.
+    pub pairs: BTreeSet<(Px, Px)>,
     // Full visible tokens recovered from the code SVG and file.
     controls: BTreeMap<usize, Site>,
     // Token starts indexing the full, checked source panel.
     words: BTreeMap<usize, usize>,
-    // Two measured dots on a column still awaiting its semicolon.
-    pub scope_pairs: BTreeSet<(Px, Px)>,
     pub fixed_pitch: BTreeSet<usize>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
 impl Grid {
-    pub fn control(&self, file: &File, start: usize, end: usize, word: &str) -> Result<Site> {
+    pub fn control(&self, file: &Listing, start: usize, end: usize, word: &str) -> Result<Site> {
         ensure!(start < end, "missing {word} interval");
         let mut tokens = self.controls.range(start..end);
         let (_, &site) = tokens.next().context("missing control token")?;
@@ -52,19 +57,14 @@ impl Grid {
         Ok(site)
     }
 
-    pub fn new(file: &File) -> Self {
+    pub fn new(file: &Listing) -> Self {
         let rows = file
             .text
             .split('\n')
             .enumerate()
             .map(|(i, raw)| {
                 let start = file.lines[i];
-                let end = file
-                    .author
-                    .ends
-                    .get(&(i + 1))
-                    .copied()
-                    .unwrap_or(start + raw.len());
+                let end = file.author.limit(i + 1, start).unwrap_or(start + raw.len());
                 Row {
                     start,
                     end,
@@ -91,9 +91,11 @@ impl Grid {
         }
         Self {
             rows,
+            stars: BTreeSet::new(),
+            inline: BTreeSet::new(),
+            pairs: BTreeSet::new(),
             controls,
             words: BTreeMap::new(),
-            scope_pairs: BTreeSet::new(),
             fixed_pitch: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
@@ -127,7 +129,18 @@ impl Grid {
     }
 
     pub fn complete(&self) -> Result<()> {
+        for &(a, b) in &self.inline {
+            let row = &self.rows[self.row(a) - 1];
+            ensure!(
+                row.tracks.range(a..=b).count() == 2,
+                "intervening track at inline edit"
+            );
+        }
         for (i, r) in self.rows.iter().enumerate() {
+            if r.count == 0 {
+                ensure!(r.tracks.is_empty(), "track on hidden row");
+                continue;
+            }
             ensure!(
                 r.count == r.tracks.len().max(1) as Px
                     && r.tracks.keys().next().is_none_or(|&p| p == r.first)
@@ -143,7 +156,7 @@ impl Grid {
                     // track two pixels up must violate a constraint.
                     let floor = if self.fixed_pitch.contains(&(i + 1)) {
                         36
-                    } else if self.scope_pairs.contains(&(at, y)) {
+                    } else if self.stars.contains(&y) || self.pairs.contains(&(at, y)) {
                         12 + 16
                     } else {
                         22
@@ -246,9 +259,9 @@ struct Links {
 }
 
 impl Links {
-    fn gather(file: &File, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
-        let mut links = Self::default();
-        for m in bodies {
+    fn gather(file: &Listing, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
+        type Colors = BTreeMap<usize, usize>;
+        let gather = |m: &Member<'_>, mut links: Self, mut colors: Colors| {
             let mut add = |at: usize, subject: Subject| {
                 if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
                     return;
@@ -315,7 +328,7 @@ impl Links {
                         }
                         Call { path, .. } if c.calls.contains_key(&id) => {
                             let id = if m.visits.len() == 1 { id } else { path.start };
-                            grid.call_colors
+                            colors
                                 .entry(path.start)
                                 .or_insert(Subject::Call(id).color());
                             let mut at = path.start;
@@ -336,21 +349,23 @@ impl Links {
                     }
                 }
             }
+            Ok((links, colors))
+        };
+        let mut links = Self::default();
+        let mut colors = Colors::new();
+        for m in bodies {
+            (links, colors) = drawing::one(m.owner, || gather(m, links, colors))?;
         }
+        grid.call_colors = colors;
         Ok(links)
     }
 }
-fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
+fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
     let mut offset = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     let mut row = 0;
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
-        if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })
-        {
-            offset = end;
-            continue;
-        }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
             K::Ident | K::RawIdent if subjects.is_some() => {
@@ -384,6 +399,11 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
                 offset += 1;
             }
             let at = &mut grid.rows[row];
+            if offset >= at.end {
+                ensure!(subjects.is_none(), "link outside the listing");
+                offset += piece.len();
+                continue;
+            }
             if token.kind != K::Whitespace && !piece.is_empty() {
                 at.content = at.content.min(offset);
             }
@@ -429,7 +449,7 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
 }
 
 pub(super) fn inspect(
-    file: &File,
+    file: &Listing,
     doc: &Document<'_>,
     bodies: &[Member<'_>],
     grid: &mut Grid,
@@ -458,7 +478,16 @@ pub(super) fn inspect(
     let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;
     let mut previous: Option<&Row> = None;
+    let mut previous_fork = false;
     for (i, row) in grid.rows.iter_mut().enumerate() {
+        if file.author.hidden(i + 1) {
+            ensure!(!headers.contains(&(i + 1)), "heading on hidden row");
+            // An empty interval cannot receive a track. Lower bounds
+            // on last still find the original, printed row.
+            row.last = previous.map_or(0, |p| p.last);
+            row.first = row.last + 1;
+            continue;
+        }
         let start = row.start;
         let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;
@@ -483,7 +512,7 @@ pub(super) fn inspect(
                 "ambiguous source row"
             );
             let room = row.first - above.last;
-            let pitch = if ends.contains(&i) || ends.contains(&(i + 1)) {
+            let pitch = if previous_fork || ends.contains(&(i + 1)) {
                 54
             } else {
                 36
@@ -510,6 +539,7 @@ pub(super) fn inspect(
                 }
             }
         }
+        previous_fork = ends.contains(&(i + 1));
         previous = Some(row);
     }
     if let Some(p) = previous {

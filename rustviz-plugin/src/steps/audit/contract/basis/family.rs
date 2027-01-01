@@ -188,7 +188,7 @@ pub(super) fn intersect(facts: &mut [Facts<'_>]) -> Result<()> {
     let mut at = BTreeMap::<_, Vec<_>>::new();
     for f in facts {
         for g in &mut f.gaps {
-            at.entry(g.first).or_default().push(g);
+            at.entry(g.key()).or_default().push(g);
         }
     }
     for group in at.values_mut() {

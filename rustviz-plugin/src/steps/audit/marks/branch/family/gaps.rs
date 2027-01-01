@@ -9,6 +9,7 @@ use crate::steps::words::{
 pub(in crate::steps::audit::marks) struct Gap {
     pub ways: Ways,
     pub first: usize,
+    pub inline: Option<usize>,
     pub last: usize,
     pub state: Access,
     pub actual: Access,
@@ -65,7 +66,7 @@ impl Gap {
         f: &Function,
         visits: &[(&Facts<'_>, &Contract)],
         forks: &BTreeMap<usize, Fork>,
-    ) -> Result<BTreeMap<(Slot, usize), Self>> {
+    ) -> Result<BTreeMap<(Slot, history::Position), Self>> {
         let mut groups = BTreeMap::new();
         for (v, &(h, c)) in visits.iter().enumerate() {
             let bit = 1 << v;
@@ -84,7 +85,7 @@ impl Gap {
                     if visits.len() == 1 && cut.slots[index].interference.is_none() {
                         continue;
                     }
-                    let group = groups.entry((s, g.first)).or_insert_with(|| Arrivals {
+                    let group = groups.entry((s, cut.key())).or_insert_with(|| Arrivals {
                         ways: 0,
                         first: g.first,
                         last: g.last,
@@ -126,18 +127,21 @@ impl Gap {
             }
         }
         let mut gaps = BTreeMap::new();
-        for ((slot, row), group) in groups {
+        for ((slot, (row, inline)), group) in groups {
             let (mut word, evidence, actual) = group.word(file, f, slot, visits, forks)?;
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
             check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
                 .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
             if visits.len() == 1 {
                 word.fact = group.reasons[0].1.fact;
+            } else if let Some(p) = inline {
+                word.fact = Fact::Inline(p, slot);
             }
             if !visits[0].1.omitted.contains(&slot) {
                 gaps.insert(
-                    (slot, row),
+                    (slot, (row, inline)),
                     Self {
+                        inline,
                         ways: group.ways,
                         first: row,
                         last: group.last,

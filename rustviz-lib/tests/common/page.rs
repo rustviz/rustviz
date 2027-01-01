@@ -19,8 +19,10 @@ pub struct Report {
 pub struct Gap {
     pub function: String,
     pub name: String,
-    // Physical row after which an edit is offered.
+    // On this physical row at the indicated byte, or just after
+    // the row when the line offers a line-start edit.
     pub row: usize,
+    pub inline: Option<usize>,
     pub full: bool,
     pub exclusive: bool,
     pub may_be_empty: bool,
@@ -159,31 +161,82 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
     result
 }
 
+// Use the original syntax, independently of the plugin's line map.
+// Each hidden interval must be one whole, requested root function.
+fn hidden_rows(
+    text: &str,
+    directives: &BTreeMap<usize, usize>,
+    inventory: &[Function],
+) -> BTreeSet<usize> {
+    use syn::spanned::Spanned;
+    let mut expected = BTreeMap::new();
+    for f in inventory {
+        if let Decision::Author { hidden: true, line } = f.decision {
+            assert!(expected.insert(line, &f.heading).is_none());
+        }
+    }
+    let mut hidden = BTreeSet::new();
+    if expected.is_empty() {
+        return hidden;
+    }
+    let lines: Vec<_> = text.split('\n').collect();
+    let file = syn::parse_file(text).expect("read hidden functions");
+    let start = file.shebang.as_deref().map_or(0, str::len);
+    for item in file.items {
+        let syn::Item::Fn(f) = item else { continue };
+        let line = f.span().start().line;
+        let Some(heading) = expected.remove(&line) else {
+            continue;
+        };
+        // Raw identifiers and Unicode names need not print as written.
+        assert_eq!(heading.first, line);
+        assert_eq!(heading.start, start + f.span().byte_range().start);
+        assert!(f.attrs.is_empty() && f.sig.constness.is_none() && f.sig.asyncness.is_none());
+        let comment = &lines[line - 1][directives[&line]..];
+        assert_eq!(
+            comment.split_once(':').unwrap().1.split_whitespace().next(),
+            Some("hide")
+        );
+        let last = f.block.brace_token.span.close().end().line;
+        for row in line..=last {
+            assert!(hidden.insert(row));
+        }
+    }
+    assert!(expected.is_empty(), "missing helper {expected:?}");
+    hidden
+}
+
 // Check every row, including blank rows and functions without a
 // drawing. A compiler edit keeps the original directive comment.
 struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
-    baselines: Vec<usize>,
+    baselines: BTreeMap<usize, usize>,
 }
 
 impl<'a> Source<'a> {
-    fn read(text: &'a str, code: &Document<'_>) -> Self {
+    fn read(text: &'a str, code: &Document<'_>, inventory: &[Function]) -> Self {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
         let directives = directives(text);
-        let mut original = text.split('\n');
-        let mut baselines = vec![];
-        for row in code.descendants().filter(|n| n.has_tag_name("text")) {
-            let i = visible.len() + 1;
+        let hidden = hidden_rows(text, &directives, inventory);
+        let mut printed = code.descendants().filter(|n| n.has_tag_name("text"));
+        let mut baselines = BTreeMap::new();
+        for (index, raw) in text.split('\n').enumerate() {
+            let i = index + 1;
+            if hidden.contains(&i) {
+                visible.push(String::new());
+                continue;
+            }
+            let row = printed.next().expect("missing source row");
             assert_eq!(number(row, "data-rv-line"), i);
             assert_eq!(row.attribute("data-rv-id").unwrap(), format!("code:L{i}"));
             assert_eq!(row.attribute("data-rv-kind"), Some("code_line"));
             let y = number(row, "y");
-            assert!(baselines.last().is_none_or(|&prev| y > prev));
-            baselines.push(y);
+            assert!(baselines.last_key_value().is_none_or(|(_, &prev)| y > prev));
+            baselines.insert(i, y);
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
             assert_eq!(gutter.text().unwrap().trim(), i.to_string());
@@ -194,12 +247,11 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            let raw = original.next().expect("extra source line");
             let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
             assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }
-        assert!(original.next().is_none(), "truncated source");
+        assert!(printed.next().is_none(), "extra source row");
         Self {
             text,
             physical,
@@ -279,6 +331,28 @@ struct Item {
     text: String,
     pieces: Vec<usize>,
     fact: serde_json::Value,
+}
+
+fn mask(node: Node<'_, '_>, key: &str) -> u64 {
+    let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
+    assert_ne!(set, 0);
+    set
+}
+
+// No two different claims can answer for the same arrival.
+// On the remaining arrivals a conditional explanation may
+// leave an ordinary possession implicit.
+fn explanations(mark: Node<'_, '_>, messages: &[Item]) {
+    let mut available = mask(mark, "data-rv-ways");
+    assert!(!messages.is_empty());
+    for message in messages {
+        let claim = &message.fact["Along"];
+        let support = claim[1].as_u64().unwrap();
+        assert_ne!(support, 0);
+        assert_eq!(support & available, support);
+        available ^= support;
+        assert!(!message.text.contains("you can") && !message.text.contains("You can"));
+    }
 }
 
 fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
@@ -393,11 +467,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
-    let mask = |node: Node<'_, '_>, key: &str| {
-        let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
-        assert_ne!(set, 0);
-        set
-    };
     // Each receipt has one supplier per visit. There can be
     // several at a written break, including indirect suppliers.
     let visits = |node: Node<'_, '_>| {
@@ -686,16 +755,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 .next()
                 .unwrap();
             let y: usize = end.parse().unwrap();
-            let row = (0..source.baselines.len())
-                .min_by_key(|&i| y.abs_diff(source.baselines[i]))
+            let (&row, _) = source
+                .baselines
+                .iter()
+                .min_by_key(|&(_, &z)| y.abs_diff(z))
                 .unwrap();
             let unfinished = group.children().any(|m| {
                 m.attribute("data-rv-kind") == Some("scope")
                     && m.attribute("data-rv-var") == Some(slot)
                     && m.attribute("data-rv-line-end")
-                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+                        .is_some_and(|last| row < last.parse().unwrap())
             });
-            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
+            assert!(!unfinished, "full ink for {name} on L{row}");
         }
         if kind == "leg" {
             for part in mark.children().filter(Node::is_element) {
@@ -707,13 +778,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 }
             }
         }
-        if kind == "connector" {
-            assert_eq!(mark.attribute("pointer-events"), Some("none"));
-            assert!(mark
-                .children()
-                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
+        if matches!(kind, "line" | "scope" | "rail" | "connector") {
+            assert!(!mark.has_attribute("pointer-events"));
+            let mut paths = mark.children().filter(Node::is_element);
+            let hit = paths.next().unwrap();
+            assert!(hit.has_tag_name("polyline"));
+            assert_eq!(hit.attribute("class"), Some("hit"));
+            assert_eq!(number(hit, "stroke-width"), 13);
+            let heights = |path: Node<'_, '_>| {
+                path.attribute("points")
+                    .unwrap()
+                    .split_whitespace()
+                    .map(|at| at.split_once(',').unwrap().1.parse::<usize>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let target = heights(hit);
+            assert!(target.len() == 2 && target[0] < target[1]);
+            let ink: Vec<_> = paths.collect();
+            assert!(matches!(ink.len(), 1 | 2));
+            for path in ink {
+                assert!(path.has_tag_name("polyline") && !path.has_attribute("class"));
+                assert_eq!(target, heights(path));
+            }
         }
-        if matches!(kind, "connector" | "temporary" | "fork") {
+        if matches!(kind, "temporary" | "fork") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
         }
@@ -728,11 +816,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let details = caption(mark, source);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
-        assert!(a > 0 && a <= b && b <= source.visible.len());
+        assert!(a <= b && source.baselines.contains_key(&a) && source.baselines.contains_key(&b));
         match kind {
             "leg" | "rail" => {
                 let site = number(mark, "data-rv-choice");
-                assert_eq!(details.items.len(), 1);
+                if kind == "leg" || slot == "control" {
+                    assert_eq!(details.items.len(), 1);
+                } else {
+                    explanations(mark, &details.items[1..]);
+                }
                 assert_eq!(details.items[0].fact["Way"][0], site);
                 let ways = mask(mark, "data-rv-ways");
                 if kind == "leg" {
@@ -896,11 +988,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 // Independently read the nearest printed line. Use the
                 // actual baseline, without trusting the track metadata.
                 let y = number(mark.first_element_child().unwrap(), "cy");
-                let d = y.abs_diff(source.baselines[a - 1]);
-                if a > 1 {
-                    assert!(d < y.abs_diff(source.baselines[a - 2]));
+                let d = y.abs_diff(source.baselines[&a]);
+                if let Some((_, &prev)) = source.baselines.range(..a).next_back() {
+                    assert!(d < y.abs_diff(prev));
                 }
-                if let Some(&next) = source.baselines.get(a) {
+                if let Some((_, &next)) = source.baselines.range(a + 1..).next() {
                     assert!(d < y.abs_diff(next));
                 }
                 let triangle = mark
@@ -948,12 +1040,24 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let hit = mark.first_element_child().unwrap();
                 assert!(hit.has_tag_name("rect"));
                 let y = number(hit, "y") + number(hit, "height") / 2;
-                let nearest = y.abs_diff(source.baselines[a - 1]);
+                let nearest = y.abs_diff(source.baselines[&a]);
                 assert!(source
                     .baselines
                     .iter()
-                    .enumerate()
-                    .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
+                    .all(|(&i, z)| i == a || y.abs_diff(*z) > nearest));
+            }
+            "connector" if mark.has_attribute("data-rv-ways") => explanations(mark, &details.items),
+            "connector" => {
+                let [message] = &details.items[..] else {
+                    panic!("one expression fact")
+                };
+                assert!(
+                    message.fact["Between"].is_array() || message.fact["Departure"].is_number()
+                );
+                assert!(message.fact.get("Gap").is_none());
+                assert!(
+                    !message.text.contains("You can ") && !message.text.contains("you can’t use ")
+                );
             }
             "scope" => {
                 let &(heading, label, token, ..) = headers.get(slot).unwrap();
@@ -977,6 +1081,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     headers.get(slot).expect("stroke with no binding");
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
+                let mut details = details;
+                if details.items.len() == 2 {
+                    assert!(a == b && details.items[0].fact["Inline"].is_array());
+                    let way = details.items.pop().unwrap();
+                    assert!(way.fact["Way"].is_array());
+                    assert_eq!(way.pieces.len(), 1);
+                    // Follow only the answer's witnesses below.
+                    if !details.items[0].pieces.contains(&way.pieces[0]) {
+                        assert_eq!(way.pieces[0], details.pieces.len());
+                        details.pieces.pop();
+                    }
+                }
+                assert_eq!(details.items.len(), 1);
                 let sentence = &details.items[0].text;
                 let other = if (sentence.contains(" here ") || sentence.contains(". Here "))
                     && sentence.contains(" means ")
@@ -989,8 +1106,28 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
+                let loss_links = 4 + usize::from(other.is_some());
+                let inline = if a == b {
+                    // An inline answer also underlines the final token
+                    // of the completed statement. Its closing brace
+                    // may already be the witness for a lost reference.
+                    let [mark] = details.pieces.last().expect("inline anchor")[..] else {
+                        panic!("long anchor")
+                    };
+                    assert_eq!(mark[0], a);
+                    assert!(matches!(source.token(mark).as_str(), ";" | "}"));
+                    let shared = sentence.contains(" went out of scope on L")
+                        && details.pieces.len() == loss_links;
+                    if !shared {
+                        assert_eq!(details.items[0].pieces.pop(), Some(details.pieces.len()));
+                        details.pieces.pop();
+                    }
+                    Some(source.bytes(mark).end)
+                } else {
+                    None
+                };
                 assert_eq!(label, name);
-                assert!(a < b && a >= heading);
+                assert!(a <= b && a >= heading);
                 let question = loans.ask(
                     source,
                     mark,
@@ -1003,11 +1140,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 );
                 let (read, exclusive) = (question.read, question.exclusive);
                 // Check every break offered by the line.
-                for row in a..b {
+                for row in a..b.max(a + 1) {
+                    let byte = inline.unwrap_or_else(|| source.physical[row]);
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),
                         row,
+                        inline,
                         full: read,
                         exclusive,
                         may_be_empty: question.may_be_empty,
@@ -1020,20 +1159,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     // point to that selected declaration's own line.
                     if let Some(winner) = other {
                         assert!(!read && !exclusive);
-                        winners.insert((row, winner));
+                        winners.insert((byte, winner));
                         continue;
                     }
-                    assert!(visible_names.insert((row, token)));
+                    assert!(visible_names.insert((byte, token)));
                     if oracle {
-                        question.check(source, row, "let _ = &");
-                        question.check(source, row, "let _ = &mut ");
+                        question.check(source, byte, "let _ = &");
+                        question.check(source, byte, "let _ = &mut ");
                         r.probes += 2;
                         if pointer {
-                            question.check(source, row, "let _ = &*");
-                            question.check(source, row, "let _ = &mut *");
+                            question.check(source, byte, "let _ = &*");
+                            question.check(source, byte, "let _ = &mut *");
                             r.probes += 2;
                         } else if reference {
-                            question.check(source, row, "");
+                            question.check(source, byte, "");
                             r.probes += 1;
                         }
                         // Before initialization a typed dereference
@@ -1044,7 +1183,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 || !question.active.is_empty()
                                 || question.lost_borrow())
                         {
-                            question.check(source, row, &load);
+                            question.check(source, byte, &load);
                             r.probes += 1;
                         }
                     }
@@ -1105,7 +1244,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     let normalized = normalized(src);
     let (left, right) = (rv.code_panel_string(), rv.timeline_panel_string());
     let code = panel(&left, "code", rv.height());
-    let source = Source::read(&normalized, &code);
+    let source = Source::read(&normalized, &code, rv.inventory());
     let timeline = panel(&right, "timeline", rv.height());
     let mut r = Report::default();
     let mut ids = BTreeSet::new();
@@ -1149,8 +1288,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 r.drawn += 1;
                 None
             }
-            Decision::Author { hidden, .. } => {
-                assert!(!hidden);
+            Decision::Author { .. } => {
                 r.author += 1;
                 None
             }
@@ -1263,6 +1401,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
+            Decision::InternalError => panic!("failed drawing: {f:?}"),
         };
         assert_eq!(f.drawn, matches!(f.decision, Decision::Inside), "{f:?}");
         assert_eq!(f.notice, expected, "{f:?}");
@@ -1274,7 +1413,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
         }
     }
     assert!(groups.next().is_none(), "extra timeline");
-    assert_eq!(ids.len(), source.visible.len() + r.marks);
+    assert_eq!(ids.len(), source.baselines.len() + r.marks);
     assert_eq!(reasons.len(), rv.notes().len());
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
@@ -1343,7 +1482,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
             Notice::PageLimit => "the page would be too large",
-            Notice::Unchecked => unreachable!(),
+            Notice::Unchecked | Notice::InternalError => unreachable!(),
         };
         assert_eq!(
             note,

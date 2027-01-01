@@ -3,7 +3,8 @@
 //! SVGs. No layout object, renderer proof flag or list of marks can
 //! tell this reader what to require.
 use super::{
-    file::{File, Site},
+    drawing,
+    file::{File, Listing, Site},
     history::{self, Id},
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
@@ -39,12 +40,12 @@ type Px = i64;
 
 // Always read from the exact normalized bytes that must appear
 // on the page, independently of either producer's token helper.
-fn fragment(file: &File, site: Site) -> Option<&str> {
+fn fragment(file: &Listing, site: Site) -> Option<&str> {
     file.text.get(site.start..site.end)
 }
 
 // Find a leading operator or keyword inside any written grouping.
-fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
+fn leading(file: &Listing, site: Site) -> Result<(usize, &str)> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = fragment(file, site).context("missing expression")?;
     let mut at = 0;
@@ -65,7 +66,7 @@ fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
 // a corresponding open can only close grouping that started before
 // this head. Keep every matched ')' including the tuple's own close.
 // The last remaining token determines the completion row.
-fn end_row(file: &File, site: Site, head: usize) -> Result<usize> {
+fn end_row(file: &Listing, site: Site, head: usize) -> Result<usize> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = fragment(file, site).context("missing expression")?;
     let mut at = head.checked_sub(site.start).context("early head")?;
@@ -116,7 +117,7 @@ struct Member<'a> {
 }
 
 impl<'a> Member<'a> {
-    fn derive(file: &File, grid: &Grid, r: &'a Record) -> Result<Self> {
+    fn derive(file: &Listing, grid: &Grid, r: &'a Record) -> Result<Self> {
         let f = r.written.as_ref().ok().context("missing function")?;
         // The artist reads the source proposal. Derive this
         // contract from the independently reconstructed walk.
@@ -190,7 +191,7 @@ impl<'a> Member<'a> {
 }
 
 fn members<'a>(
-    file: &File,
+    file: &Listing,
     grid: &Grid,
     records: &'a [Record],
     page: &Page<'_>,
@@ -233,11 +234,11 @@ fn members<'a>(
         );
         let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let member = Member::derive(file, grid, r)?;
-                bodies.push(member);
+                bodies.push(drawing::one(r.owner, || Member::derive(file, grid, r))?);
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
+            Decision::InternalError => (false, Some(Notice::InternalError)),
             Decision::Outside => (false, Some(listing::notice(r)?)),
             Decision::TooLarge {
                 dimension: "marks" | "page",
@@ -290,13 +291,13 @@ struct Checked {
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
 fn inspect(
-    file: &File,
+    file: &Listing,
     records: &[Record],
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
     let mut grid = Grid::new(file);
-    let mut bodies = members(file, &grid, records, &page, limits)?;
+    let bodies = members(file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -316,11 +317,21 @@ fn inspect(
     let requests = bodies
         .iter()
         .flat_map(|m| m.contracts[0].requests.iter().copied());
-    let author_warnings = file.author.warnings(requests);
+    // A binding of a failed drawing has no column left to skip.
+    // Use the original declarations, never the abandoned contract.
+    let absent = records
+        .iter()
+        .filter(|r| r.decision == Decision::InternalError)
+        .filter_map(|r| r.written.as_ref().ok())
+        .flat_map(|f| f.bindings.iter().skip(f.parameters))
+        .map(|b| b.declared.first)
+        .filter(|row| file.author.skip.contains(row))
+        .map(|row| (row, true));
+    let author_warnings = file.author.warnings(requests.chain(absent));
     let measured = marks::inspect(
         file,
         &Document::parse(&page.timeline_panel)?,
-        &mut bodies,
+        bodies,
         &mut grid,
         height,
     )

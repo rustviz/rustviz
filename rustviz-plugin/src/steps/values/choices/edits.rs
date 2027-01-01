@@ -100,7 +100,7 @@ pub(super) fn required(
     Ok(Checks { against, supply })
 }
 
-type Key = (usize, Slot);
+type Key = (Position, Slot);
 
 impl Checks {
     fn obstruction(
@@ -165,12 +165,12 @@ fn continuations(paths: &Paths<History>) -> BTreeMap<Vec<usize>, BTreeSet<(Key, 
             for g in h
                 .gaps
                 .iter()
-                .filter(|g| (g.cut, g.first, 0) > entrance(&h.turns, turn))
+                .filter(|g| insertion(g) > entrance(&h.turns, turn))
             {
                 for (&slot, a) in g.active.iter().zip(&g.slots) {
                     if let State::Full(k) = a.state {
                         if a.read && k < t.start && h.shared.references.contains_key(&k) {
-                            set.insert(((g.first, slot), k));
+                            set.insert(((g.key(), slot), k));
                         }
                     }
                 }
@@ -204,8 +204,8 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
             for (&slot, a) in g.active.iter().zip(&g.slots) {
                 if let State::Full(k) = a.state {
                     if a.read && h.shared.references.contains_key(&k) {
-                        let d = dates.entry((g.first, slot)).or_default();
-                        d.until.insert(k, (g.cut, g.first, 0));
+                        let d = dates.entry((g.key(), slot)).or_default();
+                        d.until.insert(k, insertion(g));
                         d.here = Some(k);
                     }
                 }
@@ -233,7 +233,7 @@ pub(super) fn check(paths: &mut Paths<History>, checks: &[Checks]) -> Check<()> 
     for h in paths.values_mut() {
         for g in &mut h.gaps {
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
-                if let Some(&hit) = refused.get(&(g.first, slot)) {
+                if let Some(&hit) = refused.get(&((g.first, g.inline), slot)) {
                     a.interference = Some(Box::new(hit));
                     a.read = false;
                     a.exclusive = false;

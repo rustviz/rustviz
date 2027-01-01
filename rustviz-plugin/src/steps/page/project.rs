@@ -51,7 +51,15 @@ impl Request {
     fn fact(&self, h: &History, f: Fact) -> usize {
         use Fact::*;
         match f {
-            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
+            Heading(s)
+            | Fixed(s)
+            | Scope(s)
+            | End(s)
+            | Gap(_, s)
+            | Inline(_, s)
+            | Between(s, _)
+            | Along(s, _)
+            | Departure(s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
                 self.events + i
             }
@@ -171,7 +179,12 @@ impl Request {
             if let Some(a) = &moment.arrow {
                 let at = self.port(a.from);
                 self.join(at, self.port(a.to));
-                for &s in &a.returns {
+                if matches!((a.from, a.to), (Port::Function(_), Port::Function(_))) {
+                    // Giving a result to another call is observable
+                    // even if no visible binding keeps either value.
+                    self.join(at, self.fixed);
+                }
+                for &(s, _) in &a.returns {
                     self.join(at, s);
                 }
                 self.word(h, at, &a.word);
@@ -180,13 +193,9 @@ impl Request {
                 let at = self.port(sign.port);
                 for w in &sign.words {
                     self.word(h, at, w);
-                    // A result *on a function sign* goes straight to
-                    // another call. A delivery to a variable has its
-                    // result sentence on the arrow and receipt instead.
                     if matches!(
                         w.claim,
                         Claim::UnusedResult(..)
-                            | Claim::Result(..)
                             | Claim::Finish {
                                 to: Delivery::Unused | Delivery::Call(_),
                                 ..
@@ -264,7 +273,7 @@ impl Request {
                         }
                     }
                 }
-                branch::Stage::Point(..) => {}
+                branch::Stage::Point(..) | branch::Stage::Edit { .. } => {}
             }
         }
     }
@@ -327,6 +336,6 @@ fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> boo
             }
             true
         }
-        branch::Stage::Return { .. } => true,
+        branch::Stage::Return { .. } | branch::Stage::Edit { .. } => true,
     });
 }

@@ -8,8 +8,10 @@ mod gaps;
 mod order;
 mod qualifications;
 mod releases;
+mod strokes;
 #[cfg(test)]
 mod table;
+pub(super) use strokes::Walk;
 
 use super::{model::*, *};
 use crate::steps::{
@@ -27,13 +29,14 @@ pub(super) struct Arm {
 }
 
 pub(super) struct Branches {
+    pub walks: Vec<Walk>,
     pub root: Trail,
     // A change can wait on one visit and already be settled on
     // another. Each pair of dates keeps its own set of visits.
     pub changing: Vec<BTreeMap<(usize, usize), Ways>>,
     // First rows of names or literals in a particular alternative.
     pub code: BTreeSet<(usize, Ways)>,
-    pub gaps: BTreeMap<usize, Ways>,
+    pub gaps: BTreeMap<history::Position, Ways>,
     pub drops: BTreeMap<(Slot, Fact), Ways>,
     pub legs: BTreeMap<Ways, Arm>,
     pub lost: BTreeMap<Fact, BTreeSet<Slot>>,
@@ -48,6 +51,10 @@ pub(super) struct Trail {
 }
 
 pub(super) enum Stage {
+    Edit {
+        row: usize,
+        byte: usize,
+    },
     Point(Moment, Ways),
     Return {
         stem: Word,
@@ -95,6 +102,7 @@ impl Trail {
 }
 
 enum Next {
+    Edit(usize, usize),
     Mark(Moment),
     End(order::Class, Moment),
     Open(Fork, usize),
@@ -133,6 +141,13 @@ fn steps(
     }
     for turn in h.turns.iter().rev() {
         sequence.push(((turn.end, turn.fork.extent.end, 2), Next::Join));
+    }
+    // Equal event counts are common around a closing brace.
+    // Put the break after the close and join at that same byte.
+    for g in &h.gaps {
+        if let Some(p) = g.inline {
+            sequence.push(((g.cut, p, 3), Next::Edit(g.first, p)));
+        }
     }
     let mut closes = h.departures();
     for mut m in moments {
@@ -611,8 +626,8 @@ struct Fold {
     code: BTreeSet<(usize, Ways)>,
     // Paths on which the column has held a value at least once.
     supplied: BTreeMap<Slot, Ways>,
-    gaps: BTreeMap<(Slot, usize), Vec<(usize, Interval)>>,
-    gap_paths: BTreeMap<usize, Ways>,
+    gaps: BTreeMap<(Slot, history::Position), Vec<(usize, Interval)>>,
+    gap_paths: BTreeMap<history::Position, Ways>,
     drops: BTreeMap<(Slot, Fact), Ways>,
     legs: BTreeMap<Ways, Arm>,
     lost: BTreeMap<Fact, BTreeSet<Slot>>,
@@ -680,8 +695,8 @@ impl Fold {
     fn intervals(&mut self, index: usize, columns: Vec<Vec<Interval>>) {
         for (s, items) in columns.into_iter().enumerate() {
             for i in items {
-                *self.gap_paths.entry(i.first).or_default() |= 1 << index;
-                self.gaps.entry((s, i.first)).or_default().push((index, i));
+                *self.gap_paths.entry(i.key()).or_default() |= 1 << index;
+                self.gaps.entry((s, i.key())).or_default().push((index, i));
             }
         }
     }
@@ -876,6 +891,15 @@ impl Fold {
                     }
                     break;
                 }
+                Some(&Next::Edit(row, byte)) => {
+                    for v in &mut *visits {
+                        let Some(Next::Edit(r, p)) = v.steps.pop_front() else {
+                            unreachable!("missing edit")
+                        };
+                        assert_eq!((r, p), (row, byte));
+                    }
+                    out.stages.push(Stage::Edit { row, byte });
+                }
                 Some(Next::End(..)) => unreachable!("release left unpaid"),
                 Some(Next::Mark(_)) => {
                     let m = self.common(visits, ways);
@@ -1036,6 +1060,7 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
+    let mut walks = vec![];
     let mut changing = vec![];
     for (i, (path, builds)) in paths.iter().zip(products).enumerate() {
         let bit = 1 << i;
@@ -1063,6 +1088,7 @@ pub(super) fn describe(
         for (_, pair) in std::mem::take(&mut b.calls) {
             calls.insert(pair.1.start, pair);
         }
+        walks.push(Walk::read(&mut b));
         fold.intervals(i, std::mem::take(&mut b.intervals));
         let mut losses = BTreeMap::new();
         let sequence = steps(
@@ -1094,9 +1120,14 @@ pub(super) fn describe(
     let access = gaps::Accesses::new(&visits);
     let histories: Vec<_> = visits.iter().map(|v| v.h).collect();
     for ((slot, _), intervals) in fold.gaps {
-        b.intervals[slot].push(access.answer(file, f, &histories, slot, intervals));
+        let mut answer = access.answer(file, f, &histories, slot, intervals);
+        if let Some(p) = answer.inline {
+            answer.word.fact = Fact::Inline(p, slot);
+        }
+        b.intervals[slot].push(answer);
     }
     b.branches = Some(Branches {
+        walks,
         root,
         changing,
         code: fold.code,

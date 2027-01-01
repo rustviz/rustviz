@@ -44,6 +44,10 @@ pub(super) struct Function {
     pub parameters: usize,
     pub bindings: Vec<Binding>,
     pub busiest: Option<(usize, usize)>,
+    /// Extra places to insert a statement, even in a run of `();`
+    /// which may require no MIR locations at all.
+    #[serde(skip)]
+    pub inline: usize,
 }
 
 #[derive(Serialize)]
@@ -479,6 +483,15 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     }
 }
 
+pub(super) fn ordinary_header(sig: &hir::FnSig<'_>) -> bool {
+    sig.decl.opt_delegation_sig_id().is_none()
+        && sig.header.is_safe()
+        && !sig.header.is_const()
+        && !sig.header.is_async()
+        && sig.header.abi == rustc_abi::ExternAbi::Rust
+        && !sig.decl.c_variadic()
+}
+
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
 fn signature(
@@ -507,13 +520,7 @@ fn signature(
     if let Some(bangs) = root {
         syntax(tcx, item.span, bangs)?;
     }
-    if sig.decl.opt_delegation_sig_id().is_some()
-        || !sig.header.is_safe()
-        || sig.header.is_const()
-        || sig.header.is_async()
-        || sig.header.abi != rustc_abi::ExternAbi::Rust
-        || sig.decl.c_variadic()
-    {
+    if !ordinary_header(&sig) {
         return Err((Header, sig.span));
     }
     // Only the independent late-bound regions that rustc introduces
@@ -601,6 +608,7 @@ struct Reader<'a, 'tcx> {
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
+    inline: usize,
     changes: Vec<usize>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
@@ -1046,13 +1054,25 @@ impl<'tcx> Reader<'_, 'tcx> {
                     .pop();
             }
         }
-        Ok(Scope {
+        let scope = Scope {
             block: site,
             statements,
             tail,
             outgoing: None,
             enclosure,
-        })
+        };
+        let items = scope
+            .statements
+            .iter()
+            .map(|s| s.site)
+            .chain(scope.tail_extent());
+        let extra = items
+            .clone()
+            .zip(items.skip(1))
+            .filter(|(a, b)| a.last == b.first)
+            .count();
+        self.inline = self.inline.saturating_add(extra);
+        Ok(scope)
     }
 
     fn activate(&mut self, slot: Slot) {
@@ -1344,6 +1364,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         locals: HashMap::new(),
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
+        inline: 0,
         changes: vec![],
         exposed: BTreeSet::new(),
         pending: vec![],
@@ -1422,5 +1443,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         parameters: body.params.len(),
         bindings: r.bindings,
         busiest,
+        inline: r.inline,
     })
 }

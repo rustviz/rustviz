@@ -14,8 +14,8 @@ pub(super) struct Conflict {
 }
 
 impl Conflict {
-    pub fn precedes(&self, gap: &history::Gap) -> bool {
-        self.after < (gap.cut, gap.first)
+    pub fn precedes(&self, gap: &history::Gap, file: &File) -> bool {
+        self.after < (gap.cut, gap.byte(&file.lines))
     }
 }
 
@@ -207,7 +207,7 @@ fn obstacle(
                 close.block == owner.scope && !initial.through,
                 "wrong closing block"
             );
-            at = close.block.last;
+            at = close.block.end - 1;
             (
                 close.cut,
                 Why::End,

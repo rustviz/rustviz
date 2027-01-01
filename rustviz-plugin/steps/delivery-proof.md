@@ -14,9 +14,7 @@ assumes the same compilation, including name resolution.
 
 The writer indexes these uses at their producers. The reader charges producers from their consumers, rejects duplicate charges and inspects all uncharged reads and calls. A read used in a calculation is charged once and adds no mark. A stored calculation is an installation and its return to the caller links the expression. Unkept Strings can never be left over. A named write from an operand has that operand's row since the target precedes the right side. A literal directly assigned to a name takes the target's row. In a block supplying an initializer, a nonunit literal keeps its row and an anonymous unit uses the closing brace. In each column the receiver's write immediately follows the supply, except for a possible replacement destruction. Those are the steps that form the receipt on the destination dot. Moving from and to the same slot leaves a hole before the write and so cannot drop a previous occupant.
 
-**Each [whole result](13-wholes.md) has a disposition, including a Copy result.** An argument to a call leaves no local receipt. A direct incoming read can share its ƒ with the result exactly when both have the same row and consecutive event numbers with no intervening [scope close](8-scopes.md). A read into a call always gets a moment. When the event immediately before the call is such an operand and no binding ends between them, it is the last moment at that point. Conversely the writer checks the destination and event number of that moment, so it cannot take an earlier input across a later argument. The reader checks the producer’s operands directly.
-
-Every other forwarded whole call result gets a separate ƒ. Two results can be grouped only if the first feeds the second and their events are consecutive on the same row without an intervening scope close. By induction a group consists of an uninterrupted interval ending at its last call. Moving that interval onto the last call’s track crosses no event outside the interval. Each step consumes one sign and advances to a larger event number, so grouping terminates. The reader dates the result sentences as well as arrows and dots. A result above an earlier event or below a later one fails even when all its words and links agree.
+**Each [whole result](13-wholes.md) has a disposition, including a Copy result.** A call result supplied directly to another call leaves no local receipt. The [argument rule](19-arrows.md) gives the result its own arrow and requires both endpoints even when there is no column. Arrows meeting at a sign still have separate obligations at their own event numbers. Reading the arrow dates the result. The reader checks the exact input edge, both sign identities and any intervening cut before allowing a meeting.
 
 **Discards and scope exit.** Each abandoned whole expression is a statement in its own block and has one discard. In completion order match the statements to their ends. A remaining operand without glue ends unused and needs no extra column. Among the drops, the nth statement supplies the semicolon and the nth temporary label. At exit a full slot needing glue owes one drop naming its receipt. Empty slots and moved values have none.
 
@@ -28,59 +26,94 @@ Every other forwarded whole call result gets a separate ƒ. Two results can be g
 
 The reader does not see the receipt flag. It matches a dot to a nonempty consecutive slice of required changes in its column. After the first change, every nonclosing change must be a Read of that column in H. For example the destination of an assignment is checked at the Write index even if its words refer to the earlier supply. An incoming arrow followed by an outgoing arrow on one height thus carries the received value onward. Two outgoing arrows at the same dot are copies, since a move would forbid another read without a Write. The condition at every shared endpoint, together with nondecreasing tracks, fixes the order of conflicting changes to displayed values. It places no ordering requirement on external effects of separate calls. A call returning unit directly to the caller still occurs in H. Only that result arrow and its sign are omitted.
 
-**A new moment always fits an empty track.** There is at most one transfer in it. The two-sided column margin is at least 52 units and reserves 16 units per heading cell plus 8 units between labels. The reservation allows for wider fallback fonts. The proof assumes a label fits that bound. A turn or a sign center lies 34 units away, and the sign extends 10 units. Additional same-row signs take 24 units each on the receiving side and the largest such group is reserved. Standalone returns and unpaired signs use fresh space at the right. A loop bends into the left margin and returns at a different inclination. The head is tangent to the final segment. Horizontal travel can cross a vertical life line, but a shaft interior may not cover an unrelated dot, sign or another shaft. The writer tests occupied open intervals, endpoints and destruction count, adding a track on conflict. Common binding endpoints can share their dot, whose words append in program order and whose last change fixes the contents of the next stroke. Two drops at that point require separate tracks.
+**A new moment always fits an empty track.** There is at most one transfer in it. The two-sided column margin is at least 52 units and reserves 16 units per heading cell plus 8 units between labels. The reservation allows for wider fallback fonts. The proof assumes a label fits that bound. A turn or a sign center lies 34 units away, and the sign extends 10 units. A [transfer between calls](19-arrows.md) takes fresh space to the right or continues the immediately preceding pair by 44 units. A column input following a free input starts lower. Standalone returns and unpaired signs use fresh space at the right. A loop bends into the left margin and returns at a different inclination. The head is tangent to the final segment. Horizontal travel can cross a vertical life line, but a shaft interior may not cover an unrelated dot, sign or another shaft. The writer tests occupied open intervals, endpoints and destruction count, adding a track on conflict. Common binding endpoints can share their dot, whose words append in program order and whose last change fixes the contents of the next stroke. Two drops at that point require separate tracks.
 
 **Adding a body preserves all earlier placements.** Start rows are nondecreasing. Keep the ending row and reserved right edge of each earlier body on a stack. Pop a top entry if its ending row precedes the new start. Each push has right edge at least that of the old top. When the top survives it bounds every earlier body still present. Placing to its right works for repeated, touching and nested definitions. An expired entry below a live one is harmless. A body is pushed once and popped at most once. The reader instead compares measured extents using the greatest right edge whose end row has not passed.
 
 **Two tracks on one row leave room for both targets.** Measure
 above and below each centre, taking both maxima over all bodies on
 the row. Count the invisible hit strokes too. Reserve 6 units each
-way for a dot or straight shaft, 15 above a star, 14 above a bend
+way for a dot or straight shaft, 15 above a dot with a star, 14 above a bend
 to or from the caller and 16 each way for a loop (10 plus half the
 11-unit hit stroke, rounded up). Allow 13 each way for a function
 sign and 15 for a diamond, assuming the lettering fits as before.
 
 Take the least even step of at least 22 strictly greater than
 the sum of the upper track's downward reach and the lower track's
-upward reach. In [last](19/swap.rs) the arrow reaches down 5½
-towards the star 15 above the next dot. In [siblings](19/call_ends.rs)
-two 26-unit function targets need 28. Also require at least 28
-between adjacent dots of one column before the last row of its
-declaration. This leaves 16 units between their radii for the faded
-[scope explanation](17/last_loan.rs). This is a geometric clearance.
-It makes no claim about the accuracy of a finger.
+upward reach. In [siblings](19/call_ends.rs) two 26-unit function
+targets need 28. Require at least 28 also in two cases.
+
+* Between adjacent dots of one column. This leaves 16 units
+  between their radii for the [stroke target](19-strokes.md)
+  even within a statement, as in [around](4/order.rs).
+* Before a track bearing a star. In [last](19/swap.rs) line 29 both the read through b and the write through a are 28 from the intervening return.
 
 The reader measures the tracks at the marks, including their
-checked shapes and targets, and recognizes pending declarations by
-their dates. It requires separation and the applicable minimum,
+checked shapes and targets, and at the two ends of each same-row edit. It requires separation and the applicable minimum,
 then checks that two units less would fail one of these conditions.
+An edit between two items on a row forces a new track. This does not change horizontal packing within a track. The largest possible step remains 34 (two loops).
+This is a geometric clearance. It makes no claim about the accuracy
+of a finger.
+
+**A star is closer to its own dot than to the ink on another
+event track.** Measure from the edge of the one-unit caps and
+strokes. At the six-unit dot the nearest ray ends at (7, −8)
+relative to its centre. The gap is √113 − 7, about 3.6. To
+another track require at least 9. Consider the one above, at
+distance 28 or more.
+
+* A straight shaft comes down at most 2, the star reaches up 15.
+  For a dot directly above, the top ray is closest at 28, with
+  gap √296 − 7. The tight case is an arrow arriving from the right.
+  Its lower corner is at (15, −23) when the step is 28. The nearest
+  point of the vertical ray is (10, −14), giving √106 − 1, about
+  9.3. To check the other two strokes, project on the normal
+  (−5, 9) of the sloping edge. Even their closest ends project
+  at least 104/√106 units beyond the edge before subtracting 1.
+  Increasing the step separates all these pairs further.
+* The loop and the opposite arrowhead lie to the left. Their
+  tips are at least 6 left of the axis. The loop shaft reaches
+  rightmost at its start near (−4, −3), well above the star.
+  A bend to the caller is on the left and a bend from the caller
+  is 34 to the right. Other columns are at least 104 away.
+  Signs on the right start at least 24 from the axis, checked
+  against every column, leaving 9 beyond the star's right edge at
+  15. Allow another 2 for a diamond's corner. On the left keep
+  more than 6 clear of the axis. Even the leftmost ray reaches
+  only to 6 on the right. As elsewhere we assume the lettering
+  fits its box.
+
+Below, 22 suffices since the star ends 5 above its centre and
+the next track reaches up at most 16. The same reasoning applies
+across rows. Bodies sharing a row have disjoint horizontal ranges,
+each reserving at least 52 around its columns. A new body with a
+column has a full heading band above it.
+
 On a row that contains a split, a join or the common stem of
 a paired return, keep the 36 unit step on the entire row. A slope
 can occupy a whole sequence of steps. A paired return has its two
 tips exactly one step above and below the stem. These are the
 dimensions checked by the branch reader. Elsewhere take the union
 of the extents of all the legs, including tracks belonging to just
-one visit. Group pending dots by their actual horizontal position.
+one visit. Group dots by their actual horizontal position.
 An unchosen sibling can occupy a track between two of those dots.
 The 28 unit minimum applies to adjacent tracks only.
 
-Horizontal packing, effect order and the partition into tracks are
-unchanged.
-
-**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, or 54 if either row has a split or join, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
+**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, or 54 if either row has a split or join, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must bear a mark or an endpoint of an edit.
 
 **Full ink shows an answer or a settled state.** Fix a surviving
 column. An answer belongs to that column and a sequence of physical
-breaks, as established in B. Read the last track above the first
-break and the first track below the last break. They bound a
+breaks or a single [same-row position](19-strokes.md), as established
+in B. For the former, read the last track above the first break
+and the first track below the last break. For the latter, read
+the two consecutive tracks that separate the items. Both give a
 nonempty vertical interval. No event changes the column in its
 interior. Two such intervals can meet only at an endpoint.
 
 A **stop** on a column is a dot there or a change that reaches
 the column from elsewhere. A reference can lose its target at a
 dot in another column. A joint loan end can fall at the last
-input of a call. Both give the exact track. A change of spelling
-has only a row, so take its first and last tracks. This includes
+input of a call. Both give the exact track. For a [change of spelling](8-scopes.md) take the first and last tracks of the part of the row containing its terminator. This includes
 the end of a `let` whose receipt was drawn earlier.
 
 Cut at every stop and every answer endpoint. An endpoint alone
@@ -96,12 +129,14 @@ It also requires the following exhaustive alternatives.
 * At the start of an answer require its exact other end, shape,
   state, hit path, dates and caption. No attenuation is allowed.
   Discharge the answer once.
-* Where the state is settled require full ink and the access label.
-  There is no hit path, pointer event or caption.
-* Everywhere else require group opacity 0.32 and no access label.
-  A segment before the final row of this column's `let` must
-  carry a scope explanation with a hit path. All other joins lack
-  hit paths, pointer events and captions.
+* Before the declaration's final part require the scope explanation,
+  opacity 0.32 and no access label.
+* For every other segment derive the [expression fact](19-strokes.md).
+  Where the state is settled require full ink and the access label.
+  Elsewhere require opacity 0.32 and no access label.
+
+In all three cases check the dates, caption, hit path and interactive
+group, including its source links. The same target covers both rails.
 
 A second stroke on the same interval, a missed interval, or an
 interval crossing another cut leaves an unmatched obligation or
@@ -112,10 +147,9 @@ an unmodified host and a display that preserves opacity. The interval is read fr
 segment endpoints, with the prescribed widths, dashes and round
 caps. Event dots and crossing arrows are separate marks.
 
-**Full ink without an answer can't mislead.** The key only speaks
-of places where you can add a statement. That limit is part of this
+**A fact on a join offers no edit.** The key gives edit permissions only at places where you can add a statement. That limit is part of this
 argument. The [compiler walk](../src/steps/replay/questions.rs)
-finds every such break between rows itself, including the one before
+finds each specified position itself, including those within a row and the break before
 `}` in a block without a value. Its list, with an answer for each name in
 scope, must equal the proposed one. The page reader then requires
 each of these answers. No statement fits between a final `n` and
@@ -163,7 +197,7 @@ moment of the next token, since neither changes anything.
 Between consecutive stops on rows `a` and `b`, the candidate rows
 are exactly `a + 1` through `b`. Start just below the upper stop.
 End each row's piece at its last track, clipped at the lower stop.
-If `a = b` no row starts there and the join stays faded. Cutting out
+If `a = b` no row starts there and any part left after taking out the same-row edits stays faded. Cutting out
 an answer does not restart the count. The writer follows successive
 changes and skips to the next change of ink. The reader finds both
 neighbours of each piece among all stops and tests each candidate row.
@@ -254,9 +288,7 @@ display date. Require equal byte bounds and the actual semicolon.
 For a simple `let` the binding's scope starts immediately after that
 terminator. The final row may already contain uses. The scope
 sentence names the numbered binding and links its declaration token
-and that exact semicolon. Its segment ends by the first track of
-the final row. The permitted gaps for the new name can begin only
-at or below the last track of that row. A previous binding can have
+and that exact semicolon. Its segment ends by the first track of the part containing that semicolon. The permitted gaps for the new name can begin only at or below the last track of that part. A previous binding can have
 its own answers in the initializer. The scope links add no edge to
 a different declaration in the [excerpt](15-excerpts.md) graph.
 See [lines](15/lines.rs) for same-row uses and a continuation
@@ -264,7 +296,7 @@ inside a comment.
 
 ## Visible text and links
 
-Each physical row contributes exactly one numbered row. The reader compares the XML text to the compiler's normalized source, including the documented control-character substitutions. A shebang is visible text outside the Rust token stream. Inside an admitted body the binding and occurrence tokens are ordinary identifiers or raw identifiers. Callee paths have no braced block. Each identifier component of a path shares that occurrence's function link. Repeated input rules out a drawing. The [excerpt rule](15-excerpts.md) removes only directive comment suffixes. Line numbers stay fixed. An XML character substitution anywhere in the selected file rules out every drawing in that file. See [S and R](source-and-arrival.md).
+Each physical row outside a hidden helper contributes exactly one numbered row. The reader compares the XML text to the compiler's normalized source, including the documented control-character substitutions. A shebang is visible text outside the Rust token stream. Inside an admitted body the binding and occurrence tokens are ordinary identifiers or raw identifiers. Callee paths have no braced block. Each identifier component of a path shares that occurrence's function link. Repeated input rules out a drawing. The [excerpt rule](15-excerpts.md) removes directive comment suffixes and omits precisely the rows of an approved helper. Only printed rows enter the spacing test. Line numbers stay fixed. An XML character substitution anywhere in the selected file rules out every drawing in that file. See [S and R](source-and-arrival.md).
 
 **Token order.** The code line sets a left-to-right override. Each styled token or non-ASCII token has its own isolated span on each line it occupies. Within the token stream, the remaining text between spans is ASCII. Direction marks in whitespace and right-to-left names can therefore affect the inside of a span only. The reader checks both the text and the span boundaries. Without this rule, even [two different argument lists](delivery.rs) could both appear as `g(x,0)`.
 

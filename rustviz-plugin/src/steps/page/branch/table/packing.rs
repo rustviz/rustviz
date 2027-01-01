@@ -2,7 +2,6 @@
 //! Keep the original dates and footprints. Unpacking a gesture
 //! never has to guess when a particular fact became true.
 use super::*;
-use delivery::Use;
 use history::{Access, BorrowKind, Element, Holder, Input, Origin};
 use marks::{Port, Shape};
 
@@ -12,31 +11,21 @@ pub(super) struct Direct {
     pub final_input: Date,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Attach {
-    // Caption on the same argument or consequence on its last dot.
-    Input(Date),
-    // Forwarded result on the immediately following result.
-    Result(Date),
-    // Whole on the last contribution.
-    Product(Date),
-}
-
 #[derive(Default)]
 pub(super) struct Packing {
-    pub signs: BTreeMap<Date, Attach>,
+    pub products: BTreeMap<Date, Date>,
+    pub chains: BTreeSet<Date>,
     pub returns: BTreeMap<(Date, usize), Direct>,
     pub departures: BTreeMap<Date, Vec<Vec<Slot>>>,
     pub stem: Option<Date>,
 }
 
 impl Table<'_> {
-    fn attach(&self, at: Date) -> Option<Attach> {
+    fn attach(&self, at: Date) -> Option<Date> {
         let shape = self.marks.ordinary.get(&at)?;
         self.together(at, |r, h, local| {
             let Local::Event(i) = local else { return None };
             match *shape {
-                Shape::At(Port::Function(j)) if at == j => self.sign(r, at, i),
                 Shape::At(Port::Binding(_)) if self.delivery.fresh.contains_key(&at) => {
                     let Action::Build { ref fields, .. } = h.events[i].action else {
                         return None;
@@ -55,56 +44,59 @@ impl Table<'_> {
                         }
                     };
                     (h.events[i].row == on && self.crossing(last) == self.crossing(at))
-                        .then_some(Attach::Product(last))
+                        .then_some(last)
                 }
                 _ => None,
             }
         })
     }
 
-    // Can a result sign stand on its last argument or the
-    // sign for the call immediately consuming this result?
-    fn sign(&self, r: Row, at: Date, i: Id) -> Option<Attach> {
-        let h = self.history(r);
-        let use_of = &self.delivery.consumers[r.0];
-        if !matches!(use_of[i], Use::Call(_) | Use::Selected(_)) {
-            return None;
-        }
-        let row = h.events[i].row;
-        if i > self.arrivals[r.0].first {
-            let prev = self.date(r, Local::Event(i - 1)).ok()?;
-            if self.crossing(prev) == self.crossing(at)
-                && h.events[i - 1].row == row
-                && !self.payments.ends.contains_key(&prev)
-                && h.departures().all(|c| c.cut != i)
-                && matches!(self.marks.ordinary.get(&prev), Some(Shape::Transfer {
-                    from: Port::Binding(_), to: Port::Function(to), ..
-                }) if *to == at)
-            {
-                return Some(Attach::Input(prev));
-            }
-        }
-        let Use::Call(next) = use_of[i] else {
-            return None;
-        };
-        if next != i + 1
-            || h.events[next].row != row
-            || h.departures().any(|c| c.cut == next)
-            || matches!(use_of[next], Use::Build(..))
-        {
-            return None;
-        }
-        let dest = self.date(r, Local::Event(next)).ok()?;
-        let function = match self.marks.ordinary.get(&dest)? {
-            Shape::Transfer {
-                from: Port::Function(f),
+    // A pair of arrows between calls can share their middle
+    // sign only if the arrival and the uninterrupted grant
+    // agree throughout the shared operation.
+    fn chains(&self) -> BTreeSet<Date> {
+        let mut inputs = BTreeMap::<Date, Vec<Date>>::new();
+        for (&at, shape) in &self.marks.ordinary {
+            if let Shape::Transfer {
+                to: Port::Function(j),
                 ..
+            } = *shape
+            {
+                inputs.entry(j).or_default().push(at);
             }
-            | Shape::At(Port::Function(f)) => *f,
-            _ => return None,
-        };
-        (self.crossing(dest) == self.crossing(at) && function == dest)
-            .then_some(Attach::Result(dest))
+        }
+        let mut shares = BTreeSet::new();
+        for (&middle, provided) in &inputs {
+            let [earlier] = provided[..] else {
+                continue;
+            };
+            if self.crossing(earlier) != self.crossing(middle)
+                || self.payments.ends.contains_key(&earlier)
+                || earlier + 1 != middle
+            {
+                continue;
+            }
+            let pair = |at| {
+                matches!(self.marks.ordinary.get(&at),
+                Some(Shape::Transfer { from: Port::Function(f), to: Port::Function(_), .. }) if *f==at)
+            };
+            if !pair(earlier) || !pair(middle) {
+                continue;
+            }
+            let clear = self.together(middle, |r, h, k| {
+                let Local::Event(current) = k else {
+                    return None;
+                };
+                let &Local::Event(prev) = self.columns[earlier].visits.get(r)? else {
+                    return None;
+                };
+                (prev + 1 == current && h.events[prev].row == h.events[current].row).then_some(())
+            });
+            if clear.is_some() {
+                shares.insert(middle);
+            }
+        }
+        shares
     }
 
     fn joined(&self, at: Date, debt: &payments::Expiry) -> Option<Direct> {
@@ -221,11 +213,12 @@ impl Packing {
     pub fn select(t: &Table<'_>) -> Result<Self> {
         let mut p = Self {
             stem: t.stem(),
+            chains: t.chains(),
             ..Self::default()
         };
         for &date in t.marks.ordinary.keys() {
             if let Some(place) = t.attach(date) {
-                p.signs.insert(date, place);
+                p.products.insert(date, place);
             }
         }
         for (&date, ends) in &t.payments.ends {

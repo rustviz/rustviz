@@ -5,6 +5,8 @@ use super::captions::Fact;
 use super::*;
 use crate::steps::words::EndCause;
 
+mod calls;
+
 type Point = (Px, Px);
 // At a common byte and cut, an entire close precedes the fork.
 // Ranks within it cannot double as another kind of boundary.
@@ -85,10 +87,11 @@ pub(super) struct Geometry {
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
     signs: BTreeMap<Px, BTreeMap<Px, Px>>,
     pending: BTreeMap<Point, (Subject, Id)>,
-    // Calls with a result sign, keyed independently of the incoming
-    // arrows. A free sign can be adjacent to a later result sign.
-    results: BTreeMap<(Id, usize), Point>,
-    free: Vec<(Id, Option<Id>, usize, Point)>,
+    // Measured centres in source and target order. Event order
+    // can differ from the document order of the arrow elements.
+    endpoints: BTreeMap<Id, (Px, Px)>,
+    /// Later of two successive transfers meeting at one sign -> call.
+    meetings: BTreeMap<Id, Id>,
 }
 
 impl Geometry {
@@ -187,8 +190,15 @@ impl Geometry {
             barriers: h
                 .closes
                 .iter()
-                .filter(|c| !c.slots.is_empty())
                 .map(|c| c.cut)
+                .chain(h.gaps.iter().map(|g| g.cut))
+                .chain(
+                    h.shared
+                        .ends
+                        .iter()
+                        .filter_map(|e| e.last().map(|u| u.after + 1)),
+                )
+                .chain(h.turns.iter().flat_map(|t| [t.start, t.end]))
                 .collect(),
             closing: h
                 .closes
@@ -204,8 +214,8 @@ impl Geometry {
             spans: BTreeMap::new(),
             signs: BTreeMap::new(),
             pending: BTreeMap::new(),
-            results: BTreeMap::new(),
-            free: vec![],
+            endpoints: BTreeMap::new(),
+            meetings: BTreeMap::new(),
         })
     }
 
@@ -426,6 +436,36 @@ impl Geometry {
 
     // Never grant a write between the first direct borrow and
     // the last input, even if that input is on another column.
+    pub fn time(&self, id: Id) -> Result<Px> {
+        self.event_height(id)
+    }
+
+    // Read the two ends of the restriction. A direct payment is
+    // made by the last input. A restriction killed by storage death
+    // reaches precisely the closing dot of its own pointer.
+    pub fn loan(&self, slot: Slot, index: Id, end: &history::LoanEnd) -> Result<(Px, Px)> {
+        let a = self.time(end.issue)?;
+        let stamp = self.releases[index];
+        let after = stamp.0;
+        let b = if let Some(history::Holder::Storage { slot: s, .. }) = end.last().map(|u| u.by) {
+            ensure!(s == slot, "other pointer closed");
+            *self.closed.get(&s).context("missing storage end")?
+        } else if let Some(&y) = self.order.get(&stamp) {
+            y
+        } else {
+            let last = after.checked_sub(1).context("impossible call")?;
+            ensure!(
+                self.joined
+                    .get(&last)
+                    .is_some_and(|owners| owners.contains_key(&slot)),
+                "missing release"
+            );
+            self.time(last)?
+        };
+        ensure!(a <= b, "loan running backwards");
+        Ok((a, b))
+    }
+
     pub fn joined_loans(
         &self,
         slot: Slot,
@@ -437,11 +477,9 @@ impl Geometry {
             };
             let b = self.event_height(last)?;
             ensure!(a <= b, "argument before its borrow");
-            if matches!(
-                states.range(a..b).next_back(),
-                Some((_, Some(Access::ReadWrite)))
-            ) {
-                states.entry(b).or_insert(Some(Access::ReadWrite));
+            // The description can change when the brush does not.
+            if let Some((_, &state)) = states.range(a..b).next_back() {
+                states.entry(b).or_insert(state);
             }
             for (_, state) in states.range_mut(a..b) {
                 ensure!(
@@ -465,26 +503,28 @@ impl Geometry {
             ensure!(port == expected, "wrong arrow sign");
             Ok(Some(id))
         } else {
-            if matches!(port, Subject::Build(..)) {
-                ensure!(
-                    self.last_lane().is_none_or(|c| c + 52 < x - half),
-                    "floating construction among columns"
-                );
-            }
+            // A construction without an incoming transfer and
+            // an unkept result each stand on their own at the edge.
+            ensure!(
+                self.last_lane().is_none_or(|c| c + 52 < x - half),
+                "detached sign among columns"
+            );
             Ok(None)
         }
     }
 
-    pub fn forward(&mut self, call: Id, dest: Option<Id>, row: usize, x: Px, y: Px) {
-        self.results.insert((call, row), (x, y));
-        self.free.push((call, dest, row, (x, y)));
-    }
-
     fn anchor(&mut self, port: Subject, event: Id, x: Px, y: Px) -> Result<()> {
-        ensure!(
-            self.pending.insert((x, y), (port, event)).is_none(),
-            "two arrows need one sign"
-        );
+        if let Some((old, prior)) = self.pending.insert((x, y), (port, event)) {
+            let Subject::Call(id) = port else {
+                bail!("two arrows at one diamond")
+            };
+            ensure!(
+                old == port
+                    && prior.abs_diff(event) == 1
+                    && self.meetings.insert(prior.max(event), id).is_none(),
+                "invalid shared sign"
+            );
+        }
         Ok(())
     }
 
@@ -593,14 +633,24 @@ impl Geometry {
                 let (x, y) = self.axis(d, id)?;
                 ((x + arm(t.from, &t.word.claim), y), x)
             }
+            (Call(source), Call(target)) => {
+                let [(x, y), (u, v)] = points[..] else {
+                    bail!("bent call transfer")
+                };
+                ensure!(
+                    id == source
+                        && id < target
+                        && (t.word.fact == Fact::Event(id) || matches!(t.word.fact, Fact::At(_)))
+                        && v == y
+                        && u - x == 24,
+                    "short, reversed or misplaced call transfer"
+                );
+                ((x - 10, y), u + 10)
+            }
             (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
                 let &(x, y) = points.first().context("empty sign transfer")?;
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
-                ensure!(
-                    self.last_lane().is_none_or(|c| c + 52 < b - cut(t.to)),
-                    "signs among columns"
-                );
                 ((a, y), b)
             }
             (Literal | Call(_) | Build(..), Caller) => {
@@ -619,6 +669,10 @@ impl Geometry {
             }
             _ => bail!("invalid endpoints"),
         };
+        ensure!(
+            self.endpoints.insert(id, (a, b)).is_none(),
+            "repeated transfer"
+        );
         self.date(id, y)?;
         let (lo, hi, angle) = if a == b {
             let outline = [
@@ -679,24 +733,32 @@ impl Geometry {
                 self.anchor(port, id, x, y)?;
             }
         }
-        if let Call(call) = t.from {
-            if !matches!(
-                t.word.fact,
-                Fact::Release(_) | Fact::ReleaseAt(..) | Fact::ReleaseOn(..)
-            ) && !matches!(t.word.claim, Claim::Contribute { .. })
-            {
-                self.results.insert((call, t.row), (a, y));
-            }
-        }
         Ok(y)
     }
 
-    pub fn finish(mut self, width: Px) -> Result<Bounds> {
-        use std::ops::Bound::Excluded;
+    // The two marks adjacent in execution can be far apart on
+    // paper, or share a track. An edit must *separate* its two
+    // sides. At equal cuts compare the bytes of closes and literals.
+    pub fn divides(&self, cut: Id, byte: usize, a: Px, b: Px) -> Result<()> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let key = (cut, byte, Phase::Release(usize::MAX));
         ensure!(
-            self.bounds.left >= 12 && self.bounds.right <= width - 12,
-            "clipped diagram"
+            self.order
+                .range(..=key)
+                .next_back()
+                .is_none_or(|(_, &y)| y <= a)
+                && self
+                    .order
+                    .range((Excluded(key), Unbounded))
+                    .next()
+                    .is_none_or(|(_, &y)| b <= y),
+            "inline edit crosses an operation"
         );
+        Ok(())
+    }
+
+    pub fn finish(mut self, c: &Contract) -> Result<Bounds> {
+        use std::ops::Bound::Excluded;
         ensure!(self.pending.is_empty(), "missing sign");
         ensure!(self.joint.is_none(), "unspent return stem");
         // Only the final input of a direct construction may share a
@@ -743,7 +805,11 @@ impl Geometry {
             let mut previous = None;
             for (&x, &half) in xs {
                 ensure!(previous.is_none_or(|p| x - half >= p), "overlapping signs");
-                let i = positions.partition_point(|&c| c < x - half - 6);
+                // Leave 9 beyond a star's right edge, even on
+                // another track. A diamond's corner can project
+                // two units beyond its target at a sharp join.
+                let corner = if half == 10 { 0 } else { 2 };
+                let i = positions.partition_point(|&c| c + 15 + 9 + corner <= x - half);
                 ensure!(
                     positions.get(i).is_none_or(|&c| c > x + half + 6),
                     "sign obscures a column on track {y}"
@@ -751,27 +817,7 @@ impl Geometry {
                 previous = Some(x + half);
             }
         }
-        for &(call, consumer, row, (x, y)) in &self.free {
-            if let Some(&(u, v)) = consumer
-                .filter(|&dest| dest == call + 1 && !self.barriers.contains(&dest))
-                .and_then(|dest| self.results.get(&(dest, row)))
-            {
-                let previous = self.signs[&y]
-                    .range(..x)
-                    .next_back()
-                    .context("isolated result")?
-                    .0;
-                ensure!(
-                    y == v && x > u && matches!(x - previous, 24 | 30),
-                    "detached result sign"
-                );
-            } else {
-                ensure!(
-                    self.last_lane().is_none_or(|c| x > c + 52),
-                    "unpaired sign among columns"
-                );
-            }
-        }
+        self.calls(c)?;
         for (y, spans) in &mut self.spans {
             spans.sort_unstable();
             let mut end = 0;

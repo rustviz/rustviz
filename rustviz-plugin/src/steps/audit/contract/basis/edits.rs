@@ -133,7 +133,7 @@ fn additional(
 ) -> Result<BTreeMap<Slot, Further>> {
     let mut all = BTreeMap::<Slot, Further>::new();
     for &(peer, other, gap) in peers {
-        let here = (gap.cut, file.lines[gap.first - 1]);
+        let here = (gap.cut, gap.byte(&file.lines));
         let until = if peer == visit {
             here
         } else {
@@ -182,7 +182,7 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
     let mut arrivals = BTreeMap::<_, Vec<_>>::new();
     for (i, h) in visits.iter().enumerate() {
         for g in &h.gaps {
-            arrivals.entry(g.first).or_default().push((i, h, g));
+            arrivals.entry(g.key()).or_default().push((i, h, g));
         }
     }
     let mut refused = BTreeMap::new();
@@ -212,7 +212,7 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
     for f in visits {
         for g in &mut f.gaps {
             for (&s, a) in g.active.iter().zip(&mut g.slots) {
-                if let Some(&x) = refused.get(&(g.first, s)) {
+                if let Some(&x) = refused.get(&((g.first, g.inline), s)) {
                     ensure!(
                         a.read && a.invalid.is_none() && a.hidden_by.is_none(),
                         "wrong permission before trying to extend"

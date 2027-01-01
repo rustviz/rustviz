@@ -92,6 +92,10 @@ impl Transfers {
 // the same cut as the dispatch.
 type Date = (Id, usize, usize);
 
+fn insertion(g: &Gap) -> Date {
+    (g.cut, g.first, g.inline.unwrap_or(0))
+}
+
 fn event(k: Id) -> Date {
     (k, usize::MAX, usize::MAX)
 }
@@ -513,7 +517,7 @@ pub(super) fn resolve(
             _ => unreachable!(),
         };
         for g in &mut h.gaps {
-            let mut held = active.at((g.cut, g.first, 0))?;
+            let mut held = active.at(insertion(g))?;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let Some(demands) = held.remove(&slot) else {
                     continue;

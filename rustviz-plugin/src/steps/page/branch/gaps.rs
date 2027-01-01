@@ -385,6 +385,7 @@ impl Accesses {
             word = word.also(s);
         }
         Interval {
+            inline: first.inline,
             first: first.first,
             last: first.last,
             word,

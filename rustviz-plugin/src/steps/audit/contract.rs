@@ -31,6 +31,7 @@ use super::super::{
 };
 use super::captions::{Fact, Sentence};
 use super::*;
+use crate::steps::file::Listing as File;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,6 +109,7 @@ impl Change {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub word: Sentence,
@@ -121,9 +123,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
-    pub shadows: Vec<(usize, Option<usize>)>,
+    pub shadows: Vec<(Site, Option<Site>)>,
     // The row of a change's dot and that of the change, if they
-    // differ. Nothing in between has an answer to show.
+    // differ. The join has a fact but offers no edit.
     pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
@@ -179,7 +181,6 @@ pub(super) struct Transfer {
     pub to: Subject,
     pub moves: bool,
     pub word: Sentence,
-    pub sign: Vec<Sentence>,
 }
 
 pub(super) struct Diamond {
@@ -194,7 +195,6 @@ pub(super) struct Diamond {
 pub(super) struct FreeSign {
     pub call: Id,
     pub row: usize,
-    pub consumer: Option<Id>,
     pub word: Sentence,
 }
 
@@ -209,14 +209,19 @@ pub(super) struct Contract {
     // Equivalent payments on different visits share a class and ordinal.
     pub release_class: Vec<(usize, usize, usize)>,
     pub free: BTreeMap<Id, FreeSign>,
+    // These call signs describe the particular test or argument
+    // supplied here, in addition to identifying the callee.
+    pub explained: BTreeSet<Id>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
+    pub loans_inside: BTreeMap<Id, Sentence>,
+    pub conflicts: BTreeMap<Slot, Sentence>,
     pub groups: BTreeMap<Fact, Fact>,
     // Per-visit inverses of branching glyph keys. Each must identify
     // exactly one local event, even if captions happen to be equal.
     pub printed: BTreeMap<Fact, Id>,
-    fresh: BTreeMap<Id, (Id, written::Place)>,
+    pub(super) fresh: BTreeMap<Id, (Id, written::Place)>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
     // Selected addresses are paid at their operand. The observation
@@ -387,7 +392,7 @@ impl Contract {
         for word in self
             .transfers
             .values_mut()
-            .flat_map(|t| std::iter::once(&mut t.word).chain(&mut t.sign))
+            .map(|t| &mut t.word)
             .chain(self.free.values_mut().map(|s| &mut s.word))
         {
             let before = word.fact;
@@ -516,9 +521,7 @@ impl Contract {
         Ok(())
     }
 
-    // A consumer already required a transfer for this operand.
-    // Its endpoints and row determine whether it can also date
-    // a forwarded result or the end of a borrow.
+    // Only a column input can also date the end of a borrow.
     fn column_input(&self, id: Id, call: Id, row: usize) -> Option<&Transfer> {
         self.transfers.get(&id).filter(|input| {
             matches!(input.from, Subject::Slot(_))
@@ -737,50 +740,6 @@ impl Contract {
             .with_sites(source.map_or(&[], |p| p.1.as_slice()))
             .with_sites(indirect.map_or(&[], |p| p.1.as_slice()));
 
-        if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
-            // Only a direct argument read immediately before the
-            // return can date both the input and the forwarded value.
-            let last = args.iter().find_map(|v| match *v {
-                Input::From(k)
-                    if k + 1 == id
-                        && !h.barriers.contains(&k)
-                        && h.closes
-                            .iter()
-                            .all(|end| end.slots.is_empty() || end.cut != id)
-                        && self.column_input(k, id, row).is_some() =>
-                {
-                    Some(k)
-                }
-                _ => None,
-            });
-            if let Some(k) = last {
-                let arrow = self
-                    .transfers
-                    .get_mut(&k)
-                    .context("missing incoming transfer")?;
-                arrow.sign = vec![arrow.word.clone(), word];
-            } else {
-                self.free.insert(
-                    id,
-                    FreeSign {
-                        call: id,
-                        row,
-                        consumer: Some(consumer),
-                        word,
-                    },
-                );
-            }
-            return Ok(());
-        }
-        let mut sign = vec![];
-        if let (Call(i), _) | (_, Call(i)) = (from, dest) {
-            let (name, path) = &self.calls[&i];
-            sign.push(Sentence::at(
-                Fact::Function(i),
-                Claim::Function(name.clone()),
-                *path,
-            ));
-        }
         if let Slot(s) = from {
             if from != dest {
                 let col = &mut self.columns[s];
@@ -836,7 +795,6 @@ impl Contract {
                 to: dest,
                 moves,
                 word,
-                sign,
             },
         );
         Ok(())
@@ -883,12 +841,7 @@ impl Contract {
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| {
-                    (
-                        v.declared.last,
-                        (v.scope.end < b.scope.end).then_some(v.scope.last),
-                    )
-                })
+                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.
@@ -1204,7 +1157,6 @@ impl Contract {
                             to: Subject::Slot(*slot),
                             moves: takes(&b.ty),
                             word,
-                            sign: vec![],
                         },
                     );
                 }
@@ -1298,14 +1250,34 @@ impl Contract {
                         i,
                         (spelling(fragment(file, *path).context("call path")?), *path),
                     );
+                    let mut previous = None;
+                    let mut previous_path = None;
                     for arg in args {
+                        let (Input::From(k) | Input::Computed(k)) = arg else {
+                            continue;
+                        };
+                        ensure!(
+                            *k < i && previous.is_none_or(|p| p < *k),
+                            "call operands outside event order"
+                        );
+                        previous = Some(*k);
                         if let Input::From(k) = arg {
                             if matches!(h.events[*k].action, Save { .. }) {
                                 results::argument(&mut c, h, *k, i, &mut seen)?;
                             } else {
                                 c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
                             }
-                        } else if let Input::Computed(k) = arg {
+                            if let Call { path, .. } = h.events[*k].action {
+                                // Only direct suppliers are siblings. The
+                                // nested calls *within* one argument can be
+                                // written in the reverse of execution order.
+                                ensure!(
+                                    previous_path.is_none_or(|byte| byte < path.start),
+                                    "call operands outside source order"
+                                );
+                                previous_path = Some(path.start);
+                            }
+                        } else {
                             Self::calculated(h, *k, i, &mut seen)?;
                         }
                     }
@@ -1456,7 +1428,6 @@ impl Contract {
                                 FreeSign {
                                     call: id,
                                     row: e.row,
-                                    consumer: None,
                                     word,
                                 },
                             );
@@ -1531,7 +1502,6 @@ impl Contract {
                             to: Subject::Caller,
                             moves: false,
                             word: Sentence::event(i, Claim::Return(f.result.clone()), token),
-                            sign: vec![],
                         },
                     );
                 }

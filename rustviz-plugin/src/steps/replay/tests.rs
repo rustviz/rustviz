@@ -40,6 +40,7 @@ fn discarded() -> History {
         ],
         gaps: vec![
             Gap {
+                inline: None,
                 first: 2,
                 last: 2,
                 cut: 1,
@@ -58,6 +59,7 @@ fn discarded() -> History {
                 }],
             },
             Gap {
+                inline: None,
                 first: 3,
                 last: 3,
                 cut: 3,

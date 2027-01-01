@@ -388,6 +388,10 @@ pub(super) enum Cause {
 pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
+    /// Inline edits are at this byte after a complete item on row
+    /// `first == last`. Otherwise insert at the start of any listed row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inline: Option<usize>,
     /// Number of events already performed at this insertion point.
     pub cut: usize,
     /// Parallel to slots. Omit the identity map in the trace.
@@ -395,6 +399,20 @@ pub(super) struct Gap {
     pub active: Vec<Slot>,
     /// One answer per slot in scope, in binding order.
     pub slots: Vec<Answer>,
+}
+
+// A line can have several inline edits as well as a line start.
+// The cut in the event sequence is local to a single visit.
+pub(super) type Position = (usize, Option<usize>);
+
+impl Gap {
+    pub fn key(&self) -> Position {
+        (self.first, self.inline)
+    }
+
+    pub fn byte(&self, lines: &[usize]) -> usize {
+        self.inline.unwrap_or(lines[self.first - 1])
+    }
 }
 
 fn prefix(slots: &[Slot]) -> bool {

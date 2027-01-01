@@ -149,7 +149,7 @@ fn render(input: &Path) -> Result<Rustviz> {
             .to_string()
             .replace("--> your code:", &format!("--> {}:", input.display())))
     })?;
-    for (row, why) in rv.author_warnings() {
+    for (row, why) in rv.internal_errors().iter().chain(rv.author_warnings()) {
         eprintln!("rustviz: {}:{row}: {why}", input.display());
     }
     Ok(rv)

@@ -6,6 +6,36 @@ function panelRoot(panel) {
     return panel?.matches('svg') ? panel : panel?.querySelector('svg');
 }
 
+// One definition per document. Inline panels share the host document,
+// even if the first panel is unmounted. An mdBook object has its own.
+function installMarkGlow(doc) {
+    if (doc.getElementById('rv-mark-glow')) return;
+    function svg(tag, attrs = {}) {
+        const el = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+        for (const [key,value] of Object.entries(attrs)) el.setAttribute(key, value);
+        return el;
+    }
+    // Even a single vertical stroke (zero bounding-box width) has
+    // room to blur. Keep the original ink over one soft copy.
+    const filter = svg('filter', {
+        id: 'rv-mark-glow', filterUnits: 'userSpaceOnUse',
+        x: '-50%', y: '-50%', width: '200%', height: '200%',
+        'color-interpolation-filters': 'sRGB'
+    });
+    const merge = svg('feMerge');
+    merge.append(svg('feMergeNode', {in: 'halo'}), svg('feMergeNode', {in: 'SourceGraphic'}));
+    filter.append(svg('feGaussianBlur', {in: 'SourceGraphic', stdDeviation: 2, result: 'halo'}), merge);
+    const defs = svg('defs');
+    defs.append(filter);
+    let root = doc.documentElement;
+    if (doc.body) {
+        root = svg('svg', {width: 0, height: 0, 'aria-hidden': true});
+        root.style.cssText = 'position:absolute; top:0; left:0; pointer-events:none;';
+        doc.body.append(root);
+    }
+    root.append(defs);
+}
+
 function helpers(classname) {
     const [left,right] = document.getElementsByClassName(classname);
     const source = panelRoot(left);
@@ -16,6 +46,7 @@ function helpers(classname) {
     // React may replace just one panel or unmount while a tip is open.
     if (timeline.rvPair?.code === code) return timeline.rvPair.release;
     timeline.rvPair?.release();
+    installMarkGlow(timeline.ownerDocument);
     const controller = new AbortController();
     const events = {signal: controller.signal};
     let active;
@@ -61,8 +92,10 @@ function helpers(classname) {
             tip.style.transform = 'translate(' + pos.x + 'px,' + pos.y + 'px)';
         }
         mark.addEventListener('mouseenter', e => {
-            dismiss();
-            active = clear;
+            // The shared tip and the glow must always belong to the same mark.
+            tip.rvClear?.();
+            tip.rvClear = active = clear;
+            mark.classList.add('rv-hover');
             const data = JSON.parse(mark.dataset.rvDetails);
             start = Date.now();
             showClaims(tip,data);
@@ -82,6 +115,8 @@ function helpers(classname) {
         }, events);
         function clear() {
             active = null;
+            delete tip.rvClear;
+            mark.classList.remove('rv-hover');
             highlight(0);
             tip.style.display = 'none';
             tip.replaceChildren();
@@ -195,10 +230,9 @@ function followWays(timeline, events, dismiss) {
 }
 
 function numberedPieces({pieces, items}) {
-    // One unnumbered underline belongs to the entire hover. If
-    // even one item has no link, show which items own that one.
-    return pieces.length > 1 ||
-        (pieces.length === 1 && items.some(item => !item.pieces.includes(1)));
+    // Each item lists distinct links. If they all cover every
+    // underline, numbers would just repeat the same list.
+    return items.some(item => item.pieces.length < pieces.length);
 }
 
 function showClaims(tooltip, details) {
