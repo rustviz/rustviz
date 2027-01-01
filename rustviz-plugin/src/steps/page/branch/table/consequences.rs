@@ -3,6 +3,7 @@
 //! Observe all arrivals at the operation, including those on which
 //! there is no returning arrow or no loss of storage.
 use super::*;
+use crate::steps::words::Readers;
 use history::{Demand, End, Holder, Origin, State};
 
 #[derive(Default)]
@@ -12,6 +13,7 @@ pub(super) struct Consequences {
     pub next: BTreeMap<(Date, Slot), On<Option<Id>>>,
     // Holder at a two-phase reservation, with all its demands.
     pub readers: BTreeMap<(Date, Slot), On<Vec<Demand>>>,
+    pub reservations: BTreeMap<Date, Readers>,
     pub leaving: BTreeMap<(Date, Slot), On<State>>,
     pub storage: BTreeMap<(Date, Slot), On<Survivors>>,
 }
@@ -87,7 +89,46 @@ impl Survivors {
 }
 
 impl Consequences {
-    pub fn collect(t: &Table<'_>) -> Result<Self> {
+    // A name and a number of loans are independent predicates. A
+    // copy can add a certain reader without adding a certain loan.
+    fn before(&self, f: &Function, date: Date, all: Ways) -> Readers {
+        let mut certain = vec![];
+        let mut groups = BTreeMap::new();
+        let mut possible = Vec::<Vec<String>>::new();
+        let mut lifetime = false;
+        let mut charges = BTreeMap::<_, BTreeSet<Id>>::new();
+        for (&(_, slot), active) in self.readers.range((date, 0)..=(date, Slot::MAX)) {
+            let name = f.bindings[slot].label.clone();
+            if active.ways == all {
+                certain.push(name);
+            } else {
+                let i = *groups.entry(active.ways).or_insert_with(|| {
+                    possible.push(vec![]);
+                    possible.len() - 1
+                });
+                possible[i].push(name);
+            }
+            for (r, demands) in active.iter() {
+                for d in demands {
+                    lifetime |= matches!(d.by, Holder::Lifetime { .. });
+                    charges.entry(r).or_default().insert(d.issue);
+                }
+            }
+        }
+        if possible.is_empty() {
+            let loans = charges.values().next().unwrap().len();
+            if charges.values().all(|ds| ds.len() == loans) {
+                return Readers::Present {
+                    holders: certain,
+                    lifetime,
+                    loans,
+                };
+            }
+        }
+        Readers::Across { certain, possible }
+    }
+
+    pub fn collect(f: &Function, t: &Table<'_>) -> Result<Self> {
         let mut q = Self::default();
         // Include rows which pay *nothing* at this date.
         let mut ask = vec![BTreeMap::new(); t.arrivals.len()];
@@ -219,6 +260,10 @@ impl Consequences {
                     .or_default()
                     .put(r, Survivors::after(t, r, id, issues)?)?;
             }
+        }
+        for at in q.readers.keys().map(|&(d, _)| d).collect::<BTreeSet<_>>() {
+            let before = q.before(f, at, t.crossing(at));
+            q.reservations.insert(at, before);
         }
         Ok(q)
     }

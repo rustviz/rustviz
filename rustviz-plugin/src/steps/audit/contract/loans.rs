@@ -235,10 +235,9 @@ impl Loans<'_> {
         for (&id, receipts) in &h.shared.at_reservation {
             let loan = &h.shared.loans[&id];
             let mut issues = BTreeSet::new();
-            let mut holders = Vec::new();
+            let mut holders = BTreeSet::new();
             let mut links = vec![];
             let mut demands = vec![];
-            let mut seen = BTreeSet::new();
             let mut lifetime = false;
             for &d in receipts {
                 let issue = d.issue;
@@ -260,9 +259,7 @@ impl Loans<'_> {
                 };
                 let r = &h.shared.references[&receipt];
                 issues.insert(issue);
-                if seen.insert(r.slot) {
-                    holders.push(f.bindings[r.slot].label.clone());
-                }
+                holders.insert(r.slot);
                 let slot = r.slot;
                 let at = *h.last.get(&receipt).context("missing last read")?;
                 let end = h
@@ -287,7 +284,10 @@ impl Loans<'_> {
                 demands.push(d);
             }
             let names = Readers::Present {
-                holders,
+                holders: holders
+                    .into_iter()
+                    .map(|s| f.bindings[s].label.clone())
+                    .collect(),
                 lifetime,
                 loans: issues.len(),
             };

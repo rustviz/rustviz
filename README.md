@@ -519,6 +519,9 @@ In [first](rustviz-plugin/steps/68/direct_order.rs), both arms
 go on to the same call. Why are the two arrows back [in this
 order](rustviz-plugin/steps/68-picture.md) even though the
 borrow of `a` for the first argument has no arrow back?
+In [all](rustviz-plugin/steps/68/reserving.rs), which of
+`p` and `q` [still needs](rustviz-plugin/steps/68-sentences.md)
+`a` when `push` reserves its mutable borrow?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

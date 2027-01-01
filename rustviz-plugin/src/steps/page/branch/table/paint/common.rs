@@ -1,7 +1,7 @@
 //! Ordinary levels and departures. Separate the receipt from
 //! any destruction which can precede it on a subset of arrivals.
 use super::*;
-use crate::steps::words::{Readers, Remaining};
+use crate::steps::words::Remaining;
 use collect::Parts;
 use stops::Place;
 
@@ -10,7 +10,6 @@ impl Page<'_, '_> {
         &mut self,
         mut parts: Parts,
         level: &Level,
-        at: Date,
         ways: Ways,
     ) -> Result<Moment> {
         let mut special = None;
@@ -22,7 +21,7 @@ impl Page<'_, '_> {
                 .iter()
                 .any(|(_, a)| matches!(a.word.claim, Claim::CallBorrow { .. }))
             {
-                let a = self.loan(at, parts.arrows, ways)?;
+                let a = Self::loan(parts.arrows, ways)?;
                 let Port::Column(s) = a.from else {
                     bail!("unnamed borrowed argument")
                 };
@@ -271,10 +270,10 @@ fn storage(
     let mut ordered = vec![];
     for ((held, waiting), g) in groups {
         let mut total = 0;
-        let mut owners = vec![];
+        let mut origins = BTreeMap::new();
         let mut lifetime = false;
         let mut pieces = vec![];
-        for (_, w) in g.iter() {
+        for (r, w) in g.iter() {
             let Fact::StorageAt(_, n) = w.fact else {
                 unreachable!()
             };
@@ -288,15 +287,25 @@ fn storage(
             };
             total += n;
             lifetime |= need;
-            for root in local {
-                if !owners.contains(root) {
-                    owners.push(root.clone());
-                }
-            }
+            let [root] = local.as_slice() else {
+                bail!("different roots on one arrival")
+            };
+            let slot = items.get(r).context("missing restriction")?.owner;
+            ensure!(
+                *origins.entry(slot).or_insert(root) == root,
+                "different roots for one declaration"
+            );
             for &s in &w.pieces {
                 if !pieces.contains(&s) {
                     pieces.push(s);
                 }
+            }
+        }
+        let mut owners = Vec::new();
+        for root in origins.into_values() {
+            // The generic wording for incoming borrows occurs once.
+            if !owners.contains(root) {
+                owners.push(root.clone());
             }
         }
         let possible = g.ways != ways;
@@ -324,29 +333,16 @@ fn storage(
 }
 
 impl Page<'_, '_> {
-    // A reservation and its call are certain. The prior
-    // readers and the remaining restriction can each vary.
-    fn loan(&self, at: Date, arrows: On<Arrow>, ways: Ways) -> Result<Arrow> {
-        let mut readers = On::default();
+    // The reservation already has its joint readers. Collect
+    // the local links and qualify the remainder on its own rows.
+    fn loan(arrows: On<Arrow>, ways: Ways) -> Result<Arrow> {
         let mut rest = On::default();
         let mut links = vec![];
         let mut bases = On::default();
-        let actual = self
-            .table
-            .consequences
-            .readers
-            .range((at, 0)..=(at, Slot::MAX))
-            .fold(0, |mask, (_, o)| mask | o.ways);
         for (r, mut a) in arrows.into_rows() {
-            let Claim::CallBorrow {
-                readers: prior,
-                still,
-                ..
-            } = &mut a.word.claim
-            else {
+            let Claim::CallBorrow { still, .. } = &mut a.word.claim else {
                 bail!("different argument roles")
             };
-            readers.put(r, prior.take())?;
             if let Some(remains) = still.take() {
                 rest.put(r, remains)?;
             }
@@ -358,29 +354,9 @@ impl Page<'_, '_> {
             a.word.pieces.truncate(2);
             bases.put(r, a)?;
         }
-        ensure!(
-            readers.supporting(|_, p| p.is_some()) == actual,
-            "different readers"
-        );
         let mut a = bases.common(ways)?;
-        let Claim::CallBorrow {
-            readers: names,
-            still,
-            ..
-        } = &mut a.word.claim
-        else {
+        let Claim::CallBorrow { still, .. } = &mut a.word.claim else {
             unreachable!()
-        };
-        *names = if let Some(same) = readers.unanimous(|_, n| Some(n.clone())) {
-            same
-        } else {
-            let mut possible = BTreeSet::new();
-            for (_, n) in readers.into_rows() {
-                if let Some(Readers::Present { holders, .. }) = n {
-                    possible.extend(holders);
-                }
-            }
-            Some(Readers::Possible(possible.into_iter().collect()))
         };
         *still = remaining(&rest, ways)?;
         a.word.pieces = links;

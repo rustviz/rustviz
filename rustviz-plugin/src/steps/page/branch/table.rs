@@ -146,7 +146,7 @@ impl<'h> Table<'h> {
         table.questions = Questions::collect(f, &table)?;
         table.delivery = Deliveries::collect(f, &table)?;
         table.marks = Marks::collect(f, &table)?;
-        table.consequences = Consequences::collect(&table)?;
+        table.consequences = Consequences::collect(f, &table)?;
         table.packing = Packing::select(&table)?;
         table.stops = Stops::collect(&table)?;
         table.schedule = Schedule::collect(&table)?;

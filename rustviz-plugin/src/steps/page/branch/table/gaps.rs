@@ -46,6 +46,10 @@ struct Loss<'a> {
 }
 
 fn reasons(ways: Ways, losses: Vec<Loss<'_>>) -> Vec<Obstruction> {
+    let declarations = losses
+        .iter()
+        .map(|l| (l.owner, l.links[0].start))
+        .collect::<BTreeMap<_, _>>();
     let mut list = Vec::<(Obstruction, Ways, bool)>::new();
     for l in losses {
         let certain = l.certain;
@@ -93,7 +97,7 @@ fn reasons(ways: Ways, losses: Vec<Loss<'_>>) -> Vec<Obstruction> {
     // Keep separate sentences in first-witness order. A change
     // inside an initializer can precede delivery to an earlier row.
     for group in reasons.split_mut(|o| o.possible) {
-        group.sort_by_key(|o| o.causes[0].1[0]);
+        group.sort_by_key(|o| (o.causes[0].1[0], declarations[o.owner.as_str()]));
     }
     reasons
 }
@@ -197,12 +201,6 @@ impl Table<'_> {
                 .2
                 .map_or(Fact::Gap(line.0, s), |byte| Fact::Inline(byte, s));
         }
-        let mut addresses = q
-            .targets
-            .iter()
-            .map(|(&target, ids)| (ids.ways.trailing_zeros(), target))
-            .collect::<Vec<_>>();
-        addresses.sort_unstable();
         let mut causes = On::default();
         for (&(_, position), ids) in &q.losses {
             let certain = match position {
@@ -282,7 +280,8 @@ impl Table<'_> {
             let mut targets = Vec::new();
             let mut sources = BTreeMap::new();
             let mut origins = vec![];
-            for (_, target) in &addresses {
+            // Declaration order, independent of which arm comes first.
+            for (target, receipts) in &q.targets {
                 let subject = match target {
                     Target::Name(s) => {
                         let owner = &f.bindings[*s];
@@ -294,7 +293,7 @@ impl Table<'_> {
                 if !targets.contains(&subject) {
                     targets.push(subject);
                 }
-                for (r, &id) in q.targets[target].iter() {
+                for (r, &id) in receipts.iter() {
                     let h = self.history(r);
                     if let history::Origin::Issue(k) = h.shared.references[&id].origin {
                         let Action::Borrow { source, .. } = h.events[k].action else {

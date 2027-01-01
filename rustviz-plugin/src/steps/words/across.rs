@@ -31,30 +31,49 @@ impl Extension {
 }
 
 impl Obstruction {
-    fn explain(&self, prior: Option<&Self>) -> String {
-        let mut text = match prior {
-            None => subject(&self.owner, self.through),
-            Some(_) if self.through => format!("what {} points to", self.owner),
-            Some(_) => self.owner.clone(),
-        };
+    // Only one certain action on one date can have a joint
+    // subject. Two possibilities can have disjoint witnesses.
+    fn together(&self, next: &Self) -> bool {
+        !self.possible
+            && !next.possible
+            && self.causes == next.causes
+            && matches!(&self.causes[..],[(cause,lines)] if lines.len()==1 && !matches!(cause, Change::Activation(Some(_))))
+    }
+
+    fn explain(group: &[Self], prior: Option<&Self>) -> String {
+        let reason = &group[0];
+        let names = group
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                if i == 0 && prior.is_none() {
+                    subject(&o.owner, o.through)
+                } else if o.through {
+                    format!("what {} points to", o.owner)
+                } else {
+                    o.owner.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut text = conjunction(&names);
         // In a conjunction of certainties, the preceding verb can
         // govern this subject too. A named call stays with its date.
         if let Some(p) = prior {
-            if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &self.causes[..]) {
+            if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &reason.causes[..]) {
                 if a == b && !matches!(b, Change::Activation(Some(_))) {
                     return format!("{text} {}", dates(lines));
                 }
             }
         }
-        text.push_str(if self.possible { " may have " } else { " " });
-        for (i, (cause, lines)) in self.causes.iter().enumerate() {
+        text.push_str(if reason.possible { " may have " } else { " " });
+        for (i, (cause, lines)) in reason.causes.iter().enumerate() {
             if i != 0 {
-                if matches!(self.causes[i - 1].0, Change::Activation(Some(_))) {
+                if matches!(reason.causes[i - 1].0, Change::Activation(Some(_))) {
                     text.push(',');
                 }
                 text.push_str(" or ");
             }
-            text.push_str(&cause.phrase(self.possible, lines));
+            text.push_str(&cause.phrase(reason.possible, group.len(), lines));
         }
         text
     }
@@ -100,9 +119,9 @@ impl Across {
         for group in self.obstacles.chunk_by(|a, b| !a.possible && !b.possible) {
             let mut prior = None;
             let mut clauses = Vec::new();
-            for reason in group {
-                clauses.push(reason.explain(prior));
-                prior = Some(reason);
+            for reasons in group.chunk_by(Obstruction::together) {
+                clauses.push(Obstruction::explain(reasons, prior));
+                prior = reasons.last();
             }
             facts.push(conjunction(&clauses));
         }

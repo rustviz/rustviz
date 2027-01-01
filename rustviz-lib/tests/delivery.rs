@@ -343,8 +343,47 @@ fn accounting(
                 assert_eq!(gap(r, "q", 9), name == "read_again");
             }
         }
+        "direct_order" => {
+            for line in [2, 9] {
+                for name in ["a", "b"] {
+                    let exclusive = |row| {
+                        r.gaps
+                            .iter()
+                            .find(|g| g.inline.is_none() && g.name == name && g.row == row)
+                            .unwrap()
+                            .exclusive
+                    };
+                    assert!(gap(r, name, line) && !exclusive(line));
+                    assert!(exclusive(line + 1));
+                }
+            }
+        }
+        "reserving" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("Rust still needs a for p, and may also need it for q."));
+            for line in [4, 10, 23, 29, 35] {
+                let entry = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.inline.is_none() && g.name == "a" && g.row == line)
+                    .unwrap();
+                assert!(entry.full && !entry.exclusive);
+            }
+        }
+        "same_line" => {
+            assert!(gap(r, "score", 6) && !gap(r, "score", 8));
+            assert!(gap(r, "p", 16) && !gap(r, "p", 18));
+            assert!(!gap(r, "p", 24));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("red and blue were borrowed immutably on L8"));
+        }
         "longer" => {
             assert!(gap(r, "best", 5));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("best is an immutable reference to a or b."));
             let allowed = |name: &str, row| {
                 r.gaps
                     .iter()
@@ -1924,6 +1963,21 @@ fn moves_and_omissions_reach_the_library() {
             "repeated_borrow",
             include_str!("../../rustviz-plugin/steps/68/repeated_borrow.rs"),
             (5, 0, 0),
+        ),
+        (
+            "direct_order",
+            include_str!("../../rustviz-plugin/steps/68/direct_order.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "reserving",
+            include_str!("../../rustviz-plugin/steps/68/reserving.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_line",
+            include_str!("../../rustviz-plugin/steps/68/same_line.rs"),
+            (4, 0, 0),
         ),
         (
             "base_ends",

@@ -186,7 +186,13 @@ of the base, issuing site and conflicting occurrence. A single
 verb can account for more than one triple. There can be further
 links to present restrictions or prior moves. For an interference
 there is just one such triple or, at a self-conflict, a pair.
-The links to alternative addresses follow it.
+The links to alternative addresses follow it. Names in
+[alternatives](../steps/68-sentences.md) follow declaration
+order. A plural subject with one date still needs every
+individual conflict triple. On a reservation read the
+earlier readers independently of the arrow's mask. Names
+joined with “and” under one qualification require the
+same contributing visits.
 
 For a branching body use the start byte of the constructor head
 in `d{owner}-{offset}`, `ResultType(offset)` and `Element([offset,index])`.

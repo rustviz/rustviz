@@ -4,7 +4,8 @@ use super::*;
 use crate::steps::words::{Across, Extension, Obstruction};
 
 impl Reader<'_> {
-    fn conflict(&mut self, o: &Obstruction, before: Option<&Obstruction>) -> Result<()> {
+    fn conflict(&mut self, group: &[Obstruction], before: Option<&Obstruction>) -> Result<()> {
+        let o = &group[0];
         ensure!(!o.causes.is_empty(), "missing cause of loss");
         if let Some(prev) = before {
             ensure!(
@@ -12,14 +13,26 @@ impl Reader<'_> {
                 "uncertain action in conjunction"
             );
             self.target(&o.owner, o.through)?;
+        } else {
+            self.subject(&o.owner, o.through)?;
+        }
+        for (i, item) in group.iter().enumerate().skip(1) {
+            self.take(if i + 1 != group.len() {
+                ", "
+            } else if i == 1 {
+                " and "
+            } else {
+                ", and "
+            })?;
+            self.target(&item.owner, item.through)?;
+        }
+        if let Some(prev) = before {
             let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
                 bail!("a disjunction cannot account for all arrivals alongside a second reason");
             };
             if !matches!(verb, Change::Activation(Some(_))) && verb == current {
                 return self.dates(rows);
             }
-        } else {
-            self.subject(&o.owner, o.through)?;
         }
         if o.possible {
             self.take(" may have")?;
@@ -29,7 +42,7 @@ impl Reader<'_> {
             if i > 0 {
                 self.take(if comma { ", or" } else { " or" })?;
             }
-            self.change(cause, o.possible, lines)?;
+            self.change(cause, o.possible, group.len() > 1, lines)?;
             comma = matches!(cause, Change::Activation(Some(_)));
         }
         Ok(())
@@ -131,20 +144,38 @@ impl Reader<'_> {
             }
         }
         let mut run = 0;
-        for (i, o) in a.obstacles.iter().enumerate() {
+        let mut i = 0;
+        while i < a.obstacles.len() {
+            let o = &a.obstacles[i];
+            let mut end = i + 1;
+            if !o.possible
+                && o.causes.len() == 1
+                && o.causes[0].1.len() == 1
+                && !matches!(o.causes[0].0, Change::Activation(Some(_)))
+            {
+                while a
+                    .obstacles
+                    .get(end)
+                    .is_some_and(|x| !x.possible && x.causes == o.causes)
+                {
+                    end += 1;
+                }
+            }
+            let mut before = None;
             if run == 0 || o.possible {
                 next(self)?;
-                self.conflict(o, None)?;
             } else {
-                let more = a.obstacles.get(i + 1).is_some_and(|r| !r.possible);
+                let more = a.obstacles.get(end).is_some_and(|r| !r.possible);
                 self.take(match (more, run) {
                     (true, _) => ", ",
                     (false, 1) => " and ",
                     _ => ", and ",
                 })?;
-                self.conflict(o, Some(&a.obstacles[i - 1]))?;
+                before = Some(&a.obstacles[i - 1]);
             }
+            self.conflict(&a.obstacles[i..end], before)?;
             run = if o.possible { 0 } else { run + 1 };
+            i = end;
         }
         if let Some(e) = &a.extension {
             next(self)?;

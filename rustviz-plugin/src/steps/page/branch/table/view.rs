@@ -59,6 +59,21 @@ impl<'a> View<'a> {
         Some((self.event(joined.argument), self.event(joined.final_input)))
     }
 
+    pub fn readers(self, k: Id) -> Option<crate::steps::words::Readers> {
+        let at = self.date(k);
+        let q = &self.table.consequences;
+        let active = q
+            .readers
+            .range((at, 0)..=(at, Slot::MAX))
+            .any(|(_, o)| o.get(self.row).is_some());
+        assert_eq!(
+            active,
+            self.history().shared.at_reservation.contains_key(&k),
+            "different readers"
+        );
+        q.reservations.get(&at).cloned()
+    }
+
     pub fn continues(self, call: Id) -> bool {
         self.table.packing.chains.contains(&self.date(call))
     }

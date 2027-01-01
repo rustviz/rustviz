@@ -694,11 +694,20 @@ impl Reader<'_> {
         self.destination(to)
     }
 
-    fn change(&mut self, cause: &Change, possible: bool, lines: &[usize]) -> Result<()> {
+    fn change(
+        &mut self,
+        cause: &Change,
+        possible: bool,
+        plural: bool,
+        lines: &[usize],
+    ) -> Result<()> {
+        ensure!(!plural || !possible, "uncertain plural subject");
         match cause {
             Change::Move => self.take(" moved")?,
             Change::Assignment => self.take(if possible {
                 " been reassigned"
+            } else if plural {
+                " were reassigned"
             } else {
                 " was reassigned"
             })?,
@@ -710,6 +719,8 @@ impl Reader<'_> {
             Change::Borrow | Change::Activation(_) | Change::Reservation => {
                 self.take(if possible {
                     " been borrowed mutably"
+                } else if plural {
+                    " were borrowed mutably"
                 } else {
                     " was borrowed mutably"
                 })?;
@@ -720,7 +731,13 @@ impl Reader<'_> {
                 }
             }
             Change::SharedBorrow | Change::Read | Change::Update => {
-                self.take(if possible { " been" } else { " was" })?;
+                self.take(if possible {
+                    " been"
+                } else if plural {
+                    " were"
+                } else {
+                    " was"
+                })?;
                 self.take(match cause {
                     Change::SharedBorrow => " borrowed immutably",
                     Change::Read => " read",
@@ -945,7 +962,7 @@ impl Reader<'_> {
                 hidden,
             } => {
                 self.subject(owner, *through)?;
-                self.change(cause, false, &[*line])?;
+                self.change(cause, false, false, &[*line])?;
                 self.take(format!(", so you can’t use {name}"))?;
                 self.offer(" until you assign it a new value", allowed)?;
                 if let Some((spelling, by)) = hidden {
@@ -1381,12 +1398,30 @@ impl Reader<'_> {
                     self.take(" reserves a mutable borrow of ")?;
                     self.target(owner, access.through)?;
                     ensure!(still.is_none(), "reservation after return");
-                    if let Some(Readers::Possible(names)) = readers {
-                        self.take(". Rust may still need ")?;
-                        self.target(owner, access.through)?;
-                        self.take(" for ")?;
-                        self.alternatives(names)?;
-                        self.take(". Any such borrow ends before ")?;
+                    if let Some(Readers::Across { certain, possible }) = readers {
+                        ensure!(!certain.is_empty() || !possible.is_empty(), "no reader");
+                        if !certain.is_empty() {
+                            self.take(". Rust still needs ")?;
+                            self.target(owner, access.through)?;
+                            self.take(" for ")?;
+                            self.list(certain)?;
+                        }
+                        for (i, group) in possible.iter().enumerate() {
+                            ensure!(!group.is_empty(), "no possible reader");
+                            if i == 0 && !certain.is_empty() {
+                                self.take(", and may also need it for ")?;
+                            } else {
+                                self.take(". Rust may still need ")?;
+                                self.target(owner, access.through)?;
+                                self.take(" for ")?;
+                            }
+                            self.list(group)?;
+                        }
+                        self.take(if possible.is_empty() {
+                            ". Each immutable borrow ends before "
+                        } else {
+                            ". Any such borrow ends before "
+                        })?;
                         self.take(call)?;
                         self.take(" uses its mutable borrow")?;
                     } else if let Some(Readers::Present {

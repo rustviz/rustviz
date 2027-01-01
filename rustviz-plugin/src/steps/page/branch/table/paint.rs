@@ -304,10 +304,10 @@ impl Page<'_, '_> {
     fn level(&mut self, level: &Level, ways: Ways) -> Result<Stage> {
         let (mut m, support, change) = match level.anchor {
             Departure(..) => self.departures(level, ways)?,
-            Ordinary(at) => {
+            Ordinary(_) => {
                 let p = self.drafts.take(level.anchor, ways)?;
                 let change = self.cross(level, ways, &p.dots)?;
-                (self.ordinary(p, level, at, ways)?, ways, change)
+                (self.ordinary(p, level, ways)?, ways, change)
             }
             Payment(at, _) if self.table.packing.stem == Some(at) => return self.stem(level, ways),
             Payment(at, n) => {

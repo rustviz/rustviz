@@ -190,7 +190,8 @@ impl Arrivals<'_> {
         let mut output = self.reasons[0].1.clone();
         output.fact = Fact::Gap(self.first, s);
         let mut heads = BTreeMap::new();
-        let mut objects = vec![];
+        let mut origins = BTreeMap::new();
+        let mut declarations = BTreeMap::new();
         let mut issues = BTreeMap::new();
         let mut last = BTreeSet::new();
         let mut witness = None;
@@ -221,9 +222,6 @@ impl Arrivals<'_> {
                 if let State::Full(r) = a.state {
                     let target = if let Some(&root) = h.targets.get(&r) {
                         let owner = &f.bindings[root];
-                        if !objects.contains(&owner.token) {
-                            objects.push(owner.token);
-                        }
                         match &owner.ty {
                             Kind::Shared(t) | Kind::Mutable(t) if root < f.parameters => {
                                 Referent::External(t.clone(), owner.label.clone())
@@ -238,9 +236,11 @@ impl Arrivals<'_> {
                         );
                         Referent::Literal
                     };
-                    if !proof.targets.contains(&target) {
-                        proof.targets.push(target);
-                    }
+                    let declaration = h.targets.get(&r).copied().unwrap_or(Slot::MAX);
+                    ensure!(
+                        *origins.entry(declaration).or_insert_with(|| target.clone()) == target,
+                        "inconsistent reference target"
+                    );
                     if let history::Origin::Issue(i) = h.shared.references[&r].origin {
                         let Action::Borrow { source, .. } = h.events[i].action else {
                             bail!("missing source")
@@ -290,6 +290,7 @@ impl Arrivals<'_> {
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
                     }
+                    declarations.insert(owner.as_str(), triple[0].start);
                     let certain = self.certain(forks, *w.sites.last().unwrap());
                     if certain {
                         proof.certain.insert(n);
@@ -315,9 +316,16 @@ impl Arrivals<'_> {
                 _ => all_loans = false,
             }
         }
-        if self.loss.empty | self.loss.moved != 0 || !groups.is_empty() {
-            proof.targets.clear();
-        } else {
+        if self.loss.empty | self.loss.moved == 0 && groups.is_empty() {
+            let mut objects = vec![];
+            for (slot, target) in origins {
+                if !proof.targets.contains(&target) {
+                    proof.targets.push(target);
+                }
+                if let Some(owner) = f.bindings.get(slot) {
+                    objects.push(owner.token);
+                }
+            }
             if proof.targets.len() > 1 {
                 output = output.with_sites(&objects);
             } else {
@@ -387,8 +395,12 @@ impl Arrivals<'_> {
                 });
             }
             for conjuncts in obstacles.chunk_by_mut(|a, b| !a.possible && !b.possible) {
-                conjuncts
-                    .sort_by_key(|o| o.causes.iter().flat_map(|(_, rows)| rows).min().copied());
+                conjuncts.sort_by_key(|o| {
+                    (
+                        o.causes.iter().flat_map(|(_, rows)| rows).min().copied(),
+                        declarations[o.owner.as_str()],
+                    )
+                });
             }
             let restrictions = clauses(atoms, self.ways);
             let opposite = self.ways.count_ones() == 2

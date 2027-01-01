@@ -530,7 +530,13 @@ pub enum Readers {
         lifetime: bool,
         loans: usize,
     },
-    Possible(Vec<String>),
+    /// Qualify each distinct set of holders on its own support.
+    /// Even when both names are certain, copying can make the
+    /// number of distinct loans vary from one arrival to another.
+    Across {
+        certain: Vec<String>,
+        possible: Vec<Vec<String>>,
+    },
 }
 
 /// One explanation at an insertion point. The accompanying
@@ -1092,6 +1098,63 @@ fn dates(lines: &[usize]) -> String {
     }
 }
 
+impl Readers {
+    fn explain(&self, target: &str, call: &str) -> String {
+        match self {
+            Self::Present {
+                holders,
+                loans,
+                lifetime,
+            } => {
+                let who = conjunction(holders);
+                let verb = if holders.len() == 1 {
+                    "borrows"
+                } else {
+                    "borrow"
+                };
+                let finish = match loans {
+                    1 => "this immutable borrow ends".to_owned(),
+                    2 => "both immutable borrows end".to_owned(),
+                    n => format!("all {n} immutable borrows end"),
+                };
+                let reason = if *lifetime {
+                    format!("Rust still needs {target} for {who}, but")
+                } else {
+                    format!("That’s allowed while {who} {verb} {target}, because")
+                };
+                format!("{reason} {finish} before {call} uses its mutable borrow.")
+            }
+            Self::Across { certain, possible } => {
+                let mut clauses = Vec::new();
+                let mut groups = possible.iter();
+                if !certain.is_empty() {
+                    let mut text =
+                        format!("Rust still needs {target} for {}", conjunction(certain));
+                    if let Some(names) = groups.next() {
+                        text.push_str(&format!(", and may also need it for {}", conjunction(names)));
+                    }
+                    clauses.push(text);
+                }
+                for names in groups {
+                    clauses.push(format!(
+                        "Rust may still need {target} for {}",
+                        conjunction(names)
+                    ));
+                }
+                let which = if possible.is_empty() {
+                    "Each immutable borrow"
+                } else {
+                    "Any such borrow"
+                };
+                clauses.push(format!(
+                    "{which} ends before {call} uses its mutable borrow."
+                ));
+                clauses.join(". ")
+            }
+        }
+    }
+}
+
 impl Change {
     /// The visible clause for an activation without a named call
     /// is identical to that for a direct mutable borrow. Keep the
@@ -1104,25 +1167,25 @@ impl Change {
         }
     }
 
-    fn phrase(&self, possible: bool, lines: &[usize]) -> String {
-        let verb = match (self, possible) {
-            (Self::Move, _) => "moved",
-            (Self::Assignment, false) => "was reassigned",
-            (Self::Assignment, true) => "been reassigned",
-            (Self::End, false) => "went out of scope",
-            (Self::End, true) => "gone out of scope",
-            (Self::Borrow | Self::Activation(_) | Self::Reservation, false) => {
-                "was borrowed mutably"
+    fn phrase(&self, possible: bool, subjects: usize, lines: &[usize]) -> String {
+        let be = if possible {
+            "been"
+        } else if subjects == 1 {
+            "was"
+        } else {
+            "were"
+        };
+        let verb = match self {
+            Self::Move => "moved".to_owned(),
+            Self::End if possible => "gone out of scope".to_owned(),
+            Self::End => "went out of scope".to_owned(),
+            Self::Assignment => format!("{be} reassigned"),
+            Self::Borrow | Self::Activation(_) | Self::Reservation => {
+                format!("{be} borrowed mutably")
             }
-            (Self::Borrow | Self::Activation(_) | Self::Reservation, true) => {
-                "been borrowed mutably"
-            }
-            (Self::Read, false) => "was read",
-            (Self::SharedBorrow, false) => "was borrowed immutably",
-            (Self::Update, false) => "was updated",
-            (Self::Read, true) => "been read",
-            (Self::SharedBorrow, true) => "been borrowed immutably",
-            (Self::Update, true) => "been updated",
+            Self::Read => format!("{be} read"),
+            Self::SharedBorrow => format!("{be} borrowed immutably"),
+            Self::Update => format!("{be} updated"),
         };
         let when = dates(lines);
         match self {
@@ -1323,7 +1386,7 @@ impl Line {
                 hidden,
             } => {
                 let subject = subject(owner, *through);
-                let change = cause.phrase(false, &[*line]);
+                let change = cause.phrase(false, 1, &[*line]);
                 let mut sentence = format!("{subject} {change}, {}", unavailable(name, allowed));
                 if let Some((spelling, by)) = hidden {
                     sentence.push_str(&format!(", and here {spelling} means {by}"));
@@ -1507,27 +1570,11 @@ impl Claim {
                     return format!("{call} {}.", access.action(owner));
                 }
                 if access.kind == BorrowKind::Reserved && !joined {
-                    let mut text = format!("{call} reserves a mutable borrow of {target}.");
-                    if let Some(Readers::Possible(names))=readers{
-                        let who=disjunction(names);
-                        text.push_str(&format!(" Rust may still need {target} for {who}. Any such borrow ends before {call} uses its mutable borrow."));
-                    }else if let Some(Readers::Present{holders,loans,lifetime}) = readers {
-                        let who = conjunction(holders);
-                        let verb = if holders.len()==1 {"borrows"} else {"borrow"};
-                        let finish = match loans {
-                            1 => "this immutable borrow ends".to_owned(),
-                            2 => "both immutable borrows end".to_owned(),
-                            n => format!("all {n} immutable borrows end"),
-                        };
-                        if *lifetime {
-                            text.push_str(&format!(" Rust still needs {target} for {who}, but {finish} before {call} uses its mutable borrow."));
-                        } else {
-                            text.push_str(&format!(" That’s allowed while {who} {verb} {target}, because {finish} before {call} uses its mutable borrow."));
-                        }
-                    } else {
-                        text.push_str(" The reservation still allows reads.");
-                    }
-                    return text;
+                    let reason = match readers {
+                        None => "The reservation still allows reads.".to_owned(),
+                        Some(earlier) => earlier.explain(&target, call),
+                    };
+                    return format!("{call} reserves a mutable borrow of {target}. {reason}");
                 }
                 let mut text = format!("{call} {} until it returns.", access.action(owner));
                 if let Some(place) = still {

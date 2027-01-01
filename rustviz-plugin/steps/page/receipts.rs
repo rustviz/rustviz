@@ -20,7 +20,7 @@ fn a_change_to_best_is_neither_a_last_use_of_the_name_nor_a_determinate_new_addr
     assert_eq!(after.attribute("data-rv-ways"), Some("3"));
     assert_eq!(
         after.attribute("data-tooltip-text"),
-        Some("best is an immutable reference to b or a.")
+        Some("best is an immutable reference to a or b.")
     );
     let arrows = marks(&d, "arrow")
         .filter(|&n| at(n, "6", "read"))
@@ -146,5 +146,94 @@ fn distinguish_the_reference_from_the_borrow_required_by_its_type() {
     ] {
         let m = marks(&d, "line").find(|&n| at(n, row, name)).unwrap();
         assert_eq!(m.attribute("data-tooltip-text").unwrap(),format!("{name} {aux} borrowed mutably {prep} p and q, so you can’t use {name} here. This borrow ends on L16."));
+    }
+}
+
+#[test]
+fn one_certain_date_can_cover_several_names_and_still_owes_all_the_links() {
+    let page = draw("68/same_line");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let answer = |line, s| marks(&d, "line").find(|&m| at(m, line, s)).unwrap();
+    let lost = answer("8", "score");
+    assert_eq!(
+        lost.attribute("data-tooltip-text"),
+        Some("red and blue were borrowed immutably on L8, so you can’t use score.")
+    );
+    let info = details(lost);
+    for token in [json!([[8, 15, 18]]), json!([[8, 21, 25]])] {
+        let i = info["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|v| v == &token)
+            .unwrap();
+        assert!(info["items"][0]["pieces"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(i + 1)));
+    }
+    assert_eq!(
+        answer("6", "score").attribute("data-tooltip-text"),
+        Some("score is a mutable reference to red or blue. You can read or write through score.")
+    );
+    assert_eq!(
+        answer("18", "p").attribute("data-tooltip-text"),
+        Some("old, new, and extra were borrowed immutably on L18, so you can’t use p.")
+    );
+    assert_eq!(
+        answer("24","p").attribute("data-tooltip-text"),
+        Some("a may have been borrowed immutably on L24. b may have been borrowed immutably on L24, so you can’t use p.")
+    );
+    let end = marks(&d, "dot").find(|&m| at(m, "32", "p")).unwrap();
+    assert!(end
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .contains("left or right stays borrowed"));
+}
+
+#[test]
+fn reservation_readers_are_conjoined_exactly_on_equal_supports() {
+    let page = draw("68/reserving");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, why) in [
+        (
+            "5",
+            "Rust still needs a for p, and may also need it for q. Any such borrow",
+        ),
+        ("11", "Rust may still need a for p and q. Any such borrow"),
+        (
+            "24",
+            "Rust may still need a for p. Rust may still need a for q. Any such borrow",
+        ),
+        (
+            "30",
+            "Rust may still need a for p. Rust may still need a for q. Any such borrow",
+        ),
+        (
+            "36",
+            "Rust still needs a for p and q. Each immutable borrow",
+        ),
+    ] {
+        let words = format!(
+            "push reserves a mutable borrow of a. {why} ends before push uses its mutable borrow."
+        );
+        let arrow = marks(&d, "arrow")
+            .find(|&m| at(m, line, "a") && m.attribute("data-rv-event") == Some("borrow"))
+            .unwrap();
+        let dot = marks(&d, "dot")
+            .find(|&m| at(m, line, "a") && m.attribute("data-tooltip-text") == Some(&words))
+            .unwrap();
+        assert_eq!(details(dot), details(arrow));
+        if line == "5" {
+            let info = details(arrow);
+            for token in [
+                json!([[5, 11, 12]]),
+                json!([[5, 21, 22]]),
+                json!([[3, 13, 14]]),
+                json!([[4, 20, 21]]),
+            ] {
+                assert!(info["pieces"].as_array().unwrap().contains(&token));
+            }
+        }
     }
 }

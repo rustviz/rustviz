@@ -1120,3 +1120,38 @@ fn conjunction_uses_the_witnesses_of_each_name() {
         }
     });
 }
+
+#[test]
+fn shared_subjects_and_certain_readers_have_their_own_witnesses() {
+    // Change the words together on the arrow, its dot, the
+    // visible hover and the machine-readable account.
+    refuse_phrases(
+        "68/reserving",
+        &[
+            (
+                "for p, and may also need it for q",
+                "for q, and may also need it for p",
+            ),
+            (
+                "Rust may still need a for p and q.",
+                "Rust may still need a for p or q.",
+            ),
+            ("for p. Rust may still need a for q.", "for p and q."),
+            ("Each immutable borrow ends", "This immutable borrow ends"),
+        ],
+    );
+    refuse_phrases(
+        "68/same_line",
+        &[
+            ("red and blue were borrowed", "red or blue were borrowed"),
+            ("red and blue were borrowed", "red was borrowed"),
+            ("borrowed immutably on L8", "borrowed immutably on L7"),
+            (
+                "a may have been borrowed immutably on L24. b may have been",
+                "a and b were",
+            ),
+            ("left or right stays borrowed", "left stays borrowed"),
+            ("reference to red or blue.", "reference to blue or red."),
+        ],
+    );
+}

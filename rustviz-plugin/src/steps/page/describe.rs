@@ -7,8 +7,8 @@ mod stretches;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Line, Pointee, ReadFor, Readers,
-    Referent, Remaining, Stretch, To, WriteFrom,
+    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Line, Pointee, ReadFor, Referent,
+    Remaining, Stretch, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
@@ -141,9 +141,11 @@ impl Book<'_> {
     // The history supplies the holders, including copies of one
     // loan. Link to their uses during argument evaluation, to the
     // actual loan ends, and back along the supplying writes.
-    fn readers(&self, id: Id, call: Id, links: &mut Vec<Site>) -> Option<Readers> {
+    fn reader_links(&self, id: Id, call: Id, links: &mut Vec<Site>) {
         let h = self.h;
-        let earlier = h.shared.at_reservation.get(&id)?;
+        let Some(earlier) = h.shared.at_reservation.get(&id) else {
+            return;
+        };
         let mut reads = BTreeMap::new();
         for e in &h.events[id + 1..call] {
             if let Read {
@@ -159,11 +161,6 @@ impl Book<'_> {
                 reads.insert(receipt, source.token);
             }
         }
-        let mut demands = vec![];
-        let mut holders = vec![];
-        let mut distinct = std::collections::BTreeSet::new();
-        let mut lifetime = false;
-        let mut seen = std::collections::BTreeSet::new();
         for &d in earlier {
             let issue = d.issue;
             let receipt = match d.by {
@@ -173,7 +170,6 @@ impl Book<'_> {
                     argument: None,
                     ..
                 } => {
-                    lifetime = true;
                     links.push(argument(h, issue));
                     r
                 }
@@ -182,23 +178,13 @@ impl Book<'_> {
             let r = &h.shared.references[&receipt];
             let end = &h.shared.ends[self.view.until()[&issue]];
             let last = end.last().expect("no choice inside a reservation");
-            distinct.insert(issue);
-            if seen.insert(r.slot) {
-                holders.push(self.f.bindings[r.slot].label.clone());
-            }
             if h.turns.is_empty() {
                 links.push(self.f.bindings[r.slot].token);
             } else {
                 links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
             }
-            demands.push(d);
         }
-        self.suppliers(&demands, links);
-        Some(Readers::Present {
-            holders,
-            lifetime,
-            loans: distinct.len(),
-        })
+        self.suppliers(earlier, links);
     }
 
     fn explanation(&self, gap_id: usize, slot: Slot, answer: &history::Answer) -> Word {
@@ -1451,9 +1437,9 @@ impl Book<'_> {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
                         let mut links = Vec::new();
-                        let readers = self.readers(id, call, &mut links);
+                        self.reader_links(id, call, &mut links);
                         let claim = Claim::CallBorrow {
-                            readers,
+                            readers: self.view.readers(id),
                             access: *access,
                             closes: h.shared.ends.iter().any(|e| {
                                 e.issue == id
