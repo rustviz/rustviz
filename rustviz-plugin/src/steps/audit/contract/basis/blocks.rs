@@ -18,7 +18,7 @@ pub(super) struct Break {
 pub(super) struct Syntax {
     pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     pub breaks: Vec<Break>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
@@ -136,9 +136,18 @@ impl Scan<'_> {
                     }
                 }
                 written::Action::Evaluate(e) => {
-                    self.expression(e)?;
+                    let result = self.expression(e)?;
                     if whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)) {
-                        self.result.discards.push(s.site);
+                        let at = self.need(At::Discard {
+                            value: result.context("missing statement result")?,
+                            destroy: drops(&e.ty),
+                        })?;
+                        ensure!(
+                            self.basis.positions[at] == s.site.end
+                                && self.basis.events[at].row == s.site.last,
+                            "wrong end of discarded result"
+                        );
+                        self.result.discards.push((s.site, e.ty.clone()));
                     }
                 }
             }

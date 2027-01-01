@@ -515,13 +515,12 @@ fn scope(
 pub(super) fn check(
     body: &Scope,
     bindings: &[Binding],
-    discards: &[Site],
     second: Option<Span>,
     outer: &hir::Block<'_>,
 ) -> Check<usize> {
     let at = outer.span;
     // The choice rule requires a semicolon on an explicit return.
-    if !discards.is_empty() || (body.return_end().is_some() && outer.expr.is_some()) {
+    if body.return_end().is_some() && outer.expr.is_some() {
         return Err((Branch, at));
     }
     // A spelling can be reused in disjoint scopes. Keep a single

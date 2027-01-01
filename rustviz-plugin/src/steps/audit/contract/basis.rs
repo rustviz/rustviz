@@ -40,7 +40,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub shared: Shared,
     pub gaps: Vec<Gap>,
     pub closes: Vec<Close>,
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     pub exit: Vec<State>,
     pub destruction: Vec<Option<Id>>,
     // Root first. The last issue is the one that supplied the operand.
@@ -80,6 +80,7 @@ impl<'a> Facts<'a> {
             .map(|w| w.derive(file, &walks))
             .collect::<Result<Vec<_>>>()?;
         family::intersect(&mut visits)?;
+        let mut discarded = BTreeMap::new();
         for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
             if facts.turns != *turns {
                 for (t, claimed) in facts.turns.iter().zip(turns) {
@@ -91,7 +92,11 @@ impl<'a> Facts<'a> {
                 }
                 bail!("wrong dispatch, selected body or control cut");
             }
-            ensure!(facts.discards == f.discards, "wrong discard statements");
+            for pair in &facts.discards {
+                if let Some(previous) = discarded.insert(pair.0.end, pair) {
+                    ensure!(previous == pair, "different results at one semicolon");
+                }
+            }
             ensure!(facts.closes == *closes, "wrong block close");
             ensure!(facts.exit == *exit, "wrong exit state");
             if facts.shared != *shared {
@@ -135,6 +140,10 @@ impl<'a> Facts<'a> {
                 }
             }
         }
+        ensure!(
+            discarded.values().copied().eq(&f.discards),
+            "wrong discard statements"
+        );
         Ok(visits)
     }
 

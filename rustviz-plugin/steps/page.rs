@@ -4446,3 +4446,38 @@ fn simultaneous_releases_show_children_before_parents_and_keep_sibling_order() {
     // The intermediate pointer is already gone.
     assert_eq!(returns("24"), [(2, "p"), (1, "x")]);
 }
+
+#[test]
+fn temporary_numbers_belong_to_statements_even_on_ways_that_skip_them() {
+    let page = draw("45/unkept");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "temporary").count(), 5);
+    let mut ends: Vec<_> = marks(&doc, "dot")
+        .filter(|e| {
+            e.attribute("data-rv-label")
+                .is_some_and(|s| s.starts_with("the temporary "))
+                && e.attribute("data-rv-drop") == Some("true")
+        })
+        .map(|e| {
+            (
+                e.attribute("data-rv-line")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap(),
+                e.attribute("data-rv-label").unwrap(),
+                e.attribute("data-rv-ways").unwrap(),
+            )
+        })
+        .collect();
+    ends.sort_unstable();
+    assert_eq!(
+        ends,
+        [
+            (3, "the temporary String", "1"),
+            (5, "the temporary String₂", "2"),
+            (8, "the temporary String₃", "3"),
+            (13, "the temporary String", "1"),
+            (14, "the temporary String₂", "2"),
+        ]
+    );
+}

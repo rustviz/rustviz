@@ -33,8 +33,10 @@ pub(super) struct Function {
     pub ways: usize,
     #[serde(flatten)]
     pub body: Scope,
+    /// All tracked statement results, in order of their semicolons.
+    /// A visit can skip any number of these statements.
     #[serde(skip)]
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     /// Row boundaries inside a token are not places for statements.
     #[serde(skip)]
     pub in_comment: BTreeSet<usize>,
@@ -577,7 +579,7 @@ struct Reader<'a, 'tcx> {
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
     visible: HashMap<String, Vec<Slot>>,
-    discards: Vec<Site>,
+    discards: Vec<(Site, Kind)>,
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
@@ -979,7 +981,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if !self.file.snippet(statement).ends_with(';') {
                             return Err((UnsupportedStatement, here));
                         }
-                        self.discards.push(statement);
+                        self.discards.push((statement, value.ty.clone()));
                     }
                     Action::Evaluate(value)
                 }
@@ -1360,7 +1362,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, &r.bindings, &r.discards, r.second, block)?
+        branches::check(&scope, &r.bindings, r.second, block)?
     } else if let Some(span) = r.second {
         return Err((SecondReference, span));
     } else {

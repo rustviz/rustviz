@@ -21,6 +21,7 @@ pub(super) enum At {
     Save(Site),
     Write(Place),
     Store(Place),
+    Discard { value: Id, destroy: bool },
     Return,
 }
 
@@ -45,9 +46,20 @@ impl At {
             Write { target, .. } => Self::Write(target),
             Store { target, .. } => Self::Store(target),
             Return { .. } => Self::Return,
-            // These depend on occupancy, scope and the type of the
-            // result. The contract accounts for them separately.
-            Retire { .. } | Drop { .. } | DropThrough { .. } | Unused { .. } => return None,
+            Drop {
+                value,
+                cause: Cause::Discard,
+            } => Self::Discard {
+                value,
+                destroy: true,
+            },
+            Unused { value } => Self::Discard {
+                value,
+                destroy: false,
+            },
+            // These depend on occupancy and scope. The contract
+            // accounts for them separately.
+            Retire { .. } | Drop { .. } | DropThrough { .. } => return None,
         })
     }
 }

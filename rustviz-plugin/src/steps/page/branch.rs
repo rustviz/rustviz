@@ -97,7 +97,6 @@ struct Visit<'a> {
 // scopes and choices can all share the same instruction cut.
 fn steps(
     h: &History,
-    f: &Function,
     moments: Vec<Moment>,
     columns: &[Column],
     lost: &mut BTreeMap<Fact, BTreeSet<Slot>>,
@@ -185,7 +184,6 @@ fn steps(
         sequence.push((index, Next::Mark(m)));
     }
     debug_assert!(closes.next().is_none() && cuts.is_empty());
-    debug_assert_eq!(f.discards.len(), 0);
     sequence.sort_by_key(|(at, _)| *at);
     sequence.into_iter().map(|(_, e)| e).collect()
 }
@@ -941,8 +939,13 @@ impl Fold {
                             let before = if let Some(b) = f.bindings.get(s) {
                                 b.token.start < fork.extent.start
                             } else {
-                                self.plan.columns[s - f.bindings.len()].choice.start
-                                    <= fork.extent.start
+                                // A discarded result is received after its
+                                // operands, and ends in the same statement.
+                                // Only saved or tested results can span a fork.
+                                self.plan
+                                    .columns
+                                    .get(s - f.bindings.len())
+                                    .is_some_and(|p| p.choice.start <= fork.extent.start)
                             };
                             if before {
                                 split.insert(s);
@@ -988,14 +991,19 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
-    let mut changing = vec![BTreeMap::new(); f.bindings.len()];
+    let mut changing = vec![];
     for (i, path) in paths.iter().enumerate() {
         let bit = 1 << i;
         let h = &path.value;
         let mut b = describe::body(file, owner, heading, f, h, &fold.plan);
         if common.is_none() {
             request = project::Request::new(file, f, &b);
+            // The whole list is shared, including empty columns
+            // for discarded results on a different visit. They
+            // have no editable name even on their own visit.
+            changing.resize_with(b.columns.len(), BTreeMap::new);
         }
+        debug_assert_eq!(changing.len(), b.columns.len());
         if let Some(q) = &mut request {
             q.observe(h, &b);
         }
@@ -1016,7 +1024,6 @@ pub(super) fn describe(
             h,
             steps: steps(
                 h,
-                f,
                 std::mem::take(&mut b.moments),
                 &b.columns,
                 &mut fold.lost,

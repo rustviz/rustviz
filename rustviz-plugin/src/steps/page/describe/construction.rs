@@ -283,7 +283,7 @@ impl Book<'_> {
                 None => Delivery::Named(named(p.slot)),
             },
             Destination::Argument(i) => Delivery::Call(self.body.calls[&i].0.clone()),
-            Destination::Temporary(s) => Delivery::Named(named(s)),
+            Destination::Temporary { slot, .. } => Delivery::Named(named(slot)),
             Destination::Caller => Delivery::Caller,
             Destination::Unused => Delivery::Unused,
             _ => unreachable!("nested construction is already an input"),
@@ -309,7 +309,9 @@ impl Book<'_> {
                 }
                 vec![self.receipt(write, p, word.clone())]
             }
-            Destination::Temporary(s) => vec![self.named(s, word.clone(), Brush::Double)],
+            Destination::Temporary { slot, .. } => {
+                vec![self.named(slot, word.clone(), Brush::Double)]
+            }
             _ => vec![],
         };
         self.transfer(row, from, dest, result.moves(), word, dots);

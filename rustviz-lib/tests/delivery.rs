@@ -1658,6 +1658,16 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "unkept",
+            include_str!("../../rustviz-plugin/steps/45/unkept.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "the_semicolon",
+            include_str!("../../rustviz-plugin/steps/45/the_semicolon.rs"),
+            (5, 0, 0),
+        ),
+        (
             "turned_around",
             include_str!("../../rustviz-plugin/steps/44/turned_around.rs"),
             (3, 0, 0),

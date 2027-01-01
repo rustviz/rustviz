@@ -115,6 +115,20 @@ impl Dot {
                         },
                     "wrong test result"
                 );
+            } else if matches!(word.claim, Claim::TemporaryEnd(..)) {
+                ensure!(
+                    word.claim == common.claim
+                        && change.after.is_none()
+                        && change.destruction == Some(change.order)
+                        && matches!(
+                            visit.history.events[change.order].action,
+                            Action::Drop {
+                                cause: history::Cause::Discard,
+                                ..
+                            }
+                        ),
+                    "wrong end of discarded result"
+                );
             } else if visit.c.columns[s].result() {
                 let installed = matches!(word.claim, Claim::Install { .. });
                 ensure!(

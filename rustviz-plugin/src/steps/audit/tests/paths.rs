@@ -291,3 +291,35 @@ fn a_close_owes_the_order_as_well_as_every_receipt() {
         "wrong operation or order at close",
     );
 }
+
+#[test]
+fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
+    refused(
+        "45/the_semicolon",
+        "labels",
+        |v, h| {
+            if v == 0 {
+                let drops: Vec<_> = h
+                    .events
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, e)| {
+                        matches!(
+                            e.action,
+                            Action::Drop {
+                                cause: history::Cause::Discard,
+                                ..
+                            }
+                        )
+                        .then_some(i)
+                    })
+                    .collect();
+                let [one, two, _] = drops[..] else { panic!() };
+                assert_eq!(h.events[one].row, h.events[two].row);
+                h.events.swap(one, two);
+            }
+            None
+        },
+        "wrong occurrence on selected way",
+    );
+}
