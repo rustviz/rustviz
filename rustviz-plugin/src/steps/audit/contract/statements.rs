@@ -20,7 +20,7 @@ impl Contract {
                 );
                 let b = &f.bindings[s];
                 interval
-                    .assertions(f, h, s, a)
+                    .assertions(f, h, s, gap.cut, a)
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
                 if f.ways == 1 {
                     let claim = &interval.word.claim;
@@ -59,7 +59,14 @@ fn points_to(f: &Function, h: &Facts<'_>, a: &Answer, target: &Referent) -> bool
 }
 
 impl Interval {
-    fn assertions(&self, f: &Function, h: &Facts<'_>, s: Slot, a: &Answer) -> Result<()> {
+    fn assertions(
+        &self,
+        f: &Function,
+        h: &Facts<'_>,
+        s: Slot,
+        cut: usize,
+        a: &Answer,
+    ) -> Result<()> {
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
         };
@@ -119,12 +126,9 @@ impl Interval {
                 x == label
                     && points_to(f, h, a, target)
                     && free
-                    && available
+                    && present
                     && a.through
-                        == Some(Through {
-                            read: true,
-                            write: true,
-                        })
+                        .is_some_and(|t| t.read == a.read && (!t.write || t.read))
             }
             Line::Lost { name, line } => {
                 name == label
@@ -207,6 +211,7 @@ impl Interval {
                 // spellings of different calls still count separately.
                 let mut waiting = BTreeSet::new();
                 let mut count = 0;
+                let mut lifetime = false;
                 for d in &a.demands {
                     let Action::Borrow { access, .. } = h.events[d.issue].action else {
                         bail!("missing borrow")
@@ -216,7 +221,11 @@ impl Interval {
                         "wrong borrowed place"
                     );
                     count += match d.by {
-                        Holder::Named { .. } => 1,
+                        Holder::Named { receipt, .. } => {
+                            lifetime |= h.events[receipt+1..cut].iter().any(|e|
+                                matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt));
+                            1
+                        }
                         Holder::Argument { call, .. } => usize::from(waiting.insert(call)),
                         Holder::Storage { .. } => bail!("storage as holder"),
                     };
@@ -227,6 +236,10 @@ impl Interval {
                         .as_ref()
                         .map_or(0, |(names, _)| names.len());
                 ensure!(count == named, "missing or extra holder");
+                ensure!(
+                    lifetime == restriction.lifetime,
+                    "claim about a moved holder"
+                );
                 let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
                 let permission = if hidden.is_some() {
                     no_use

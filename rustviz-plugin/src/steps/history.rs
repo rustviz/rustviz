@@ -7,7 +7,7 @@ use super::{
 };
 use serde::Serialize;
 
-pub(super) use super::answer::{Answer, Demand, Holder, Id, Loss, State, Through};
+pub(super) use super::answer::{Answer, Demand, Holder, Id, Loss, Requirement, State, Through};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
@@ -238,6 +238,10 @@ pub(super) enum Action {
         source: Place,
         pattern: Site,
         receipt: Option<Id>,
+        /// A moved pointer is absent, but mentioning its place
+        /// still needs the lifetime of the old installation.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        former: Option<Id>,
     },
     Read {
         source: Place,
@@ -411,6 +415,11 @@ pub(super) struct Shared {
     /// The index is the identity used on the page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<LoanEnd>,
+    /// For a named receipt holding a local loan, the last dispatch
+    /// with a possible later use of that receipt. Used independently
+    /// of the lifetime of any one base in its path.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub carried: std::collections::BTreeMap<Id, usize>,
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
@@ -463,6 +472,7 @@ impl Shared {
             && self.loans.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
+            && self.carried.is_empty()
             && self.arguments.is_empty()
             && self.at_reservation.is_empty()
             && self.contents.is_empty()
@@ -600,9 +610,20 @@ impl LoanEnd {
     /// What the line links to. The object can be needed beyond
     /// the point where a restriction on a pointer to it ceases.
     pub fn demand(&self, turns: &[Turn]) -> (Id, usize) {
-        match self.last().map(|u| u.by) {
-            Some(Holder::Storage { last, .. }) => (last, usize::MAX),
-            _ => self.at(turns),
+        match self.requirement() {
+            Requirement::Use(id) => (id, usize::MAX),
+            Requirement::Entrance { turn } => (turns[turn].start, turns[turn].fork.test.end),
+        }
+    }
+
+    pub fn requirement(&self) -> Requirement {
+        match self.point {
+            End::Use(LastUse {
+                by: Holder::Storage { last, .. },
+                ..
+            }) => last,
+            End::Use(LastUse { after, .. }) => Requirement::Use(after),
+            End::Entry { turn, .. } => Requirement::Entrance { turn },
         }
     }
 

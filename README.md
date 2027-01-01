@@ -488,6 +488,10 @@ In [twice](rustviz-plugin/steps/59/letters.rs), `draft` on line 24
 means the [third declaration](rustviz-plugin/steps/59-names.md).
 Which `draft` reaches `mail`? What can Rust still
 [drop](rustviz-plugin/steps/56-drops.md) on line 29?
+In [outside](rustviz-plugin/steps/70/base_ends.rs) the name
+`p` goes away on line 12. Why is `n` [still borrowed](rustviz-plugin/steps/70-pointers.md)?
+In [turn](rustviz-plugin/steps/70/projected_test.rs) the match
+copies a number through `p`. Can the borrow end at the test?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

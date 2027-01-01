@@ -178,7 +178,7 @@ impl Markers {
             tag,
         } = *subject;
         let bad = (Branch, b[bb].terminator().source_info.span);
-        let ty = b.local_decls[place_read.local].ty;
+        let ty = place_type(b, place_read, false).ok_or(bad)?;
         let mut variants = BTreeMap::new();
         match (tag, *ty.kind()) {
             (None, ty::Bool) if matches!(targets.as_static_if(), Some((0, _, _))) => {}
@@ -317,7 +317,7 @@ impl Markers {
             matching: Some(Match {
                 span,
                 tag,
-                boolean: b.local_decls[place.local].ty.is_bool(),
+                boolean: place_type(b, place, false).ok_or(bad)?.is_bool(),
                 predicate,
                 labels,
             }),

@@ -256,16 +256,7 @@ fn dots(
         // A release is ordered immediately after its last use. The
         // two can therefore have the same event index. Only the
         // event's own change can pay for its access to the pointee.
-        let through = group.iter().any(|c| {
-            let Fact::Event(_) = c.words[0].fact else {
-                return false;
-            };
-            match &history.events[c.order].action {
-                history::Action::Load { source, .. } => source.slot == slot,
-                history::Action::Store { target, .. } => target.slot == slot,
-                _ => false,
-            }
-        });
+        let through = group.iter().any(|c| c.through(history, slot));
         ensure!(!through || group.len() == 1, "combined indirect accesses");
         let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
         grid.use_track(row, y, if through { 15 } else { 6 }, 6)?;
@@ -533,6 +524,7 @@ fn arrows(
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
             fact @ (Fact::At(_)
+            | Fact::StoreAt(_)
             | Fact::Calculated(..)
             | Fact::DirectAt(_)
             | Fact::ReleaseAt(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
@@ -652,7 +644,7 @@ fn diamond(
             let k = *c.printed.get(&key).context("unknown product mark")?;
             match key {
                 Fact::Element(_, i) => Fact::Element(k, i),
-                Fact::At(_) | Fact::Calculated(..) => Fact::Event(k),
+                Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..) => Fact::Event(k),
                 _ => bail!("wrong product mark"),
             }
         };
@@ -723,7 +715,9 @@ fn signs(
             for sentence in &tr.sign {
                 match sentence.fact {
                     Fact::Event(k) => geo.date(k, y)?,
-                    fact @ (Fact::At(_) | Fact::Calculated(..)) => geo.date(c.printed[&fact], y)?,
+                    fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
+                        geo.date(c.printed[&fact], y)?
+                    }
                     _ => {}
                 }
             }
@@ -732,7 +726,7 @@ fn signs(
             let caption = mark.caption()?;
             let event = match caption.items[0].fact {
                 Fact::Event(k) if c.printed.is_empty() => k,
-                fact @ (Fact::At(_) | Fact::Calculated(..)) => {
+                fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
                     *c.printed.get(&fact).context("sign on another path")?
                 }
                 _ => bail!("no evidence for free sign"),

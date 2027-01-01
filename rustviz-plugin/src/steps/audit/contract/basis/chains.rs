@@ -10,6 +10,9 @@ pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
     pub loans: BTreeMap<Id, Loan>,
     pub paths: BTreeMap<Id, Vec<Id>>,
+    /// Last use that actually needs the value. The region can
+    /// have a strictly later last use at a PlaceMention.
+    pub value_last: BTreeMap<Id, Id>,
     pub last: BTreeMap<Id, Id>,
     pub changes: Vec<Vec<(Id, State)>>,
     pub exit: Vec<State>,
@@ -37,6 +40,7 @@ impl Basis<'_> {
         let mut loans = BTreeMap::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         let mut last = BTreeMap::new();
+        let mut value_last = BTreeMap::new();
         let mut retired = BTreeMap::new();
         // Every named receipt with drop glue must leave exactly
         // once, by a move or by one of the two named destructions.
@@ -58,6 +62,7 @@ impl Basis<'_> {
                     "wrong reaching receipt"
                 );
                 last.insert(receipt, id);
+                value_last.insert(receipt, id);
                 Ok(())
             };
             // Keep this match exhaustive. New operations have to say
@@ -70,19 +75,21 @@ impl Basis<'_> {
                     source,
                     pattern: _,
                     receipt,
+                    former,
                 } => {
-                    let actual = match changes[source.slot].last() {
-                        Some((_, State::Full(k))) => Some(*k),
-                        Some(_) => None,
-                        None => bail!("undeclared mention"),
-                    };
-                    ensure!(receipt == actual, "wrong mentioned receipt");
-                    // No value is required. A named shared pointer
-                    // still needs a live origin.
-                    if let Some(k) = actual {
-                        if matches!(f.bindings[source.slot].ty, Kind::Shared(_)) {
-                            last.insert(k, id);
+                    let slot = source.slot;
+                    let ty = &f.bindings[slot].ty;
+                    let actual = match changes[slot].as_slice() {
+                        [.., (_, State::Full(k))] => (Some(*k), None),
+                        [.., (_, State::Full(k)), (_, State::Moved(_))] if reference(ty) => {
+                            (None, Some(*k))
                         }
+                        [] => bail!("undeclared mention"),
+                        _ => (None, None),
+                    };
+                    ensure!((receipt, former) == actual, "wrong mentioned receipt");
+                    if let Some(k) = receipt.or(former).filter(|_| reference(ty)) {
+                        last.insert(k, id);
                     }
                     continue;
                 }
@@ -284,6 +291,7 @@ impl Basis<'_> {
             references,
             loans,
             paths,
+            value_last,
             last,
             changes,
             exit,
@@ -459,13 +467,17 @@ impl Basis<'_> {
         for (issue, (when, by)) in final_use {
             let slot = s.loans[&issue].owner;
             let end = if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
-                // A retirement is a mutable local operation. Only named
-                // shared carriers cross a dispatch in the choice rule.
-                ensure!(
-                    when.1 == usize::MAX,
-                    "retired base with a dispatch endpoint"
-                );
-                LoanEnd::used(issue, at, Holder::Storage { slot, last: when.0 })
+                let last = if when.1 == usize::MAX {
+                    history::Requirement::Use(when.0)
+                } else {
+                    let Holder::Named { receipt, .. } = by else {
+                        bail!("unnamed demand at dispatch")
+                    };
+                    history::Requirement::Entrance {
+                        turn: later[&receipt].turn,
+                    }
+                };
+                LoanEnd::used(issue, at, Holder::Storage { slot, last })
             } else if when.1 == usize::MAX {
                 LoanEnd::used(issue, when.0, by)
             } else {

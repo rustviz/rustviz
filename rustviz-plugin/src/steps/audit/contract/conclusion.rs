@@ -45,6 +45,19 @@ pub(in crate::steps::audit) fn conclusion(
         rights.read() == arrivals.iter().all(|a| readable(a)),
         "wrong read permission at break"
     );
+    // The through permission, too, must hold on every arrival.
+    // A readable reference on one visit can be missing on another.
+    let through = matches!(binding.ty, Kind::Mutable(_)).then(|| crate::steps::answer::Through {
+        read: rights.read(),
+        write: rights.read()
+            && arrivals
+                .iter()
+                .all(|l| matches!(l, Line::MutableReference(..))),
+    });
+    ensure!(
+        rights.through() == through,
+        "wrong joined permission through a pointer"
+    );
     match line {
         Line::Joined(form, selected) => {
             for arrival in &arrivals {
@@ -62,18 +75,39 @@ pub(in crate::steps::audit) fn conclusion(
             }
             joined(binding, form, *rights, &arrivals, selected.is_some())
         }
-        Line::Borrowed { until, .. } => {
-            // Only the dates can vary. Compare each whole premise
+        Line::Borrowed {
+            until, restriction, ..
+        } => {
+            // A keeper might have only its lifetime left.
+            ensure!(
+                restriction.lifetime
+                    == arrivals
+                        .iter()
+                        .any(|a| matches!(a,Line::Borrowed {restriction:r,..} if r.lifetime)),
+                "wrong claim of a moved holder"
+            );
+            // Compare each whole premise
             // before collapsing distinct last uses on the same row.
             let mut dates = BTreeSet::new();
             let mut expected = line.clone();
             for premise in arrivals {
-                let Line::Borrowed { until: date, .. } = premise else {
+                let Line::Borrowed {
+                    until: date,
+                    restriction: r,
+                    ..
+                } = premise
+                else {
                     bail!("missing restriction")
                 };
-                let Line::Borrowed { until, .. } = &mut expected else {
+                let Line::Borrowed {
+                    until,
+                    restriction: limit,
+                    ..
+                } = &mut expected
+                else {
                     unreachable!()
                 };
+                limit.lifetime = r.lifetime;
                 until.clone_from(date);
                 ensure!(
                     date.len() == 1 && &expected == premise,
@@ -112,13 +146,14 @@ fn joined(
     let label = &b.label;
     let valid = match form {
         Join::MaybeEmpty(name) | Join::Unavailable { name, .. } => {
-            ensure!(!reference(&b.ty), "partly initialized pointer");
             let mut occupied = false;
             let mut vacant = false;
             let mut moves = BTreeSet::new();
             for line in arrivals {
                 match line {
                     Line::Full(..)
+                    | Line::Reference(..)
+                    | Line::MutableReference(..)
                     | Line::Shadow {
                         value: Hidden::Full,
                         ..
@@ -156,51 +191,78 @@ fn joined(
         }
         Join::InvalidOnWays {
             name,
-            owner,
-            causes,
-            possible,
+            obstacles,
+            moves,
+            empty,
         } => {
-            let mut losses = BTreeMap::<&Why, BTreeSet<usize>>::new();
-            let mut retained = false;
+            ensure!(reference(&b.ty), "obstacle on a ground value");
+            let mut lost = BTreeSet::new();
+            let mut vacant = false;
+            let mut evidence =
+                BTreeMap::<(&str, bool), (usize, BTreeMap<&Why, BTreeSet<usize>>)>::new();
             for line in arrivals {
                 match line {
                     Line::Invalid {
                         name: r,
-                        owner: x,
-                        through: false,
-                        hidden: _,
+                        owner,
+                        through,
                         cause,
                         line,
-                    } if r == name && x == owner => {
+                        ..
+                    } if r == name => {
+                        let (count, witnesses) = evidence.entry((owner, *through)).or_default();
+                        *count += 1;
                         let clause = match cause {
-                            Why::Activation(None) => &Why::Borrow,
-                            other => other,
+                            Why::Activation(None) | Why::Reservation => &Why::Borrow,
+                            _ => cause,
                         };
-                        losses.entry(clause).or_default().insert(*line);
+                        witnesses.entry(clause).or_default().insert(*line);
                     }
-                    Line::Reference(r, Referent::Local(x)) if r == name && x == owner => {
-                        retained = true
-                    }
-                    Line::Shadow {
+                    Line::Reference(..)
+                    | Line::MutableReference(..)
+                    | Line::Shadow {
                         value: Hidden::Full,
                         ..
-                    } => retained = true,
-                    _ => bail!("different holder or referent after a possible loss"),
+                    } => {}
+                    Line::Lost { line, .. }
+                    | Line::Shadow {
+                        value: Hidden::Moved(line),
+                        ..
+                    } => {
+                        lost.insert(*line);
+                    }
+                    Line::Empty(_)
+                    | Line::Shadow {
+                        value: Hidden::Empty,
+                        ..
+                    } => vacant = true,
+                    _ => bail!("lost fact at an unusable reference"),
                 }
             }
-            for (change, dates) in causes {
-                let expected = losses
-                    .remove(change)
-                    .context("invented or repeated cause")?;
+            for o in obstacles {
+                let (count, mut witnesses) = evidence
+                    .remove(&(o.owner.as_str(), o.through))
+                    .context("wrong or repeated place of loss")?;
                 ensure!(
-                    expected.into_iter().eq(dates.iter().copied()),
-                    "wrong dates of loss"
+                    o.possible == (count < arrivals.len()),
+                    "wrong certainty of loss"
                 );
+                for (change, dates) in &o.causes {
+                    let expected = witnesses
+                        .remove(change)
+                        .context("invented or repeated cause")?;
+                    ensure!(
+                        expected.into_iter().eq(dates.iter().copied()),
+                        "wrong dates of loss"
+                    );
+                }
+                ensure!(witnesses.is_empty(), "missing obstacle");
             }
             name == label
-                && !causes.is_empty()
-                && losses.is_empty()
-                && retained == *possible
+                && !obstacles.is_empty()
+                && evidence.is_empty()
+                && vacant == *empty
+                && lost.into_iter().eq(moves.iter().copied())
                 && !rights.read()
         }
         Join::EitherOwner {

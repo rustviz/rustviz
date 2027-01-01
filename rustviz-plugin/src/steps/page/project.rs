@@ -57,8 +57,8 @@ impl Request {
             }
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
-            At(_) | Calculated(..) | DirectAt(_) | ReleaseAt(..) | OneEnd(..) | Prior(_)
-            | Way(..) => {
+            At(_) | Calculated(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | StorageAt(..)
+            | OneEnd(..) | Prior(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }

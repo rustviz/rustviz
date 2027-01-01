@@ -129,7 +129,10 @@ impl<'a> Member<'a> {
             for event in h.events {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
-                | history::Action::Mention { source, .. } = event.action
+                | history::Action::Mention { source, .. }
+                | history::Action::Load { source, .. }
+                | history::Action::Store { target: source, .. }
+                | history::Action::DropThrough { target: source, .. } = event.action
                 {
                     let through = &mut reads_through[source.slot];
                     *through = (*through).max(source.token.first);

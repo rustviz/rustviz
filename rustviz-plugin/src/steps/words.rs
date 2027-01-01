@@ -335,6 +335,8 @@ pub struct Restriction {
     /// At least one holder keeps an ancestor alive, or has only
     /// the shared reference produced by a weakening.
     pub indirect: bool,
+    /// A lifetime can be needed after a pointer has been moved.
+    pub lifetime: bool,
 }
 
 /// Only a construction with checked contents can claim a particular
@@ -428,6 +430,7 @@ fn replacement(owner: Option<&str>, transfer: String) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum ReadFor {
     Transfer(To),
+    Test,
     Calculation,
     Assignment,
     Unused,
@@ -488,6 +491,16 @@ pub enum Line {
     },
 }
 
+/// First conflicts on one and the same place. A reborrow can
+/// become unusable either at its own base or at an earlier one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Obstruction {
+    pub owner: String,
+    pub through: bool,
+    pub causes: Vec<(Change, Vec<usize>)>,
+    pub possible: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Join {
     /// The same installed name with a different referent.
@@ -504,9 +517,9 @@ pub enum Join {
     },
     InvalidOnWays {
         name: String,
-        owner: String,
-        causes: Vec<(Change, Vec<usize>)>,
-        possible: bool,
+        obstacles: Vec<Obstruction>,
+        moves: Vec<usize>,
+        empty: bool,
     },
     MaybeEmpty(String),
     Unavailable {
@@ -566,6 +579,7 @@ pub enum Claim {
     OneReturn(String),
     SelectedEnd(String),
     Away {
+        access: Borrowing,
         names: Vec<String>,
         owner: String,
         still: Option<BorrowedPlace>,
@@ -594,6 +608,7 @@ pub enum Claim {
     Mention {
         name: String,
         reference: bool,
+        pointer_moves: bool,
     },
     Then,
     Else,
@@ -721,7 +736,7 @@ impl Change {
     /// is identical to that for a direct mutable borrow. Keep the
     /// distinct causes until the final grouping by phrase.
     pub fn phrase_key(&self) -> &Self {
-        if matches!(self, Self::Activation(None)) {
+        if matches!(self, Self::Activation(None) | Self::Reservation) {
             &Self::Borrow
         } else {
             self
@@ -738,13 +753,15 @@ impl Change {
             (Self::Borrow | Self::Activation(_) | Self::Reservation, false) => {
                 "was borrowed mutably"
             }
-            (Self::Borrow | Self::Activation(_), true) => "been borrowed mutably",
+            (Self::Borrow | Self::Activation(_) | Self::Reservation, true) => {
+                "been borrowed mutably"
+            }
             (Self::Read, false) => "was read",
             (Self::SharedBorrow, false) => "was borrowed immutably",
             (Self::Update, false) => "was updated",
-            (Self::Read | Self::SharedBorrow | Self::Update | Self::Reservation, true) => {
-                unreachable!("choices have no such reference holders")
-            }
+            (Self::Read, true) => "been read",
+            (Self::SharedBorrow, true) => "been borrowed immutably",
+            (Self::Update, true) => "been updated",
         };
         let when = dates(lines);
         match self {
@@ -792,20 +809,38 @@ impl Join {
             }
             InvalidOnWays {
                 name,
-                owner,
-                causes,
-                possible,
+                obstacles,
+                moves,
+                empty,
             } => {
-                let may = if *possible { "may have " } else { "" };
-                let mut text = format!("{owner} {may}");
-                for (i, (cause, lines)) in causes.iter().enumerate() {
-                    if i != 0 {
-                        if matches!(causes[i - 1].0, Change::Activation(Some(_))) {
-                            text.push(',');
-                        }
-                        text.push_str(" or ");
+                let mut text = String::new();
+                if *empty {
+                    text.push_str(&format!("{name} may have no value yet. "));
+                }
+                if !moves.is_empty() {
+                    text.push_str(&format!("{name} may have moved {}. ", dates(moves)));
+                }
+                for (index, obstruction) in obstacles.iter().enumerate() {
+                    if index > 0 {
+                        text.push_str(". ");
                     }
-                    text.push_str(&cause.phrase(*possible, lines));
+                    let Obstruction {
+                        owner,
+                        through,
+                        causes,
+                        possible,
+                    } = obstruction;
+                    text.push_str(&subject(owner, *through));
+                    text.push_str(if *possible { " may have " } else { " " });
+                    for (i, (cause, lines)) in causes.iter().enumerate() {
+                        if i != 0 {
+                            if matches!(causes[i - 1].0, Change::Activation(Some(_))) {
+                                text.push(',');
+                            }
+                            text.push_str(" or ");
+                        }
+                        text.push_str(&cause.phrase(*possible, lines));
+                    }
                 }
                 let here = if hidden || allowed.offers_assignment() {
                     ""
@@ -892,7 +927,18 @@ impl Line {
                         } else {
                             "is borrowed mutably by"
                         };
-                        let mut sentence = format!("{what} {how} {by}");
+                        let mut sentence = if restriction.lifetime {
+                            format!(
+                                "Rust still needs the mutable borrow of {} for {by}",
+                                Borrowing {
+                                    through,
+                                    kind: *kind
+                                }
+                                .target(owner)
+                            )
+                        } else {
+                            format!("{what} {how} {by}")
+                        };
                         if !through && hidden.is_none() && !allowed.read() {
                             sentence.push_str(&format!(", so you can’t use {owner} here"));
                         }
@@ -985,6 +1031,7 @@ impl Claim {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
                 }
+                ReadFor::Test => format!("{} for this test.", purpose.copied("")),
                 ReadFor::Calculation => format!("{} for this calculation.", purpose.copied("")),
                 ReadFor::Assignment => format!("{} before the assignment.", purpose.copied("")),
                 ReadFor::Unused => format!("{} and the copy isn’t kept.", purpose.copied("")),
@@ -1183,6 +1230,7 @@ impl Claim {
                 end_of_borrow(owner, *access, *still)
             ),
             Away {
+                access,
                 names,
                 owner,
                 still,
@@ -1193,17 +1241,19 @@ impl Claim {
                 } else {
                     "aren’t"
                 };
-                let end = if still.is_some() {
-                    end_of_borrow(owner, Borrowing::SHARED, *still)
+                let end = if still.is_some() || *access != Borrowing::SHARED {
+                    end_of_borrow(owner, *access, *still)
                 } else {
                     format!("the immutable borrow of {owner} ends here.")
                 };
                 format!("On this way {last} {verb} used any more, so {end}")
             }
             Test(x) => format!("{x} is read here."),
-            Mention { name, reference } => {
+            Mention { name, reference, pointer_moves } => {
                 let mut text = format!("This pattern doesn’t read {name}.");
-                if *reference {
+                if *pointer_moves {
+                    text.push_str(" Rust still checks the lifetime of the reference.");
+                } else if *reference {
                     text.push_str(" The reference still has to be valid here.");
                 }
                 text
@@ -1364,10 +1414,6 @@ pub enum Notice {
     ChosenUse,
     ChosenLocal,
     ExistingReference,
-    MissingElse,
-    ReferenceBlock,
-    MutableLocal,
-    Dereference,
     UnitArgument,
     FormatArgument,
     VectorRepeat,
@@ -1427,10 +1473,6 @@ impl Notice {
             Self::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
             Self::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
             Self::ExistingReference => "an arm passes on an existing reference",
-            Self::MissingElse => "an `if` without an `else` assigns a reference",
-            Self::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
-            Self::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
-            Self::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
             Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Self::FormatArgument => "this version needs a variable name for each formatting argument",
             Self::VectorRepeat => "this version doesn’t show `vec![value; count]`",

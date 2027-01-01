@@ -27,6 +27,67 @@ pub(super) fn check(
         return Ok(());
     }
 
+    // A write through a pointer replaces the referent. Every visit
+    // reaches the same initialized object type and owes a drop if
+    // and only if that type needs one. Its statement includes both
+    // actions. There is no preceding replacement of the pointer.
+    if !end
+        && dot.changes.iter().any(|&(v, i)| {
+            let visit = &visits[v];
+            visit.c.columns[s].changes[i].through(&visit.history, s)
+        })
+    {
+        let Kind::Mutable(ty) = &b.ty else {
+            bail!("drop through an immutable place")
+        };
+        ensure!(
+            drops(&Kind::Value(ty.clone()))
+                && dot.destroyed == dot.ways
+                && caption.items.len() == 1,
+            "partial or repeated indirect drop"
+        );
+        for &(v, i) in &dot.changes {
+            let visit = &visits[v];
+            let c = &visit.c.columns[s].changes[i];
+            let d = c.destruction.context("missing indirect drop")?;
+            let h = &visit.history;
+            let Action::Store {
+                target, receipt, ..
+            } = h.events[c.order].action
+            else {
+                bail!("projected drop without a store")
+            };
+            let (object, _) = h.indirect.get(&c.order).context("missing referent")?;
+            let (shown, ty) = match &c.words[0].claim {
+                Claim::IndirectWrite(p, ty, _)
+                | Claim::Finish {
+                    to: crate::steps::words::Delivery::Through(p),
+                    ty,
+                    ..
+                } => (p, ty),
+                _ => bail!("missing projected delivery"),
+            };
+            ensure!(
+                d < c.order
+                    && target.slot == s
+                    && h.events[d].action == Action::DropThrough { target, receipt }
+                    && shown == object
+                    && drops(ty),
+                "drop of a different object"
+            );
+            let owner = object
+                .owner
+                .as_ref()
+                .map_or_else(String::new, |v| format!(" of {v}"));
+            ensure!(
+                caption.items[0]
+                    .text
+                    .starts_with(&format!("The old value{owner} is dropped. Then ")),
+                "wrong order of referent replacement"
+            );
+        }
+        return Ok(());
+    }
     let mut empty = false;
     let mut destroyed = 0;
     let mut moves = BTreeSet::new();
@@ -82,7 +143,14 @@ pub(super) fn check(
     ensure!(dot.destroyed == destroyed, "drops on different visits");
     let item = caption.items.first().context("missing statement")?;
     let text = if end {
-        ensure!(caption.items.len() == 1, "additional end claim");
+        ensure!(
+            caption.items.len() == 1
+                || (caption.items.len() == 2
+                    && matches!(caption.items[1].fact,Fact::StorageAt(slot,n) if slot==s&&n>0)
+                    && matches!(b.ty, Kind::Mutable(_))
+                    && destroyed == 0),
+            "additional end claim"
+        );
         item.text
             .strip_prefix(&b.label)
             .and_then(|s| s.strip_prefix(" goes out of scope."))

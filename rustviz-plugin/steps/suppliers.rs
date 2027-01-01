@@ -259,9 +259,9 @@ fn parameter(mut r:&str) { r="new"; }
         json!([
             null,
             null,
-            "MissingElse",
+            null,
             "ChosenUse",
-            "ReferenceBlock",
+            "Outside",
             "IfArgument",
             "MatchArgument",
             "SecondReference"

@@ -354,7 +354,10 @@ impl Track {
             || dots.iter().flat_map(|d| &d.words).any(|w| {
                 matches!(
                     w.fact,
-                    Fact::Release(_) | Fact::ReleaseAt(..) | Fact::Storage(..)
+                    Fact::Release(_)
+                        | Fact::ReleaseAt(..)
+                        | Fact::Storage(..)
+                        | Fact::StorageAt(..)
                 )
             })
     }

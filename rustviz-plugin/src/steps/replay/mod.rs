@@ -806,6 +806,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                     token,
                 };
                 let receipt = self.named[m.slot];
+                let former =
+                    if receipt.is_none() && self.outline.vars[m.slot].kind.is_mutable_reference() {
+                        self.events.iter().rev().find_map(|e| match e.action {
+                            Read {
+                                source,
+                                receipt,
+                                mode: Mode::Move,
+                            } if source.slot == m.slot => Some(receipt),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    };
                 self.record(
                     m.subject.end,
                     token.first,
@@ -813,6 +826,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         source,
                         pattern: m.pattern,
                         receipt,
+                        former,
                     },
                 );
             }
@@ -1298,7 +1312,7 @@ pub(super) fn check(
             .visit(&path.value, &mut census)
     })?;
     let verified = census.verify(tcx, &facts.body)?;
-    loans::coverage(tcx, &facts, &proofs)?;
+    loans::coverage(tcx, &facts, &mut proofs)?;
     if proofs.len() > 1 {
         control::join(&verified, program, &mut proofs)?;
     }

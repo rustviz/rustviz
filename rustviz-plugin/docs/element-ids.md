@@ -126,6 +126,20 @@ there, in place of one event id. `data-rv-drop` is `true` for the full
 set or `may` for a proper subset. Neither attribute occurs on a dot
 with no destruction.
 
+[Pointers in arms](../steps/70-pointers.md) use `StoreAt(offset)`
+for the fact of an indirect store or of the receipt of a saved copy.
+The offset selects the target token. This separates the store from
+the copy in `*p += 1` or `n = *r`. A single transfer can still carry
+both ends under the supplier’s key. `StorageAt([slot,length])` on
+an intermediate pointer’s close accounts for a run of restrictions
+ending with that slot. `Storage.last` is the last requirement for
+the object. It is an operation number or `{"turn":i}` for an entrance.
+`shared.carried` indexes the last dispatch with a possible later
+use of each named receipt of a local loan. A test itself can use
+the pointer. Only uses after that test count here. A `Mention`
+with a `former` receipt needs the lifetime after a move without
+reading the moved value.
+
 For a branching body use the start byte of the constructor head
 in `d{owner}-{offset}`, `ResultType(offset)` and `Element([offset,index])`.
 The head of a tuple is its opening parenthesis inside any grouping.

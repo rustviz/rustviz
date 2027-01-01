@@ -47,14 +47,6 @@ impl<'tcx> Search<'_, 'tcx> {
         if l.init.is_some() {
             self.initialized.insert(id);
         }
-        if matches!(self.types.pat_ty(l.pat).kind(), ty::Ref(_, _, m) if m.is_mut()) {
-            self.record(l.pat.span, MutableLocal);
-        }
-        if let Some(e) = l.init {
-            if matches!(e.kind, E::Block(..)) && self.types.expr_ty(e).is_ref() {
-                self.record(e.span, ReferenceBlock);
-            }
-        }
     }
 
     pub(super) fn address(&mut self, e: &hir::Expr<'_>) {
@@ -66,14 +58,6 @@ impl<'tcx> Search<'_, 'tcx> {
                         .is_some_and(|id| self.initialized.contains(&id)) =>
             {
                 self.record(lhs.span, SecondReference)
-            }
-            E::Unary(hir::UnOp::Deref, x)
-                if self.types.expr_ty(x).is_ref() && self.local(x).is_some() =>
-            {
-                self.record(e.span, Dereference)
-            }
-            E::Block(..) if matches!(self.types.expr_ty(e).kind(), ty::Ref(_, _, m) if m.is_mut()) => {
-                self.record(e.span, MutableBlock)
             }
             E::If(..) if self.part => self.record(e.span, IfArgument),
             E::Match(..) if self.part && branch(e) => self.record(e.span, MatchArgument),
@@ -154,10 +138,6 @@ impl<'tcx> Search<'_, 'tcx> {
                 }
             };
             let sources = match choice.kind {
-                E::If(_, yes, None) if install && deliveries(yes).is_some() => {
-                    self.record(choice.span, MissingElse);
-                    continue;
-                }
                 E::If(_, a, Some(b)) => [a, b]
                     .into_iter()
                     .map(deliveries)

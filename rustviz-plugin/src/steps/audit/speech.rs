@@ -279,12 +279,18 @@ impl Reader<'_> {
                     self.target(x, limit.through)?;
                 }
                 BorrowKind::Mutable => {
-                    self.subject(x, limit.through)?;
-                    self.take(if y.len() == 1 && !limit.indirect {
-                        " is borrowed mutably by "
+                    if limit.lifetime {
+                        self.take("Rust still needs the mutable borrow of ")?;
+                        self.target(x, limit.through)?;
+                        self.take(" for ")?;
                     } else {
-                        " is still borrowed mutably through "
-                    })?;
+                        self.subject(x, limit.through)?;
+                        self.take(if y.len() == 1 && !limit.indirect {
+                            " is borrowed mutably by "
+                        } else {
+                            " is still borrowed mutably through "
+                        })?;
+                    }
                     self.list(y)?;
                     if !limit.through && !hidden {
                         self.take(format!(", so you can’t use {x} here"))?;
@@ -498,9 +504,7 @@ impl Reader<'_> {
             } else {
                 " went out of scope"
             })?,
-            Change::Borrow | Change::Activation(_) | Change::Reservation
-                if !possible || !matches!(cause, Change::Reservation) =>
-            {
+            Change::Borrow | Change::Activation(_) | Change::Reservation => {
                 self.take(if possible {
                     " been borrowed mutably"
                 } else {
@@ -512,10 +516,14 @@ impl Reader<'_> {
                     self.take("’s arguments were ready,")?;
                 }
             }
-            Change::SharedBorrow if !possible => self.take(" was borrowed immutably")?,
-            Change::Read if !possible => self.take(" was read")?,
-            Change::Update if !possible => self.take(" was updated")?,
-            _ => bail!("mutable reference in a choice"),
+            Change::SharedBorrow | Change::Read | Change::Update => {
+                self.take(if possible { " been" } else { " was" })?;
+                self.take(match cause {
+                    Change::SharedBorrow => " borrowed immutably",
+                    Change::Read => " read",
+                    _ => " updated",
+                })?;
+            }
         }
         self.dates(lines)
     }
@@ -630,22 +638,40 @@ impl Reader<'_> {
             }
             Join::InvalidOnWays {
                 name,
-                owner,
-                causes,
-                possible,
+                obstacles,
+                moves,
+                empty,
             } => {
-                ensure!(!causes.is_empty(), "missing cause of loss");
-                self.take(owner)?;
-                if *possible {
-                    self.take(" may have")?;
+                if *empty {
+                    self.take(format!("{name} may have no value yet. "))?;
                 }
-                let mut comma = false;
-                for (index, (cause, lines)) in causes.iter().enumerate() {
-                    if index > 0 {
-                        self.take(if comma { ", or" } else { " or" })?;
+                if !moves.is_empty() {
+                    self.take(format!("{name} may have moved"))?;
+                    self.dates(moves)?;
+                    self.take(". ")?;
+                }
+                ensure!(!obstacles.is_empty(), "no obstacle");
+                for (i, o) in obstacles.iter().enumerate() {
+                    if i != 0 {
+                        self.take(". ")?;
                     }
-                    self.change(cause, *possible, lines)?;
-                    comma = matches!(cause, Change::Activation(Some(_)));
+                    ensure!(!o.causes.is_empty(), "missing cause of loss");
+                    if o.through {
+                        self.take(format!("What {} points to", o.owner))?;
+                    } else {
+                        self.take(&o.owner)?;
+                    }
+                    if o.possible {
+                        self.take(" may have")?;
+                    }
+                    let mut comma = false;
+                    for (index, (cause, lines)) in o.causes.iter().enumerate() {
+                        if index > 0 {
+                            self.take(if comma { ", or" } else { " or" })?;
+                        }
+                        self.change(cause, o.possible, lines)?;
+                        comma = matches!(cause, Change::Activation(Some(_)));
+                    }
                 }
                 self.take(format!(", so you can’t use {name}"))?;
                 if !hidden && !self.offer(" until you assign it a new value", allowed)? {
@@ -795,6 +821,7 @@ impl Reader<'_> {
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {
                     ReadFor::Transfer(to) => (Some(to), ""),
+                    ReadFor::Test => (None, " for this test"),
                     ReadFor::Calculation => (None, " for this calculation"),
                     ReadFor::Unused => (None, " and the copy isn’t kept"),
                     ReadFor::Assignment => (None, " before the assignment"),
@@ -881,9 +908,16 @@ impl Reader<'_> {
             }
             Empty(x) => self.take(format!("{x} has no value yet"))?,
             Test(x) => self.take(format!("{x} is read here"))?,
-            Mention { name, reference } => {
+            Mention {
+                name,
+                reference,
+                pointer_moves,
+            } => {
                 self.take(format!("This pattern doesn’t read {name}"))?;
-                if *reference {
+                if *pointer_moves {
+                    ensure!(*reference, "moving reference kind");
+                    self.take(". Rust still checks the lifetime of the reference")?;
+                } else if *reference {
                     self.take(". The reference still has to be valid here")?;
                 }
             }
@@ -1148,6 +1182,7 @@ impl Reader<'_> {
                 "The immutable borrow of {owner} ends here on this way"
             ))?,
             Away {
+                access,
                 names,
                 owner,
                 still,
@@ -1160,9 +1195,8 @@ impl Reader<'_> {
                     " aren’t"
                 })?;
                 self.take(" used any more, so ")?;
-                if let Some(place) = still {
-                    ensure!(*place == BorrowedPlace::Binding, "indirect loan at a split");
-                    self.end(owner, Borrowing::SHARED, *still)?;
+                if still.is_some() || access.through || access.kind != BorrowKind::Shared {
+                    self.end(owner, *access, *still)?;
                 } else {
                     self.take(format!("the immutable borrow of {owner} ends here"))?;
                 }
@@ -1267,10 +1301,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
         Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
         Notice::ExistingReference => "an arm passes on an existing reference",
-        Notice::MissingElse => "an `if` without an `else` assigns a reference",
-        Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
-        Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
-        Notice::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
@@ -1407,6 +1437,7 @@ mod tests {
                         through: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,
+                        lifetime: false,
                     },
                     owner: "pen".into(),
                     holders: vec![],

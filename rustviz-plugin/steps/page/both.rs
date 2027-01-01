@@ -236,17 +236,14 @@ fn two_shared_references_can_differ_on_assignment() {
 }
 
 #[test]
-fn the_larger_rules_for_pointers_do_not_spread_to_choices() {
+fn a_straight_pointer_operation_is_admitted_in_an_arm() {
     let page = draw("36/separate_functions");
     let items = page["inventory"].as_array().unwrap();
     assert_eq!(items.len(), 8);
     for item in items {
         let name = item["name"].as_str().unwrap();
-        assert_eq!(
-            item["drawn"],
-            matches!(name, "add" | "call" | "pointer"),
-            "{name}"
-        );
+        assert_eq!(item["drawn"], true, "{name}");
+        assert_eq!(item["decision"], "Inside", "{name}");
     }
 }
 
@@ -353,4 +350,165 @@ fn an_offer_after_an_optional_first_write_is_for_this_spelling() {
                     && s["suggested_replacement"] == "mut "
             })
     }));
+}
+
+#[test]
+fn a_base_can_close_before_the_alternatives_for_its_reborrow() {
+    let src = include_str!("../70/base_ends.rs");
+    let rows = checked("70/base_ends");
+    let ways = &rows[1]["values"]["Ok"];
+    for (i, last) in [json!(10), json!({"turn":0})].into_iter().enumerate() {
+        let h = &ways[i]["value"];
+        let ends = &h["shared"]["ends"];
+        assert_eq!(
+            ends[0],
+            json!({"issue":6,"after":8,"by":{"Storage":{"slot":3,"last":last}}})
+        );
+        assert_eq!(ends[1]["issue"], 3);
+        assert_eq!(h["shared"]["carried"], json!({"7":0}));
+        assert_eq!(gap(h, 13)[1]["read"], false);
+    }
+    let here = &ways[0]["value"];
+    check_edit(
+        src,
+        here,
+        13,
+        1,
+        "read",
+        "let _ = &n;",
+        &[("E0502", 13, 10)],
+    );
+    check_edit(src, here, 13, 2, "through.write", "*q = 2;", &[]);
+    check_edit(src, here, 16, 1, "assign", "n = 2;", &[]);
+    let page = draw("70/base_ends");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let close = marks(&d, "dot").find(|&m| at(m, "12", "p")).unwrap();
+    assert_eq!(close.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        details(close)["items"][1]["fact"],
+        json!({"StorageAt":[3,1]})
+    );
+    assert_eq!(
+        close.attribute("data-tooltip-text"),
+        Some("p goes out of scope. n stays borrowed, because q is still used.")
+    );
+}
+
+#[test]
+fn a_mention_after_a_move_can_still_keep_the_loan_live() {
+    let src = include_str!("../70/mentioned_pointer.rs");
+    let rows = checked("70/mentioned_pointer");
+    let uses = &rows[1]["values"]["Ok"][0]["value"];
+    let event = &uses["events"][9];
+    assert_eq!(event["op"], "Mention");
+    assert!(event["receipt"].is_null());
+    assert_eq!(event["former"], 3);
+    check_edit(
+        src,
+        uses,
+        14,
+        1,
+        "read",
+        "let _ = &n;",
+        &[("E0502", 14, 12)],
+    );
+    check_edit(
+        src,
+        uses,
+        14,
+        2,
+        "read",
+        "let _ = &p;",
+        &[("E0382", 14, 13)],
+    );
+    check_edit(src, uses, 14, 3, "through.write", "*q = 3;", &[]);
+    check_edit(src, uses, 16, 1, "read", "let _ = &n;", &[]);
+    let page = draw("70/mentioned_pointer");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let after = marks(&d, "line").find(|&m| at(m, "13", "n")).unwrap();
+    assert_eq!(after.attribute("data-tooltip-text"),Some("Rust still needs the mutable borrow of n for p, so you can’t use n here. This borrow ends on L14 or L15."));
+}
+
+#[test]
+fn only_the_arm_writing_through_the_pointer_drops_the_old_value() {
+    let src = include_str!("../70/targets.rs");
+    let rows = checked("70/targets");
+    let paths = &rows[3]["values"]["Ok"];
+    let replace = &paths[0]["value"];
+    let skip = &paths[1]["value"];
+    for event in [8, 9] {
+        assert_eq!(
+            replace["shared"]["contents"][event.to_string()],
+            json!({"root":1,"since":1})
+        );
+    }
+    assert_eq!(
+        replace["shared"]["contents"]["10"],
+        json!({"root":1,"since":9})
+    );
+    assert!(skip["shared"].get("contents").is_none());
+    let uses = skip["shared"]["ends"][0]["departed"][0]["uses"]
+        .as_array()
+        .unwrap();
+    assert_eq!(uses.len(), 1);
+    let first = uses[0]["start"].as_u64().unwrap() as usize;
+    assert_eq!(&src[first - 1..first + 1], "*p");
+    check_edit(
+        src,
+        replace,
+        31,
+        1,
+        "read",
+        "let _ = &n;",
+        &[("E0502", 31, 29)],
+    );
+    check_edit(src, replace, 33, 1, "read", "let _ = &n;", &[]);
+    let page = draw("70/targets");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let dot = marks(&d, "dot")
+        .find(|&m| at(m, "31", "p") && m.has_attribute("data-rv-drop"))
+        .unwrap();
+    assert_eq!(dot.attribute("data-rv-ways"), Some("1"));
+    assert_eq!(dot.attribute("data-rv-drop-ways"), Some("1"));
+    assert_eq!(
+        dot.attribute("data-tooltip-text"),
+        Some("The old value of n is dropped. Then the value from s moves into n through p.")
+    );
+}
+
+#[test]
+fn the_match_copies_through_the_pointer_once_before_dispatch() {
+    let rows = checked("70/projected_test");
+    let matched = &rows[1]["values"]["Ok"];
+    for path in matched.as_array().unwrap() {
+        let h = &path["value"];
+        assert_eq!(h["turns"][0]["input"], json!({"From":4}));
+        assert_eq!(h["events"][4]["op"], "Load");
+        assert!(h["shared"].get("carried").is_none());
+        assert_eq!(h["shared"]["ends"][0]["after"], 4);
+    }
+    // From the outer entrance both instructions of the inner
+    // test link one token. The inner entrance has only
+    // the later write to point to.
+    let nested = &rows[2]["values"]["Ok"];
+    for (index, wanted) in [(0, vec![25]), (2, vec![25]), (3, vec![23, 25])] {
+        let end = &nested[index]["value"]["shared"]["ends"][0];
+        assert_eq!(end["turn"], usize::from(index != 3));
+        let dates: Vec<_> = end["departed"][0]["uses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["first"].as_u64().unwrap())
+            .collect();
+        assert_eq!(dates, wanted);
+    }
+    let page = draw("70/projected_test");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let tests: Vec<_> = marks(&d, "dot")
+        .filter(|m| {
+            m.attribute("data-tooltip-text") == Some("k is copied through p for this test.")
+        })
+        .map(|m| m.attribute("data-rv-line").unwrap())
+        .collect();
+    assert_eq!(tests, ["13", "23", "34", "44"]);
 }

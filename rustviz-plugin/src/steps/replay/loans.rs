@@ -5,6 +5,7 @@ mod activation;
 mod calls;
 mod conflicts;
 mod contents;
+mod departures;
 mod format;
 mod invalidations;
 mod relations;
@@ -29,6 +30,8 @@ pub(super) struct Evidence {
     /// in the graph comparison, not in the public trace.
     #[serde(skip)]
     at: BTreeMap<Location, Primary>,
+    #[serde(skip)]
+    departures: departures::Index,
     /// Prefix lengths through the storage ends of private bases.
     #[serde(skip)]
     pub(super) private_ends: BTreeSet<usize>,
@@ -267,8 +270,9 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
 pub(super) fn coverage<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &BodyWithBorrowckFacts<'tcx>,
-    paths: &super::Paths<super::Proof>,
+    paths: &mut super::Paths<super::Proof>,
 ) -> Check<()> {
+    departures::complete(paths)?;
     let map = facts.borrow_set.location_map();
     let mut covered = BTreeSet::new();
     let mut all = BTreeMap::<Location, Primary>::new();
@@ -380,6 +384,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.intervals(m.tcx, h)?;
     walk.losses(h, input)?;
     walk.questions(m, h)?;
+    walk.evidence.departures.index(m, h, &walk.live)?;
     Ok(walk.evidence)
 }
 
@@ -1055,17 +1060,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .get(&self.evidence.issues[&issue].index)
                     .filter(|&&step| step > i)
                     .ok_or(bad(i, "storage kill without a later use"))?;
-                let usage = self
-                    .reason(h, issue, step)?
-                    .last()
-                    .ok_or(bad(i, "storage kill without a later operation"))?;
+                let usage = self.reason(h, issue, step)?.requirement();
                 h.shared.ends.push(LoanEnd::used(
                     issue,
                     at,
-                    Holder::Storage {
-                        slot,
-                        last: usage.after,
-                    },
+                    Holder::Storage { slot, last: usage },
                 ));
                 self.evidence.ends.push(Transition {
                     issue,
@@ -1094,7 +1093,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(())
     }
 
-    fn reason(&self, h: &History, issue: Id, i: usize) -> Check<LoanEnd> {
+    fn reason(&mut self, h: &History, issue: Id, i: usize) -> Check<LoanEnd> {
         // A decision can remove the remaining use-live reasons.
         // A real walk can lose the loan at either edge of an empty
         // candidate. Audit the precise transition above; the common
@@ -1106,39 +1105,34 @@ impl<'tcx> Walk<'_, 'tcx> {
             let switch = v.first.checked_sub(1).ok_or(Error::Choices)?;
             let mut departed = Vec::new();
             for (&l, c) in &self.carriers {
-                if c.origin != Origin::Issue(issue) || !c.live(switch) {
+                if !c.trail.contains(&self.evidence.issues[&issue].index)
+                    || !c.live(switch)
+                    || !self.live.across(l, self.path[switch])
+                {
                     continue;
                 }
                 let receipt = c.receipt.ok_or(bad(i, "unnamed carrier at dispatch"))?;
                 let slot = self.outline.named(l).ok_or(Error::Binding)?;
-                let mut uses = Vec::new();
-                for p in self.live.from(l, self.path[switch]) {
-                    let token = if let Some(&(
-                        id,
-                        crate::steps::formatting::instructions::Role::Address(j),
-                    )) = self.formats.steps.get(&p)
-                    {
-                        let input = &self.formats.calls[id].addresses[j];
-                        if input.source != l {
-                            return Err(bad(i, "wrong formatting use"));
-                        }
-                        input.token
-                    } else {
-                        super::token(self.file, self.facts.body.source_info(p).span, false)?
-                    };
-                    uses.push(token);
-                }
+                let uses = self.live.after(l, self.path[switch]);
                 if uses.is_empty() || c.live(v.entry) {
                     return Err(bad(i, "no departing demand"));
                 }
-                uses.sort_by_key(|u| u.start);
+                self.evidence.departures.note(turn, slot, uses)?;
                 departed.push(Departed {
                     slot,
                     receipt,
-                    uses,
+                    uses: vec![], // resolved on the paths that take those instructions
                 });
             }
             if departed.is_empty() {
+                // A switch can itself copy through a pointer. Its
+                // final use is then on the test, before the fork.
+                if i == switch
+                    && matches!(h.turns[turn].input, Input::From(k)
+                    if self.events(i).contains(&k) && matches!(h.events[k].action, Load{..}))
+                {
+                    break;
+                }
                 return Err(bad(i, "missing entrance witness"));
             }
             departed.sort_by_key(|a| (a.slot, a.receipt));
@@ -1177,6 +1171,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     } => (source.slot, receipt),
                     Mention {
                         source,
+                        former: Some(receipt),
+                        ..
+                    }
+                    | Mention {
+                        source,
                         receipt: Some(receipt),
                         ..
                     } => (source.slot, receipt),
@@ -1193,6 +1192,16 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     fn questions(&self, m: &Machine<'_, '_>, h: &mut History) -> Check<()> {
+        for (turn, visit) in self.visits.iter().enumerate() {
+            let test = visit.first.checked_sub(1).ok_or(Error::Choices)?;
+            for (&l, c) in &self.carriers {
+                if let (Some(id), Origin::Issue(_)) = (c.receipt, c.origin) {
+                    if c.live(test) && self.live.across(l, self.path[test]) {
+                        h.shared.carried.insert(id, turn);
+                    }
+                }
+            }
+        }
         let mut last_issue = BTreeMap::new();
         for (&issue, loan) in &h.shared.loans {
             last_issue.insert(loan.receipt, issue);
@@ -1231,7 +1240,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .binary_search(&slot)
                         .map_err(|_| bad(lo, "carrier is out of scope"))?;
                     let receipt = c.receipt.ok_or(bad(lo, "named carrier"))?;
-                    if g.slots[pos].state != State::Full(receipt) {
+                    let supplied = match g.slots[pos].state {
+                        State::Full(id) => id == receipt,
+                        State::Empty => false,
+                        State::Moved(k) => {
+                            !self.live.requires_value(local, self.path[lo])
+                                && matches!(h.events[k].action, Read {source, receipt: r, mode: Mode::Move}
+                                if source.slot == slot && r == receipt)
+                        }
+                    };
+                    if !supplied {
                         return Err(bad(lo, "wrong reference at gap"));
                     }
                     Holder::Named { slot, receipt }

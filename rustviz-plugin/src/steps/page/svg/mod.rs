@@ -478,7 +478,7 @@ impl Artist<'_> {
         let attrs = self.attributes("dot", d.row, d.row, &d.item.words) + &masks(d.ways);
         let mut possible = false;
         let drop = if let Some(b) = &self.fig.body.branches {
-            let key = d.item.words.last().unwrap().fact;
+            let key = d.item.payment();
             b.drops.get(&(d.item.slot, key)).map(|&mask| {
                 possible = mask != d.ways;
                 let certainty = if possible { "may" } else { "true" };

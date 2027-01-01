@@ -188,7 +188,14 @@ impl<'a> Ink<'a> {
             .map(|w| w.fact)
             .find(|f| !matches!(f, Fact::Prior(_)))
             .context("unaccompanied replacement")?;
-        let fact = m.caption()?.items.last().context("empty dot")?.fact;
+        let fact = m
+            .caption()?
+            .items
+            .iter()
+            .rev()
+            .find(|i| !matches!(i.fact, Fact::StorageAt(..)))
+            .context("missing dot occurrence")?
+            .fact;
         let due = family.dots.remove(&(s, fact)).context("extra dot")?;
         ensure!(ways == due.ways, "wrong paths on dot");
         destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
@@ -218,8 +225,17 @@ impl<'a> Ink<'a> {
             .map(|&(v, i)| family.visits[v].c.columns[s].changes[i].after == Some(Access::Waiting));
         let waiting = waits.next().context("dot without a way")?;
         ensure!(waits.all(|w| w == waiting), "dot with different roles");
-        let y = dot(m.el, x, destruction, waiting, false)?;
-        grid.use_track(row, y, 6, 6)?;
+        let mut stars = due.changes.iter().map(|&(v, i)| {
+            let visit = &family.visits[v];
+            visit.c.columns[s].changes[i].through(&visit.history, s)
+        });
+        let star = stars.next().context("dot with no visit")?;
+        ensure!(
+            stars.all(|mark| mark == star),
+            "different accesses on one dot"
+        );
+        let y = dot(m.el, x, destruction, waiting, star)?;
+        grid.use_track(row, y, if star { 15 } else { 6 }, 6)?;
         if family.visits[0].c.columns[s]
             .scope
             .as_ref()

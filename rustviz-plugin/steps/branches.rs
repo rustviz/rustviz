@@ -25,7 +25,10 @@ pub(super) fn family(r: &Value) {
         assert_eq!(p["cuts"].as_array().map_or(0, Vec::len), gaps.len());
         assert_eq!(
             p["drops"].as_array().unwrap().len(),
-            events.iter().filter(|e| e["op"] == "Drop").count()
+            events
+                .iter()
+                .filter(|e| e["op"] == "Drop" || e["op"] == "DropThrough")
+                .count()
         );
         let turns = h["turns"].as_array().unwrap();
         let key = path["via"].as_array().unwrap();

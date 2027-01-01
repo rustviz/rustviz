@@ -562,7 +562,7 @@ fn two_format_calls_share_a_destination_but_never_a_package() {
                 .array
                 .take();
             assert!(matches!(
-                coverage(tcx, &facts, &proof),
+                coverage(tcx, &facts, &mut proof),
                 Err(Error::Loan {
                     reason: "unvisited issue",
                     ..
@@ -570,6 +570,6 @@ fn two_format_calls_share_a_destination_but_never_a_package() {
             ));
             proof.values_mut().nth(i).unwrap().loans.formatting[0].array = array;
         }
-        coverage(tcx, &facts, &proof).unwrap();
+        coverage(tcx, &facts, &mut proof).unwrap();
     });
 }

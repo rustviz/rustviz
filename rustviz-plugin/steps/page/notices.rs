@@ -92,8 +92,8 @@ fn an_inner_choice_can_still_be_in_result_position() {
             ),
             ("unit", "", ""),
             ("nothing", "UnitArgument", "if c {}"),
-            ("change", "Dereference", "*p"),
-            ("delayed", "MissingElse", "if c { r = &a; }"),
+            ("change", "", ""),
+            ("delayed", "", ""),
         ],
     );
 }

@@ -18,6 +18,9 @@ pub(super) enum Fact {
     At(usize),
     /// The delivered calculation can start at its first operand.
     Calculated(usize, usize),
+    /// Installation after a saved copy or through a pointer.
+    /// A compound update has two actions on its one written name.
+    StoreAt(usize),
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
@@ -34,6 +37,8 @@ pub(super) enum Fact {
     Release(Id),
     /// Run of ends on an intermediate pointer’s closing dot.
     Storage(Id, usize),
+    /// On a forked page each local run belongs to one closing column.
+    StorageAt(Slot, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -122,6 +127,15 @@ pub(super) struct Dot {
 }
 
 impl Dot {
+    pub fn payment(&self) -> Fact {
+        // At a pointer's storage death an additional item can describe
+        // a surviving loan. It belongs to that same scope exit.
+        match self.words.last().unwrap().fact {
+            Fact::Storage(..) | Fact::StorageAt(..) => self.words[0].fact,
+            payment => payment,
+        }
+    }
+
     // All the dates paid by this dot, before merging visits or tracks.
     // A single fact can cover several operations. Conversely the
     // supplier of a saved value need not share its installation.
@@ -164,8 +178,9 @@ impl Arrow {
             Claim::CallBorrow { access, .. }
             | Claim::Returned { access, .. }
             | Claim::Borrow { access, .. }
+            | Claim::Away { access, .. }
             | Claim::Release { access, .. } => Some(access),
-            Claim::Away { .. } | Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
+            Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
             _ => None,
         }
     }

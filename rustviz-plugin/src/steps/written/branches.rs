@@ -94,6 +94,15 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
+    // An installation inside an arm does not dominate a later
+    // mention after the join, even in the absence of a second write.
+    fn arm(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let before = self.dominators.len();
+        let value = self.expr(e, Use::Finish)?;
+        self.dominators.drain(before..);
+        Ok(value)
+    }
+
     /// A lone wildcard does not dispatch. Only a local place
     /// is admitted there. Even {x} could need a read of x.
     pub(super) fn matching(
@@ -120,6 +129,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Match, at));
             }
             let source = self.place(input)?;
+            // A lifetime without an incoming supplier can still
+            // demand an older borrow through a different arm.
+            if self.bindings[source.slot].ty.is_reference()
+                && !self.dominators.contains(&source.slot)
+            {
+                return Err((Match, at));
+            }
             self.charge(source.token);
             self.branching = true;
             return Ok(Form::Mention {
@@ -144,7 +160,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.expr(a.body, Use::Finish)?),
+                body: Some(self.arm(a.body)?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -241,8 +257,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
         };
-        let yes = self.expr(yes, Use::Finish)?;
-        let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
+        let yes = self.arm(yes)?;
+        let no = no.map(|e| self.arm(e)).transpose()?;
         self.choice(
             ungrouped,
             test,
@@ -307,17 +323,13 @@ impl Position {
     }
 }
 
-fn expression(
-    e: &Expr,
-    position: Position,
-    bindings: &[Binding],
-) -> Result<Cost, (crate::steps::Reason, Site)> {
+fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
         Form::Mention { body, .. } => {
             if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
                 return Err((Match, e.site));
             }
-            expression(body, position, bindings)
+            expression(body, position)
         }
         Form::Choose { test, arms, .. } => {
             let reason = match (&arms[0].label, position) {
@@ -339,11 +351,11 @@ fn expression(
             {
                 return Err((reason, e.site));
             }
-            expression(test, Position::Operand, bindings)?;
+            expression(test, Position::Operand)?;
             let mut cost = Cost::default();
             for arm in arms {
                 let n = match &arm.body {
-                    Some(b) if b.ty == e.ty => expression(b, position, bindings)?,
+                    Some(b) if b.ty == e.ty => expression(b, position)?,
                     None if position == Position::Unit => Cost::ONE,
                     _ => return Err((reason, e.site)),
                 };
@@ -351,34 +363,23 @@ fn expression(
             }
             Ok(cost)
         }
-        Form::Block(block) => {
-            // A block argument may forward a shared pointer. Its
-            // whole evaluation stays within this straight operand.
-            if e.ty.is_reference()
-                && (e.ty.is_mutable_reference() || position != Position::Argument)
-            {
-                return Err((Branch, e.site));
-            }
-            scope(block, position, bindings)
+        // The adjustments, modes and supplier of a pointer are
+        // checked on the straight piece that creates it. A block
+        // passes its position to its tail.
+        Form::Block(block) => scope(block, position),
+        Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
+            Ok(Cost::ONE)
         }
-        Form::Borrow {
-            access,
-            forward: None,
-            ..
-        } if access.direct_shared() => Ok(Cost::ONE),
-        Form::Read(_) | Form::Literal(_) if e.ty.is_mutable_reference() => Err((Branch, e.site)),
-        Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
         // The direct expansion has no editable break or control
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
         Form::Format { .. } => Ok(Cost::ONE),
-        Form::Borrow { .. } => Err((Branch, e.site)),
         Form::Build { fields, .. } => {
             // Each contribution is evaluated once, left to right.
             // The delivery of the assembled whole can itself be a
             // choice result, but no partial product spans a decision.
             for input in fields {
-                expression(&input.value, position.operand(), bindings)?;
+                expression(&input.value, position.operand())?;
             }
             Ok(Cost::ONE)
         }
@@ -388,16 +389,7 @@ fn expression(
             let borrowed = args.iter().any(|a| a.ty.is_reference());
             let mut cost = Cost::ONE;
             for arg in args {
-                // The typed reader has checked the method and each
-                // adjustment. The saved operand lives only to the call.
-                // Keep explicit stars for the general pointer rule.
                 let at = match &arg.form {
-                    Form::Share(p) if arg.ungrouped.start == p.token.start => continue,
-                    Form::Borrow { source, access, .. }
-                        if !access.through || arg.ungrouped.start == source.token.start =>
-                    {
-                        continue
-                    }
                     Form::Choose { arms, .. } if borrowed => {
                         return Err((
                             match arms[0].label {
@@ -415,41 +407,33 @@ fn expression(
                     }
                     _ => Position::Argument,
                 };
-                cost.then(expression(arg, at, bindings)?);
+                cost.then(expression(arg, at)?);
             }
             Ok(cost)
         }
         Form::Calculate { args, .. } => {
             for arg in args {
-                expression(arg, position.operand(), bindings)?;
+                expression(arg, position.operand())?;
             }
             Ok(Cost::ONE)
         }
-        Form::Load(_) | Form::Share(_) => Err((Branch, e.site)),
-        Form::Assign { target, .. } | Form::Update { target, .. } if target.through => {
-            Err((Branch, e.site))
-        }
-        Form::Assign { value, .. }
+        Form::Assign { value, target }
             if position == Position::Unit
+                && !target.through
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
                 && !value.ty.is_reference()
                 && value.ty != Kind::UNIT =>
         {
-            expression(value, Position::Result, bindings)
+            expression(value, Position::Result)
         }
         Form::Update { value, .. } | Form::Assign { value, .. } => {
-            expression(value, position.operand(), bindings)
+            expression(value, position.operand())
         }
     }
 }
 
-fn scope(
-    b: &Scope,
-    position: Position,
-    bindings: &[Binding],
-) -> Result<Cost, (crate::steps::Reason, Site)> {
+fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     let mut cost = Cost::ONE;
-    let mut delayed_reference = false;
     let within = |p| {
         if matches!(position, Position::Operand | Position::Argument) {
             position
@@ -459,33 +443,16 @@ fn scope(
     };
     for s in &b.statements {
         let n = match &s.action {
-            Action::Let { slot, .. } if bindings[*slot].ty.is_mutable_reference() => {
-                return Err((Branch, s.site))
-            }
-            Action::Let { value: Some(e), .. } => {
-                if e.ty.is_reference() && matches!(e.form, Form::Block(_)) {
-                    return Err((Branch, e.site));
-                }
-                expression(e, within(Position::Result), bindings)?
-            }
-            Action::Let { slot, value: None } => {
-                // Check the suppliers before declining the delayed
-                // reference. Two alternatives have a specific notice.
-                delayed_reference |= bindings[*slot].ty.is_reference();
-                Cost::ONE
-            }
-            Action::Evaluate(e) => expression(e, within(Position::Unit), bindings)?,
+            Action::Let { value: Some(e), .. } => expression(e, within(Position::Result))?,
+            Action::Let { value: None, .. } => Cost::ONE,
+            Action::Evaluate(e) => expression(e, within(Position::Unit))?,
         };
         cost.then(n);
     }
     if let Some(e) = &b.tail {
-        cost.then(expression(e, position, bindings)?);
+        cost.then(expression(e, position)?);
     }
-    if delayed_reference {
-        Err((Branch, b.block))
-    } else {
-        Ok(cost)
-    }
+    Ok(cost)
 }
 
 pub(super) fn check(
@@ -507,7 +474,7 @@ pub(super) fn check(
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position, bindings).map_err(|(why, site)| {
+    let Cost { ways, lanes } = scope(body, position).map_err(|(why, site)| {
         // Keep the exact expression for the independent HIR
         // witness of a construct-specific notice.
         let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);

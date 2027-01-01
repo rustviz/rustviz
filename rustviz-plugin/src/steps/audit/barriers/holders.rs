@@ -21,10 +21,6 @@ fn expr<'a>(s: &hir::Stmt<'a>) -> Option<&'a hir::Expr<'a>> {
     }
 }
 
-fn mutable(t: ty::Ty<'_>) -> bool {
-    matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut))
-}
-
 impl<'tcx> Index<'_, 'tcx> {
     fn name(&self, e: &hir::Expr<'_>) -> Option<HirId> {
         let E::Path(ref path) = e.kind else {
@@ -33,22 +29,6 @@ impl<'tcx> Index<'_, 'tcx> {
         match self.types.qpath_res(path, e.hir_id) {
             Res::Local(id) => Some(id),
             _ => None,
-        }
-    }
-
-    pub(super) fn reference(&mut self, l: &hir::LetStmt<'_>) {
-        if l.pat.span.from_expansion() {
-            return;
-        }
-        if let P::Binding(_, _, _, None) = l.pat.kind {
-            if mutable(self.types.pat_ty(l.pat)) {
-                self.add(MutableLocal, l.pat.span)
-            }
-            if let Some(value) = l.init {
-                if self.types.expr_ty(value).is_ref() && matches!(value.kind, E::Block(..)) {
-                    self.add(ReferenceBlock, value.span)
-                }
-            }
         }
     }
 
@@ -70,12 +50,6 @@ impl<'tcx> Index<'_, 'tcx> {
                         self.add(SecondReference, dest.span)
                     }
                 }
-            }
-            E::Block(..) if mutable(self.types.expr_ty(e)) => self.add(MutableBlock, e.span),
-            E::Unary(hir::UnOp::Deref, p)
-                if self.name(p).is_some() && self.types.expr_ty(p).is_ref() =>
-            {
-                self.add(Dereference, e.span)
             }
             _ if decision(e) => {
                 self.consumer(e);
@@ -212,9 +186,6 @@ impl<'tcx> Index<'_, 'tcx> {
             values.push(v);
         }
         if values.len() < 2 {
-            if assigns {
-                self.add(MissingElse, e.span)
-            }
             return;
         }
 

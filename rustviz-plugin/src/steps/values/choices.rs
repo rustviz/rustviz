@@ -26,6 +26,23 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                 | Borrow {
                     source, receipt, ..
                 }
+                | Load {
+                    source, receipt, ..
+                }
+                | Store {
+                    target: source,
+                    receipt,
+                    ..
+                }
+                | DropThrough {
+                    target: source,
+                    receipt,
+                }
+                | Mention {
+                    source,
+                    former: Some(receipt),
+                    ..
+                }
                 | Mention {
                     source,
                     receipt: Some(receipt),
@@ -42,11 +59,13 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                     ..
                 }) = h.shared.references.get(&receipt)
                 {
-                    need.entry(*issue)
-                        .or_default()
-                        .entry((source.slot, receipt))
-                        .or_default()
-                        .insert(source.token.start, source.token);
+                    for link in h.shared.lineage(*issue) {
+                        need.entry(link)
+                            .or_default()
+                            .entry((source.slot, receipt))
+                            .or_default()
+                            .insert(source.token.start, source.token);
+                    }
                 }
             }
         }
@@ -61,17 +80,46 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
 
     for h in paths.values_mut() {
         let mut prefix = Vec::new();
+        let retired: BTreeMap<_, _> = h
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(k, e)| {
+                if let Retire { slot } = e.action {
+                    Some((slot, k))
+                } else {
+                    None
+                }
+            })
+            .collect();
         // A later dispatch with remaining demands supersedes an
         // earlier one. A later actual use wins over either. In
         // particular the chosen arm can lead to a second split.
         for (turn, t) in h.turns.iter().enumerate() {
             let need = &tests[&prefix];
             prefix.push(t.arm);
+            for &(_, receipt) in need.values().flat_map(|g| g.keys()) {
+                h.shared.carried.insert(receipt, turn);
+            }
             for end in &mut h.shared.ends {
                 let Some(holders) = need.get(&end.issue) else {
                     continue;
                 };
-                if end.last().is_some_and(|u| u.after >= t.start) {
+                if end.demand(&h.turns) >= (t.start, t.fork.test.end) {
+                    continue;
+                }
+                // The base's local storage can already have closed
+                // before the last decision about a derived holder.
+                let owner = h.shared.loans[&end.issue].owner;
+                if let Some(&at) = retired.get(&owner).filter(|&&k| k < t.start) {
+                    *end = LoanEnd::used(
+                        end.issue,
+                        at,
+                        Holder::Storage {
+                            slot: owner,
+                            last: Requirement::Entrance { turn },
+                        },
+                    );
                     continue;
                 }
                 end.point = End::Entry {
@@ -99,8 +147,20 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
             let mut needed = BTreeMap::<Slot, Vec<Demand>>::new();
             for &slot in named {
                 let i = g.active.binary_search(&slot).map_err(|_| Error::Carrier)?;
-                let State::Full(receipt) = g.slots[i].state else {
-                    return Err(Error::Carrier);
+                let receipt = match g.slots[i].state {
+                    State::Full(k) => k,
+                    State::Moved(k) => {
+                        let Read {
+                            receipt,
+                            mode: Mode::Move,
+                            ..
+                        } = h.events[k].action
+                        else {
+                            return Err(Error::Carrier);
+                        };
+                        receipt
+                    }
+                    State::Empty => return Err(Error::Carrier),
                 };
                 let Some(Reference {
                     origin: Origin::Issue(issue),
@@ -109,11 +169,15 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                 else {
                     return Err(Error::Carrier);
                 };
-                let owner = h.shared.loans[issue].owner;
-                needed.entry(owner).or_default().push(Demand {
-                    issue: *issue,
-                    by: Holder::Named { slot, receipt },
-                });
+                for issue in h.shared.lineage(*issue) {
+                    let owner = h.shared.loans[&issue].owner;
+                    if g.active.binary_search(&owner).is_ok() {
+                        needed.entry(owner).or_default().push(Demand {
+                            issue,
+                            by: Holder::Named { slot, receipt },
+                        });
+                    }
+                }
             }
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let mut all = needed.remove(&slot).unwrap_or_default();

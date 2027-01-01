@@ -53,6 +53,7 @@ impl Book<'_> {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
+            Destination::Test => (ReadFor::Test, None),
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
         };

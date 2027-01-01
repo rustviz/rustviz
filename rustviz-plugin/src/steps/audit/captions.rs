@@ -15,6 +15,7 @@ pub(super) enum Fact {
     /// participating visit, never a receipt taken from another visit.
     At(usize),
     Calculated(usize, usize),
+    StoreAt(usize),
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
@@ -30,6 +31,7 @@ pub(super) enum Fact {
     Release(Id),
     /// Consecutive ends at the storage death on this same dot.
     Storage(Id, usize),
+    StorageAt(Slot, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -74,11 +76,29 @@ impl Sentence {
             Fact::Event(k) if calculation(k) => {
                 Fact::Calculated(self.sites[0].start, self.sites[0].end)
             }
-            Fact::Event(_) => Fact::At(self.sites[0].start),
+            Fact::Event(id) => match h.events[id].action {
+                Action::Store { target, .. } => Fact::StoreAt(target.token.start),
+                Action::Write {
+                    target,
+                    input: history::Input::From(k),
+                } if matches!(h.events[k].action, Action::Load { .. }) => {
+                    Fact::StoreAt(target.token.start)
+                }
+                _ => Fact::At(self.sites[0].start),
+            },
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
             // The first link is the return. The next one identifies
             // which issue it ends, including repeated call inputs.
             Fact::Release(_) => Fact::ReleaseAt(self.sites[1].start, self.sites[0].start),
+            Fact::Storage(i, n) => {
+                let history::End::Use(u) = &h.shared.ends[i].point else {
+                    unreachable!()
+                };
+                let history::Holder::Storage { slot, .. } = u.by else {
+                    unreachable!()
+                };
+                Fact::StorageAt(slot, n)
+            }
             Fact::Function(_) => Fact::Function(self.sites[0].start),
             Fact::Element(id, n) => {
                 let Action::Build { shape, .. } = &h.events[id].action else {

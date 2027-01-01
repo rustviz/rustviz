@@ -598,3 +598,72 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
         }
     });
 }
+
+#[test]
+fn a_carrier_can_be_needed_after_its_bases_storage_ends() {
+    use history::{Holder, Requirement};
+    refused(
+        "70/base_ends",
+        "outside",
+        |v, h| {
+            if v == 1 {
+                assert_eq!(h.shared.carried.remove(&7), Some(0));
+            }
+            None
+        },
+        "wrong needs at dispatch",
+    );
+    refused(
+        "70/base_ends",
+        "outside",
+        |v, h| {
+            if v == 1 {
+                let use_ = h.shared.ends[0].last_mut();
+                assert_eq!(use_.after, 8);
+                let Holder::Storage { slot: 3, last } = &mut use_.by else {
+                    panic!()
+                };
+                assert_eq!(*last, Requirement::Entrance { turn: 0 });
+                *last = Requirement::Use(8);
+            }
+            None
+        },
+        "wrong last demand",
+    );
+}
+
+#[test]
+fn a_lifetime_can_survive_a_move_and_a_store_can_change_a_later_read() {
+    refused(
+        "70/mentioned_pointer",
+        "after_move",
+        |v, h| {
+            if v == 0 {
+                let Action::Mention {
+                    receipt: None,
+                    former,
+                    ..
+                } = &mut h.events[9].action
+                else {
+                    panic!()
+                };
+                assert_eq!(former.take(), Some(3));
+            }
+            None
+        },
+        "wrong mentioned receipt",
+    );
+    refused(
+        "70/targets",
+        "replace",
+        |v, h| {
+            if v == 0 {
+                let current = h.shared.contents.get_mut(&10).unwrap();
+                assert_eq!((current.root, current.since), (1, 9));
+                current.since = 1;
+            }
+            None
+        },
+        "wrong current contents",
+    );
+}

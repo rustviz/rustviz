@@ -50,7 +50,14 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 let (Operand::Move(p) | Operand::Copy(p)) = discr else {
                     return Err((Branch, at));
                 };
-                place(*p, at)?;
+                // A copy can read through a named pointer. The
+                // switch reader must also find its identical mention.
+                match discr {
+                    Operand::Copy(_) => {
+                        place_type(b, *p, false).ok_or((Projection, at))?;
+                    }
+                    _ => place(*p, at)?,
+                }
                 if targets.all_targets().iter().any(|&bb| b[bb].is_cleanup) {
                     return Err((Branch, at));
                 }

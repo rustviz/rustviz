@@ -85,6 +85,19 @@ pub(super) struct Change {
 }
 
 impl Change {
+    /// The dereference is a property of this change, on this
+    /// column. A release at the same operation does not carry it.
+    pub fn through(&self, h: &Facts<'_>, slot: Slot) -> bool {
+        if !matches!(self.words[0].fact, Fact::Event(_)) {
+            return false;
+        }
+        match &h.events[self.order].action {
+            Action::Load { source, .. } => source.slot == slot,
+            Action::Store { target, .. } => target.slot == slot,
+            _ => false,
+        }
+    }
+
     // Order alone is not identity. Entry releases are *before*
     // the event of the same number. Ordinary releases are after
     // it. Neither one can pay for the operation at that number.
@@ -1483,6 +1496,7 @@ impl Contract {
                     source,
                     pattern,
                     receipt,
+                    ..
                 } => {
                     ensure!(
                         source.token.first == row
@@ -1494,6 +1508,7 @@ impl Contract {
                     let claim = Claim::Mention {
                         name: col.label.clone(),
                         reference: reference(&col.kind),
+                        pointer_moves: matches!(col.kind, Kind::Mutable(_)),
                     };
                     let word = Sentence::event(i, claim, source.token).to(Some(*pattern));
                     let after = if receipt.is_none() {
@@ -1548,6 +1563,14 @@ impl Contract {
                                 Sentence::event(k, claim, source.token),
                                 col.full,
                             );
+                        }
+                        Load {
+                            implicit: false,
+                            direct: None,
+                            result,
+                            ..
+                        } if scalar(result) => {
+                            c.load(h, k, ReadFor::Test, None)?;
                         }
                         Call { result, .. } if !scalar(result) => {
                             ensure!(

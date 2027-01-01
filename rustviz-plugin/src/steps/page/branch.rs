@@ -127,7 +127,7 @@ fn steps(
         let fact = if let Some(a) = &m.arrow {
             a.word.fact
         } else if let Some(d) = m.dots.first() {
-            d.words.last().unwrap().fact
+            d.payment()
         } else {
             m.signs[0].words[0].fact
         };
@@ -171,6 +171,12 @@ fn steps(
                         _ => op,
                     };
                     match source {
+                        Action::Store { target, .. } => Fact::StoreAt(target.token.start),
+                        Action::Write { target, .. }
+                            if matches!(w.claim, Claim::SavedCopy { .. }) =>
+                        {
+                            Fact::StoreAt(target.token.start)
+                        }
                         // The same initial byte can also select the
                         // receiver, e.g. in r.len() + 1.
                         Action::Compute { site, .. } if *site == w.pieces[0] => {
@@ -186,6 +192,9 @@ fn steps(
                         unreachable!("end without a borrow")
                     };
                     Fact::ReleaseAt(source.token.start, at)
+                }
+                Fact::Storage(i, n) => {
+                    Fact::StorageAt(h.shared.loans[&h.shared.ends[i].issue].owner, n)
                 }
                 Fact::Function(_) => Fact::Function(at),
                 Fact::ResultType(_) => Fact::ResultType(at),
@@ -214,9 +223,7 @@ fn steps(
             }
             d.words.iter_mut().for_each(&mut word);
             if !expired.is_empty() {
-                lost.entry(d.words.last().unwrap().fact)
-                    .or_default()
-                    .extend(expired);
+                lost.entry(d.payment()).or_default().extend(expired);
             }
         }
         for s in &mut m.signs {
@@ -407,11 +414,26 @@ impl States {
                 return;
             }
         }
-        if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut interval.word.claim {
+        if let Claim::AtBreak(
+            Line::Borrowed {
+                until, restriction, ..
+            },
+            _,
+        ) = &mut interval.word.claim
+        {
             for i in rest {
-                let Claim::AtBreak(Line::Borrowed { until: ends, .. }, _) = &i.word.claim else {
+                let Claim::AtBreak(
+                    Line::Borrowed {
+                        until: ends,
+                        restriction: others,
+                        ..
+                    },
+                    _,
+                ) = &i.word.claim
+                else {
                     unreachable!("one supplier")
                 };
+                restriction.lifetime |= others.lifetime;
                 until.extend(ends);
                 for &piece in &i.word.pieces {
                     if !interval.word.pieces.contains(&piece) {
@@ -426,54 +448,83 @@ impl States {
             }
             return;
         }
-        if f.bindings[s].ty.is_reference() {
-            use crate::steps::words::Change;
-            let mut losses: Vec<(Change, Vec<usize>)> = vec![];
-            let mut invalid = None;
-            let mut available = false;
+        if b.ty.is_reference() {
+            use crate::steps::words::Obstruction;
+            let mut groups = Vec::<(Obstruction, usize)>::new();
+            let mut pieces = vec![];
+            let count = 1 + rest.len();
             for i in std::iter::once(&*interval).chain(rest.iter()) {
-                if let Claim::AtBreak(
+                let Claim::AtBreak(
                     Line::Invalid {
-                        cause, line, owner, ..
+                        cause,
+                        line,
+                        owner,
+                        through,
+                        ..
                     },
                     _,
                 ) = &i.word.claim
-                {
-                    let (_, pieces) = invalid.get_or_insert_with(|| (owner.clone(), vec![]));
-                    for &site in &i.word.pieces {
-                        if !pieces.contains(&site) {
-                            pieces.push(site);
-                        }
+                else {
+                    continue;
+                };
+                for &site in &i.word.pieces {
+                    if !pieces.contains(&site) {
+                        pieces.push(site);
                     }
-                    let cause = cause.phrase_key();
-                    if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| k == cause) {
-                        dates.push(*line);
-                    } else {
-                        losses.push((cause.clone(), vec![*line]));
-                    }
+                }
+                let index = groups
+                    .iter()
+                    .position(|(g, _)| g.owner == *owner && g.through == *through)
+                    .unwrap_or_else(|| {
+                        groups.push((
+                            Obstruction {
+                                owner: owner.clone(),
+                                through: *through,
+                                causes: vec![],
+                                possible: false,
+                            },
+                            0,
+                        ));
+                        groups.len() - 1
+                    });
+                let (o, n) = &mut groups[index];
+                *n += 1;
+                let cause = cause.phrase_key();
+                if let Some((_, dates)) = o.causes.iter_mut().find(|(k, _)| k == cause) {
+                    dates.push(*line);
                 } else {
-                    available = true;
+                    o.causes.push((cause.clone(), vec![*line]));
                 }
             }
-            if let Some((owner, pieces)) = invalid {
-                for (_, lines) in &mut losses {
-                    lines.sort_unstable();
-                    lines.dedup();
-                }
-                losses.sort_by_key(|(_, dates)| dates[0]);
+            if !groups.is_empty() {
+                let obstacles = groups
+                    .into_iter()
+                    .map(|(mut o, n)| {
+                        o.possible = n < count;
+                        for (_, lines) in &mut o.causes {
+                            lines.sort_unstable();
+                            lines.dedup();
+                        }
+                        o.causes.sort_by_key(|(_, dates)| dates[0]);
+                        o
+                    })
+                    .collect();
                 let claim = joined(Join::InvalidOnWays {
-                    name: f.bindings[s].label.clone(),
-                    owner,
-                    causes: losses,
-                    possible: available,
+                    name: b.label.clone(),
+                    obstacles,
+                    moves: self.dates(),
+                    empty: self.empty,
                 });
-                interval.word = Word {
+                interval.word = self.link(Word {
                     fact,
                     claim,
                     pieces,
-                };
+                });
+                return;
             }
-            return;
+            if self.losses.is_empty() && !self.empty {
+                return;
+            }
         }
         let name = b.label.clone();
         let claim = if !self.losses.is_empty() {
@@ -566,7 +617,10 @@ impl Plan {
             for e in &h.events {
                 if let Action::Read { source, .. }
                 | Action::Borrow { source, .. }
-                | Action::Mention { source, .. } = e.action
+                | Action::Mention { source, .. }
+                | Action::Load { source, .. }
+                | Action::Store { target: source, .. }
+                | Action::DropThrough { target: source, .. } = e.action
                 {
                     let last = result.last_read.entry(source.slot).or_default();
                     *last = (*last).max(source.token.first);
@@ -861,15 +915,15 @@ impl Fold {
         let (bit, history, mut first) = points.swap_remove(0);
         for (i, d) in first.dots.iter_mut().enumerate() {
             let slot = d.slot;
-            let key = d.words.last().unwrap().fact;
+            let key = d.payment();
             let mut destroyed = if d.drop.is_some() { bit } else { 0 };
             let mut older = d
                 .drop
                 .take()
-                .and_then(|_| d.install.is_some().then(|| d.words.remove(0)));
+                .and_then(|_| (d.install.is_some() && !d.through).then(|| d.words.remove(0)));
             for (bit, _, m) in &points {
                 let other = &m.dots[i];
-                debug_assert_eq!((slot, key), (other.slot, other.words.last().unwrap().fact));
+                debug_assert_eq!((slot, key), (other.slot, other.payment()));
                 if let Some(brush) = &mut d.after {
                     *brush = brush.meet(other.after.expect("ongoing column"));
                 } else {
@@ -877,7 +931,7 @@ impl Fold {
                 }
                 if other.drop.is_some() {
                     destroyed |= *bit;
-                    if other.install.is_some() && older.is_none() {
+                    if other.install.is_some() && !other.through && older.is_none() {
                         older = Some(other.words[0].clone());
                     }
                 }
@@ -996,6 +1050,22 @@ impl Fold {
                         let mut track = vec![];
                         let mut paid = false;
                         for d in m.dots.into_iter().rev() {
+                            // A storage kill dates a loan end as well as
+                            // the closing name. Give it its own track.
+                            if d.words
+                                .iter()
+                                .any(|w| matches!(w.fact, Fact::StorageAt(..)))
+                            {
+                                if !track.is_empty() {
+                                    out.stages.push(Stage::Point(Moment::dots(
+                                        m.row,
+                                        std::mem::take(&mut track),
+                                    )));
+                                }
+                                out.stages.push(Stage::Point(Moment::dots(m.row, vec![d])));
+                                paid = false;
+                                continue;
+                            }
                             if self.drops.contains_key(&(d.slot, Fact::End(d.slot))) {
                                 if paid {
                                     out.stages.push(Stage::Point(Moment::dots(
@@ -1007,7 +1077,9 @@ impl Fold {
                             }
                             track.push(d);
                         }
-                        out.stages.push(Stage::Point(Moment::dots(m.row, track)));
+                        if !track.is_empty() {
+                            out.stages.push(Stage::Point(Moment::dots(m.row, track)));
+                        }
                     } else {
                         out.stages.push(Stage::Point(m));
                     }

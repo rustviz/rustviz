@@ -77,7 +77,6 @@ pub(super) fn find(
                 if matches!(l.source, hir::LocalSource::Normal)
                     && tcx.hir_enclosing_body_owner(l.hir_id) == def =>
             {
-                index.reference(l);
                 if let P::Struct(..) | P::TupleStruct(..) | P::Slice(..) | P::Tuple(..) = l.pat.kind
                 {
                     index.add(Destructure, l.pat.span);
