@@ -63,8 +63,7 @@ impl<'tcx> Search<'_, 'tcx> {
                 self.arguments(args.iter(), false);
             }
             Method(object, args) => {
-                self.visit_expr(object);
-                self.arguments(args.iter(), self.types.expr_ty_adjusted(object).is_ref());
+                self.arguments(std::iter::once(object).chain(args), false);
             }
             Index {
                 object,
@@ -72,11 +71,11 @@ impl<'tcx> Search<'_, 'tcx> {
                 bounds,
                 ..
             } => {
-                self.visit_expr(object);
+                let first = std::iter::once(object);
                 if let Some(fields) = bounds {
-                    self.arguments(fields.iter().map(|f| f.expr), true);
+                    self.arguments(first.chain(fields.iter().map(|f| f.expr)), true);
                 } else {
-                    self.arguments(std::iter::once(key), true);
+                    self.arguments(first.chain([key]), true);
                 }
             }
         }
@@ -89,15 +88,25 @@ impl<'tcx> Search<'_, 'tcx> {
     fn arguments(
         &mut self,
         args: impl Iterator<Item = &'tcx hir::Expr<'tcx>> + Clone,
-        receiver: bool,
+        index: bool,
     ) {
-        let reference = receiver
+        let reference = index
             || args
                 .clone()
                 .any(|a| self.types.expr_ty_adjusted(a).is_ref());
         let outer = self.part;
         for a in args {
             let direct = branch(a);
+            let enclosing = self.nesting.inside;
+            if !direct || reference || self.types.expr_ty(a).is_unit() {
+                use crate::steps::roles::Role;
+                match self.positions.edges.get(&a.hir_id).map(|edge| edge.role) {
+                    Some(Role::Receiver) => self.nesting.enter(ReceiverChoice),
+                    Some(Role::Key | Role::Bound) => self.nesting.enter(IndexChoice),
+                    Some(Role::Object) => self.nesting.enter(IndexedChoice),
+                    _ => {}
+                }
+            }
             if direct {
                 if reference {
                     self.record(
@@ -114,6 +123,7 @@ impl<'tcx> Search<'_, 'tcx> {
             }
             self.part = outer || !direct;
             self.visit_expr(a);
+            self.nesting.inside = enclosing;
         }
         self.part = outer;
     }

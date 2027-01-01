@@ -1808,6 +1808,11 @@ pub enum Notice {
     WildSubject,
     WildValue,
     SingleCase,
+    ReceiverChoice,
+    IndexChoice,
+    IndexedChoice,
+    FieldChoice,
+    StoreChoice,
     UnitArgument,
     FormatArgument,
     VectorRepeat,
@@ -1866,6 +1871,15 @@ impl Notice {
             Self::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
+            Self::ReceiverChoice => {
+                "the expression before the dot in a method call contains an `if` or `match`"
+            }
+            Self::IndexChoice => {
+                "an `if` or `match` occurs inside the brackets of an index or slice"
+            }
+            Self::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
+            Self::FieldChoice => "a field value contains an `if` or `match`",
+            Self::StoreChoice => "the value written through `*` contains an `if` or `match`",
             Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Self::FormatArgument => {
                 "this version needs a variable name for each formatting argument"
@@ -2554,6 +2568,31 @@ mod tests {
                 Notice::And,
                 "Not drawn, because this version doesn’t show `&&`: `a`.",
                 "Not drawn, because this version doesn’t show `&&`: `a`, `m::b`.",
+            ),
+            (
+                Notice::ReceiverChoice,
+                "Not drawn, because the expression before the dot in a method call contains an `if` or `match`: `a`.",
+                "Not drawn, because the expression before the dot in a method call contains an `if` or `match`: `a`, `m::b`.",
+            ),
+            (
+                Notice::IndexChoice,
+                "Not drawn, because an `if` or `match` occurs inside the brackets of an index or slice: `a`.",
+                "Not drawn, because an `if` or `match` occurs inside the brackets of an index or slice: `a`, `m::b`.",
+            ),
+            (
+                Notice::IndexedChoice,
+                "Not drawn, because the expression before the brackets contains an `if` or `match`: `a`.",
+                "Not drawn, because the expression before the brackets contains an `if` or `match`: `a`, `m::b`.",
+            ),
+            (
+                Notice::FieldChoice,
+                "Not drawn, because a field value contains an `if` or `match`: `a`.",
+                "Not drawn, because a field value contains an `if` or `match`: `a`, `m::b`.",
+            ),
+            (
+                Notice::StoreChoice,
+                "Not drawn, because the value written through `*` contains an `if` or `match`: `a`.",
+                "Not drawn, because the value written through `*` contains an `if` or `match`: `a`, `m::b`.",
             ),
             (
                 Notice::IfArgument,

@@ -1,6 +1,7 @@
 //! A construct-specific notice is a positive claim even without a
 //! history. Recover the exact HIR occurrence at the reported bytes.
-//! No source Positions, slot numbers or lowered exclusions enter.
+//! Use child roles only after the independent parent check. No slot
+//! numbers or lowered exclusions enter.
 use super::*;
 use crate::steps::Reason;
 use rustc_hir::{
@@ -89,6 +90,7 @@ struct Scan<'a, 'tcx> {
     site: Site,
     reason: Reason,
     types: &'tcx TypeckResults<'tcx>,
+    positions: &'a crate::steps::roles::Positions,
     initialized: HashMap<hir::HirId, Vec<hir::HirId>>,
     argument: bool,
     direct: Option<(hir::HirId, bool)>,
@@ -171,39 +173,60 @@ impl<'tcx> Scan<'_, 'tcx> {
         self.initialized.entry(id).or_default().push(here);
     }
 
-    // A whole argument loses its result position when the call
-    // is already an operand. Check that enclosing role, including
-    // the difference between x = f(...); and let t = x = f(...);.
+    // Start at the application of which e is a direct argument.
+    // Its consumer may still require an operand, even through a
+    // block or arm. The parent walk has already certified each edge.
     fn operand(&self, e: &hir::Expr<'_>) -> bool {
-        let mut child = e.hir_id;
-        let mut assignment = false;
-        for (id, node) in self.tcx.hir_parent_iter(e.hir_id) {
-            match node {
-                hir::Node::Expr(x) => match x.kind {
-                    E::Binary(..) | E::Unary(..) | E::AssignOp(..) => return true,
-                    E::If(test, ..) | E::Match(test, ..) if child == test.hir_id => return true,
-                    E::Assign(_, rhs, _) if child == rhs.hir_id => {
-                        let ty = self.types.expr_ty(rhs);
-                        if ty.is_ref()
-                            || ty.is_unit()
-                            || !matches!(
-                                rhs.kind,
-                                E::Call(..) | E::MethodCall(..) | E::If(..) | E::Match(..)
-                            )
-                        {
-                            return true;
-                        }
-                        assignment = true;
+        use crate::steps::roles::Role::*;
+        let mut needs_statement = false;
+        for (_, node) in self.tcx.hir_parent_iter(e.hir_id) {
+            let hir::Node::Expr(outer) = node else {
+                continue;
+            };
+            let Some(edge) = self.positions.edges.get(&outer.hir_id) else {
+                return false;
+            };
+            match edge.role {
+                Field | Tuple(_) | Left | Right | Negated | Inverted | Increment | Condition
+                | Matched | Tested => return true,
+                Assigned => {
+                    // A named destination can take a whole call or decision,
+                    // and only when the assignment itself has unit position.
+                    let hir::Node::Expr(store) = self.tcx.parent_hir_node(outer.hir_id) else {
+                        return false;
+                    };
+                    let E::Assign(target, ..) = store.kind else {
+                        return false;
+                    };
+                    if needs_statement
+                        || !matches!(target.kind, E::Path(_))
+                        || self.types.expr_ty(outer).is_unit()
+                        || !matches!(
+                            outer.kind,
+                            E::Call(..) | E::MethodCall(..) | E::If(..) | E::Match(..)
+                        )
+                    {
+                        return true;
                     }
-                    E::Ret(..) if assignment => return true,
-                    _ => {}
-                },
-                hir::Node::LetStmt(_) if assignment => return true,
-                hir::Node::Stmt(_) => assignment = false,
-                hir::Node::Item(_) => break,
-                _ => {}
+                    needs_statement = true;
+                }
+                // A non-decision argument has already set self.argument.
+                // A decision used directly supplies a result to the call.
+                Initializer | Returned | Argument(_) | Receiver | MethodArgument(_) | Object
+                | Key | Bound => {
+                    if needs_statement {
+                        return true;
+                    }
+                }
+                Statement | Semicolon => needs_statement = false,
+                Tail | Then | Else | Arm => {}
+                Body => break,
+                // No value reaches an application through these positions.
+                Callee | Address | Projection | Base | Target | UpdateTarget | Pointer | Guard
+                | Array(_) | Repeated | Used | Cast | Ascribed | Temporary | BreakValue
+                | Become | Yielded | BinderCast | AssemblyIn(_) | AssemblyOut(_)
+                | AssemblyInOut(_) | AssemblySymbol(_) => return false,
             }
-            child = id;
         }
         false
     }
@@ -270,9 +293,11 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
         if self.reason != Reason::DropCall {
             if let Some(call) = super::application::Application::find(self.types, e) {
                 let takes_reference = call.takes_reference(self.types);
-                self.visit_expr(call.prefix);
+                if matches!(call.head, super::application::Head::Function) {
+                    self.visit_expr(call.prefix);
+                }
                 let saved = (self.argument, self.direct);
-                for arg in call.arguments {
+                for arg in call.operands() {
                     self.argument = saved.0
                         || !matches!(
                             arg.kind,
@@ -367,6 +392,7 @@ pub(super) fn inspect(
         site: e.site.context("no construct site")?,
         reason: e.reason,
         types: tcx.typeck(r.def),
+        positions: &r.positions,
         argument: false,
         direct: None,
         initialized: HashMap::new(),

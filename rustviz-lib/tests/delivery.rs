@@ -3540,6 +3540,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "before_dot",
+            include_str!("../../rustviz-plugin/steps/75/before_dot.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "in_a_field",
+            include_str!("../../rustviz-plugin/steps/75/in_a_field.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "through_a_star",
+            include_str!("../../rustviz-plugin/steps/75/through_a_star.rs"),
+            (2, 0, 1),
+        ),
+        (
+            "before_brackets",
+            include_str!("../../rustviz-plugin/steps/75/before_brackets.rs"),
+            (1, 0, 2),
+        ),
+        (
             "common_input",
             include_str!("../../rustviz-plugin/steps/75/common_input.rs"),
             (2, 0, 0),

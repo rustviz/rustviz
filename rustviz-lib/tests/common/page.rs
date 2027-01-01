@@ -1455,6 +1455,18 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     Some(kind)
                 }
                 Some(
+                    kind @ (Notice::ReceiverChoice
+                    | Notice::IndexChoice
+                    | Notice::IndexedChoice
+                    | Notice::FieldChoice
+                    | Notice::StoreChoice),
+                ) => {
+                    let site = f.notice_site.as_ref().expect("missing choice");
+                    let choice = &normalized[site.start..site.end];
+                    assert!(choice.contains("if") || choice.contains("match"));
+                    Some(kind)
+                }
+                Some(
                     kind @ (Notice::IfArgument
                     | Notice::MatchArgument
                     | Notice::IfWithReference
@@ -1570,6 +1582,11 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
+            Notice::ReceiverChoice => "the expression before the dot in a method call contains an `if` or `match`",
+            Notice::IndexChoice => "an `if` or `match` occurs inside the brackets of an index or slice",
+            Notice::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
+            Notice::FieldChoice => "a field value contains an `if` or `match`",
+            Notice::StoreChoice => "the value written through `*` contains an `if` or `match`",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Notice::FormatArgument => {
                 "this version needs a variable name for each formatting argument"

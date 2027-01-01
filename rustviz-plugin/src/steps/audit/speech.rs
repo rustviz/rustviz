@@ -1806,6 +1806,13 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::SingleCase => {
             "this version doesn’t show a single `match` arm with a pattern other than `_`"
         }
+        Notice::ReceiverChoice => {
+            "the expression before the dot in a method call contains an `if` or `match`"
+        }
+        Notice::IndexChoice => "an `if` or `match` occurs inside the brackets of an index or slice",
+        Notice::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
+        Notice::FieldChoice => "a field value contains an `if` or `match`",
+        Notice::StoreChoice => "the value written through `*` contains an `if` or `match`",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",

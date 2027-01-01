@@ -16,7 +16,14 @@ impl Index<'_, '_> {
             E::AssignOp(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _) => {
                 self.add(CalculationChoice, site)
             }
-            E::Assign(_, rhs, _) if rhs.hir_id == child => {
+            E::Struct(_, fields, _) if fields.iter().any(|f| f.hir_id == child) => {
+                self.add(FieldChoice, site)
+            }
+            E::Tup(_) => self.add(FieldChoice, site),
+            E::Assign(lhs, rhs, _) if rhs.hir_id == child => {
+                if matches!(lhs.kind, E::Unary(hir::UnOp::Deref, _)) {
+                    self.add(StoreChoice, site)
+                }
                 if let Node::LetStmt(l) = self.tcx.parent_hir_node(outer.hir_id) {
                     if l.init.is_some_and(|v| v.hir_id == outer.hir_id) {
                         self.add(AssignmentValue, site)

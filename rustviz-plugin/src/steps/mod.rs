@@ -363,16 +363,16 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             let decision = decide(&written, &lowered);
             Record {
                 def: d,
-                positions,
                 name: tcx.def_path_str(d),
                 owner,
                 heading,
                 decision,
                 obstacle: if boundary.is_none() && decision == Decision::Outside {
-                    barriers::first(tcx, file, d)
+                    barriers::first(tcx, file, d, &positions)
                 } else {
                     None
                 },
+                positions,
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
                 values: None,

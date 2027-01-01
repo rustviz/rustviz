@@ -15,7 +15,7 @@ pub(super) struct Nesting {
 }
 
 impl Nesting {
-    fn enter(&mut self, why: Notice) {
+    pub(super) fn enter(&mut self, why: Notice) {
         self.inside = Some(self.inside.map_or(why, |old| old.min(why)));
     }
     fn test(&mut self, t: &hir::Expr<'_>, conditional: bool) {
@@ -32,6 +32,31 @@ impl Nesting {
 
 impl Search<'_, '_> {
     pub(super) fn nest(&mut self, e: &hir::Expr<'_>) {
+        use crate::steps::roles::Role;
+        // Keep the restriction throughout the child, including
+        // statements inside a block. The destination of an
+        // assignment is a different child from the value stored.
+        if let Some(edge) = self.positions.edges.get(&e.hir_id) {
+            let parent = self.tcx.parent_hir_node(e.hir_id);
+            match (edge.role, parent) {
+                (Role::Field, hir::Node::ExprField(field)) => {
+                    if matches!(self.tcx.parent_hir_node(field.hir_id), hir::Node::Expr(p) if !p.span.from_expansion())
+                    {
+                        self.nesting.enter(FieldChoice);
+                    }
+                }
+                (Role::Tuple(_), hir::Node::Expr(p)) if !p.span.from_expansion() => {
+                    self.nesting.enter(FieldChoice)
+                }
+                (Role::Assigned, hir::Node::Expr(p)) if !p.span.from_expansion() => {
+                    if matches!(p.kind, E::Assign(lhs, ..) if matches!(lhs.kind, E::Unary(hir::UnOp::Deref, _)))
+                    {
+                        self.nesting.enter(StoreChoice);
+                    }
+                }
+                _ => {}
+            }
+        }
         if self.nesting.assignment.remove(&e.hir_id) {
             self.nesting.enter(AssignmentValue)
         }
