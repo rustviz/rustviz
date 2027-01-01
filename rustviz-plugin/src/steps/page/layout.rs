@@ -33,18 +33,92 @@ fn arm(port: Port, arrow: &Arrow) -> usize {
     }
 }
 
+// All bodies sharing a source row contribute to each track's
+// envelope. Its upper and lower extremes can come from different
+// bodies. Include transparent targets as well as visible strokes.
+#[derive(Default)]
+struct Band {
+    up: usize,
+    down: usize,
+    scope_before: bool,
+    offset: usize,
+}
+
 #[derive(Default)]
 pub(super) struct Row {
     pub first: usize,
     pub last: usize,
     header: bool,
     fork: bool,
-    tracks: usize,
+    paired: bool,
+    bands: Vec<Band>,
 }
 
 impl Row {
     pub fn tracks(&self) -> usize {
-        self.tracks.max(1)
+        self.bands.len().max(1)
+    }
+
+    fn fit(&mut self, index: usize, t: &Track, scope_before: bool) {
+        if index == self.bands.len() {
+            self.bands.push(Band::default());
+        }
+        let b = &mut self.bands[index];
+        b.scope_before |= scope_before;
+        // Dots and straight paths need six each way. The star
+        // reaches up only. A loop includes a wide hit stroke.
+        let mut include = |up, down| {
+            b.up = b.up.max(up);
+            b.down = b.down.max(down);
+        };
+        include(
+            if t.dots.values().any(|d| d.through) {
+                15
+            } else {
+                6
+            },
+            6,
+        );
+        for a in &t.arrows {
+            if a.start == a.end {
+                include(16, 16);
+            } else if a.arrow.to == Port::Caller || a.arrow.from == Port::Caller {
+                include(14, 6);
+            }
+        }
+        for (_, s) in &t.signs {
+            let half = if matches!(s.port, Port::Build(..)) {
+                15
+            } else {
+                13
+            };
+            include(half, half);
+        }
+    }
+
+    // Leave clear space between the targets. Keeping the step
+    // even gives an integer centre for the printed line.
+    fn place_bands(&mut self) -> usize {
+        let mut height = 0;
+        let mut below = None;
+        for b in &mut self.bands {
+            if let Some(last) = below {
+                // A fork can reserve whole tracks inside a long slope.
+                // The diagonal tips of a paired return also need the
+                // full pitch above and below their common stem.
+                let floor = if self.fork || self.paired {
+                    PITCH
+                } else if b.scope_before {
+                    28
+                } else {
+                    22
+                };
+                height += floor.max(2 * ((last + b.up) / 2 + 1));
+            }
+            b.offset = height;
+            below = Some(b.down);
+        }
+        height / 2
     }
 }
 
@@ -442,7 +516,6 @@ impl Plan {
                 .last_mut()
                 .unwrap()
                 .add(m.dots, route, m.signs, &x, edge);
-            rows[m.row].tracks = rows[m.row].tracks.max(tracks.len());
             right = right.max(*edge);
         }
         (
@@ -454,6 +527,27 @@ impl Plan {
             },
             right,
         )
+    }
+
+    // Use the same envelopes for ordinary events in either
+    // drawing, including dots in the lanes of different arms.
+    fn fit(&self, rows: &mut [Row]) {
+        for (&row, tracks) in &self.rows {
+            for (index, t) in tracks.iter().enumerate() {
+                // A faded scope explanation between consecutive dots
+                // should leave 16 px to point at after both radii.
+                let scope = index > 0
+                    && t.dots.iter().any(|(x, d)| {
+                        tracks[index - 1].dots.contains_key(x)
+                            && self.body.columns[d.slot]
+                                .scope
+                                .as_ref()
+                                .is_some_and(|(decl, _)| row < decl.last)
+                    });
+                rows[row].paired |= t.arrows.iter().any(|a| a.upper.is_some());
+                rows[row].fit(index, t, scope);
+            }
+        }
     }
 
     fn finish(self, rows: &[Row]) -> Figure {
@@ -470,7 +564,7 @@ impl Plan {
         };
         for (row, tracks) in self.rows {
             for (index, t) in tracks.into_iter().enumerate() {
-                let y = rows[row].first + index * PITCH;
+                let y = rows[row].first + rows[row].bands[index].offset;
                 for (x, item) in t.dots {
                     fig.dots.push(At {
                         x,
@@ -684,6 +778,7 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
         let left = occupied.last().map_or(MARGIN, |&(_, right)| right);
         let last = body.bottom;
         let (plan, right) = Plan::build(body, &mut rows, left);
+        plan.fit(&mut rows);
         occupied.push((last, right));
         width = width.max(right + MARGIN);
         plans.push(plan);
@@ -694,7 +789,7 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
         // tracks must exceed the difference in half-heights or a mark
         // can lie closer to the neighbouring line. Reserve half a pitch
         // of slack, using any heading space towards it.
-        let half = (row.tracks() - 1) * (PITCH / 2);
+        let half = row.place_bands();
         let header = if row.header { PITCH } else { 0 };
         row.first = match previous {
             None => 28 + header,
