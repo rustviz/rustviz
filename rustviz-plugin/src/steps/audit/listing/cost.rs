@@ -191,6 +191,7 @@ fn machine(
     // Count extra mutable links by reading the assignments at
     // the actual issue sites. Named bases are counted above.
     let mut middle = 0usize;
+    let mut issues = 0usize;
     let temporary =
         |l: mir::Local| l.index() > body.arg_count && !body.local_decls[l].is_user_variable();
     for (at, _) in facts.borrow_set.location_map().iter() {
@@ -201,6 +202,11 @@ fn machine(
         let mir::StatementKind::Assign(pair) = &step.kind else {
             bail!("loan without assignment")
         };
+        ensure!(
+            matches!(pair.1, mir::Rvalue::Ref(..)),
+            "loan without a borrow"
+        );
+        issues = issues.saturating_add(1);
         if let mir::Rvalue::Ref(
             _,
             mir::BorrowKind::Mut {
@@ -217,11 +223,10 @@ fn machine(
             }
         }
     }
-    // An output can join distinct loan sets at a call
-    // with at least two reference inputs. Recount its possible
-    // sources from all the reference expressions in the graph.
+    // Count every issuing assignment above, including generated
+    // borrows. A shared pointer transfer without an issue adds
+    // a carrier, but contributes no new loan to a result set.
     let mut joins = false;
-    let mut addresses = 0usize;
     for block in body.basic_blocks.iter() {
         if let mir::TerminatorKind::Call {
             args, destination, ..
@@ -234,19 +239,12 @@ fn machine(
                 joins |= inputs.count() >= 2;
             }
         }
-        for s in &block.statements {
-            if let mir::StatementKind::Assign(assignment) = &s.kind {
-                if let mir::Rvalue::Ref(..) = assignment.1 {
-                    addresses = addresses.saturating_add(1);
-                }
-            }
-        }
     }
     let witnesses = if joins {
         locations
             .max(rows)
             .saturating_mul(carriers)
-            .saturating_mul(addresses)
+            .saturating_mul(issues)
     } else {
         0
     };

@@ -3737,6 +3737,47 @@ fn a_refusal_needs_the_source_interval_and_the_original_cost() {
 }
 
 #[test]
+fn a_shared_reborrow_without_a_loan_adds_no_issue_to_the_price() {
+    with_compiler("75/common_input", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "print_title")
+            .unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, r.def);
+        let issued = facts.input_facts.as_ref().unwrap().loan_issued_at.len();
+        let expressions = facts
+            .body
+            .basic_blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .filter(|s| {
+                matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if
+                matches!(a.1, rustc_middle::mir::Rvalue::Ref(..)))
+            })
+            .count();
+        assert!(issued > 0 && issued < expressions);
+        let refs = facts
+            .body
+            .local_decls
+            .iter()
+            .filter(|d| d.ty.is_ref())
+            .count();
+        let size = &mut r.lowered.as_mut().ok().unwrap().size;
+        let cells = refs * size.rows.max(size.locations);
+        assert_eq!(size.witnesses, cells * issued);
+        size.witnesses = cells * expressions;
+        let error = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("MIR cost differs"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
 fn a_common_change_to_both_projection_and_page_is_still_wrong() {
     with_compiler("15/excerpts", |tcx, mut file| {
         let mut records = read(tcx, &mut file);

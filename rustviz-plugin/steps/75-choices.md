@@ -58,6 +58,21 @@ supplies a fresh place of the same type at the competing site.
 It requires this control to compile and the inserted use to
 produce an error naming the remaining borrow and the change.
 
+## How many issues can reach a result?
+
+**Every issue has a distinct entry in the compiler's borrow set.**
+For a function with a call that can combine reference inputs, charge
+the product in [the earlier rule](30-results.md) using the number
+of entries in that set. Include private loans and every reference
+local. A shared reborrow of an existing reference may add a carrier
+without adding a loan. The [size check](../src/steps/lowered.rs)
+also multiplies by the longer of the instruction and row counts
+and by the number of visits. The
+[second count](../src/steps/audit/listing/cost.rs) visits each
+issuing assignment. The limit stays at 1,200,000. The
+[ancestry charge](67-carriers.md) still covers alternative
+definitions and intermediate links.
+
 ## Limits
 
 These drawings use a single installation of each reference on a

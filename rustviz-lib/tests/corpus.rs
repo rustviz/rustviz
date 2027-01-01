@@ -77,6 +77,9 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
                 .drawn
         };
         match name {
+            // This series of calls and prints makes more reference
+            // expressions than new loans. It fits with all six calls.
+            "fn_ret_ref_arg_lists" => assert!(drawn("main")),
             "testMove" => {
                 assert!(drawn("main") && drawn("takes_and_drops"));
                 let timeline = page.timeline_panel_string();

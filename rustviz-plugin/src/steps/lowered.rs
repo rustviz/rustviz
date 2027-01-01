@@ -213,27 +213,16 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-// In addition to alternative definitions, a single call can join
-// the requirements of more than one input. Each reference expression,
-// including a reborrow, introduces at most one new loan.
-fn witness_cells<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, span: usize) -> usize {
-    let join = b.basic_blocks.iter().any(|bb| {
+// One application can collect the requirements of several inputs.
+// Count every call with that shape, even when some of its actual
+// reference arguments are literals.
+fn joins_inputs<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> bool {
+    b.basic_blocks.iter().any(|bb| {
         matches!(&bb.terminator().kind,
             T::Call { destination, args, .. }
                 if b.local_decls[destination.local].ty.is_ref()
                     && args.iter().filter(|a| a.node.ty(&b.local_decls,tcx).is_ref()).nth(1).is_some())
-    });
-    if !join {
-        return 0;
-    }
-    let addresses = b
-        .basic_blocks
-        .iter()
-        .flat_map(|bb| &bb.statements)
-        .filter(|s| matches!(&s.kind, S::Assign(a) if matches!(&a.1, Rvalue::Ref(..))))
-        .count();
-    let references = b.local_decls.iter().filter(|d| d.ty.is_ref()).count();
-    references.saturating_mul(addresses).saturating_mul(span)
+    })
 }
 
 fn size<'tcx>(
@@ -322,7 +311,16 @@ fn size<'tcx>(
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
-            witnesses: witness_cells(tcx, b, locations.max(rows)),
+            // Every local loan in a witness has a compiler index.
+            // Include private issues. A shared reborrow can reuse
+            // an existing loan without adding an index.
+            witnesses: if joins_inputs(tcx, b) {
+                carriers
+                    .saturating_mul(facts.borrow_set.location_map().len())
+                    .saturating_mul(locations.max(rows))
+            } else {
+                0
+            },
             ancestry_cells: bases
                 .saturating_add(middle)
                 .saturating_add(additional)
