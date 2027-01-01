@@ -165,14 +165,14 @@ impl Basis<'_> {
                     Action::Borrow{access:a,..} if a.through == access.through && a.kind==BorrowKind::Shared),
                     "wrong loan at reservation"
                 );
+                // An entrance can release the reader without
+                // spending any operation on this continuation.
+                let until = end.at(turns);
                 ensure!(
-                    end.last().is_some_and(|u| id < u.after && u.after < use_at),
+                    family::operation(id) < until && until < family::operation(use_at),
                     "reservation must outlast the shared borrow"
                 );
-                earlier.insert(
-                    end.issue,
-                    end.last().context("choice inside reservation")?.after,
-                );
+                earlier.insert(end.issue, until);
             }
             let mut seen = BTreeSet::new();
             let mut readers = vec![];
@@ -199,9 +199,12 @@ impl Basis<'_> {
                     } => (slot, r),
                     _ => bail!("missing holder at reservation"),
                 };
-                let at = s.last.get(&receipt).context("no read after reservation")?;
+                // Coverage derives this interval from all uses
+                // reachable through the dispatch and clips it at
+                // the next definition of the borrowed base.
                 ensure!(
-                    earlier.get(&issue).is_some_and(|end| id < *at && at <= end)
+                    earlier.get(&issue).is_some_and(|&end| n.until <= end)
+                        && s.references[&receipt].slot == slot
                         && matches!(f.bindings[slot].ty, Kind::Shared(_)),
                     "wrong reader at reservation"
                 );

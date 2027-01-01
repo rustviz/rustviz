@@ -67,7 +67,7 @@ pub(super) fn ink(color: usize) -> String {
     format!("--ink:var(--rv-c{color})")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Access {
     Control,
     Waiting,
@@ -688,15 +688,24 @@ impl Contract {
                             .context("argument released on entry")?;
                         let closes = matches!(end.by, Holder::Storage { .. });
                         ensure!(
-                            if closes {
-                                end.after + 1 < i
-                            } else {
-                                end.after + 1 == i
-                                    && end.by
-                                        == Holder::Argument {
-                                            operand: id,
-                                            call: i,
-                                        }
+                            match end.by {
+                                Holder::Argument { operand, call } => {
+                                    end.after + 1 == i && operand == id && call == i
+                                }
+                                Holder::Storage { .. } => end.after + 1 < i,
+                                // The receipt may change while evaluating
+                                // another input. The actual saved address
+                                // is still required at call completion.
+                                Holder::Replaced {
+                                    slot,
+                                    last: history::Requirement::Use(op),
+                                } => {
+                                    access.through
+                                        && slot == h.shared.loans[&id].owner
+                                        && end.after < op
+                                        && op + 1 == i
+                                }
+                                _ => false,
                             },
                             "argument loan outlives or misses its call"
                         );

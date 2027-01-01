@@ -257,23 +257,40 @@ impl Loans<'_> {
                 if seen.insert(r.slot) {
                     holders.push(f.bindings[r.slot].label.clone());
                 }
-                let slot = r.slot;
-                let at = *h.last.get(&receipt).context("missing last read")?;
+                let call = h.shared.arguments[&id].call;
+                if let Some(source) =
+                    h.events[id + 1..call]
+                        .iter()
+                        .rev()
+                        .find_map(|e| match e.action {
+                            Action::Read {
+                                source, receipt: k, ..
+                            }
+                            | Action::Load {
+                                source, receipt: k, ..
+                            }
+                            | Action::Borrow {
+                                source, receipt: k, ..
+                            } if k == receipt => Some(source),
+                            _ => None,
+                        })
+                {
+                    ensure!(source.slot == r.slot, "wrong reader");
+                    links.push(source.token);
+                }
                 let end = h
                     .shared
                     .ends
                     .iter()
                     .find(|e| e.issue == issue)
-                    .and_then(|e| e.last())
                     .context("missing reader end")?;
-                let (Action::Read { source, .. }
-                | Action::Load { source, .. }
-                | Action::Borrow { source, .. }) = h.events[at].action
-                else {
-                    bail!("missing read at reservation")
-                };
-                ensure!(source.slot == slot, "wrong reader");
-                links.extend([source.token, self.last_token(end.after)?]);
+                links.push(match &end.point {
+                    history::End::Use(u) => self.last_token(u.after)?,
+                    history::End::Entry { turn, .. } => {
+                        let t = &h.turns[*turn];
+                        arm_label(self.file, self.grid, &t.fork, t.arm)?.1
+                    }
+                });
                 demands.push(d);
             }
             let names = Readers::Present {

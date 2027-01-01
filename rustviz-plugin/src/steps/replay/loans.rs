@@ -1006,6 +1006,10 @@ impl<'tcx> Walk<'_, 'tcx> {
         let mut state = flow.bottom_value(b);
         flow.initialize_start_block(b, &mut state);
         let inputs = self.formal_seeds(tcx, h)?;
+        // A literal or an argument from the caller can have no
+        // issued loan. Its private address still waits for exactly
+        // the call that consumes this one definition.
+        let operands: BTreeSet<_> = inputs.values().flatten().copied().collect();
         let mut previous: Option<(usize, BTreeSet<Id>)> = None;
         let mut ended = BTreeSet::new();
         // At a location live variables (even empty ones) and the
@@ -1073,7 +1077,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 && self
                     .carriers
                     .all()
-                    .any(|(l, c)| c.live(i) && c.receipt.is_none() && !self.saved.contains_key(&l))
+                    .any(|(l, c)| c.live(i) && c.receipt.is_none() && !operands.contains(&l))
             {
                 return Err(bad(i, "waiting operand at dispatch"));
             }

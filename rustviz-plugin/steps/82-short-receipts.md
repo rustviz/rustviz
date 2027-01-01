@@ -153,3 +153,26 @@ The effect on the contents goes to the object selected by
 that chain. The earlier release on p says only that its old
 borrow no longer restricts that name. The ground loans and
 any other requirements keep their own ends.
+
+## Which visits cross the change?
+
+In `replace_earlier` a loan to r precedes the reservation.
+On the skip an extra read of r at the end would reach the
+activation. On the right the replacement removes that very
+restriction. The page checker first reported just a readable
+stroke on the right below the call. Rustc rejects the read
+with E0502, and accepts the same edit if the block is made
+unconditional. The earlier drawing had already split the
+common stroke at the return. The reader had cut only the
+visits bearing the returning mark.
+
+A release has two sets in [34](34-joins.md). Only the owing
+visits bear the mark. All the visits crossing its position
+share the physical stroke. This applies equally on another
+column which loses permission here. Split that stroke on
+the entire latter set and remove access on precisely the
+visits showing the conflict. The other visits pass unaltered.
+Meet these accesses, including for incident slopes at a later
+decision. This is the same rule used for the released column.
+The witnesses of a conflict and the checks of its position
+are unchanged.

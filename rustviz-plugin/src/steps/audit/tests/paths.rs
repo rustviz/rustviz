@@ -988,3 +988,19 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
         );
     }
 }
+
+#[test]
+fn the_missing_use_on_a_skip_still_counts_at_reservation() {
+    refused(
+        "82/record_score",
+        "skip_a_read",
+        |visit, h| {
+            if visit == 1 {
+                assert!(!h.shared.at_reservation.is_empty());
+                h.shared.at_reservation.clear();
+            }
+            None
+        },
+        "incomplete group of readers at reservation",
+    );
+}

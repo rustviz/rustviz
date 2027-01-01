@@ -453,7 +453,12 @@ impl Lines {
                     .range(first.max(e.a) + 1..last.min(e.b))
                     .next()
                     .is_none(),
-            "edit on wrong leg or state"
+            "edit on wrong leg or state on L{}, column {s}: expected {:?} on {:#x}, found {:?} on {:#x}",
+            g.first,
+            g.actual,
+            g.ways,
+            paint.access.map(|x| selection(&self.hidden[s], mid, x)),
+            paint.ways
         );
         Ok(e)
     }

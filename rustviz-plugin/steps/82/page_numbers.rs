@@ -10,7 +10,7 @@ fn title() -> String {
     String::new()
 }
 
-fn choose_page(skip: bool, mut first: i32, second: i32) {
+fn choose_page(skip: bool, mut first: i32, mut second: i32) {
     let mut page = &first;
     let changed = !skip && {
         page = &second;
@@ -20,7 +20,7 @@ fn choose_page(skip: bool, mut first: i32, second: i32) {
     first += 1;
 }
 
-fn earlier_input(skip: bool, mut first: i32, second: i32) {
+fn earlier_input(skip: bool, mut first: i32, mut second: i32) {
     let mut page = &first;
     print_page(page, skip || {
         page = &second;

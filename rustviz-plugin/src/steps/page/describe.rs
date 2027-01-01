@@ -174,12 +174,21 @@ impl Book<'_> {
             };
             let r = &h.shared.references[&receipt];
             let end = &h.shared.ends[self.until[&issue]];
-            let last = end.last().expect("no choice inside a reservation");
+            let last = match &end.point {
+                End::Use(u) => last_use(self.f, h, u.after),
+                End::Entry { turn, .. } => {
+                    let t = &h.turns[*turn];
+                    branch::entrance(self.file, &t.fork, t.arm).1
+                }
+            };
             distinct.insert(issue);
             if seen.insert(r.slot) {
                 holders.push(self.f.bindings[r.slot].label.clone());
             }
-            links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+            // A use on another continuation can keep this
+            // receipt live even on a skip with no such read.
+            links.extend(reads.get(&receipt).copied());
+            links.push(last);
             demands.push(d);
         }
         self.suppliers(&demands, links);

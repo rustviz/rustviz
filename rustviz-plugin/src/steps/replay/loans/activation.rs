@@ -9,7 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 // Check at the activating instruction, before its primary effect.
 // An activation in the right place is insufficient if even one of
 // the older loans of the place still reaches that instruction.
-fn activate(set: &BorrowSet<'_>, loc: Location, i: usize, live: &BTreeSet<usize>) -> Check<()> {
+fn activate(
+    set: &BorrowSet<'_>,
+    loc: Location,
+    i: usize,
+    live: &BTreeSet<usize>,
+    restricts: impl Fn(usize) -> bool,
+) -> Check<()> {
     let Some(activations) = set.activation_map().get(&loc) else {
         return Ok(());
     };
@@ -21,7 +27,11 @@ fn activate(set: &BorrowSet<'_>, loc: Location, i: usize, live: &BTreeSet<usize>
     };
     for index in activations {
         let index = index.as_usize();
-        if !live.contains(&index) {
+        // The private operand reaches activation. A shallow
+        // write to the pointer can have killed the restriction on
+        // its old value. rustc still checks the same written place
+        // against every other loan at this call.
+        if live.contains(&index) != restricts(index) {
             return Err(bad(i, "activation after expiry"));
         }
         let place = base(index)?;
@@ -42,7 +52,7 @@ impl Walk<'_, '_> {
         let loc = self.path[i];
         let set = &self.facts.borrow_set;
         let loans = set.location_map();
-        activate(set, loc, i, live)?;
+        activate(set, loc, i, live, |k| self.alive(k, i))?;
         let Some((index, _, loan)) = loans.get_full(&loc) else {
             return Ok(());
         };
@@ -128,7 +138,6 @@ impl Walk<'_, '_> {
                 };
                 if data.assigned_place().as_local() != Some(local)
                     || self.carriers.at(local, step).and_then(|c| c.trail.last()) != Some(&index)
-                    || !self.alive(index, step)
                     || expected.insert(index, activate).is_some()
                 {
                     return Err(bad(step, "activation operand"));
@@ -271,19 +280,19 @@ fn an_old_reader_must_be_gone_at_activation_on_this_place() {
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
         let [a, b] = readers[..] else { panic!() };
-        activate(set, loc, k, &BTreeSet::from([push])).unwrap();
+        activate(set, loc, k, &BTreeSet::from([push]), |_| true).unwrap();
         // Simulate a delayed end for b, then for a. Only a has
         // the same borrowed place as the reservation.
-        activate(set, loc, k, &BTreeSet::from([b, push])).unwrap();
+        activate(set, loc, k, &BTreeSet::from([b, push]), |_| true).unwrap();
         assert!(matches!(
-            activate(set, loc, k, &BTreeSet::from([a, push])),
+            activate(set, loc, k, &BTreeSet::from([a, push]), |_| true),
             Err(Error::Loan {
                 reason: "other loan at activation",
                 ..
             })
         ));
         assert!(matches!(
-            activate(set, loc, k, &BTreeSet::from([b])),
+            activate(set, loc, k, &BTreeSet::from([b]), |_| true),
             Err(Error::Loan {
                 reason: "activation after expiry",
                 ..

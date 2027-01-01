@@ -90,3 +90,49 @@ fn show_an_earlier_input_if_its_slot_can_change_before_delivery() {
         ]
     );
 }
+
+#[test]
+fn a_saved_parameter_a_literal_and_a_possible_last_read() {
+    for file in ["82/first_argument", "82/page_numbers"] {
+        assert!(draw(file).get("notes").is_none());
+    }
+    let page = draw("82/record_score");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let earlier: Vec<_> = marks(&doc, "dot")
+        .filter(|&n| at(n, "11", "n"))
+        .map(|n| {
+            (
+                n.attribute("data-rv-ways").unwrap(),
+                n.attribute("data-tooltip-text").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        earlier.iter().map(|x| x.0).collect::<Vec<_>>(),
+        ["3", "1", "2", "3"]
+    );
+    assert!(earlier[0]
+        .1
+        .contains("this immutable borrow ends before record uses its mutable borrow"));
+    assert!(earlier[1].1.starts_with("good has returned"));
+    assert!(earlier[2].1.starts_with("score isn’t used any more"));
+    let lost: Vec<_> = marks(&doc, "dot")
+        .filter(|&n| at(n, "45", "page"))
+        .filter_map(|n| {
+            n.attribute("data-tooltip-text")
+                .filter(|w| w.starts_with("page is reassigned"))
+        })
+        .collect();
+    assert_eq!(
+        lost,
+        [
+            "page is reassigned. This immutable borrow no longer restricts page.",
+            "page is reassigned. This mutable borrow no longer restricts page.",
+        ]
+    );
+    assert!(marks(&doc, "line").any(|n| at(n, "47", "score")
+        && n.attribute("data-rv-ways") == Some("3")
+        && n.attribute("data-tooltip-text")
+            .is_some_and(|w| w.ends_with("so you can’t use score."))));
+}

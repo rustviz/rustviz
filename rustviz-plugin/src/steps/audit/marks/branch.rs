@@ -707,10 +707,17 @@ pub(super) fn read(
         }
     }
     for ((s, y), lost) in losses {
-        let &(_, ways) = ink.marks.get(&y).context("missing loss mark")?;
+        let &(role, ways) = ink.marks.get(&y).context("missing loss mark")?;
         ensure!(ways & lost == lost, "loss on another leg");
+        // An end can be owed on fewer visits than cross this
+        // track. Split the affected column on all the latter,
+        // just as for the dot on the owner's column.
+        let crossing = match role {
+            Use::Step(f @ Fact::ReleaseAt(..)) => family.payment(f, 1 << lost.trailing_zeros())?.1,
+            _ => ways,
+        };
         for (i, v) in family.visits.iter_mut().enumerate() {
-            if ways & (1 << i) != 0 {
+            if crossing & (1 << i) != 0 {
                 v.stops[s].push(if lost & (1 << i) != 0 {
                     Stop::Lost(y)
                 } else {

@@ -139,7 +139,7 @@ fn probe(
                     slot
                 };
                 assert_eq!(
-                    g["slots"][i][field],
+                    *field.split('.').fold(&g["slots"][i], |v, k| &v[k]),
                     refusal.is_none(),
                     "L{line} {statement}"
                 );
@@ -254,4 +254,112 @@ fn the_compiler_checks_every_inserted_statement_on_all_arrivals() {
         "let text = &mut title;",
         None,
     );
+}
+
+#[test]
+fn a_new_receipt_on_the_right_and_an_older_address_in_an_argument() {
+    let rows = checked("82/page_numbers");
+    let source = include_str!("82/page_numbers.rs");
+    for (program, line, slot, denied) in [
+        (3, 15, 1, true),
+        (3, 16, 1, false),
+        (3, 17, 1, false),
+        (3, 19, 1, true),
+        (3, 19, 2, true),
+        (3, 20, 2, false),
+        (4, 25, 1, true),
+        (4, 26, 1, true),
+        (4, 26, 2, false),
+        (4, 27, 1, true),
+        (4, 27, 2, true),
+        (4, 29, 1, false),
+        (4, 29, 2, false),
+    ] {
+        let update = ["", "first += 1;", "second += 1;"][slot];
+        probe(
+            source,
+            &rows[program],
+            line,
+            slot,
+            "assign",
+            update,
+            denied.then_some("E0506"),
+        );
+    }
+    for (line, denied) in [(36, true), (37, false), (39, true), (40, false)] {
+        probe(
+            source,
+            &rows[5],
+            line,
+            3,
+            "through.write",
+            "*score += 1;",
+            denied.then_some("E0503"),
+        );
+    }
+    probe(
+        source,
+        &rows[6],
+        57,
+        5,
+        "read",
+        "read(page);",
+        Some("E0506"),
+    );
+    probe(source, &rows[6], 57, 5, "assign", "page = &b;", None);
+    // Without this use the demand of the two receipts is no longer
+    // continuous. See 68/two_intervals and 82-short-receipts.
+    let unbridged = source
+        .replace("read(saved);", "")
+        .replace("// read(page);", "read(page);");
+    assert!(compiler_errors(&unbridged).is_empty());
+
+    let right = &paths(&rows[7])[0]["value"]["shared"]["ends"];
+    let skip = &paths(&rows[7])[2]["value"]["shared"]["ends"];
+    assert_eq!(right[0], skip[0]);
+    assert_eq!(right[0]["after"], 8);
+    assert_eq!(skip[1]["turn"], 0);
+}
+
+#[test]
+fn simultaneous_restrictions_on_a_pointer_can_end_before_the_call() {
+    let rows = checked("82/record_score");
+    let source = include_str!("82/record_score.rs");
+    let reads = &rows[2];
+    let start = |v: usize| &paths(reads)[v]["value"]["shared"];
+    assert_eq!(start(0)["at_reservation"], start(1)["at_reservation"]);
+    assert_eq!(start(0)["at_reservation"]["5"][0]["issue"], 2);
+    assert_eq!(start(0)["ends"][0]["after"], 8);
+    assert_eq!(start(1)["ends"][0]["turn"], 0);
+    let earlier = &rows[7];
+    let changed = &paths(earlier)[0]["value"];
+    let ends = &changed["shared"]["ends"];
+    for (i, last) in [(0, 14), (1, 17)] {
+        assert_eq!(ends[i]["after"], 12);
+        assert_eq!(ends[i]["by"]["Replaced"]["last"], last);
+    }
+    assert_eq!(changed["events"][12]["row"], 45);
+    probe(
+        source,
+        earlier,
+        45,
+        3,
+        "through.write",
+        "*page += 1;",
+        Some("E0506"),
+    );
+    probe(source, earlier, 46, 3, "through.write", "*page += 1;", None);
+    probe(
+        source,
+        earlier,
+        48,
+        4,
+        "read",
+        "good(score);",
+        Some("E0502"),
+    );
+    let no_skip = source
+        .replace("record(page, ready && {", "record(page, {")
+        .replace("// good(score);", "good(score);");
+    assert!(compiler_errors(&no_skip).is_empty());
 }

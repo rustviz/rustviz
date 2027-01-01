@@ -1290,9 +1290,8 @@ impl Reader<'_> {
                     self.take(owner)?;
                     self.take(" is reassigned. This ")?;
                     self.take(match access.kind {
-                        BorrowKind::Mutable => "mutable",
+                        BorrowKind::Mutable | BorrowKind::Reserved => "mutable",
                         BorrowKind::Shared => "immutable",
-                        BorrowKind::Reserved => bail!("reservation at replacement"),
                     })?;
                     self.take(" borrow no longer restricts ")?;
                     self.take(owner)?;

@@ -57,6 +57,12 @@ impl End {
         for (s, changes) in self.after {
             let v = visits.iter_mut().find(|v| v.bit == s).unwrap();
             for (d, brush) in m.dots.iter().zip(changes) {
+                if let Some(slots) = v.losses.remove(&d.payment()) {
+                    for s in slots {
+                        out.widths.entry(s).or_insert(1);
+                        v.strokes[s] = Some(Brush::Missing);
+                    }
+                }
                 v.strokes[d.slot] = Some(brush);
             }
         }
