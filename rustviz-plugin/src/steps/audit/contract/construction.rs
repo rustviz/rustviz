@@ -312,9 +312,9 @@ impl Contract {
                 .to(field.label)
                 .to(Some(shape.head))
                 .to(binding)
-                .to(match fact {
-                    Fact::Event(k) => h.indirect.get(&k).and_then(|p| p.1),
-                    _ => None,
+                .with_sites(match fact {
+                    Fact::Event(k) => h.indirect.get(&k).map_or(&[][..], |p| p.1.as_slice()),
+                    _ => &[],
                 });
             // Only the final visible delivery can share a height with
             // an uninterrupted fresh receipt. Literals have no track.
@@ -478,10 +478,14 @@ impl Contract {
             to: delivery,
         };
         let link = match dest {
-            Destination::Binding(write, ..) => h.indirect.get(&write).and_then(|p| p.1),
-            _ => None,
+            Destination::Binding(write, ..) => {
+                h.indirect.get(&write).map_or(&[][..], |p| p.1.as_slice())
+            }
+            _ => &[],
         };
-        let word = Sentence::event(id, claim, shape.head).to(target).to(link);
+        let word = Sentence::event(id, claim, shape.head)
+            .to(target)
+            .with_sites(link);
         match dest {
             Destination::Saving(i, r) => {
                 // The diamond delivers the finished product to the

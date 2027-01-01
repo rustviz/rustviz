@@ -439,7 +439,8 @@ fn accounting(
         }
         "supply_limits" => {
             assert!(gap(r, "r", 5) && !gap(r, "r", 9) && gap(r, "r", 10));
-            assert!(r.gaps.iter().all(|g| g.row < 14));
+            assert!(gap(r, "r", 21) && gap(r, "r", 22));
+            assert!(!gap(r, "p", 20) && !gap(r, "p", 22));
         }
         "replace_a_value" => {
             assert!(gap(r, "s", 3) && gap(r, "s", 5) && gap(r, "s", 7));
@@ -636,11 +637,12 @@ fn accounting(
             assert!(gap(r, "x₂", 25));
         }
         "two_places" => {
-            use rustviz_lib::Notice::{ChosenUse, SecondReference};
-            assert_eq!(rv.notes().len(), 2);
+            use rustviz_lib::Notice::SecondReference;
+            assert_eq!(rv.notes().len(), 1);
             assert!(rv.inventory()[..2]
                 .iter()
-                .all(|d| d.notice == Some(ChosenUse)));
+                .all(|d| d.drawn && d.notice.is_none()));
+            assert!(gap(r, "r", 3) && !gap(r, "r", 7) && gap(r, "r", 8));
             assert_eq!(rv.inventory()[2].notice, Some(SecondReference));
             assert!(gap(r, "r", 17));
         }
@@ -768,10 +770,8 @@ fn accounting(
                 rv.inventory()[0].notice,
                 Some(rustviz_lib::Notice::SecondReference)
             );
-            assert_eq!(
-                rv.inventory()[2].notice,
-                Some(rustviz_lib::Notice::ExistingReference)
-            );
+            assert!(rv.inventory()[2].notice.is_none());
+            assert!(!gap(r, "r", 17) && gap(r, "r", 18));
         }
         "either_owner" | "other_owner" => {
             let at = if name == "either_owner" { 9 } else { 11 };
@@ -801,9 +801,68 @@ fn accounting(
         "owners_in_order" => {
             assert!(gap(r, "r", 9) && gap(r, "r", 12));
         }
+        "mentioned_pointer" => {
+            assert!(!gap(r, "n", 33) && gap(r, "n", 34));
+            assert!(!gap(r, "p", 40) && gap(r, "p", 42) && !gap(r, "p", 43));
+        }
+        "alternative_loss" => {
+            assert!(gap(r, "old", 6) && !gap(r, "old", 12));
+        }
+        "another_choice" => {
+            assert!(!gap(r, "p", 12) && gap(r, "p", 13) && !gap(r, "p", 14));
+            assert!(gap(r, "p", 23) && !gap(r, "p", 24) && gap(r, "p", 26));
+        }
+        "carried_out" => {
+            assert!(!gap(r, "q", 8) && gap(r, "q", 10));
+            assert!(gap(r, "q", 23) && !gap(r, "t", 23) && gap(r, "t", 24));
+            assert!(!gap(r, "a", 34) && gap(r, "a", 35) && !gap(r, "q", 35));
+        }
+        "on_entry" => {
+            assert!(gap(r, "p", 3) && !gap(r, "a", 3) && !gap(r, "b", 3));
+            assert!(!gap(r, "x", 9) && gap(r, "x", 10));
+            assert!(gap(r, "r", 15) && gap(r, "a", 15) && gap(r, "b", 15));
+        }
+        "paying_visits" => {
+            assert!(gap(r, "p", 12) && !gap(r, "p", 13));
+            assert!(!gap(r, "a", 22) && !gap(r, "b", 22) && gap(r, "b", 23));
+            assert!(gap(r, "r", 23) && !gap(r, "r", 24) && !gap(r, "r", 25));
+        }
+        "retiring_base" => {
+            assert!(!gap(r, "b", 7) && gap(r, "b", 8));
+            assert!(gap(r, "b", 17) && !gap(r, "b", 20) && gap(r, "b", 21));
+            assert!(!gap(r, "a", 36) && gap(r, "a", 37));
+        }
+        "the_other_arm" => {
+            assert!(gap(r, "r", 11) && !gap(r, "r", 12));
+            assert!(!gap(r, "r", 14) && !gap(r, "r", 19));
+            assert!(gap(r, "t", 14) && gap(r, "t", 19));
+        }
+        "two_directions" => {
+            assert!(!gap(r, "p", 8) && gap(r, "p", 12) && !gap(r, "p", 14));
+            assert!(gap(r, "q", 8) && !gap(r, "q", 12) && !gap(r, "q", 14));
+            for x in ["p", "q"] {
+                assert!(gap(r, x, 26) && gap(r, x, 27) && !gap(r, x, 28));
+            }
+        }
+        "two_strings" => {
+            assert!(gap(r, "r", 10) && !gap(r, "r", 11));
+            assert!(gap(r, "s", 20) && !gap(r, "s", 21));
+        }
+        "which_address" => {
+            for x in ["a", "b", "d"] {
+                assert!(!gap(r, x, 8) && gap(r, x, 9));
+            }
+            assert!(!gap(r, "input", 16) && gap(r, "p", 16));
+            assert!(gap(r, "name", 26));
+        }
+        "one_call" => {
+            assert!(gap(r, "r", 10) && gap(r, "r", 11) && gap(r, "r", 12));
+            assert!(gap(r, "r", 17) && gap(r, "r", 24));
+        }
         "fresh_only" => {
             assert!(gap(r, "r", 5) && gap(r, "r", 23));
-            assert!(r.gaps.iter().all(|g| g.row < 9 || g.row >= 21));
+            assert!(gap(r, "r", 16) && gap(r, "r", 17));
+            assert!(!gap(r, "p", 15) && !gap(r, "p", 17));
         }
         "at_match" => {
             assert!(gap(r, "r", 7) && gap(r, "r", 16) && gap(r, "r", 24));
@@ -1382,7 +1441,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "supply_limits",
             include_str!("../../rustviz-plugin/steps/26/supply_limits.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "replace_a_value",
@@ -1542,7 +1601,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "two_places",
             include_str!("../../rustviz-plugin/steps/29/two_places.rs"),
-            (1, 0, 3),
+            (3, 0, 1),
         ),
         (
             "when_s_changes",
@@ -1635,6 +1694,56 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "alternative_loss",
+            include_str!("../../rustviz-plugin/steps/67/alternative_loss.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "another_choice",
+            include_str!("../../rustviz-plugin/steps/67/another_choice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "carried_out",
+            include_str!("../../rustviz-plugin/steps/67/carried_out.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "on_entry",
+            include_str!("../../rustviz-plugin/steps/67/on_entry.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "paying_visits",
+            include_str!("../../rustviz-plugin/steps/67/paying_visits.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "retiring_base",
+            include_str!("../../rustviz-plugin/steps/67/retiring_base.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "the_other_arm",
+            include_str!("../../rustviz-plugin/steps/67/the_other_arm.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_directions",
+            include_str!("../../rustviz-plugin/steps/67/two_directions.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_strings",
+            include_str!("../../rustviz-plugin/steps/67/two_strings.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "which_address",
+            include_str!("../../rustviz-plugin/steps/67/which_address.rs"),
+            (3, 0, 0),
+        ),
+        (
             "base_ends",
             include_str!("../../rustviz-plugin/steps/70/base_ends.rs"),
             (5, 0, 0),
@@ -1647,7 +1756,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "mentioned_pointer",
             include_str!("../../rustviz-plugin/steps/70/mentioned_pointer.rs"),
-            (3, 0, 2),
+            (5, 0, 0),
         ),
         (
             "more_pointers",
@@ -1732,7 +1841,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "one_call",
             include_str!("../../rustviz-plugin/steps/49/one_call.rs"),
-            (3, 0, 3),
+            (6, 0, 0),
         ),
         (
             "call_positions",
@@ -2047,7 +2156,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "previous_address",
             include_str!("../../rustviz-plugin/steps/31/previous_address.rs"),
-            (2, 0, 2),
+            (3, 0, 1),
         ),
         (
             "either_owner",
@@ -2077,7 +2186,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "fresh_only",
             include_str!("../../rustviz-plugin/steps/28/fresh_only.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "at_match",

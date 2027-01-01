@@ -57,6 +57,7 @@ pub(super) struct Geometry {
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
     literals: BTreeMap<Fact, Stamp>,
+    deliveries: BTreeMap<Id, Stamp>,
     reserved: BTreeMap<Stamp, Stamp>,
     count: usize,
     releases: Vec<Stamp>,
@@ -113,6 +114,24 @@ impl Geometry {
         }
         Ok(Self {
             literals,
+            deliveries: c
+                .deliveries
+                .iter()
+                .map(|(&k, &(i, b))| {
+                    (
+                        k,
+                        (
+                            i,
+                            b,
+                            if b == usize::MAX {
+                                Phase::Event
+                            } else {
+                                Phase::Literal
+                            },
+                        ),
+                    )
+                })
+                .collect(),
             reserved,
             bounds: Bounds {
                 left: width,
@@ -241,7 +260,10 @@ impl Geometry {
         Ok(if let Some(end) = index.checked_sub(self.count) {
             *self.releases.get(end).context("unaccounted release")?
         } else {
-            (index, usize::MAX, Phase::Event)
+            self.deliveries
+                .get(&index)
+                .copied()
+                .unwrap_or((index, usize::MAX, Phase::Event))
         })
     }
 

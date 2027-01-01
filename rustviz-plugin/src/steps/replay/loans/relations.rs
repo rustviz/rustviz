@@ -217,12 +217,50 @@ impl Live {
             .contains(&(l, at))
     }
 
-    // A carrier with one definition has one contiguous interval on
-    // any ordinary walk. It can include a switch, even when there
-    // isn't a single actual use on the rest of *this* walk.
+    pub fn needed(&self, l: Local, p: Location) -> bool {
+        self.needed.contains(&(l, p))
+    }
+
+    // A mention can precede the installation that will eventually
+    // supply this local. Check this interval separately. Its witnesses
+    // must be lifetime-only uses and stop before that instruction.
+    pub fn declared(
+        &self,
+        b: &mir::Body<'_>,
+        path: &[Location],
+        local: Local,
+        stop: usize,
+    ) -> Check<()> {
+        let mut current = false;
+        let mut begun = false;
+        for (i, &loc) in path[..stop].iter().enumerate() {
+            let live = self.needed(local, loc);
+            if live && (!current || self.requires_value(local, loc)) {
+                return Err(bad(i, "use before first installation"));
+            }
+            current = live;
+            if matches!(b[loc.block].statements.get(loc.statement_index).map(|s|&s.kind),
+                        Some(mir::StatementKind::StorageLive(l)) if *l==local)
+            {
+                if begun {
+                    return Err(bad(i, "reopened reference"));
+                }
+                begun = true;
+                current = true;
+            }
+        }
+        if !begun {
+            return Err(bad(stop, "reference declaration"));
+        }
+        Ok(())
+    }
+
+    // Once installed, a carrier has one contiguous interval on
+    // each ordinary walk. It can include a dispatch even with no
+    // actual use on the rest of this walk.
     pub fn last(&self, path: &[Location], local: Local, first: usize) -> Check<Option<usize>> {
         let mut end = first;
-        for (i, &p) in path.iter().enumerate() {
+        for (i, &p) in path.iter().enumerate().skip(first) {
             if self.needed.contains(&(local, p)) {
                 if i != end {
                     return Err(bad(i, "broken reaching value"));
@@ -359,41 +397,17 @@ pub(super) fn origins(w: &mut Walk<'_, '_>, raw: &PoloniusInput, regions: &Regio
             w.evidence.joint.insert(l.index(), actual.clone());
         }
     }
-    // While 28 is the only admitted multiple installation, also
-    // reconcile the old lowering witness against the general test.
-    if let Some(pair) = w.pair {
-        let map = w.facts.borrow_set.location_map();
-        let mut both = BTreeSet::new();
-        for p in &pair.issues {
-            both.insert(map.get_full(p).ok_or(bad(0, "no arm reservation"))?.0);
+    // Even an uninstalled slot can carry demand before a bare
+    // mention. Check its region despite the absence of a Carrier.
+    for v in &w.outline.vars {
+        if v.kind.is_reference() && !w.carriers.contains_key(&v.local) {
+            let region = w.region(v.local, regions)?;
+            if &reach[component(region)?.as_usize()] != all.get(&v.local).unwrap_or(&none) {
+                return Err(bad(0, "unsupported empty region"));
+            }
         }
-        // Recover the sequence from the actual installation points.
-        // Equal lengths and membership would allow one local twice.
-        let mut chain: Vec<_> = w
-            .carriers
-            .iter()
-            .filter(|(l, _)| w.evidence.joint.contains_key(&l.index()))
-            .map(|(&l, c)| (c.first, l))
-            .collect();
-        chain.sort_unstable();
-        if both.len() != 2
-            || map.len() != 2
-            || w.reserved.len() != 1
-            || !w.reserved.is_subset(&both)
-            || chain
-                .into_iter()
-                .map(|(_, l)| l)
-                .ne(pair.joint.iter().copied())
-            || w.evidence.joint.values().any(|indices| indices != &both)
-            || w.carriers
-                .values()
-                .any(|c| c.trail.iter().copied().ne(w.reserved.iter().copied()))
-        {
-            return Err(bad(0, "wrong arm reservations"));
-        }
-    } else if !w.evidence.joint.is_empty() {
-        return Err(bad(0, "missing multiple installation"));
     }
+    w.origins = all;
     for &r in &raw.universal_region {
         if !reach[component(r.as_usize())?.as_usize()].is_empty() {
             return Err(bad(0, "loan reaches a universal region"));

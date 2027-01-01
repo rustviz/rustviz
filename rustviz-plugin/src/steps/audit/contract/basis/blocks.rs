@@ -3,7 +3,7 @@
 //! typed syntax supplies the margins of complete items. Neither set
 //! alone suffices, even in a block which emits no instructions.
 use super::*;
-use written::{Enclosure, Expr, Form, Forwarding, Scope};
+use written::{Enclosure, Expr, Form, Forwarding, Outgoing, Scope};
 mod arms;
 mod order;
 use order::At;
@@ -47,7 +47,7 @@ impl Basis<'_> {
         for slot in 0..self.f.parameters {
             scan.need(At::Enter(slot))?;
         }
-        let result = scan.scope(&self.f.body, true)?;
+        let result = scan.scope(&self.f.body, true, None)?;
         if self.f.result != Kind::UNIT || result.is_some() {
             scan.need(At::Return)?;
         }
@@ -103,7 +103,7 @@ impl Scan<'_> {
         Ok(())
     }
 
-    fn scope(&mut self, scope: &Scope, outer: bool) -> Result<Option<Id>> {
+    fn scope(&mut self, scope: &Scope, outer: bool, delay: Option<Site>) -> Result<Option<Id>> {
         let block = scope.block;
         let f = self.basis.f;
         let mut slots = if outer {
@@ -165,7 +165,8 @@ impl Scan<'_> {
             self.margins.push((from, site.start));
             statements.push(site);
             from = site.end;
-            result = self.expression(e)?;
+            let delivery = delay.or_else(|| scope.outgoing.map(|_| block));
+            result = self.delivered(e, delivery)?;
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.
@@ -184,7 +185,7 @@ impl Scan<'_> {
             slots,
             outer,
         });
-        if let Some(step) = scope.outgoing {
+        if let Some(Outgoing::Reborrow(step)) = scope.outgoing {
             self.adjust(result, step, cut)?;
         }
         Ok(result)
@@ -194,13 +195,30 @@ impl Scan<'_> {
     // adjustment. Constants have no operation, including the unit of
     // an assignment. No value or slot state is evaluated here.
     fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
+        self.delivered(e, None)
+    }
+
+    // A delayed address is received at the outermost adjustment,
+    // or at a separate assignment. The other statements in a block
+    // still have their own destinations.
+    fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
         let value = match &e.form {
-            Form::Block(b) => return self.scope(b, false),
+            Form::Block(b) => return self.scope(b, false, delay),
             Form::Choose {
                 test,
                 arms,
                 negated,
-            } => return self.select(e, test, negated.unwrap_or(test.site), arms),
+                outgoing,
+            } => {
+                return self.select(
+                    e,
+                    test,
+                    negated.unwrap_or(test.site),
+                    arms,
+                    *outgoing,
+                    delay,
+                )
+            }
             Form::Mention {
                 source,
                 pattern,
@@ -255,7 +273,11 @@ impl Scan<'_> {
                 return Ok(None);
             }
             Form::Assign { target, value } => {
-                self.operand(value)?;
+                if matches!(value.form, Form::Choose { .. }) && reference(&value.ty) {
+                    self.delivered(value, Some(value.site))?;
+                } else {
+                    self.operand(value)?;
+                }
                 self.store(*target)?;
                 return Ok(None);
             }

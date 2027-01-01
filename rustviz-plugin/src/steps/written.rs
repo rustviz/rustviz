@@ -53,7 +53,7 @@ pub(super) struct Scope {
     pub tail: Option<Expr>,
     /// Reborrow the block's result after its lexical close.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub outgoing: Option<Forwarding>,
+    pub outgoing: Option<Outgoing>,
     #[serde(flatten)]
     pub enclosure: Option<Enclosure>,
 }
@@ -177,6 +177,15 @@ pub(super) struct Forwarding {
     pub storage: Option<Site>,
 }
 
+/// A built-in adjustment on the completed arm, choice or block.
+/// A shared base needs a transfer, but borrows no new place.
+#[derive(Serialize, Copy, Clone)]
+#[serde(untagged)]
+pub(super) enum Outgoing {
+    Reborrow(Forwarding),
+    Shared,
+}
+
 #[derive(Serialize)]
 pub(super) struct Alternative {
     pub label: super::history::Label,
@@ -197,6 +206,8 @@ pub(super) enum Form {
         negated: Option<Site>,
         test: Box<Expr>,
         arms: Vec<Alternative>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outgoing: Option<Outgoing>,
     },
     Build {
         shape: Shape,
@@ -591,11 +602,7 @@ struct Reader<'a, 'tcx> {
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
     changes: Vec<usize>,
-    references: BTreeSet<Slot>,
-    dominators: Vec<Slot>,
-    // A second installation must be accounted for by the complete
-    // choice before it can pass the source rule.
-    second: Option<Span>,
+    references: branches::Installations,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
@@ -943,10 +950,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if ty.is_mutable_reference()
                             && !matches!(
                                 block.outgoing,
-                                Some(Forwarding {
+                                Some(Outgoing::Reborrow(Forwarding {
                                     kind: BorrowKind::Mutable,
                                     ..
-                                })
+                                }))
                             )
                         {
                             return Err((
@@ -1055,10 +1062,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
         if self.bindings[slot].ty.is_reference() {
-            if !self.references.insert(slot) && self.second.replace(span).is_some() {
-                return Err((SecondReference, span));
-            }
-            self.dominators.push(slot);
+            self.references.install(slot, span)?;
         }
         Ok(())
     }
@@ -1213,12 +1217,25 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
-        if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-            return self.reference(e, ty, usage);
+        let enclosing =
+            ty.is_reference() && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(_, None));
+        if ty.is_mutable_reference() && !enclosing
+            || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..))
+        {
+            return self.reference(e, ty);
         }
-        let site = self.plain(e)?;
+        let outgoing = if enclosing && !self.types.expr_adjustments(e).is_empty() {
+            Some(self.outgoing(e, &ty)?)
+        } else {
+            None
+        };
+        let site = if outgoing.is_some() {
+            self.file.written(e.span)?
+        } else {
+            self.plain(e)?
+        };
         let ungrouped = self.file.ungrouped(e)?;
-        let form = match e.kind {
+        let mut form = match e.kind {
             E::Path(ref q)
                 if matches!(
                     self.types.qpath_res(q, e.hir_id),
@@ -1283,6 +1300,19 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err((Expression, e.span)),
         };
+        match &mut form {
+            Form::Block(block) if enclosing => {
+                if block.tail.as_ref().map(|t| &t.ty) != Some(&ty) {
+                    return Err((Adjustment, e.span));
+                }
+                block.outgoing = outgoing;
+            }
+            Form::Choose {
+                outgoing: finish, ..
+            } => *finish = outgoing,
+            _ if outgoing.is_some() => return Err((Adjustment, e.span)),
+            _ => {}
+        }
         // An opaque mutable call can have changed an owner even
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, .. } = &form {
@@ -1327,9 +1357,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
         changes: vec![],
-        references: BTreeSet::new(),
-        dominators: vec![],
-        second: None,
+        references: Default::default(),
         exposed: BTreeSet::new(),
         pending: vec![],
     };
@@ -1366,9 +1394,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, &r.bindings, r.second, block)?
-    } else if let Some(span) = r.second {
-        return Err((SecondReference, span));
+        branches::check(&scope, block)?
     } else {
         1
     };

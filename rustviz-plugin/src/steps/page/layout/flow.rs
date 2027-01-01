@@ -175,9 +175,10 @@ impl Links {
                         .range((Excluded(cursor), std::ops::Bound::Unbounded))
                         .next()
                         .map_or(low, |(&y, _)| low.min(y));
-                    let brush = paint(slot, cursor, brush);
+                    let mut brush = paint(slot, cursor, brush);
                     let (to, purpose) = if let Some(g) = gap.take() {
-                        debug_assert_eq!(g.brush, brush);
+                        debug_assert_eq!(g.actual.unwrap_or(g.brush), brush);
+                        brush = g.brush;
                         debug_assert!(until <= below);
                         (until, Purpose::Answer(g))
                     } else if let Some(c) = calendar.as_ref() {
@@ -248,7 +249,7 @@ impl Drawing<'_> {
         });
     }
 
-    fn point(&mut self, m: Moment, ways: Ways) {
+    fn point(&mut self, m: Moment, ways: Ways, support: Ways) {
         let mut edge = self.edge;
         let route = m.arrow.map(|a| Route::new(a, &self.x, &mut edge));
         if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
@@ -270,7 +271,7 @@ impl Drawing<'_> {
             self.allocate(
                 m.row,
                 Track {
-                    ways,
+                    ways: support,
                     ..Track::default()
                 },
             )
@@ -399,7 +400,7 @@ impl Drawing<'_> {
     fn trail(&mut self, trail: Trail) {
         for step in trail.stages {
             match step {
-                Stage::Point(m) => self.point(m, trail.ways),
+                Stage::Point(m, support) => self.point(m, trail.ways, support),
                 Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
                 Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
             }
@@ -544,7 +545,7 @@ impl Drawing<'_> {
 fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
-            Stage::Point(m) => Room::include(pad, m),
+            Stage::Point(m, _) => Room::include(pad, m),
             Stage::Return { .. } => {}
             Stage::Split { arms, .. } => {
                 for arm in arms {

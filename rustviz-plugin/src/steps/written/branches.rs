@@ -1,11 +1,12 @@
 //! The extra rule applies only to functions with a written choice.
 //! Count completions structurally, before any history is expanded.
-mod fresh;
+mod installations;
 use super::*;
 use crate::steps::{
     history::{Label, Selector},
     paths::MAX_WAYS,
 };
+pub(super) use installations::Installations;
 
 // Only decision patterns are subject to this restriction. A nested
 // binding counts even when the top pattern names a variant.
@@ -94,12 +95,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
-    // An installation inside an arm does not dominate a later
-    // mention after the join, even in the absence of a second write.
-    fn arm(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
-        let before = self.dominators.len();
+    // Start each arm with the same incoming set. A subsequent
+    // installation must be legal after *every* arm.
+    fn arm(&mut self, e: &hir::Expr<'tcx>, installed: &mut BTreeSet<Slot>) -> Check<Expr> {
+        let before = self.references.start();
         let value = self.expr(e, Use::Finish)?;
-        self.dominators.drain(before..);
+        self.references.leave(before, installed);
         Ok(value)
     }
 
@@ -129,13 +130,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Match, at));
             }
             let source = self.place(input)?;
-            // A lifetime without an incoming supplier can still
-            // demand an older borrow through a different arm.
-            if self.bindings[source.slot].ty.is_reference()
-                && !self.dominators.contains(&source.slot)
-            {
-                return Err((Match, at));
-            }
             self.charge(source.token);
             self.branching = true;
             return Ok(Form::Mention {
@@ -149,6 +143,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (test, count) = self.subject(input, (Match, at))?;
         let mut arms = Vec::new();
+        let mut installed = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut rest = false;
         for a in alternatives {
@@ -160,7 +155,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.arm(a.body)?),
+                body: Some(self.arm(a.body, &mut installed)?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -177,6 +172,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } {
             return Err((Match, at));
         }
+        self.references.join(installed);
         self.choice(ungrouped, test, None, arms)
     }
 
@@ -194,6 +190,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             test,
             negated,
             arms,
+            outgoing: None,
         })
     }
 
@@ -257,8 +254,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
         };
-        let yes = self.arm(yes)?;
-        let no = no.map(|e| self.arm(e)).transpose()?;
+        let mut installed = BTreeSet::new();
+        let yes = self.arm(yes, &mut installed)?;
+        let no = no.map(|e| self.arm(e, &mut installed)).transpose()?;
+        self.references.join(installed);
         self.choice(
             ungrouped,
             test,
@@ -335,7 +334,6 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             let reason = match (&arms[0].label, position) {
                 (Label::Case { .. }, Position::Argument) => return Err((MatchArgument, e.site)),
                 (_, Position::Argument) => return Err((IfArgument, e.site)),
-                _ if e.ty.is_reference() => return Err((SecondReference, e.site)),
                 (Label::Case { .. }, _) => Match,
                 _ => If,
             };
@@ -421,7 +419,6 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             if position == Position::Unit
                 && !target.through
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
-                && !value.ty.is_reference()
                 && value.ty != Kind::UNIT =>
         {
             expression(value, Position::Result)
@@ -455,19 +452,8 @@ fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, S
     Ok(cost)
 }
 
-pub(super) fn check(
-    body: &Scope,
-    bindings: &[Binding],
-    second: Option<Span>,
-    outer: &hir::Block<'_>,
-) -> Check<usize> {
+pub(super) fn check(body: &Scope, outer: &hir::Block<'_>) -> Check<usize> {
     let at = outer.span;
-    if fresh::pair(body, bindings) {
-        return Ok(2);
-    }
-    if let Some(span) = second {
-        return Err((SecondReference, span));
-    }
     let position =
         if body.return_end().is_some() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
             Position::Result

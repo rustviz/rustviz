@@ -56,9 +56,12 @@ fn two_names_keep_one_loan_to_the_inner_call() {
         assert_eq!(sites.len(), 2);
         assert_ne!(sites[0], sites[1]);
         let issue = |i: usize| {
-            shared["references"][sites[i].to_string()]["origin"]["Issue"]
-                .as_u64()
-                .unwrap()
+            let held = &sites[i]["by"]["Named"];
+            let receipt = held["receipt"].as_u64().unwrap();
+            let delivered = &shared["references"][receipt.to_string()];
+            assert_eq!(delivered["slot"], held["slot"]);
+            assert_eq!(delivered["origin"]["Issue"], sites[i]["issue"]);
+            delivered["origin"]["Issue"].as_u64().unwrap()
         };
         assert_eq!(issue(0), issue(1));
         let ends = shared["ends"].as_array().unwrap();

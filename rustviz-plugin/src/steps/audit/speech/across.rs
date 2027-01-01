@@ -1,0 +1,187 @@
+//! Joined claims have a finite sequence of witnessed clauses, one
+//! permission and at most one date clause for the last restriction.
+use super::*;
+use crate::steps::words::{Across, Extension, Keeper, Obstruction};
+
+impl Reader<'_> {
+    fn conflict(&mut self, o: &Obstruction) -> Result<()> {
+        ensure!(!o.causes.is_empty(), "missing cause of loss");
+        self.subject(&o.owner, o.through)?;
+        if o.possible {
+            self.take(" may have")?;
+        }
+        let mut comma = false;
+        for (i, (cause, lines)) in o.causes.iter().enumerate() {
+            if i > 0 {
+                self.take(if comma { ", or" } else { " or" })?;
+            }
+            self.change(cause, o.possible, lines)?;
+            comma = matches!(cause, Change::Activation(Some(_)));
+        }
+        Ok(())
+    }
+
+    fn extension(&mut self, name: &str, e: &Extension) -> Result<()> {
+        self.take("Using ")?;
+        self.take(name)?;
+        self.take(" would ")?;
+        self.take(if e.conflict.is_none() { "keep" } else { "make" })?;
+        self.take(match e.access.kind {
+            BorrowKind::Shared => " the immutable borrow of ",
+            BorrowKind::Mutable => " the mutable borrow of ",
+            BorrowKind::Reserved => bail!("cannot extend a reservation"),
+        })?;
+        self.target(&e.owner, e.access.through)?;
+        match &e.conflict {
+            None => self.take(format!(" from L{} alive during that very use", e.from)),
+            Some((why, row)) => {
+                self.take(format!(" on L{} conflict with the ", e.from))?;
+                self.take(match why {
+                    Change::Borrow => "mutable borrow",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Read => "read",
+                    Change::Update => "update",
+                    Change::Reservation => "reservation",
+                    Change::Activation(_) => "call",
+                    Change::End => "end of the scope",
+                    Change::Assignment => "assignment",
+                    Change::Move => "move",
+                })?;
+                self.take(format!(" on L{row}"))
+            }
+        }
+    }
+
+    fn keeper(&mut self, owner: &str, k: &Keeper) -> Result<()> {
+        let through = k.access.through;
+        if k.access.kind == BorrowKind::Reserved {
+            ensure!(!k.possible && !k.lifetime, "uncertain reservation");
+            self.take(&k.name)?;
+            self.take(" has reserved a mutable borrow of ")?;
+            return self.target(owner, through);
+        }
+        if k.lifetime {
+            self.take("Rust ")?;
+            self.take(if k.possible {
+                "may still need"
+            } else {
+                "still needs"
+            })?;
+            self.take(if k.access.kind == BorrowKind::Shared {
+                " the immutable"
+            } else {
+                " the mutable"
+            })?;
+            self.take(" borrow of ")?;
+            self.target(owner, through)?;
+            self.take(" for ")?;
+        } else {
+            self.subject(owner, through)?;
+            self.take(if k.possible { " may be" } else { " is" })?;
+            self.take(" borrowed ")?;
+            self.take(if k.access.kind == BorrowKind::Shared {
+                "immutably by "
+            } else if k.indirect {
+                "mutably through "
+            } else {
+                "mutably by "
+            })?;
+        }
+        self.take(&k.name)
+    }
+
+    pub(super) fn across(&mut self, a: &Across, allowed: Permissions, hidden: bool) -> Result<()> {
+        let x = &a.name;
+        let mut first = true;
+        let mut next = |r: &mut Self| -> Result<()> {
+            if !first {
+                r.take(". ")?;
+            }
+            first = false;
+            Ok(())
+        };
+        if !a.targets.is_empty() {
+            ensure!(a.targets.len() >= 2, "missing alternative");
+            next(self)?;
+            self.take(x)?;
+            self.take(if allowed.through().is_some() {
+                " is a mutable"
+            } else {
+                " is an immutable"
+            })?;
+            self.take(" reference to ")?;
+            self.objects(&a.targets)?;
+        }
+        if a.empty {
+            next(self)?;
+            self.take(format!("{x} may have no value yet"))?;
+        }
+        if !a.moves.is_empty() {
+            next(self)?;
+            self.take(format!("{x} may have moved"))?;
+            self.dates(&a.moves)?;
+        }
+        if a.opposite {
+            ensure!(
+                a.keepers.len() == 1 && !a.moves.is_empty() && allowed.refuses_assignment(),
+                "not complementary"
+            );
+            if !hidden {
+                self.take(format!(", so you can’t use {x} here"))?;
+            }
+            next(self)?;
+            self.take(format!("On the other way {x} is borrowed immutably by "))?;
+            self.take(&a.keepers[0].name)?;
+            if !hidden {
+                self.take(format!(", so you can’t assign to {x} either"))?;
+            }
+        } else {
+            for k in &a.keepers {
+                next(self)?;
+                self.keeper(x, k)?;
+            }
+        }
+        for o in &a.obstacles {
+            next(self)?;
+            self.conflict(o)?;
+        }
+        if let Some(e) = &a.extension {
+            next(self)?;
+            self.extension(x, e)?;
+        }
+        ensure!(!first, "no reason");
+        if !allowed.read() && !a.opposite && (!hidden || !a.obstacles.is_empty()) {
+            self.take(format!(", so you can’t use {x}"))?;
+            self.offer(" until you assign it a new value", allowed)?;
+        }
+        if !a.keepers.is_empty() {
+            self.take(if a.several || a.keepers.len() > 1 {
+                ". The last borrow"
+            } else {
+                ". This borrow"
+            })?;
+            self.take(" ends")?;
+            self.dates(&a.until)?;
+        }
+        if allowed.read() {
+            if let Some(t) = allowed.through() {
+                ensure!(t.read, "unreadable through");
+                if t.write {
+                    self.take(format!(". You can read or write through {x}"))?;
+                } else {
+                    self.permission(
+                        x,
+                        &Restriction {
+                            through: true,
+                            ..Restriction::default()
+                        },
+                        allowed,
+                    )?;
+                }
+            } else if !a.keepers.is_empty() {
+                self.permission(x, &Restriction::default(), allowed)?;
+            }
+        }
+        Ok(())
+    }
+}

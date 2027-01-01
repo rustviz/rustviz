@@ -251,6 +251,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Ok(Value {
                 input: Input::Constant,
                 row: None,
+                text: None,
                 constant: Some(Constant {
                     site: at,
                     value: Literal::Unit,
@@ -352,6 +353,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             input: Input::From(id),
             row: Some(row),
             constant: None,
+            text: None,
         }
     }
 }

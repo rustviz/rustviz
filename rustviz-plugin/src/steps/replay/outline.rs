@@ -58,9 +58,13 @@ pub(super) struct Receipt {
 pub(super) struct Store {
     pub target: Target,
     pub receipt: Receipt,
-    // A shared address forwarded after the join to an empty
-    // holder must end in a move at this assignment.
-    pub forward: Option<Site>,
+    /// From the final store back to the address selected in the arm.
+    pub transfers: Vec<Transfer>,
+}
+
+pub(super) enum Transfer {
+    Move(Site),
+    Reborrow { mutable: bool },
 }
 
 pub(super) enum Receiver {
@@ -497,6 +501,54 @@ fn receipt<'tcx>(
     })
 }
 
+// The enclosing syntax locates any transfers after a scope end or
+// join. Each must be discharged by a distinct instruction. The
+// supplier comes from the actual operand, even for a string literal.
+fn address<'tcx>(
+    file: &File,
+    types: &rustc_middle::ty::TypeckResults<'tcx>,
+    route: &Route<'tcx>,
+    target: Target,
+    mut rhs: &'tcx hir::Expr<'tcx>,
+    assignment: Option<Site>,
+) -> Check<Store> {
+    let mut receipt = receipt(file, route, rhs, false, None)?;
+    let mut transfers = Vec::new();
+    let mut delay = None;
+    if let Some(at) = assignment {
+        delay = Some(site(file, rhs.span)?);
+        transfers.push(Transfer::Move(at));
+    }
+    while !rhs.span.from_expansion() {
+        let (next, extent) = if let Some(arm) = route.selected.get(&rhs.hir_id) {
+            (arm.ok_or(Error::Choices)?, site(file, rhs.span)?)
+        } else if let E::Block(b, _) = rhs.kind {
+            (b.expr.ok_or(Error::Destination)?, site(file, b.span)?)
+        } else {
+            break;
+        };
+        if !types.expr_adjustments(rhs).is_empty() {
+            delay.get_or_insert(extent);
+            let rustc_middle::ty::Ref(_, _, m) = *types.expr_ty_adjusted(rhs).kind() else {
+                return Err(Error::Destination);
+            };
+            transfers.push(Transfer::Reborrow {
+                mutable: m.is_mut(),
+            });
+        }
+        rhs = next;
+    }
+    if let Some(boundary) = delay {
+        receipt.point = boundary.end;
+        receipt.brace = Some(boundary);
+    }
+    Ok(Store {
+        target,
+        receipt,
+        transfers,
+    })
+}
+
 #[derive(PartialEq)]
 enum End {
     // The compiled local already includes its terminator. A free
@@ -768,30 +820,22 @@ impl Outline {
             }
             let entered = route.entered(pat.span);
             if let Some(rhs) = init.filter(|_| entered) {
-                let receipt = match rhs.kind {
-                    E::Block(b, None) if kind.is_mutable_reference() => {
-                        // The private reborrow of this block's result
-                        // delivers at the store, after every nested close.
-                        let block = site(file, b.span)?;
-                        Receipt {
-                            point: block.end,
-                            brace: Some(block),
-                            arm_value: None,
-                        }
+                let target = Target::direct(Place { slot: index, token });
+                stores.push(if kind.is_reference() {
+                    address(file, types, &route, target, rhs, None)?
+                } else {
+                    Store {
+                        target,
+                        transfers: vec![],
+                        receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
                     }
-                    _ => receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
-                };
-                stores.push(Store {
-                    target: Target::direct(Place { slot: index, token }),
-                    forward: None,
-                    receipt,
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
             vars.push(Var {
                 name: name.to_string(),
                 token,
-                kind,
+                kind: kind.clone(),
                 mutable: d.mutability.is_mut(),
                 declared,
                 scope,
@@ -799,6 +843,9 @@ impl Outline {
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
+                    Some(E::If(..) | E::Match(..)) if kind.is_reference() => {
+                        Some(site(file, init.ok_or(Error::Source)?.span)?.last)
+                    }
                     Some(E::Block(frame, _)) if !frame.span.from_expansion() => {
                         Some(site(file, frame.span)?.last)
                     }
@@ -887,18 +934,17 @@ impl Outline {
                     let place = target.place;
                     let slot = place.slot;
                     if vars[slot].kind.is_reference() {
-                        // The entire forwarding chain must reach the
-                        // first write of this declared, empty holder.
-                        if program.pair.as_ref().is_none_or(|p| p.holder != slot)
-                            || !vars[slot].uninitialized
-                        {
+                        if !vars[slot].uninitialized {
                             return Err(Error::Destination);
                         }
-                        stores.push(Store {
+                        stores.push(address(
+                            file,
+                            types,
+                            &route,
                             target,
-                            receipt: receipt(file, &route, rhs, false, None)?,
-                            forward: Some(site(file, e.span)?),
-                        });
+                            rhs,
+                            Some(site(file, e.span)?),
+                        )?);
                         continue;
                     }
                     choices.push(Assignment {
@@ -919,7 +965,7 @@ impl Outline {
             }
             stores.push(Store {
                 target,
-                forward: None,
+                transfers: vec![],
                 receipt: Receipt {
                     point: site(file, e.span)?.end,
                     brace: None,

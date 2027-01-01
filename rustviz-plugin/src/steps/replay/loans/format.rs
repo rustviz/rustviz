@@ -389,13 +389,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(start, "format receipt"));
                         }
                         from.push(c.region);
-                        if let Origin::Issue(inner) = c.origin {
-                            self.packed.extend(c.trail.iter().map(|&index| Held {
+                        if let Some(all) = self.origins.get(&input.source) {
+                            self.packed.extend(all.iter().map(|&index| Held {
                                 start,
                                 until,
                                 index,
                             }));
-                            self.last_operand.record(call, k, &c.trail);
+                            self.last_operand.record(call, k, all);
+                        }
+                        if let Origin::Issue(inner) = c.origin {
                             through = Some(inner);
                         }
                     }

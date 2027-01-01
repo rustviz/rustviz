@@ -107,7 +107,7 @@ fn last_use_on_one_leg_or_beyond_the_join() {
         [
             ("here", "Inside"),
             ("two", "Inside"),
-            ("bridge", "Outside"),
+            ("bridge", "Inside"),
             ("read", "Inside")
         ]
     );

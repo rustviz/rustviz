@@ -28,7 +28,7 @@ impl Next {
 }
 
 impl Basis<'_> {
-    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<()> {
+    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<edits::Barriers> {
         let mut end = vec![None; self.f.bindings.len()];
         for c in closes {
             for &slot in &c.slots {
@@ -115,7 +115,7 @@ impl Basis<'_> {
                         if let Input::From(k) = *arg {
                             if let Borrow { source, access, .. } = self.events[k].action {
                                 if access.kind == BorrowKind::Reserved {
-                                    next[source.slot].write(i, Loss::Activation(call));
+                                    next[source.slot].write(call, Loss::Activation(call));
                                 }
                             }
                         }
@@ -139,6 +139,10 @@ impl Basis<'_> {
             }
         }
 
+        let barriers = first
+            .iter()
+            .map(|(&i, &(at, _, cause))| (i, (at, cause)))
+            .collect();
         // All parents are earlier. The minimum on a path is the
         // earlier of its last link and the entire path to its parent.
         for (&i, loan) in &s.loans {
@@ -162,6 +166,6 @@ impl Basis<'_> {
                 }
             }
         }
-        Ok(())
+        Ok(barriers)
     }
 }

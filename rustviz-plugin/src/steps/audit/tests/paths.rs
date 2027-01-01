@@ -426,12 +426,18 @@ fn a_possible_loan_has_one_actual_date() {
         let claim = |until| {
             Claim::AtBreak(
                 Line::Joined(
-                    Join::MaybeBorrowed {
-                        owner: "a".into(),
-                        holder: "r".into(),
-                        until,
-                        moved: None,
-                    },
+                    Join::Across(Box::new(crate::steps::words::Across {
+                        name: "a".into(),
+                        keepers: vec![crate::steps::words::Keeper {
+                            name: "r".into(),
+                            access: history::Access::SHARED,
+                            possible: true,
+                            indirect: false,
+                            lifetime: false,
+                        }],
+                        until: vec![until],
+                        ..Default::default()
+                    })),
                     None,
                 ),
                 rights,
@@ -450,7 +456,7 @@ fn a_possible_loan_has_one_actual_date() {
 
 #[test]
 fn a_qualified_activation_does_not_qualify_the_next_conflict() {
-    with_compiler("35/a_reserved_borrow", |tcx, mut file| {
+    with_compiler("67/alternative_loss", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);

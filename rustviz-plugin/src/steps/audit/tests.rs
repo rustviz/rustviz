@@ -1691,7 +1691,10 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
         ("29/flip", "reassigned on L8", "reassigned on L12"),
         ("29/two_rows", "reassigned on L5", "reassigned on L6"),
         ("29/two_rows", "reassigned on L12", "reassigned on L13"),
-        ("29/which_assignment", "on L4 or L5", "on L5 or L9"),
+        ("29/which_assignment","s may have been reassigned on L5. s was reassigned on L4","s was reassigned on L4 or L5"),
+        ("29/which_assignment","s was reassigned on L4,","s was reassigned on L9,"),
+        ("35/a_reserved_borrow","ready, on L9. v moved on L11","ready, on L9, or moved on L11"),
+        ("66/common_reads","l may have no value yet. n was read on L18","l may have no value yet. n may have been read on L18"),
         (
             "29/until_its_turn",
             "That’s allowed while r borrows v, because this immutable borrow ends before push uses its mutable borrow.",
@@ -1761,7 +1764,7 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("29/in_an_argument", 0, Reason::IfArgument),
         ("29/in_an_argument", 2, Reason::MatchArgument),
         ("29/in_an_argument", 2, Reason::SecondReference),
-        ("29/two_places", 1, Reason::IfArgument),
+        ("29/two_places", 2, Reason::IfArgument),
         ("30/which_calls", 4, Reason::MatchArgument),
         ("30/which_calls", 5, Reason::IfWithReference),
         ("29/with_a_field", 3, Reason::SecondReference),
@@ -3629,16 +3632,16 @@ fn a_true_obstacle_belongs_to_one_occurrence() {
 }
 
 #[test]
-fn two_arms_are_no_proof_of_a_missing_call() {
+fn the_same_destination_is_not_evidence_of_a_second_installation() {
     use crate::steps::Obstacle;
-    with_compiler("49/one_call", |tcx, mut file| {
+    with_compiler("31/previous_address", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        let good = page::render(&file, &records);
-        publish(tcx, &file, &records, good).unwrap();
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         let valid = records[1].heading.end;
-        let other = records[2].obstacle.unwrap();
-        let start = file.text[valid..].find("if c").unwrap() + valid;
+        let other = records[0].obstacle.unwrap();
+        assert_eq!(other.kind, Notice::SecondReference);
+        let start = file.text[valid..].find("r = if c").unwrap() + valid;
         let site = file
             .range(start, start + other.site.end - other.site.start)
             .unwrap();
@@ -3646,26 +3649,26 @@ fn two_arms_are_no_proof_of_a_missing_call() {
         for bad in [
             Obstacle { site, ..other },
             Obstacle {
-                kind: Notice::SecondReference,
+                kind: Notice::IfArgument,
                 ..other
             },
             Obstacle {
-                kind: Notice::ChosenLocal,
+                kind: Notice::And,
                 ..other
             },
             Obstacle {
-                kind: Notice::ExistingReference,
+                kind: Notice::IfWithReference,
                 ..other
             },
         ] {
-            records[2].obstacle = Some(bad);
+            records[0].obstacle = Some(bad);
             let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
             assert!(
                 format!("{err:#}").contains("wrong obstacle"),
                 "{bad:?} {err:#}"
             );
         }
-    });
+    })
 }
 
 #[test]

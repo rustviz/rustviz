@@ -58,7 +58,7 @@ impl Request {
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
             At(_) | Calculated(..) | StoreAt(_) | DirectAt(_) | ReleaseAt(..) | StorageAt(..)
-            | OneEnd(..) | Prior(_) | Way(..) => {
+            | StorageOn(..) | OneEnd(..) | Prior(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -264,7 +264,7 @@ impl Request {
                         }
                     }
                 }
-                branch::Stage::Point(_) => {}
+                branch::Stage::Point(..) => {}
             }
         }
     }
@@ -320,7 +320,7 @@ impl Request {
 
 fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool) {
     trail.stages.retain_mut(|stage| match stage {
-        branch::Stage::Point(m) => keep(m),
+        branch::Stage::Point(m, _) => keep(m),
         branch::Stage::Split { arms, .. } => {
             for arm in arms {
                 restrict_points(arm, keep);

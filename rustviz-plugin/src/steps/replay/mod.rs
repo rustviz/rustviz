@@ -104,6 +104,8 @@ fn tracked_result(t: rustc_middle::ty::Ty<'_>) -> bool {
 struct Value {
     input: Input,
     row: Option<usize>,
+    // Also retain a literal address, separate from aggregate fields.
+    text: Option<Site>,
     // Preserve the actual immediate, including across a tail block.
     constant: Option<Constant>,
 }
@@ -200,6 +202,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     input: Input::Constant,
                     row,
                     constant: self.constant(c)?,
+                    text: c
+                        .const_
+                        .ty()
+                        .is_ref()
+                        .then(|| site(self.file, c.span))
+                        .transpose()?,
                 });
             }
             _ => return Err(Error::Operand),
@@ -237,6 +245,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             );
             return Ok(Value {
                 constant: None,
+                text: None,
                 input: Input::From(id),
                 row: Some(row),
             });
@@ -271,6 +280,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         );
         Ok(Value {
             constant: None,
+            text: None,
             input: Input::From(id),
             row: Some(token.first),
         })
@@ -314,7 +324,12 @@ impl<'tcx> Machine<'_, 'tcx> {
     fn supplier(&self, leaf: Option<Site>, value: &Value) -> Check<Option<Site>> {
         let Some(leaf) = leaf else { return Ok(None) };
         let at = match value.input {
-            Input::Constant => value.constant.as_ref().ok_or(Error::Operand)?.site,
+            Input::Constant => value
+                .constant
+                .as_ref()
+                .map(|c| c.site)
+                .or(value.text)
+                .ok_or(Error::Operand)?,
             Input::Computed(i) => match self.events[i].action {
                 Compute { site, .. } if site == leaf => site,
                 _ => return Err(Error::Operand),
@@ -327,13 +342,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 } if site == leaf => shape.head,
                 Call { path, .. } => path,
                 Read { source, .. } => source.token,
-                Borrow { source, access, .. }
-                    if self.program.pair.is_some()
-                        && access.direct_shared()
-                        && leaf.start < source.token.start =>
-                {
-                    source.token
-                }
+                Borrow { source, .. } => source.token,
+                Load { source, .. } => source.token,
                 _ => return Err(Error::Operand),
             },
         };
@@ -410,6 +420,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             input: Input::From(saved),
             row: Some(stage.choice.last),
             constant: None,
+            text: None,
         })
     }
 
@@ -457,24 +468,15 @@ impl<'tcx> Machine<'_, 'tcx> {
             let leaf = self.supplier(store.receipt.arm_value, &value)?;
             let part = store.receipt.point;
             let row = match (store.receipt.brace, &value.input) {
-                (Some(b), Input::From(_))
-                    if self.outline.vars[slot].kind.is_mutable_reference() =>
-                {
-                    let loc = *self.path.last().ok_or(Error::Destination)?;
-                    let Some(S::Assign(a)) = self.body[loc.block]
-                        .statements
-                        .get(loc.statement_index)
-                        .map(|s| &s.kind)
-                    else {
-                        return Err(Error::Destination);
-                    };
-                    if !matches!(&a.1, Rvalue::Ref(_,mir::BorrowKind::Mut{kind:mir::MutBorrowKind::Default},p)
-                        if self.outline.named(p.local).is_none()
-                        && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]))
-                    {
-                        return Err(Error::Destination);
-                    }
+                (Some(b), _) if !store.transfers.is_empty() => {
+                    self.delivery(dst, &store.transfers)?;
                     b.last
+                }
+                (_, Input::Constant)
+                    if value.text.is_some()
+                        && (leaf.is_some() || store.receipt.brace.is_some()) =>
+                {
+                    value.text.ok_or(Error::Operand)?.first
                 }
                 (Some(b), Input::Constant)
                     if self.outline.vars[slot].kind == Kind::Value(Ground::Unit) =>
@@ -540,9 +542,6 @@ impl<'tcx> Machine<'_, 'tcx> {
                 },
             );
             self.events[receipt].arm_value = leaf;
-            if leaf.is_some() || store.forward.is_some() {
-                self.delivery(dst, receipt, store.forward)?;
-            }
             self.named[slot] = Some(receipt);
             self.last_store = Some((target.token, row));
         } else {
@@ -667,6 +666,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             dst,
             Value {
                 constant: None,
+                text: None,
                 input: Input::Computed(id),
                 row: Some(row),
             },
@@ -737,6 +737,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let id = self.record(source.token.end, row, action);
         Ok(Value {
             constant: None,
+            text: None,
             input: Input::From(id),
             row: Some(row),
         })
@@ -1000,6 +1001,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         input: Input::From(id),
                         row: Some(e.row),
                         constant: None,
+                        text: None,
                     },
                     self.body.source_info(loc).span,
                 )?;
@@ -1205,6 +1207,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         *destination,
                         Value {
                             constant: None,
+                            text: None,
                             input: Input::From(id),
                             row: Some(row),
                         },
@@ -1311,10 +1314,18 @@ pub(super) fn check(
             .bindings(f)?
             .visit(&path.value, &mut census)
     })?;
+    for (definitions, proof) in program.definitions.pair(&proofs).ok_or(Error::Choices)? {
+        compare(
+            "reference definitions",
+            definitions,
+            &proof.loans.definitions,
+        )?;
+    }
     let verified = census.verify(tcx, &facts.body)?;
     loans::coverage(tcx, &facts, &mut proofs)?;
     if proofs.len() > 1 {
         control::join(&verified, program, &mut proofs)?;
+        loans::edits::check(&facts, program, &mut proofs)?;
     }
     for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
         agree(history, &proof.observed)?;

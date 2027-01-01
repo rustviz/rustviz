@@ -15,8 +15,7 @@ pub(super) struct Obstruction {
 }
 
 impl Obstruction {
-    fn new(body: &Body, f: &Function, h: &History, r: &history::Reference, loss: Loss) -> Self {
-        let issue = r.obstacle().expect("a conflict on a local loan");
+    fn new(file: &File, f: &Function, h: &History, issue: Id, loss: Loss) -> Self {
         let Borrow { source, .. } = h.events[issue].action else {
             unreachable!()
         };
@@ -85,14 +84,16 @@ impl Obstruction {
                             .then_some((id, last.after, other.token.first, access.through))
                     })
                     .expect("a reservation has one end");
-                let (label, site) = &body.calls[&call];
+                let Call { path: site, .. } = h.events[call].action else {
+                    unreachable!()
+                };
                 let row = h.events[after].row;
-                let name = (receiver.min(site.first) < row).then(|| label.clone());
+                let name = (receiver.min(site.first) < row).then(|| path(file, site));
                 (
                     Fact::Release(end),
                     through,
                     Change::Activation(name),
-                    *site,
+                    site,
                     row,
                 )
             }
@@ -108,13 +109,44 @@ impl Obstruction {
     }
 }
 
-pub(super) fn losses(body: &Body, f: &Function, h: &History) -> Vec<Option<Obstruction>> {
+pub(super) fn losses(file: &File, f: &Function, h: &History) -> Vec<Option<Obstruction>> {
     // The membership rule permits only one installation per reference.
     let mut slots = vec![None; f.bindings.len()];
     for r in h.shared.references.values() {
         if let Some(loss) = r.lost {
-            slots[r.slot] = Some(Obstruction::new(body, f, h, r, loss));
+            slots[r.slot] = Some(Obstruction::new(
+                file,
+                f,
+                h,
+                r.obstacle().expect("a conflict on a local loan"),
+                loss,
+            ));
         }
     }
     slots
+}
+
+pub(in crate::steps::page) fn extension(
+    file: &File,
+    f: &Function,
+    h: &History,
+    witness: &history::Interference,
+    links: &mut Vec<Site>,
+) -> crate::steps::words::Extension {
+    let Borrow { source, access, .. } = h.events[witness.issue].action else {
+        unreachable!()
+    };
+    let owner = &f.bindings[source.slot];
+    links.extend([owner.token, source.token]);
+    let conflict = witness.conflict.map(|(lost, _)| {
+        let why = Obstruction::new(file, f, h, witness.issue, lost);
+        links.push(why.site);
+        (why.cause, why.line)
+    });
+    crate::steps::words::Extension {
+        owner: owner.label.clone(),
+        access,
+        from: witness.from,
+        conflict,
+    }
 }

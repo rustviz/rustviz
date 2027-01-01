@@ -18,6 +18,8 @@ mod blocks;
 mod chains;
 mod conflicts;
 mod contents;
+mod coverage;
+mod edits;
 mod family;
 mod permissions;
 
@@ -35,6 +37,7 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
     pub events: &'a [Event],
+    pub positions: &'a [usize],
     pub literal: Option<Site>,
     pub turns: Vec<history::Turn>,
     pub shared: Shared,
@@ -47,10 +50,12 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
     pub held: Held,
-    /// Last use through each keeper, including what it passes on.
-    /// A keeper gets one date across *all* its columns.
-    pub through_use: BTreeMap<Holder, family::When>,
-    pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
+    /// Last demand reachable through each keeper for a particular
+    /// issue. Two lifetimes can have different continuations.
+    pub through_use: BTreeMap<(Id, Holder), family::When>,
+    pub indirect: BTreeMap<Id, (Pointee, Vec<Site>)>,
+    pub barriers: BTreeSet<Id>,
+    pub saved: BTreeSet<Id>,
     pub targets: BTreeMap<Id, Slot>,
     pub(super) last: BTreeMap<Id, Id>,
 }
@@ -79,11 +84,14 @@ impl<'a> Facts<'a> {
                 literal: path.value.literal,
             });
         }
-        let mut visits = walks
+        let (mut visits, extra): (Vec<_>, Vec<_>) = walks
             .iter()
             .map(|w| w.derive(file, &walks))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
+            .unzip();
         family::intersect(&mut visits)?;
+        edits::verify(file, &mut visits, &extra)?;
         let mut discarded = BTreeMap::new();
         for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
             if facts.turns != *turns {
@@ -150,6 +158,7 @@ impl<'a> Facts<'a> {
             discarded.values().copied().eq(&f.discards),
             "wrong discard statements"
         );
+        contents::joint(f, &mut visits)?;
         Ok(visits)
     }
 
@@ -188,7 +197,7 @@ impl<'a> Facts<'a> {
 }
 
 impl<'a> Basis<'a> {
-    fn derive(&self, file: &File, peers: &[Basis<'_>]) -> Result<Facts<'a>> {
+    fn derive(&self, file: &File, peers: &[Basis<'_>]) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
             turns,
             closes,
@@ -201,20 +210,28 @@ impl<'a> Basis<'a> {
         let contents::Objects {
             contents,
             writable,
-            indirect,
             targets,
         } = self.objects(&sources, &forwarded)?;
-        self.conflicts(&mut sources, &closes)?;
+        let barriers = self.conflicts(&mut sources, &closes)?;
         let later = self.later(&turns, peers, &sources)?;
+        let all = family::ancestors(peers, &sources)?;
         let chains::Coverage {
             arguments,
             held,
             ends,
             keepers,
-        } = self.coverage(&sources, &turns, &later)?;
-        let through_use = self.through_use(&sources, &arguments, &later)?;
+            through: through_use,
+            spans,
+        } = self.coverage(&sources, &turns, &later, &all)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
-        let at_reservation = self.reservations(&sources, &turns, &ends, &arguments)?;
+        let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
+        let carried = later
+            .iter()
+            .filter_map(|(&id, edge)| {
+                let r = sources.references.get(&id)?;
+                (!sources.obligations(r).is_empty()).then_some((id, edge.turn))
+            })
+            .collect();
         let chains::Sources {
             references,
             loans,
@@ -223,32 +240,42 @@ impl<'a> Basis<'a> {
             exit,
             ..
         } = sources;
-        Ok(Facts {
-            events: self.events,
-            turns,
-            literal: self.literal,
-            gaps,
-            discards,
-            closes,
-            exit,
-            destruction,
-            paths,
-            held,
-            through_use,
-            last,
-            indirect,
-            targets,
-            shared: Shared {
-                references,
-                loans,
-                forwarded,
-                ends,
-                carried: later.iter().map(|(&id, edge)| (id, edge.turn)).collect(),
-                arguments,
-                at_reservation,
-                contents,
-                writable,
+        Ok((
+            Facts {
+                events: self.events,
+                positions: self.positions,
+                turns,
+                literal: self.literal,
+                gaps,
+                discards,
+                closes,
+                exit,
+                destruction,
+                paths,
+                held,
+                through_use,
+                last,
+                indirect: BTreeMap::new(),
+                barriers: BTreeSet::new(),
+                saved: BTreeSet::new(),
+                targets,
+                shared: Shared {
+                    references,
+                    loans,
+                    forwarded,
+                    ends,
+                    carried,
+                    arguments,
+                    at_reservation,
+                    contents,
+                    writable,
+                },
             },
-        })
+            edits::Extra {
+                all,
+                barriers,
+                spans,
+            },
+        ))
     }
 }

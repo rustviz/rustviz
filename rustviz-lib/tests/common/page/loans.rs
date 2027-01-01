@@ -1,0 +1,445 @@
+//! Recover the issuing sites from the marks, separately for each
+//! visit. The set of possible lifetime predecessors is larger. A
+//! proposed use may require a loan through an edge on another arm.
+use super::*;
+
+mod edits;
+
+type Token = [usize; 3];
+type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
+
+pub(super) struct Loans<'a> {
+    pub issues: BTreeMap<&'a str, Vec<Token>>,
+    pub exclusive: BTreeSet<Token>,
+    pub suppliers: BTreeMap<(&'a str, u32), (&'a str, Option<Token>)>,
+    pub types: BTreeMap<&'a str, String>,
+}
+
+// A reason can be stated once for several loans, or in several
+// clauses with different degrees of certainty for a single loan.
+// Keep *pairs*, since two issues can have the same first obstacle.
+#[derive(Default)]
+struct Conflict {
+    codes: BTreeSet<&'static str>,
+    pairs: Vec<(Bytes, Bytes)>,
+}
+
+impl Conflict {
+    fn past(&mut self, phrase: &str, mutable: bool) {
+        let possible = phrase.contains(" may have ");
+        for (certain, alternative, code) in [
+            (" moved on L", " moved on L", "E0505"),
+            (" was reassigned on L", " been reassigned on L", "E0506"),
+            (
+                " was borrowed mutably on L",
+                " been borrowed mutably on L",
+                if mutable { "E0499" } else { "E0502" },
+            ),
+            (
+                " went out of scope on L",
+                " gone out of scope on L",
+                "E0597",
+            ),
+            (
+                " was updated on L",
+                " been updated on L",
+                if mutable { "E0503" } else { "E0506" },
+            ),
+            (" was read on L", " been read on L", "E0503"),
+            (
+                " was borrowed immutably on L",
+                " been borrowed immutably on L",
+                "E0502",
+            ),
+        ] {
+            if phrase.contains(if possible { alternative } else { certain }) {
+                if code == "E0503" {
+                    assert!(mutable)
+                }
+                self.codes.insert(code);
+            }
+        }
+        if phrase.contains("’s arguments were ready, on L") {
+            assert!(!mutable);
+            assert!(phrase.contains(if possible {
+                " been borrowed mutably once "
+            } else {
+                " was borrowed mutably once "
+            }));
+            self.codes.insert("E0502");
+        }
+    }
+
+    fn future(&mut self, phrase: &str, mutable: bool) {
+        let (_, rest) = phrase.split_once(" conflict with the ").unwrap();
+        let (event, _) = rest.split_once(" on L").unwrap();
+        let code = match event {
+            "move" => "E0505",
+            "assignment" => "E0506",
+            "end of the scope" => "E0597",
+            "read" => "E0503",
+            "immutable borrow" => "E0502",
+            "reservation" | "mutable borrow" if mutable => "E0499",
+            "mutable borrow" | "call" => "E0502",
+            "update" if mutable => "E0503",
+            "update" => "E0506",
+            _ => panic!("unrecognized conflict: {phrase}"),
+        };
+        self.codes.insert(code);
+    }
+}
+
+pub(super) struct Question<'a> {
+    spelling: &'a str,
+    pub read: bool,
+    pub exclusive: bool,
+    fixed: bool,
+    through: Option<bool>,
+    pub active: Vec<Bytes>,
+    pub active_mut: bool,
+    pub active_shared: bool,
+    // The same owner can be moved on another leg. Reading
+    // must meet the move, writing must meet both obstacles.
+    spent: Vec<Bytes>,
+    invalid: Vec<Conflict>,
+    moved_pointer: bool,
+    may_be_empty: bool,
+    // A rejected use can impose additional constraints even if
+    // checking initialization already fails.
+    path: Vec<Bytes>,
+    extension: bool,
+    self_conflict: Option<Bytes>,
+    annotation: Option<(Bytes, &'a str)>,
+}
+
+#[derive(Default)]
+struct Origins<'a> {
+    path: Vec<Bytes>,
+    heads: BTreeSet<Token>,
+    owners: BTreeSet<&'a str>,
+}
+
+impl Question<'_> {
+    pub fn lost_borrow(&self) -> bool {
+        !self.invalid.is_empty() || self.self_conflict.is_some()
+    }
+
+    pub fn moved(&self) -> bool {
+        self.moved_pointer
+    }
+}
+
+impl<'a> Loans<'a> {
+    fn actual(
+        &self,
+        source: &Source<'_>,
+        slot: &'a str,
+        visits: impl Iterator<Item = u32>,
+        headers: &Headers<'_>,
+    ) -> Origins<'a> {
+        let mut result = Origins::default();
+        for visit in visits {
+            let mut seen = BTreeSet::new();
+            let mut holder = slot;
+            let mut head = None;
+            while let Some(&(from, origin)) = self.suppliers.get(&(holder, visit)) {
+                assert!(seen.insert(holder), "cycle within one visit");
+                if !headers.contains_key(from) {
+                    // A parameter or an unnamed result.
+                    assert!(origin.is_none());
+                    break;
+                }
+                if let Some(at) = origin {
+                    head.get_or_insert(at);
+                    let site = source.bytes(at);
+                    if !result.path.contains(&site) {
+                        result.path.push(site);
+                    }
+                }
+                holder = from;
+            }
+            if let Some(at) = head {
+                result.heads.insert(at);
+                result.owners.insert(holder);
+            }
+        }
+        result
+    }
+
+    fn predecessors(&self, source: &Source<'_>, slot: &'a str) -> Vec<Bytes> {
+        let mut result = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![slot];
+        while let Some(destination) = stack.pop() {
+            if seen.insert(destination) {
+                for (&(to, _), &(from, issue)) in &self.suppliers {
+                    if to == destination {
+                        stack.push(from);
+                        if let Some(at) = issue {
+                            let bytes = source.bytes(at);
+                            if !result.contains(&bytes) {
+                                result.push(bytes);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        result
+    }
+
+    pub fn ask<'b>(
+        &'b self,
+        source: &Source<'_>,
+        mark: Node<'_, '_>,
+        headers: &Headers<'_>,
+        slot: &'a str,
+        spelling: &'b str,
+        other: Option<Token>,
+        details: &Details,
+        visits: impl Iterator<Item = u32>,
+    ) -> Question<'b> {
+        let &(_, name, token, reference, pointer, fixed) = &headers[slot];
+        let item = &details.items[0];
+        let sentence = item.text.as_str();
+        let branching = mark.has_attribute("data-rv-ways");
+        let visits: Vec<_> = visits.collect();
+        let (read, exclusive) = match mark.attribute("data-rv-state").unwrap() {
+            "full_privilege" => (true, true),
+            "partial_privilege" => (true, false),
+            "hidden" => {
+                assert!(other.is_some());
+                (false, false)
+            }
+            "full_privilege_uninit" => (false, false),
+            s => panic!("unknown line state {s}"),
+        };
+        let active_mut = sentence.contains(" borrowed mutably by ")
+            || sentence.contains(" borrowed mutably through ")
+            || sentence.contains("Rust still needs the mutable borrow of ")
+            || sentence.contains("Rust may still need the mutable borrow of ");
+        let active_shared = sentence.contains(" borrowed immutably by ")
+            || sentence.contains("Rust still needs the immutable borrow of ")
+            || sentence.contains("Rust may still need the immutable borrow of ");
+        let reserved = sentence.contains(" has reserved a mutable borrow of ");
+        let mut active = Vec::new();
+        if active_shared || reserved || active_mut {
+            assert!(details.pieces.len() >= 2);
+            let conditional = sentence.contains(" may be borrowed ")
+                || sentence.contains("Rust may still need ")
+                || sentence.contains(". On the other way ");
+            if conditional {
+                assert!(visits.len() >= 2);
+            }
+            if sentence.contains(". On the other way ") {
+                assert_eq!(visits.len(), 2);
+                assert!(active_shared && !active_mut);
+            }
+            for &p in &self.issues[slot] {
+                if !conditional || details.pieces.contains(&vec![p]) {
+                    active.push(source.bytes(p));
+                }
+            }
+            assert!(!active.is_empty(), "{sentence}");
+        }
+        let origins = self.actual(source, slot, visits.iter().copied(), headers);
+        let mut path = origins.path;
+        let may_be_empty =
+            reference && sentence.starts_with(&format!("{name} may have no value yet"));
+        let moved = sentence.split(". ").any(|s| {
+            s.starts_with(&format!("{name} moved on L"))
+                || s.starts_with(&format!("{name} may have moved on L"))
+                || s.starts_with(&format!(
+                    "{name} may have no value yet or may have moved on L"
+                ))
+        });
+        let moved_pointer = pointer && moved;
+        let mut spent = vec![];
+        // Use item indices so a second first conflict can name
+        // the *same* issue again. The ranges themselves are unique.
+        let links: Vec<_> = item
+            .pieces
+            .iter()
+            .map(|&n| {
+                let [site] = details.pieces[n - 1][..] else {
+                    panic!("long link in {sentence}")
+                };
+                site
+            })
+            .collect();
+        assert_eq!(links[0], token);
+        let premises = &links[1 + usize::from(other.is_some())..];
+        let extension = sentence.contains(&format!("Using {name} would "));
+        let mut self_conflict = None;
+        let mut invalid = BTreeMap::<Token, Conflict>::new();
+        let issuer = |owner: Token, site: Token| {
+            headers.iter().find_map(|(s, (_, label, declaration, ..))| {
+                (*declaration == owner && self.issues.get(s).is_some_and(|u| u.contains(&site)))
+                    .then_some(*label)
+            })
+        };
+        if extension {
+            assert!(reference && !read && branching);
+            let [owner, site, rest @ ..] = premises else {
+                panic!("missing extension links")
+            };
+            let place = issuer(*owner, *site).expect("extension without a loan");
+            let mutable = self.exclusive.contains(site);
+            let kind = if mutable { "mutable" } else { "immutable" };
+            assert!(sentence.contains(&format!("the {kind} borrow of ")));
+            assert!(
+                sentence.contains(&format!("{place} on L{}", site[0]))
+                    || sentence.contains(&format!("what {place} points to on L{}", site[0]))
+                    || sentence.contains(&format!("what {place} points to from L{}", site[0]))
+            );
+            path = self.predecessors(source, slot);
+            let issued = source.bytes(*site);
+            assert!(path.contains(&issued), "unrelated issue: {sentence}");
+            if sentence.contains(" alive during that very use") {
+                assert!(mutable && *owner == token);
+                self_conflict = Some(issued);
+            } else {
+                let c = invalid.entry(*owner).or_default();
+                c.future(sentence, mutable);
+                c.pairs.push((issued, source.bytes(rest[0])));
+            }
+        } else if reference && !read {
+            for triple in premises.chunks_exact(3) {
+                let [owner, site, obstruction] = triple else {
+                    unreachable!()
+                };
+                let Some(label) = issuer(*owner, *site) else {
+                    break;
+                };
+                let mutable = self.exclusive.contains(site);
+                let mut claims = Conflict::default();
+                for phrase in sentence.split(". ") {
+                    if phrase.starts_with(&format!("{label} "))
+                        || phrase.starts_with(&format!("What {label} points to "))
+                    {
+                        claims.past(phrase, mutable);
+                    }
+                }
+                if claims.codes.is_empty() {
+                    break;
+                }
+                let issued = source.bytes(*site);
+                assert!(path.contains(&issued), "unrelated issue: {sentence}");
+                let c = invalid.entry(*owner).or_default();
+                c.codes.extend(claims.codes);
+                let pair = (issued, source.bytes(*obstruction));
+                assert!(!c.pairs.contains(&pair));
+                c.pairs.push(pair);
+            }
+            if !branching {
+                for c in invalid.values() {
+                    assert_eq!((c.pairs.len(), c.codes.len()), (1, 1));
+                }
+            }
+        }
+        if !invalid.is_empty() {
+            assert!(!read && !exclusive);
+        }
+        if moved {
+            assert!(!read && !exclusive);
+            if branching {
+                let mut latest = 0;
+                let mut claims = vec![];
+                for &site in premises.iter().rev() {
+                    if self.issues.get(slot).is_some_and(|all| all.contains(&site))
+                        || source.token(site).trim_start_matches("r#")
+                            != spelling.trim_start_matches("r#")
+                    {
+                        break;
+                    }
+                    claims.push(site);
+                }
+                assert!(!claims.is_empty(), "{sentence}");
+                if sentence.contains(". On the other way ") {
+                    assert_eq!(claims.len(), 1);
+                    assert_eq!(active.len(), 1);
+                    assert_eq!(details.pieces.len(), 5);
+                    assert!(sentence.contains(&format!("L{},", claims[0][0])));
+                }
+                for site in claims.into_iter().rev() {
+                    assert!(site[0] >= latest && site[0] <= number(mark, "data-rv-line"));
+                    latest = site[0];
+                    if !reference && !active.is_empty() {
+                        spent.push(source.bytes(site));
+                    }
+                }
+                assert!(sentence.contains(&format!("L{latest}")));
+            } else if moved_pointer {
+                assert_eq!(details.pieces.len(), 1);
+                assert!(sentence.contains(&format!(", so you can’t use {name}")));
+            }
+        }
+        if !active.is_empty() && other.is_none() {
+            assert_eq!(
+                read,
+                !active_mut && !moved && !may_be_empty && invalid.is_empty() && !extension,
+                "{sentence}"
+            );
+            assert!(!exclusive);
+        }
+        let object = sentence.starts_with(&format!("{name} is a mutable reference to "))
+            || sentence.starts_with(&format!("{name} is an immutable reference to "));
+        let write = sentence.ends_with(&format!("You can read or write through {name}."));
+        if object {
+            assert!(reference);
+            for s in origins.owners {
+                let (_, owner, where_, external, ..) = headers[s];
+                assert!(links.contains(&where_), "{sentence}");
+                if !external {
+                    assert!(sentence.contains(owner), "{sentence}");
+                }
+            }
+            if origins.heads.len() > 1 {
+                assert!(branching);
+                for site in origins.heads {
+                    assert!(links.contains(&site), "{sentence}");
+                }
+            }
+            if pointer && read && active.is_empty() {
+                assert!(write);
+            }
+        } else if invalid.is_empty() && !extension && active.is_empty() && !moved {
+            assert!(premises.is_empty(), "{sentence}: {premises:?}");
+        }
+        if !read
+            && reference
+            && other.is_none()
+            && !moved
+            && active.is_empty()
+            && !may_be_empty
+            && !extension
+            && invalid.is_empty()
+        {
+            assert_eq!(sentence, format!("{name} has no value yet."));
+        }
+        let declaration = source.bytes(token);
+        let annotation = self
+            .types
+            .get(slot)
+            .filter(|_| !read && source.text[declaration.end..].trim_start().starts_with(';'))
+            .map(|ty| (declaration, ty.as_str()));
+        Question {
+            spelling,
+            read,
+            exclusive,
+            fixed,
+            through: pointer.then_some(write),
+            active,
+            active_mut,
+            active_shared,
+            spent,
+            invalid: invalid.into_values().collect(),
+            moved_pointer,
+            may_be_empty,
+            path,
+            extension,
+            self_conflict,
+            annotation,
+        }
+    }
+}

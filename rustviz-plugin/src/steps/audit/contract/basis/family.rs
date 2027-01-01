@@ -39,50 +39,61 @@ impl Basis<'_> {
                     "different operations on a common prefix"
                 );
                 for e in &peer.events[cut..] {
-                    let (Action::Read {
-                        source, receipt, ..
-                    }
-                    | Action::Load {
-                        source, receipt, ..
-                    }
-                    | Action::Store {
-                        target: source,
-                        receipt,
-                        ..
-                    }
-                    | Action::DropThrough {
-                        target: source,
-                        receipt,
-                    }
-                    | Action::Mention {
-                        source,
-                        former: Some(receipt),
-                        ..
-                    }
-                    | Action::Mention {
-                        source,
-                        receipt: Some(receipt),
-                        ..
-                    }
-                    | Action::Borrow {
-                        source, receipt, ..
-                    }) = e.action
-                    else {
-                        continue;
+                    let (source, birth) = match e.action {
+                        Action::Read {
+                            source, receipt, ..
+                        }
+                        | Action::Load {
+                            source, receipt, ..
+                        }
+                        | Action::Store {
+                            target: source,
+                            receipt,
+                            ..
+                        }
+                        | Action::DropThrough {
+                            target: source,
+                            receipt,
+                            ..
+                        }
+                        | Action::Borrow {
+                            source, receipt, ..
+                        } => (source, Some(receipt)),
+                        Action::Mention {
+                            source,
+                            receipt,
+                            former,
+                            ..
+                        } => (source, receipt.or(former)),
+                        _ => continue,
                     };
-                    if receipt >= cut {
+                    if !reference(&self.f.bindings[source.slot].ty) {
                         continue;
                     }
-                    let Some(r) = s.references.get(&receipt) else {
-                        continue;
+                    let receipt = if let Some(id) = birth {
+                        if id >= cut {
+                            continue;
+                        }
+                        ensure!(
+                            s.references.get(&id).is_some_and(|r| r.slot == source.slot),
+                            "wrong incoming reference"
+                        );
+                        id
+                    } else {
+                        let Some(&(id, State::Empty)) = s.changes[source.slot].first() else {
+                            continue;
+                        };
+                        if id >= cut {
+                            continue;
+                        }
+                        ensure!(
+                            !s.changes[source.slot]
+                                .iter()
+                                .any(|&(k, state)| k < cut && state != State::Empty),
+                            "uninstalled mention after installation"
+                        );
+                        id
                     };
-                    if s.obligations(r).is_empty() {
-                        continue;
-                    }
-                    ensure!(
-                        r.slot == source.slot && self.f.bindings[r.slot].ty.is_reference(),
-                        "wrong incoming carrier"
-                    );
                     let edge = later.entry(receipt).or_insert_with(|| Edge {
                         turn: n,
                         at: (cut, t.fork.test.end),
@@ -99,7 +110,7 @@ impl Basis<'_> {
 }
 
 impl Edge {
-    pub(super) fn departure(&self, slot: Slot, receipt: Id) -> Departed {
+    pub(super) fn departure(&self, slot: Slot, receipt: Option<Id>) -> Departed {
         Departed {
             slot,
             receipt,
@@ -108,26 +119,62 @@ impl Edge {
     }
 }
 
-// All named carriers at this last endpoint cease together. Resolve
-// names separately before reducing to one end per issue. A holder
-// can disappear even when a copy of the pointer is still needed.
-pub(super) fn entries(s: &Sources, later: &Later) -> Result<BTreeMap<(Id, usize), Vec<Departed>>> {
-    let mut departing = BTreeMap::<(Id, usize), Vec<Departed>>::new();
-    for (&receipt, edge) in later {
-        let r = &s.references[&receipt];
-        let due = s.obligations(r);
-        ensure!(!due.is_empty(), "missing incoming issue");
-        for &link in due {
-            departing
-                .entry((link, edge.turn))
-                .or_default()
-                .push(edge.departure(r.slot, receipt));
+// For each local read the edges in the opposite direction to
+// value flow. A written transfer in another arm still constrains
+// the lifetime, regardless of the value carried on that arm.
+pub(super) type Ancestors = Vec<BTreeSet<Id>>;
+
+pub(super) fn ancestors(peers: &[Basis<'_>], s: &Sources) -> Result<Ancestors> {
+    let mut from = vec![BTreeSet::<Slot>::new(); s.changes.len()];
+    for peer in peers {
+        for e in peer.events {
+            let Action::Write {
+                target,
+                input: Input::From(k),
+            } = e.action
+            else {
+                continue;
+            };
+            if !reference(&peer.f.bindings[target.slot].ty) {
+                continue;
+            }
+            let source = match peer
+                .events
+                .get(k)
+                .context("missing reference input")?
+                .action
+            {
+                Action::Read { source, .. } => source,
+                Action::Borrow { source, access, .. } if access.through => source,
+                Action::Borrow { .. } => continue,
+                _ => bail!("no reference operand"),
+            };
+            ensure!(
+                reference(&peer.f.bindings[source.slot].ty),
+                "address from non-reference"
+            );
+            from[target.slot].insert(source.slot);
         }
     }
-    for names in departing.values_mut() {
-        names.sort_by_key(|r| (r.slot, r.receipt));
+    let installed = s
+        .references
+        .values()
+        .map(|r| (r.slot, s.obligations(r)))
+        .collect::<BTreeMap<_, _>>();
+    let mut all = vec![BTreeSet::new(); from.len()];
+    for (slot, due) in all.iter_mut().enumerate() {
+        let mut stack = vec![slot];
+        let mut seen = BTreeSet::new();
+        while let Some(n) = stack.pop() {
+            if seen.insert(n) {
+                if let Some(path) = installed.get(&n) {
+                    due.extend(path.iter().copied());
+                }
+                stack.extend(from[n].iter().copied());
+            }
+        }
     }
-    Ok(departing)
+    Ok(all)
 }
 
 pub(super) fn intersect(facts: &mut [Facts<'_>]) -> Result<()> {

@@ -23,7 +23,6 @@ struct Index<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     body: &'tcx hir::Body<'tcx>,
     independent: Option<Obstacle>,
-    positions: std::collections::HashMap<hir::HirId, usize>,
     result: Option<Obstacle>,
 }
 
@@ -41,28 +40,9 @@ pub(super) fn find(
     let hir::ItemKind::Fn { generics, .. } = top.kind else {
         return None;
     };
-    let body = tcx.hir_body_owned_by(def).value;
-    let positions = match body.kind {
-        E::Block(root, _) => root
-            .stmts
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                let op = match s.kind {
-                    hir::StmtKind::Let(l) => l.init?,
-                    hir::StmtKind::Semi(e) | hir::StmtKind::Expr(e) => e,
-                    _ => return None,
-                };
-                Some((op.hir_id, i))
-            })
-            .chain(root.expr.map(|e| (e.hir_id, root.stmts.len())))
-            .collect(),
-        _ => Default::default(),
-    };
     let mut index = Index {
         file,
         expanded: HashSet::new(),
-        positions,
         at: locate,
         types: tcx.typeck(def),
         tcx,
@@ -100,7 +80,7 @@ pub(super) fn find(
                 index.expression(e);
                 match e.kind {
                     E::Loop(..) => index.add(Loop, e.span),
-                    E::Ret(..) if !terminal(e, body) => index.add(EarlyReturn, e.span),
+                    E::Ret(..) if !terminal(e, index.body.value) => index.add(EarlyReturn, e.span),
                     E::Binary(op, ..) => match op.node {
                         hir::BinOpKind::Or => index.add(Or, op.span),
                         hir::BinOpKind::And => index.add(And, op.span),

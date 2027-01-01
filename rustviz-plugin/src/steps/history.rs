@@ -8,7 +8,9 @@ use super::{
 use serde::Serialize;
 use std::collections::BTreeSet;
 
-pub(super) use super::answer::{Answer, Demand, Holder, Id, Loss, Requirement, State, Through};
+pub(super) use super::answer::{
+    Answer, Demand, Holder, Id, Interference, Loss, Requirement, State, Through,
+};
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct History {
@@ -424,11 +426,10 @@ pub(super) struct Shared {
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
-    /// At a public reservation, earlier shared references still
-    /// needed on that place. List their receipts in binding order.
-    /// Two receipts can have the same origin.
+    /// Every earlier demand still needed at this reservation,
+    /// including a requirement carried just by a lifetime.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub at_reservation: std::collections::BTreeMap<Id, Vec<Id>>,
+    pub at_reservation: std::collections::BTreeMap<Id, Vec<Demand>>,
     /// Dereferences, and ordinary uses whose contents no longer
     /// follow just from the slot receipt. A Store observes the old
     /// contents and starts a new version on normal completion.
@@ -460,6 +461,29 @@ impl Shared {
     // Allocation order gives a decreasing index even after pointer moves.
     pub fn lineage(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
         std::iter::successors(Some(head), |&k| self.loans[&k].parent)
+    }
+
+    /// Follow moves even when the first public loan is through a
+    /// local pointer. Its address can still be an incoming parameter.
+    /// A string literal has no slot of its own.
+    pub fn referent(&self, mut receipt: Id) -> Option<Slot> {
+        loop {
+            let r = self.references.get(&receipt)?;
+            match r.origin {
+                Origin::Parameter(s) => return Some(s),
+                Origin::Literal => return None,
+                Origin::Issue(k) => {
+                    let loan = self.loans.get(&k)?;
+                    if !self.references.contains_key(&loan.receipt) {
+                        return Some(loan.owner);
+                    }
+                    if loan.receipt >= receipt {
+                        return None;
+                    }
+                    receipt = loan.receipt;
+                }
+            }
+        }
     }
 
     /// Issues needed by this particular incoming value. This is a
@@ -588,7 +612,7 @@ pub(super) struct LastUse {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Departed {
     pub slot: Slot,
-    pub receipt: Id,
+    pub receipt: Option<Id>,
     pub uses: Vec<Site>,
 }
 

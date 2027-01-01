@@ -3,6 +3,11 @@
 //! cursors wait for the others. In particular the first mark after a
 //! fork is shared even when different numbers of instructions preceded
 //! it. A source span is never a substitute for an operand identity.
+mod gaps;
+mod order;
+mod qualifications;
+mod releases;
+
 use super::{model::*, *};
 use crate::steps::{
     paths::Paths,
@@ -40,7 +45,7 @@ pub(super) struct Trail {
 }
 
 pub(super) enum Stage {
-    Point(Moment),
+    Point(Moment, Ways),
     Return {
         stem: Word,
         tips: Box<[(Ways, Moment); 2]>,
@@ -96,6 +101,8 @@ struct Visit<'a> {
     bit: Ways,
     h: &'a History,
     steps: VecDeque<Next>,
+    strokes: Vec<Option<Brush>>,
+    losses: BTreeMap<Fact, BTreeSet<Slot>>,
 }
 
 // End of a block precedes the next instruction. Several empty
@@ -146,6 +153,35 @@ fn steps(
                     unreachable!()
                 };
                 (cut, part.field.expression.end, 1)
+            }
+            // A literal has no producer event. Put it before the
+            // first intervening close or join, like a named supply.
+            Fact::Event(k)
+                if h.events[k].arm_value.is_some()
+                    && h.shared.references.contains_key(&k)
+                    && matches!(
+                        h.events[k].action,
+                        Action::Write {
+                            input: history::Input::Constant,
+                            ..
+                        }
+                    ) =>
+            {
+                let leaf = h.events[k].arm_value.unwrap();
+                let contains = |s: Site| s.start <= leaf.start && leaf.end <= s.end;
+                let cut = h
+                    .closes
+                    .iter()
+                    .filter(|c| contains(c.block))
+                    .map(|c| c.cut)
+                    .chain(
+                        h.turns
+                            .iter()
+                            .filter(|t| contains(t.fork.extent))
+                            .map(|t| t.end),
+                    )
+                    .fold(k, usize::min);
+                (cut, leaf.end, 1)
             }
             Fact::Event(k) | Fact::Direct(k, _) => (k, usize::MAX, 0),
             Fact::Release(r) => {
@@ -259,11 +295,7 @@ fn port(h: &History, port: Port) -> Port {
 struct States {
     full: bool,
     empty: bool,
-    selected: Option<Slot>,
     losses: BTreeMap<usize, Site>,
-    // One incoming address, or the one address a name is
-    // keeping alive on this owner. Keep written order.
-    addresses: BTreeMap<usize, Site>,
 }
 
 impl States {
@@ -280,275 +312,10 @@ impl States {
         }
     }
 
-    fn at_gap(&mut self, h: &History, a: &history::Answer) {
-        self.add(h, a.state);
-        self.selected = a.hidden_by;
-        let State::Full(receipt) = a.state else {
-            return;
-        };
-        let id = if let Some(r) = h.shared.references.get(&receipt) {
-            let history::Origin::Issue(k) = r.origin else {
-                return;
-            };
-            k
-        } else if let [history::Demand {
-            issue,
-            by: history::Holder::Named { .. },
-        }] = a.demands.as_slice()
-        {
-            *issue
-        } else {
-            return;
-        };
-        let Action::Borrow { source, .. } = h.events[id].action else {
-            unreachable!()
-        };
-        self.addresses.insert(source.token.start, source.token);
-    }
-
-    fn addresses(&self, word: &mut Word) {
-        for &site in self.addresses.values() {
-            if !word.pieces.contains(&site) {
-                word.pieces.push(site)
-            }
-        }
-    }
-
     fn dates(&self) -> Vec<usize> {
         let mut dates: Vec<_> = self.losses.values().map(|s| s.first).collect();
         dates.dedup();
         dates
-    }
-
-    fn link(&self, mut word: Word) -> Word {
-        word.pieces.extend(self.losses.values().copied());
-        word
-    }
-
-    fn answer(&self, s: Slot, f: &Function, intervals: &mut [Interval]) {
-        // Crossing a choice can change the end of an open loan,
-        // or leave an old reference unusable on just some arrivals.
-        // In the latter case it is still initialized on every one.
-        let (interval, rest) = intervals.split_first_mut().unwrap();
-        let fact = Fact::Gap(interval.first, s);
-        interval.word.fact = fact;
-        // The answers carry the intersection at this particular break.
-        // The reasons, including which value is absent, are per visit.
-        let Claim::AtBreak(_, rights) = interval.word.claim else {
-            unreachable!("statement interval")
-        };
-        let at = |line| Claim::AtBreak(line, rights);
-        // Lookup is lexical. On a hidden column it is the occupant,
-        // or what has happened to its referent, that can vary.
-        let b = &f.bindings[s];
-        let selected = self.selected.map(|by| &f.bindings[by]);
-        let joined = |form| {
-            at(Line::Joined(
-                form,
-                selected.map(|v| (b.spelling.clone(), v.label.clone())),
-            ))
-        };
-        for i in &*rest {
-            interval.brush = interval.brush.meet(i.brush);
-        }
-        if let [other] = &*rest {
-            let a = &interval.word;
-            let b = &other.word;
-            // Only one returning borrow. Its two issuing sites
-            // can even name the same owner.
-            if let (
-                2,
-                Claim::AtBreak(Line::Reference(name, Referent::Local(left)), _),
-                Claim::AtBreak(Line::Reference(_, Referent::Local(right)), _),
-            ) = (self.addresses.len(), &a.claim, &b.claim)
-            {
-                let mut word = a.clone();
-                for &site in &b.pieces {
-                    word = word.also(site)
-                }
-                if left != right {
-                    word.claim = joined(Join::EitherOwner {
-                        name: name.clone(),
-                        first: left.clone(),
-                        second: right.clone(),
-                    });
-                }
-                self.addresses(&mut word);
-                interval.word = word;
-                return;
-            }
-            let borrowed =
-                |word: &Word| matches!(word.claim, Claim::AtBreak(Line::Borrowed { .. }, _));
-            let plain = |word: &Word| {
-                matches!(
-                    word.claim,
-                    Claim::AtBreak(Line::Full(..) | Line::Lost { .. } | Line::Shadow { .. }, _)
-                )
-            };
-            if borrowed(a) && plain(b) || plain(a) && borrowed(b) {
-                let w = if borrowed(a) { a } else { b };
-                let Claim::AtBreak(
-                    Line::Borrowed {
-                        owner,
-                        holders,
-                        until,
-                        ..
-                    },
-                    _,
-                ) = &w.claim
-                else {
-                    unreachable!()
-                };
-                let mut word = Word {
-                    fact,
-                    pieces: w.pieces.clone(),
-                    claim: joined(Join::MaybeBorrowed {
-                        owner: owner.clone(),
-                        holder: holders[0].clone(),
-                        until: until[0],
-                        moved: self.dates().first().copied(),
-                    }),
-                };
-                self.addresses(&mut word);
-                interval.word = self.link(word);
-                return;
-            }
-        }
-        if let Claim::AtBreak(
-            Line::Borrowed {
-                until, restriction, ..
-            },
-            _,
-        ) = &mut interval.word.claim
-        {
-            for i in rest {
-                let Claim::AtBreak(
-                    Line::Borrowed {
-                        until: ends,
-                        restriction: others,
-                        ..
-                    },
-                    _,
-                ) = &i.word.claim
-                else {
-                    unreachable!("one supplier")
-                };
-                restriction.lifetime |= others.lifetime;
-                until.extend(ends);
-                for &piece in &i.word.pieces {
-                    if !interval.word.pieces.contains(&piece) {
-                        interval.word.pieces.push(piece);
-                    }
-                }
-            }
-            until.sort_unstable();
-            until.dedup();
-            if self.addresses.len() == 2 {
-                self.addresses(&mut interval.word);
-            }
-            return;
-        }
-        if b.ty.is_reference() {
-            use crate::steps::words::Obstruction;
-            let mut groups = Vec::<(Obstruction, usize)>::new();
-            let mut pieces = vec![];
-            let count = 1 + rest.len();
-            for i in std::iter::once(&*interval).chain(rest.iter()) {
-                let Claim::AtBreak(
-                    Line::Invalid {
-                        cause,
-                        line,
-                        owner,
-                        through,
-                        ..
-                    },
-                    _,
-                ) = &i.word.claim
-                else {
-                    continue;
-                };
-                for &site in &i.word.pieces {
-                    if !pieces.contains(&site) {
-                        pieces.push(site);
-                    }
-                }
-                let index = groups
-                    .iter()
-                    .position(|(g, _)| g.owner == *owner && g.through == *through)
-                    .unwrap_or_else(|| {
-                        groups.push((
-                            Obstruction {
-                                owner: owner.clone(),
-                                through: *through,
-                                causes: vec![],
-                                possible: false,
-                            },
-                            0,
-                        ));
-                        groups.len() - 1
-                    });
-                let (o, n) = &mut groups[index];
-                *n += 1;
-                let cause = cause.phrase_key();
-                if let Some((_, dates)) = o.causes.iter_mut().find(|(k, _)| k == cause) {
-                    dates.push(*line);
-                } else {
-                    o.causes.push((cause.clone(), vec![*line]));
-                }
-            }
-            if !groups.is_empty() {
-                let obstacles = groups
-                    .into_iter()
-                    .map(|(mut o, n)| {
-                        o.possible = n < count;
-                        for (_, lines) in &mut o.causes {
-                            lines.sort_unstable();
-                            lines.dedup();
-                        }
-                        o.causes.sort_by_key(|(_, dates)| dates[0]);
-                        o
-                    })
-                    .collect();
-                let claim = joined(Join::InvalidOnWays {
-                    name: b.label.clone(),
-                    obstacles,
-                    moves: self.dates(),
-                    empty: self.empty,
-                });
-                interval.word = self.link(Word {
-                    fact,
-                    claim,
-                    pieces,
-                });
-                return;
-            }
-            if self.losses.is_empty() && !self.empty {
-                return;
-            }
-        }
-        let name = b.label.clone();
-        let claim = if !self.losses.is_empty() {
-            joined(Join::Unavailable {
-                name,
-                lines: self.dates(),
-                possible: self.full,
-                empty: self.empty,
-            })
-        } else if self.full && self.empty {
-            joined(Join::MaybeEmpty(name))
-        } else if selected.is_some() {
-            // Every visit has the same hidden full (or empty) slot.
-            return;
-        } else if self.empty {
-            at(Line::Empty(name))
-        } else {
-            at(Line::Full(name, b.ty.clone()))
-        };
-        let mut word = Word::new(fact, claim, b.token);
-        if let Some(v) = selected {
-            word = word.also(v.token);
-        }
-        interval.word = self.link(word);
     }
 }
 
@@ -579,18 +346,42 @@ pub(super) struct ResultColumn {
 #[derive(Default)]
 pub(super) struct Plan {
     pub last_read: BTreeMap<Slot, usize>,
+    end_order: BTreeMap<usize, usize>,
+    stem: bool,
     // A read in arithmetic gets a dot when it is the first
     // conflict on any visit. Use its token, never a row or
     // a visit's local event number.
     pub marked_reads: BTreeSet<(Slot, usize)>,
+    // All destinations visible at a single starred operation.
+    pub objects: BTreeMap<usize, BTreeSet<Slot>>,
+    // A mark joined to another one requires a clear interval
+    // on every visit, including any release after an input.
+    ends: BTreeSet<usize>,
     pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<usize, ResultSlot>,
     pub tested: BTreeMap<usize, TestSlot>,
 }
 
 impl Plan {
+    pub(super) fn end_after(&self, h: &History, i: Id) -> bool {
+        match h.events[i].action {
+            Action::Load { source, .. }
+            | Action::Read { source, .. }
+            | Action::Borrow { source, .. } => self.ends.contains(&source.token.start),
+            _ => false,
+        }
+    }
+
+    pub(super) fn rank(&self, h: &History, issue: Id) -> usize {
+        self.end_order[&order::token(h, issue)]
+    }
+
     pub(super) fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
-        let mut result = Self::default();
+        let mut result = Self {
+            end_order: order::ranks(paths),
+            stem: releases::stem(paths),
+            ..Self::default()
+        };
         let mut sites = BTreeMap::new();
         let mut tests = BTreeMap::new();
         // Being occupied on entry and receiving a first value inside
@@ -599,6 +390,24 @@ impl Plan {
         let mut supplied = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
         for path in paths.iter() {
             let h = &path.value;
+            for (id, e) in h.events.iter().enumerate() {
+                if let Action::Store { target: source, .. } | Action::Load { source, .. } = e.action
+                {
+                    result
+                        .objects
+                        .entry(source.token.start)
+                        .or_default()
+                        .insert(h.shared.contents[&id].root);
+                }
+                if let Action::Load { source, .. }
+                | Action::Read { source, .. }
+                | Action::Borrow { source, .. } = e.action
+                {
+                    if h.ends_after(id) {
+                        result.ends.insert(source.token.start);
+                    }
+                }
+            }
             for r in h.shared.references.values() {
                 if let Some(history::Loss::Read(id)) = r.lost {
                     if let Action::Read { source, .. } = h.events[id].action {
@@ -789,7 +598,7 @@ struct Fold {
     code: BTreeSet<(usize, Ways)>,
     // Paths on which the column has held a value at least once.
     supplied: BTreeMap<Slot, Ways>,
-    gaps: BTreeMap<(Slot, usize), (Vec<Interval>, States)>,
+    gaps: BTreeMap<(Slot, usize), Vec<(usize, Interval)>>,
     gap_paths: BTreeMap<usize, Ways>,
     drops: BTreeMap<(Slot, Fact), Ways>,
     legs: BTreeMap<Ways, Arm>,
@@ -855,18 +664,11 @@ impl Fold {
         }
     }
 
-    fn intervals(&mut self, h: &History, bit: Ways, columns: Vec<Vec<Interval>>) {
-        for (slot, intervals) in columns.into_iter().enumerate() {
-            for i in intervals {
-                let Fact::Gap(k, _) = i.word.fact else {
-                    unreachable!()
-                };
-                let g = &h.gaps[k];
-                let answer = &g.slots[g.active.binary_search(&slot).unwrap()];
-                *self.gap_paths.entry(i.first).or_default() |= bit;
-                let (intervals, states) = self.gaps.entry((slot, i.first)).or_default();
-                intervals.push(i);
-                states.at_gap(h, answer);
+    fn intervals(&mut self, index: usize, columns: Vec<Vec<Interval>>) {
+        for (s, items) in columns.into_iter().enumerate() {
+            for i in items {
+                *self.gap_paths.entry(i.first).or_default() |= 1 << index;
+                self.gaps.entry((s, i.first)).or_default().push((index, i));
             }
         }
     }
@@ -897,6 +699,7 @@ impl Fold {
             let Some(Next::Mark(mut m)) = v.steps.pop_front() else {
                 unreachable!()
             };
+            v.observe(&m);
             let word = &mut m.arrow.as_mut().unwrap().word;
             let Claim::Returned { owner, .. } = &word.claim else {
                 unreachable!()
@@ -925,10 +728,12 @@ impl Fold {
                 let Some(Next::Mark(m)) = v.steps.pop_front() else {
                     unreachable!("different continuations")
                 };
+                v.observe(&m);
                 (v.bit, v.h, m)
             })
             .collect::<Vec<_>>();
-        let (bit, history, mut first) = points.swap_remove(0);
+        let (bit, history, mut first) = points.remove(0);
+        qualifications::call(&mut first, &points);
         for (i, d) in first.dots.iter_mut().enumerate() {
             let slot = d.slot;
             let key = d.payment();
@@ -990,6 +795,7 @@ impl Fold {
                 };
                 d.words.insert(0, old);
             } else if matches!(key, Fact::End(_)) {
+                qualifications::storage(d, i, bit, &points, ways);
                 let mut states = States::default();
                 states.add(history, history.exit[slot]);
                 for (_, h, _) in &points {
@@ -1031,6 +837,13 @@ impl Fold {
             ..Trail::default()
         };
         loop {
+            if self.plan.stem {
+                if let Some(ret) = Self::either(visits) {
+                    out.stages.push(ret);
+                    continue;
+                }
+            }
+            releases::pay(visits, &mut out);
             match visits[0].steps.front() {
                 None => break,
                 Some(Next::Join) => {
@@ -1042,10 +855,6 @@ impl Fold {
                     break;
                 }
                 Some(Next::Mark(_)) => {
-                    if let Some(ret) = Self::either(visits) {
-                        out.stages.push(ret);
-                        continue;
-                    }
                     let m = self.common(visits, ways);
                     for d in &m.dots {
                         out.widths.entry(d.slot).or_insert(1);
@@ -1068,36 +877,37 @@ impl Fold {
                         for d in m.dots.into_iter().rev() {
                             // A storage kill dates a loan end as well as
                             // the closing name. Give it its own track.
-                            if d.words
-                                .iter()
-                                .any(|w| matches!(w.fact, Fact::StorageAt(..)))
-                            {
+                            if d.words.iter().any(|w| {
+                                matches!(w.fact, Fact::StorageAt(..) | Fact::StorageOn(..))
+                            }) {
                                 if !track.is_empty() {
-                                    out.stages.push(Stage::Point(Moment::dots(
-                                        m.row,
-                                        std::mem::take(&mut track),
-                                    )));
+                                    out.stages.push(Stage::Point(
+                                        Moment::dots(m.row, std::mem::take(&mut track)),
+                                        ways,
+                                    ));
                                 }
-                                out.stages.push(Stage::Point(Moment::dots(m.row, vec![d])));
+                                out.stages
+                                    .push(Stage::Point(Moment::dots(m.row, vec![d]), ways));
                                 paid = false;
                                 continue;
                             }
                             if self.drops.contains_key(&(d.slot, Fact::End(d.slot))) {
                                 if paid {
-                                    out.stages.push(Stage::Point(Moment::dots(
-                                        m.row,
-                                        std::mem::take(&mut track),
-                                    )));
+                                    out.stages.push(Stage::Point(
+                                        Moment::dots(m.row, std::mem::take(&mut track)),
+                                        ways,
+                                    ));
                                 }
                                 paid = true;
                             }
                             track.push(d);
                         }
                         if !track.is_empty() {
-                            out.stages.push(Stage::Point(Moment::dots(m.row, track)));
+                            out.stages
+                                .push(Stage::Point(Moment::dots(m.row, track), ways));
                         }
                     } else {
-                        out.stages.push(Stage::Point(m));
+                        out.stages.push(Stage::Point(m, ways));
                     }
                 }
                 Some(Next::Open(fork, _)) => {
@@ -1207,16 +1017,18 @@ pub(super) fn describe(
         for (_, pair) in std::mem::take(&mut b.calls) {
             calls.insert(pair.1.start, pair);
         }
-        fold.intervals(h, bit, std::mem::take(&mut b.intervals));
+        fold.intervals(i, std::mem::take(&mut b.intervals));
+        let mut losses = BTreeMap::new();
+        let sequence = steps(h, std::mem::take(&mut b.moments), &b.columns, &mut losses);
+        for (&fact, slots) in &losses {
+            fold.lost.entry(fact).or_default().extend(slots);
+        }
         visits.push(Visit {
             bit,
             h,
-            steps: steps(
-                h,
-                std::mem::take(&mut b.moments),
-                &b.columns,
-                &mut fold.lost,
-            ),
+            steps: sequence,
+            strokes: vec![None; b.columns.len()],
+            losses,
         });
         common.get_or_insert(b);
     }
@@ -1227,9 +1039,9 @@ pub(super) fn describe(
     b.tokens = tokens.into_values().collect();
     b.calls = calls;
     b.intervals.resize_with(b.columns.len(), Vec::new);
-    for ((slot, _), (mut intervals, states)) in fold.gaps {
-        states.answer(slot, f, &mut intervals);
-        b.intervals[slot].push(intervals.swap_remove(0));
+    let access = gaps::Accesses::new(&visits);
+    for ((slot, _), intervals) in fold.gaps {
+        b.intervals[slot].push(access.answer(file, f, &visits, slot, intervals));
     }
     b.branches = Some(Branches {
         root,

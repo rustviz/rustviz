@@ -143,13 +143,55 @@ pub(super) fn check(
     ensure!(dot.destroyed == destroyed, "drops on different visits");
     let item = caption.items.first().context("missing statement")?;
     let text = if end {
+        let due = dot
+            .changes
+            .iter()
+            .filter_map(|&(v, i)| {
+                let effect = &visits[v].c.columns[s].changes[i];
+                match effect.words.get(1)?.fact {
+                    Fact::Storage(_, n) => Some((1u64 << v, n)),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut charged = 0;
+        for item in &caption.items[1..] {
+            let (slot, n, ways) = match item.fact {
+                Fact::StorageAt(slot, n) => (slot, n, dot.ways),
+                Fact::StorageOn(slot, n, w) => (slot, n, w),
+                _ => bail!("additional end claim"),
+            };
+            ensure!(
+                matches!(b.ty, Kind::Mutable(_))
+                    && destroyed == 0
+                    && slot == s
+                    && n != 0
+                    && ways != 0
+                    && ways & !dot.ways == 0
+                    && charged & ways == 0,
+                "wrong storage loss"
+            );
+            let runs = due
+                .iter()
+                .filter_map(|&(v, count)| (v & ways != 0).then_some(count))
+                .collect::<Vec<_>>();
+            ensure!(
+                runs.len() == ways.count_ones() as usize,
+                "storage on a missing visit"
+            );
+            if matches!(item.fact, Fact::StorageAt(..)) {
+                ensure!(runs.iter().all(|&count| count == n), "wrong run length");
+            } else {
+                ensure!(
+                    runs.into_iter().sum::<usize>() == n,
+                    "wrong number of retired loans"
+                );
+            }
+            charged |= ways;
+        }
         ensure!(
-            caption.items.len() == 1
-                || (caption.items.len() == 2
-                    && matches!(caption.items[1].fact,Fact::StorageAt(slot,n) if slot==s&&n>0)
-                    && matches!(b.ty, Kind::Mutable(_))
-                    && destroyed == 0),
-            "additional end claim"
+            charged == due.iter().fold(0, |m, x| m | x.0),
+            "unpaid storage ends"
         );
         item.text
             .strip_prefix(&b.label)

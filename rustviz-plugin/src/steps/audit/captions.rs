@@ -32,6 +32,7 @@ pub(super) enum Fact {
     /// Consecutive ends at the storage death on this same dot.
     Storage(Id, usize),
     StorageAt(Slot, usize),
+    StorageOn(Slot, usize, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -122,6 +123,10 @@ impl Sentence {
 
     pub fn event(id: Id, claim: Claim, site: Site) -> Self {
         Self::at(Fact::Event(id), claim, site)
+    }
+
+    pub fn with_sites(self, sites: &[Site]) -> Self {
+        sites.iter().fold(self, |s, &link| s.to(Some(link)))
     }
 
     pub fn to(mut self, site: Option<Site>) -> Self {

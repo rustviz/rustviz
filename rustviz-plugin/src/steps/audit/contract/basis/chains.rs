@@ -1,7 +1,7 @@
 //! A receipt names one installation. Derive its supplier from
 //! that installation, then find the interval for which each holder
-//! requires each link. Taking the last endpoint gives a loan end.
-//! The intervals containing a break give all its keepers.
+//! actually requires each link. Additional lifetime inclusions and
+//! intervals through a join are checked in coverage.
 use super::*;
 use family::operation;
 use history::Action::*;
@@ -37,10 +37,12 @@ pub(super) struct Need {
 }
 
 pub(super) struct Coverage {
+    pub spans: edits::Spans,
     pub arguments: BTreeMap<Id, Waiting>,
     pub held: Held,
     pub ends: Vec<LoanEnd>,
     pub keepers: Vec<Need>,
+    pub through: BTreeMap<(Id, Holder), family::When>,
 }
 
 impl Basis<'_> {
@@ -99,7 +101,8 @@ impl Basis<'_> {
                         _ => (None, None),
                     };
                     ensure!((receipt, former) == actual, "wrong mentioned receipt");
-                    if let Some(k) = receipt.or(former).filter(|_| reference(ty)) {
+                    if reference(ty) {
+                        let k = receipt.or(former).unwrap_or(changes[slot][0].0);
                         last.insert(k, id);
                     }
                     continue;
@@ -365,152 +368,6 @@ impl Basis<'_> {
             }
         }
         Ok(dates)
-    }
-
-    pub(super) fn coverage(
-        &self,
-        s: &Sources,
-        turns: &[history::Turn],
-        later: &family::Later,
-    ) -> Result<Coverage> {
-        let mut held = Held::new();
-        let mut arguments = BTreeMap::new();
-        let mut keepers = Vec::new();
-        let mut final_use = BTreeMap::new();
-        let mut owe = |issue, by, from, until| {
-            keepers.push(Need {
-                demand: Demand { issue, by },
-                from,
-                until,
-            });
-            let end = final_use.entry(issue).or_insert((until, by));
-            // At the same call take the last contributing operand.
-            *end = (*end).max((until, by));
-        };
-        for (&receipt, r) in &s.references {
-            let by = Holder::Named {
-                slot: r.slot,
-                receipt,
-            };
-            // Even without an inspection, assigning the pointer to
-            // the slot requires it up to that installation.
-            let actual = operation(s.last.get(&receipt).copied().unwrap_or(receipt));
-            let last = later
-                .get(&receipt)
-                .map_or(actual, |edge| edge.at.max(actual));
-            for &issue in s.obligations(r) {
-                owe(issue, by, receipt, last);
-            }
-        }
-        for (call, e) in self.events.iter().enumerate() {
-            let Call { args, format, .. } = &e.action else {
-                continue;
-            };
-            for arg in args {
-                let Input::From(operand) = *arg else { continue };
-                ensure!(operand < call, "argument position");
-                let (source, receipt, address) = match self.events[operand].action {
-                    Borrow {
-                        source, receipt, ..
-                    } => (source, receipt, true),
-                    Read {
-                        source,
-                        receipt,
-                        mode: Mode::Move | Mode::Copy | Mode::Share,
-                    } => (source, receipt, false),
-                    _ => continue,
-                };
-                let inner = match s.references.get(&receipt).map(|r| r.origin) {
-                    Some(Origin::Issue(i)) => Some(i),
-                    _ => None,
-                };
-                // Only formatting takes the address of a slot and
-                // needs the pointer in it on a second, distinct path.
-                let (issue, through) = if address {
-                    (operand, format.as_ref().and(inner))
-                } else if let Some(head) = inner {
-                    (head, None)
-                } else {
-                    continue;
-                };
-                let after = call - 1;
-                ensure!(
-                    operand < after
-                        && matches!(self.events[after].action, Complete{call:k} if k==call),
-                    "missing call completion"
-                );
-                ensure!(
-                    !turns.iter().any(|t| operand < t.start && t.start <= after),
-                    "address held across a choice"
-                );
-                let by = Holder::Argument { operand, call };
-                ensure!(
-                    arguments
-                        .insert(
-                            operand,
-                            Waiting {
-                                issue,
-                                call,
-                                through
-                            }
-                        )
-                        .is_none(),
-                    "repeated argument"
-                );
-                for head in std::iter::once(issue).chain(through) {
-                    for &k in &s.paths[&head] {
-                        owe(k, by, operand, operation(after));
-                        held.entry((call, k))
-                            .or_default()
-                            .push((operand, source.token));
-                    }
-                }
-            }
-        }
-        ensure!(final_use.keys().eq(s.loans.keys()), "missing final demand");
-        // A retirement cuts just the restriction on that pointer.
-        // Earlier links can still be needed after it leaves scope.
-        let mut ends = Vec::new();
-        let mut entries = family::entries(s, later)?;
-        for (issue, (when, by)) in final_use {
-            let slot = s.loans[&issue].owner;
-            let end = if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
-                let last = if when.1 == usize::MAX {
-                    history::Requirement::Use(when.0)
-                } else {
-                    let Holder::Named { receipt, .. } = by else {
-                        bail!("unnamed demand at dispatch")
-                    };
-                    history::Requirement::Entrance {
-                        turn: later[&receipt].turn,
-                    }
-                };
-                LoanEnd::used(issue, at, Holder::Storage { slot, last })
-            } else if when.1 == usize::MAX {
-                LoanEnd::used(issue, when.0, by)
-            } else {
-                let Holder::Named { receipt, .. } = by else {
-                    bail!("unnamed end at dispatch")
-                };
-                let turn = later[&receipt].turn;
-                let departed = entries
-                    .remove(&(issue, turn))
-                    .context("entry without readers")?;
-                LoanEnd {
-                    issue,
-                    point: history::End::Entry { turn, departed },
-                }
-            };
-            ends.push(end);
-        }
-        ends.sort_by_key(|e| (e.at(turns), e.issue));
-        keepers.sort_by_key(|n| n.demand.by);
-        Ok(Coverage {
-            arguments,
-            held,
-            ends,
-            keepers,
-        })
     }
 }
 

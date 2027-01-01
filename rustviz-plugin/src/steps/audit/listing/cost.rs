@@ -50,6 +50,7 @@ impl Rows {
                 test,
                 negated,
                 arms,
+                ..
             } => {
                 self.add(negated.unwrap_or(test.site).first, 1);
                 self.term(test, false);

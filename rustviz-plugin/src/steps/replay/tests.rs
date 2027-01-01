@@ -48,6 +48,7 @@ fn discarded() -> History {
                     through: None,
                     demands: vec![],
                     invalid: None,
+                    interference: None,
                     hidden_by: None,
                     state: State::Full(0),
                     read: true,
@@ -65,6 +66,7 @@ fn discarded() -> History {
                     through: None,
                     demands: vec![],
                     invalid: None,
+                    interference: None,
                     hidden_by: None,
                     state: State::Moved(1),
                     read: false,
@@ -910,20 +912,41 @@ fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
         let family = values::evaluate(&f).unwrap();
         let program = || lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         check(tcx, &file, def, &f, &family, &program()).unwrap();
-        for n in 0..8 {
-            let mut p = program();
-            let pair = p.pair.as_mut().unwrap();
-            match n {
-                0 => pair.issues[1] = pair.issues[0],
-                1 => pair.joint[1] = pair.joint[0],
-                2 => pair.joint[0] = pair.joint[1],
-                3 => pair.owners.swap(0, 1),
-                4 => pair.owners[1] = pair.owners[0],
-                5 => pair.issues.swap(0, 1),
-                6 => pair.joint.swap(0, 1),
-                _ => p.pair = None,
+        use lowered::Source;
+        for leg in 0..2 {
+            let other = program()
+                .definitions
+                .iter()
+                .nth(1 - leg)
+                .unwrap()
+                .value
+                .clone();
+            let this = program().definitions.iter().nth(leg).unwrap().value.clone();
+            let [_, ..] = this[..] else { panic!() };
+            assert!(matches!(this[0].value, Source::Address(_)));
+            assert_ne!(this[0].at, other[0].at);
+            assert_ne!(this[0].value, other[0].value);
+            for n in 0..10 {
+                let mut p = program();
+                let row = p.definitions.values_mut().nth(leg).unwrap();
+                let last = row.len() - 1;
+                match n {
+                    0 => row[0].at = other[0].at,
+                    1 => row[0].target = row[last].target,
+                    2 => row[last].target = row[0].target,
+                    3 => row[0].value = other[0].value,
+                    4 => row[0] = other[0],
+                    5 => *row = other.clone(),
+                    6 => row.swap(0, last),
+                    7 => row.clear(),
+                    8 => row[last].value = Source::Copy(row[0].target),
+                    _ => row.insert(0, row[0]),
+                }
+                assert!(
+                    check(tcx, &file, def, &f, &family, &p).is_err(),
+                    "{leg} {n}"
+                );
             }
-            assert!(check(tcx, &file, def, &f, &family, &p).is_err(), "{n}");
         }
         for way in 0..2 {
             let mut wrong = values::evaluate(&f).unwrap();
@@ -939,6 +962,22 @@ fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
     });
 }
 
+fn common_locals(p: &lowered::Program) -> Vec<Local> {
+    let mut words = p.definitions.iter();
+    let a = &words.next().unwrap().value;
+    let b = &words.next().unwrap().value;
+    assert!(words.next().is_none());
+    let mut suffix = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x.target == y.target)
+        .map(|(x, _)| x.target)
+        .collect::<Vec<_>>();
+    suffix.reverse();
+    suffix
+}
+
 #[test]
 fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
     use crate::steps::{compiler_test::with_compiler, values, written};
@@ -951,7 +990,8 @@ fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
         let mut h = values::evaluate(&f).unwrap();
         let mut p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let evidence = check(tcx, &file, def, &f, &h, &p).unwrap();
-        let [temporary, holder, _] = p.pair.as_ref().unwrap().joint[..] else {
+        let destinations = common_locals(&p);
+        let [temporary, holder, _] = destinations[..] else {
             panic!("coercion")
         };
         assert_eq!(holder.index(), p.roots[3].local);
@@ -967,13 +1007,17 @@ fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
         for w in evidence.iter() {
             let o = &w.value.observed;
             let t = &o.turns[0];
-            assert!(matches!(o.events[t.end-1].action,Write{target,..} if target.slot==3));
-            assert!(matches!(o.events[t.end].action, Inspect { slot: 3, .. }));
+            assert!(matches!(o.events[t.end - 1].action, Borrow { .. }));
+            assert!(matches!(o.events[t.end].action,Write{target,..} if target.slot==3));
+            assert!(matches!(
+                o.events[t.end + 1].action,
+                Inspect { slot: 3, .. }
+            ));
         }
-        p.pair.as_mut().unwrap().joint.remove(0);
+        p.definitions.values_mut().next().unwrap().remove(0);
         assert!(check(tcx, &file, def, &f, &h, &p).is_err());
         let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
-        h.values_mut().next().unwrap().turns[0].end -= 1;
+        h.values_mut().next().unwrap().turns[0].end += 1;
         assert!(matches!(
             check(tcx, &file, def, &f, &h, &p),
             Err(Error::Different { .. })
@@ -1136,7 +1180,8 @@ fn the_common_chain_still_needs_its_last_move_and_its_named_destination() {
         let history = values::evaluate(&f).unwrap();
         let program = || lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let p = program();
-        let [supply, temp, holder, _] = p.pair.as_ref().unwrap().joint[..] else {
+        let destinations = common_locals(&p);
+        let [supply, temp, holder, _] = destinations[..] else {
             panic!("expected a common reborrow and a move")
         };
         assert_eq!(holder.index(), p.roots[3].local);
@@ -1158,15 +1203,20 @@ fn the_common_chain_still_needs_its_last_move_and_its_named_destination() {
                 && matches!(b.1,Rvalue::Use(Operand::Move(src)) if src.as_local()==Some(temp))
         );
         check(tcx, &file, def, &f, &history, &p).unwrap();
-        for i in 0..4 {
-            let mut short = program();
-            short.pair.as_mut().unwrap().joint.remove(i);
-            assert!(check(tcx, &file, def, &f, &history, &short).is_err(), "{i}");
+        for (n, way) in p.definitions.iter().enumerate() {
+            for i in 0..way.value.len() {
+                let mut short = program();
+                short.definitions.values_mut().nth(n).unwrap().remove(i);
+                assert!(
+                    check(tcx, &file, def, &f, &history, &short).is_err(),
+                    "{n} {i}"
+                );
+            }
         }
         for leg in 0..2 {
             let mut earlier = values::evaluate(&f).unwrap();
             let h = earlier.values_mut().nth(leg).unwrap();
-            let i = h.turns[0].end - 1;
+            let i = h.turns[0].end;
             let Write { ref mut target, .. } = h.events[i].action else {
                 panic!("expected delivery")
             };

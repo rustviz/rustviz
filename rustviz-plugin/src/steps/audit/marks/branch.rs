@@ -193,10 +193,15 @@ impl<'a> Ink<'a> {
             .items
             .iter()
             .rev()
-            .find(|i| !matches!(i.fact, Fact::StorageAt(..)))
+            .find(|i| !matches!(i.fact, Fact::StorageAt(..) | Fact::StorageOn(..)))
             .context("missing dot occurrence")?
             .fact;
-        let due = family.dots.remove(&(s, fact)).context("extra dot")?;
+        let (group, crossing) = if matches!(fact, Fact::ReleaseAt(..)) {
+            family.payment(fact, 1 << ways.trailing_zeros())?
+        } else {
+            (0, ways)
+        };
+        let due = family.dots.remove(&(s, fact, group)).context("extra dot")?;
         ensure!(ways == due.ways, "wrong paths on dot");
         destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
             .context("drop statement and visits")?;
@@ -263,6 +268,11 @@ impl<'a> Ink<'a> {
         if destruction.is_some() {
             ensure!(self.drops.insert(y), "destructions sharing a track");
         }
+        for (i, v) in family.visits.iter_mut().enumerate() {
+            if crossing & !ways & (1 << i) != 0 {
+                v.stops[s].push(Stop::Pass(y));
+            }
+        }
         for (path, index) in due.changes {
             let v = &mut family.visits[path];
             let change = &v.c.columns[s].changes[index];
@@ -325,8 +335,15 @@ impl<'a> Ink<'a> {
         }
         if matches!(mark.kind, "arrow" | "fn" | "build") {
             let fact = mark.caption()?.items[0].fact;
+            let end = matches!(fact, Fact::ReleaseAt(..));
+            let actual = if end {
+                family.payment(fact, 1 << ways.trailing_zeros())?.0
+            } else {
+                *family.glyphs.get(&fact).context("glyph without evidence")?
+            };
+            let separate = actual != ways;
             ensure!(
-                family.glyphs.get(&fact) == Some(&ways),
+                !separate || (mark.kind == "fn" && ways & actual == ways),
                 "glyph on wrong paths"
             );
             if mark.kind == "arrow" {
@@ -342,6 +359,12 @@ impl<'a> Ink<'a> {
                 let r = coord("width")? / 2;
                 let x = coord("x")? + r;
                 let y = coord("y")? + coord("height")? / 2;
+                if separate {
+                    ensure!(
+                        matches!(self.marks.get(&y),Some((Use::Step(Fact::ReleaseAt(..)),support)) if *support==ways),
+                        "partial function sign away from its loan end"
+                    );
+                }
                 self.transfer(y, ways)?;
                 self.signs.entry(y).or_default().push((x, r));
                 self.glyphs.push((ways, mark));
@@ -554,8 +577,6 @@ impl<'a> Ink<'a> {
                 "wrong tip height or support"
             );
             family.visits[i].geo.joint = Some((x, y, at));
-            // At this height the other visit only continues straight.
-            family.visits[1 - i].stops[pair.owners[i]].push(Stop::Pass(at));
         }
         Ok(())
     }
@@ -667,8 +688,8 @@ pub(super) fn read(
         );
     }
     // Recover each first loss at the owner's observed dot. Split
-    // a shared stroke there on every contributing visit. On other
-    // visits the reference will already have lost its use.
+    // a shared stroke there on every contributing visit. An
+    // uncharged arrival continues with its own state.
     let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
     for (i, v) in family.visits.iter().enumerate() {
         for r in v.history.shared.references.values() {
@@ -686,10 +707,15 @@ pub(super) fn read(
         ensure!(ways & lost == lost, "loss on another leg");
         for (i, v) in family.visits.iter_mut().enumerate() {
             if ways & (1 << i) != 0 {
-                v.stops[s].push(Stop::Lost(y, lost & (1 << i) != 0));
+                v.stops[s].push(if lost & (1 << i) != 0 {
+                    Stop::Lost(y)
+                } else {
+                    Stop::Pass(y)
+                });
             }
         }
     }
+    let payments = &family.payments;
     let mut lines = Lines::new(grid, &family.visits[0].c.columns)?;
     for (i, v) in family.visits.iter_mut().enumerate() {
         let bit = 1 << i;
@@ -701,11 +727,15 @@ pub(super) fn read(
         v.geo.bounds.include(area.left, area.right);
         arrows(grid, &mut v.geo, m.owner, &v.c, select(&ink.arrows, bit))?;
         for (&id, t) in &v.c.transfers {
-            let ways = family
-                .glyphs
-                .get(&t.word.fact)
-                .context("unlisted transfer")?;
-            ink.transfer(v.geo.event_height(id)?, *ways)?;
+            let ways = if matches!(t.word.fact, Fact::ReleaseAt(..)) {
+                payments.support(t.word.fact, bit)?
+            } else {
+                *family
+                    .glyphs
+                    .get(&t.word.fact)
+                    .context("unlisted transfer")?
+            };
+            ink.transfer(v.geo.event_height(id)?, ways)?;
         }
         signs(grid, &mut v.geo, m.owner, &v.c, select(&ink.glyphs, bit))?;
     }

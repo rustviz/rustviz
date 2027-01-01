@@ -226,6 +226,7 @@ pub(super) fn finish(
                     hidden_by,
                     demands: vec![],
                     invalid: None,
+                    interference: None,
                     read,
                     exclusive: var.mutable && read,
                     through: var

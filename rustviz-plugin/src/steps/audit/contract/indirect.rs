@@ -28,7 +28,7 @@ impl Contract {
         let (p, link) = h.indirect.get(&id).context("missing pointer")?;
         let word = Sentence::event(id, Claim::IndirectCopy(p.clone(), usage), source.token)
             .to(target)
-            .to(*link);
+            .with_sites(link);
         let column = &mut self.columns[source.slot];
         column.add(id, h.events[id].row, word, column.full);
         Ok(())
@@ -52,14 +52,7 @@ impl Contract {
             bail!("no explicit load")
         };
         let store = matches!(h.events[write].action, Action::Store { .. });
-        let release = h
-            .shared
-            .ends
-            .iter()
-            .any(|end| completion(h, end) == (read, usize::MAX));
-        let separate = release
-            || source.slot == target.slot
-            || (!store && target.slot == h.shared.contents[&read].root);
+        let separate = h.saved.contains(&read);
         if store || separate {
             ensure!(
                 read + 1 == write && h.events[read].row == h.events[write].row,
@@ -75,7 +68,7 @@ impl Contract {
         let (claim, link) = if let Some((p, link)) = h.indirect.get(&write) {
             (
                 Claim::IndirectWrite(p.clone(), result.clone(), WriteFrom::Saved(via)),
-                *link,
+                link.as_slice(),
             )
         } else {
             ensure!(*result == column.kind, "different saved copy type");
@@ -84,12 +77,12 @@ impl Contract {
                     pointer: via,
                     owner: column.label.clone(),
                 },
-                None,
+                &[][..],
             )
         };
         let word = Sentence::event(write, claim, source.token)
             .to(Some(target.token))
-            .to(link);
+            .with_sites(link);
         column.add(write, h.events[write].row, word, column.full);
         Ok(true)
     }

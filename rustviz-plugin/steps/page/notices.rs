@@ -61,16 +61,16 @@ fn six_different_obstacles_between_two_ordinary_tests() {
 }
 
 #[test]
-fn distinguish_a_second_call_from_a_different_source() {
+fn a_second_call_and_a_different_source_both_have_drawings() {
     examples(
         "49/one_call",
         include_str!("../49/one_call.rs"),
         &[
             ("show", "", ""),
             ("once", "", ""),
-            ("twice", "ChosenUse", "if c { &a } else { &b }"),
-            ("borrow_here", "ChosenLocal", "&b"),
-            ("old", "ExistingReference", "q"),
+            ("twice", "", ""),
+            ("borrow_here", "", ""),
+            ("old", "", ""),
             ("once_more", "", ""),
         ],
     );

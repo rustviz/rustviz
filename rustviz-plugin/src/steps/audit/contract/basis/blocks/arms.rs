@@ -12,6 +12,8 @@ impl Scan<'_> {
         test: &Expr,
         subject_site: Site,
         arms: &[written::Alternative],
+        outgoing: Option<Outgoing>,
+        inherited: Option<Site>,
     ) -> Result<Option<Id>> {
         let n = self.result.turns.len();
         let edge = self.basis.via.get(n).context("missing choice in word")?;
@@ -53,8 +55,9 @@ impl Scan<'_> {
             start,
             end: start,
         });
+        let delay = inherited.or_else(|| outgoing.map(|_| e.site));
         let supplied = match &selected.body {
-            Some(body) => self.expression(body)?,
+            Some(body) => self.delivered(body, delay)?,
             None => None,
         };
         // Closing a block uses its final byte. The assignment from a
@@ -79,15 +82,50 @@ impl Scan<'_> {
                 }
             }
         }
+        if reference(&e.ty) {
+            let (k, event) = self
+                .basis
+                .events
+                .iter()
+                .enumerate()
+                .skip(self.front)
+                .find(|(_, event)| At::of(&event.action).is_some())
+                .context("no receiver for selected address")?;
+            let body = selected.body.as_ref().context("address on a skip")?;
+            let leaf = event.arm_value.context("missing address supplier")?;
+            ensure!(
+                body.site.start <= leaf.start
+                    && leaf.end <= body.site.end
+                    && matches!(event.action, Action::Write { target, ref input }
+                    if reference(&self.basis.f.bindings[target.slot].ty)
+                    && *input == supplied.map_or(Input::Constant,Input::From)),
+                "wrong receiver of chosen reference"
+            );
+            if let Some(wait) = delay {
+                ensure!(
+                    end <= k && points[k] == wait.end && event.row == wait.last,
+                    "wrong deferred installation"
+                );
+            } else {
+                // An adjusted final block can deliver exactly on the
+                // last brace, after its closes but before this join.
+                if k == end && points[k] == limit {
+                    end += 1;
+                }
+                ensure!(k < end, "missing installation in selected arm");
+            }
+        }
         ensure!(start <= end, "reversed arm cuts");
-        self.boundary(end, Some(&e.ty))?;
+        self.boundary(end, delay.is_none().then_some(&e.ty))?;
+        if let Some(Outgoing::Reborrow(step)) = outgoing {
+            self.adjust(supplied, step, end)?;
+        }
         self.result.turns[n].end = end;
         Ok(supplied)
     }
 
-    // Only an immediate argument or assignment can require the
-    // anonymous destination. The special address pair installs the
-    // named reference itself within the choice.
+    // An immediate value argument or assignment can require
+    // a visible temporary. A reference has its own private chain.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<()> {
         self.expression(value)?;
         if matches!(value.form, Form::Choose { .. }) && !reference(&value.ty) {

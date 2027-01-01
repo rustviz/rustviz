@@ -324,250 +324,7 @@ impl Source<'_> {
     }
 }
 
-struct Conflict {
-    codes: BTreeSet<&'static str>,
-    issued: Bytes,
-    lost: Vec<Bytes>,
-}
-
-impl Conflict {
-    fn read(phrase: &str, issued: Bytes, lost: Vec<Bytes>, mutable: bool, branching: bool) -> Self {
-        assert!(!lost.is_empty());
-        let possible = branching && phrase.contains(" may have ");
-        let mut codes = BTreeSet::new();
-        for (certain, alternative, code) in [
-            (" moved on L", " moved on L", "E0505"),
-            (" was reassigned on L", " been reassigned on L", "E0506"),
-            (
-                " was borrowed mutably on L",
-                " been borrowed mutably on L",
-                if mutable { "E0499" } else { "E0502" },
-            ),
-            (
-                " went out of scope on L",
-                " gone out of scope on L",
-                "E0597",
-            ),
-            (
-                " was updated on L",
-                " been updated on L",
-                if mutable { "E0503" } else { "E0506" },
-            ),
-            (" was read on L", " been read on L", "E0503"),
-            (
-                " was borrowed immutably on L",
-                " been borrowed immutably on L",
-                "E0502",
-            ),
-        ] {
-            if phrase.contains(if possible { alternative } else { certain }) {
-                if code == "E0503" {
-                    assert!(mutable)
-                }
-                codes.insert(code);
-            }
-        }
-        if phrase.contains("’s arguments were ready, on L") {
-            assert!(!mutable);
-            assert!(phrase.contains(if possible {
-                " been borrowed mutably once "
-            } else {
-                " was borrowed mutably once "
-            }));
-            codes.insert("E0502");
-        }
-        assert!(!codes.is_empty(), "{phrase}");
-        if !branching {
-            assert_eq!((lost.len(), codes.len()), (1, 1));
-        }
-        Self {
-            codes,
-            issued,
-            lost,
-        }
-    }
-}
-
-struct Question<'a> {
-    spelling: &'a str,
-    read: bool,
-    exclusive: bool,
-    fixed: bool,
-    through: Option<bool>,
-    active: Vec<Bytes>,
-    // The same owner can be moved on the other leg. Reading
-    // must meet the move, writing must meet both obstacles.
-    spent: Option<Bytes>,
-    invalid: Vec<Conflict>,
-    moved_pointer: bool,
-    may_be_empty: bool,
-    // A rejected use can impose additional constraints even if
-    // checking initialization already fails.
-    path: Vec<Bytes>,
-}
-
-fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
-    let n = |k: &str| span[k].as_u64().unwrap() as usize;
-    n("byte_start") <= at.start && n("byte_end") >= at.end
-}
-
-// A leading separator finishes a unit tail. Every test gets a fresh
-// copy of the complete program. A discarded reference expression
-// exercises an actual by-value use, unlike a wildcard assignment.
-impl Question<'_> {
-    fn check(&self, source: &Source<'_>, row: usize, op: &str) {
-        let name = self.spelling;
-        let stmt = format!("; {op}{name};\n");
-        let pointed = op.ends_with('*');
-        let mutable = op.ends_with("&mut ") || op.ends_with("&mut *");
-        let allowed = match (pointed, mutable) {
-            (true, true) => self.through.expect("write through a pointer"),
-            (false, true) => self.exclusive,
-            (_, false) => self.read,
-        };
-        let mut edit = source.text.to_owned();
-        let offset = source.physical[row];
-        edit.insert_str(offset, &stmt);
-        let start = offset + 2 + op.len();
-        let inserted = start..start + name.len();
-        let errors = diagnostics(&edit).unwrap();
-        let context =
-            || format!("after row {row}, {stmt}expected allowed={allowed}, got {errors:?}");
-        assert_eq!(errors.is_empty(), allowed, "{}", context());
-        let mut expired = BTreeSet::new();
-        let mut reasons = BTreeSet::new();
-        let mut spent = false;
-        let mut empty = false;
-        let mut loan = false;
-        let mut moved = false;
-        for err in &errors {
-            let code = err["code"]["code"].as_str().unwrap_or("");
-            let spans = err["spans"].as_array().unwrap();
-            let primary = |site: &Bytes| {
-                spans
-                    .iter()
-                    .any(|s| s["is_primary"] == true && covers(s, site))
-            };
-            let secondary = |site: &Bytes| {
-                spans
-                    .iter()
-                    .any(|s| s["is_primary"] == false && covers(s, site))
-            };
-            if (!self.invalid.is_empty() || self.moved_pointer)
-                && matches!(
-                    code,
-                    "E0505" | "E0506" | "E0597" | "E0502" | "E0499" | "E0503"
-                )
-            {
-                let later = spans.iter().any(|s| {
-                    s["is_primary"] == false
-                        && covers(s, &inserted)
-                        && s["label"]
-                            .as_str()
-                            .is_some_and(|label| label.contains("later used"))
-                });
-                // Each error must connect a loan on this path to the added use.
-                // Require every first conflict and every claimed reason, even
-                // for two losses on one line or several bases of a reborrow.
-                let end = code == "E0597";
-                let matches_issue = |at: &Bytes| if end { primary(at) } else { secondary(at) };
-                let issued = self
-                    .path
-                    .iter()
-                    .find(|b| matches_issue(b))
-                    .unwrap_or_else(|| panic!("{}", context()));
-                assert!(later, "{}", context());
-                let mut linked = false;
-                for (anchor, c) in self
-                    .invalid
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| matches_issue(&c.issued) && c.codes.contains(code))
-                {
-                    for (i, site) in c.lost.iter().enumerate() {
-                        if if end { secondary(site) } else { primary(site) } {
-                            expired.insert((anchor, i));
-                            reasons.insert((anchor, code));
-                            linked = true;
-                        }
-                    }
-                }
-                if !linked {
-                    assert!(
-                        spans.iter().any(|s| {
-                            let start = s["byte_start"].as_u64().unwrap() as usize;
-                            let stop = s["byte_end"].as_u64().unwrap() as usize;
-                            s["is_primary"] == !end
-                                && issued.end <= start
-                                && stop <= offset
-                                && s["label"].as_str().is_some_and(|label| match code {
-                                    "E0502" => label.contains("mutable borrow"),
-                                    "E0499" => label.contains("second mutable borrow"),
-                                    "E0503" => label.contains("use of borrowed"),
-                                    "E0505" => label.contains("move out of"),
-                                    "E0506" => label.contains("assigned to here"),
-                                    _ => label.contains("dropped here"),
-                                })
-                        }),
-                        "{}",
-                        context()
-                    );
-                }
-            } else {
-                assert!(primary(&inserted), "{}", context());
-                match code {
-                    "E0382" if self.moved_pointer => spent = true,
-                    "E0381" if self.may_be_empty && !self.read => empty = true,
-                    "E0382" if self.spent.as_ref().is_some_and(secondary) => {
-                        moved = true;
-                    }
-                    "E0381" | "E0382"
-                        if !self.read
-                            && self.invalid.is_empty()
-                            && self.spent.is_none()
-                            && !self.moved_pointer => {}
-                    "E0596" if mutable && self.fixed && !pointed => {}
-                    "E0499" if mutable && self.active.iter().any(secondary) => {
-                        loan = true;
-                    }
-                    "E0503"
-                        if !self.read
-                            && pointed
-                            && !op.contains('&')
-                            && self.active.iter().any(secondary) =>
-                    {
-                        loan = true;
-                    }
-                    "E0502" if (mutable || !self.read) && self.active.iter().any(secondary) => {
-                        loan = true;
-                    }
-                    _ => panic!("{}", context()),
-                }
-            }
-        }
-        assert_eq!(spent, self.moved_pointer, "{}", context());
-        assert_eq!(empty, self.may_be_empty, "{}", context());
-        assert_eq!(
-            expired.len(),
-            self.invalid.iter().map(|c| c.lost.len()).sum::<usize>(),
-            "{}",
-            context()
-        );
-        let required: BTreeSet<_> = self
-            .invalid
-            .iter()
-            .enumerate()
-            .flat_map(|(i, c)| c.codes.iter().map(move |&code| (i, code)))
-            .collect();
-        assert_eq!(reasons, required, "{}", context());
-        if self.spent.is_some() {
-            assert!(moved, "{}", context());
-            assert_eq!(loan, mutable, "{}", context());
-        } else if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
-            assert!(loan, "{}", context());
-        }
-    }
-}
+mod loans;
 
 // A tested temporary has either a split with two private drops
 // or no rings and a common drop. In both cases the subject starts
@@ -631,8 +388,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert_ne!(set, 0);
         set
     };
-    // Each receipt has one supplier per visit. On the two
-    // legs of a fresh choice those suppliers can differ.
+    // Each receipt has one supplier per visit. There can be
+    // several at a written break, including indirect suppliers.
     let visits = |node: Node<'_, '_>| {
         let bits = if node.has_attribute("data-rv-ways") {
             mask(node, "data-rv-ways")
@@ -783,6 +540,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
     }
     assert!(arrivals.is_empty(), "receipt without a transfer");
+    let mut loans = loans::Loans {
+        issues,
+        exclusive: exclusive_issues,
+        suppliers,
+        types: BTreeMap::new(),
+    };
     let mut headers = BTreeMap::new();
     let mut copies = BTreeSet::new();
     // A named local asks rustc to supply the value. A wildcard
@@ -988,6 +751,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
                 if reference {
                     let title = &details.items[0].text;
+                    let ty = title
+                        .strip_prefix(&format!("{name}: "))
+                        .unwrap()
+                        .split_once(", which can be ")
+                        .unwrap()
+                        .0;
+                    assert!(loans.types.insert(slot, ty.to_owned()).is_none());
                     if title.ends_with(", so reading it makes a copy.") {
                         assert!(title.contains(&format!(". *{name} is ")));
                         copies.insert(slot);
@@ -1148,7 +918,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 );
             }
             "line" => {
-                let &(heading, label, token, reference, pointer, fixed) =
+                let &(heading, label, token, reference, pointer, _) =
                     headers.get(slot).expect("stroke with no binding");
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
@@ -1164,195 +934,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
-                let mut active = vec![];
-                let mut invalid = vec![];
-                let moved_pointer = pointer
-                    && (sentence.starts_with(&format!("{label} moved on L"))
-                        || sentence.starts_with(&format!("{label} may have moved on L")));
-                let may_be_empty =
-                    reference && sentence.starts_with(&format!("{label} may have no value yet"));
-                let mut path = vec![];
-                if reference {
-                    for visit in visits(mark) {
-                        let mut seen = BTreeSet::new();
-                        let mut holder = slot;
-                        while let Some(&(from, origin)) = suppliers.get(&(holder, visit)) {
-                            assert!(seen.insert(holder));
-                            if let Some(at) = origin {
-                                let site = source.bytes(at);
-                                if !path.contains(&site) {
-                                    path.push(site);
-                                }
-                            }
-                            holder = from;
-                        }
-                    }
-                }
-                let mut spent = None;
-                let active_mut = sentence.contains(" is borrowed mutably by ")
-                    || sentence.contains(" is still borrowed mutably through ")
-                    || sentence.starts_with("Rust still needs the mutable borrow of ");
-                if sentence.contains(" may be borrowed immutably by ")
-                    || sentence.contains(". On the other way ")
-                {
-                    assert_eq!(mask(mark, "data-rv-ways"), 3);
-                    let both = sentence.contains(" may have moved on L");
-                    assert_eq!(details.pieces.len(), 4 + usize::from(both));
-                    assert_eq!(issues[slot], details.pieces[3]);
-                    active.push(source.bytes(issues[slot][0]));
-                    if both {
-                        let [site] = details.pieces[4][..] else {
-                            panic!("missing other leg")
-                        };
-                        assert_eq!(
-                            source.token(site).trim_start_matches("r#"),
-                            spelling.trim_start_matches("r#")
-                        );
-                        assert!(sentence.contains(&format!("L{},", site[0])));
-                        spent = Some(source.bytes(site));
-                    }
-                } else if sentence.contains(" is borrowed immutably by ")
-                    || sentence.contains(" has reserved a mutable borrow of ")
-                    || active_mut
-                {
-                    assert!(details.pieces.len() >= 2);
-                    active = issues[slot].iter().map(|&p| source.bytes(p)).collect();
-                    assert!(!active.is_empty());
-                } else if moved_pointer && details.pieces.len() == 1 {
-                    assert!(sentence.contains(&format!(", so you can’t use {label}")));
-                    assert_eq!(
-                        mark.attribute("data-rv-state"),
-                        Some("full_privilege_uninit")
-                    );
-                } else if reference
-                    && sentence.contains(", so you can’t use ")
-                    && details.pieces.len() >= 4
-                {
-                    let branching = mark.has_attribute("data-rv-ways");
-                    // A reborrow can meet a different obstruction on each
-                    // base. Read a declaration and an actual issuing token
-                    // together. Each such pair opens its own group of links.
-                    let mut clauses = sentence.split(". ");
-                    if may_be_empty || moved_pointer {
-                        assert!(branching);
-                        clauses.next().unwrap();
-                    }
-                    let mut links = &details.pieces[1 + usize::from(other.is_some())..];
-                    if moved_pointer {
-                        let site = links.last().unwrap()[0];
-                        assert_eq!(source.token(site), source.token(token));
-                        assert!(sentence.contains(&format!("moved on L{}", site[0])));
-                        links = &links[..links.len() - 1];
-                    }
-                    let pair = |part: &[Vec<[usize; 3]>]| {
-                        let [head, issue, ..] = part else {
-                            return false;
-                        };
-                        headers.iter().any(|(s, (_, _, name, ..))| {
-                            head.as_slice() == [*name]
-                                && issues.get(s).is_some_and(|sites| sites.contains(&issue[0]))
-                        })
-                    };
-                    while !links.is_empty() {
-                        assert!(pair(links), "{sentence} {links:?}");
-                        let issue = links[1][0];
-                        let issued = source.bytes(issue);
-                        assert!(path.contains(&issued), "{name} {sentence}");
-                        let was_mutable = exclusive_issues.contains(&issue);
-                        let phrase = clauses.next().expect("a reason on every named base");
-                        if branching && !was_mutable && !phrase.starts_with("What ") {
-                            assert_eq!(path, [issued.clone()]);
-                        }
-                        links = &links[2..];
-                        let n = (0..links.len())
-                            .find(|&i| pair(&links[i..]))
-                            .unwrap_or(links.len());
-                        let lost = links[..n].iter().map(|p| source.bytes(p[0])).collect();
-                        invalid.push(Conflict::read(phrase, issued, lost, was_mutable, branching));
-                        links = &links[n..];
-                    }
-                    assert!(!invalid.is_empty());
-                } else if pointer && sentence.contains(" is a mutable reference to ") {
-                    // A parameter links to itself, a local has an origin.
-                    assert!(matches!(details.pieces.len(), 1 | 2));
-                    assert!(sentence.ends_with(&format!("You can read or write through {label}.")));
-                } else if mark.has_attribute("data-rv-ways") && sentence.contains("moved on L") {
-                    assert!(details.pieces.len() >= 2);
-                    let mut latest = 0;
-                    for ranges in &details.pieces[1..] {
-                        let [site] = ranges[..] else {
-                            panic!("multiline loss")
-                        };
-                        assert_eq!(
-                            source.token(site).trim_start_matches("r#"),
-                            spelling.trim_start_matches("r#")
-                        );
-                        assert!(site[0] >= latest && site[0] <= a);
-                        latest = site[0];
-                    }
-                    assert!(sentence.contains(&format!("L{latest}")));
-                    assert_eq!(
-                        mark.attribute("data-rv-state"),
-                        Some("full_privilege_uninit")
-                    );
-                } else if reference && sentence.contains(" is an immutable reference to ") {
-                    if details.pieces.len() >= 4 {
-                        assert_eq!(mask(mark, "data-rv-ways"), 3);
-                        let n = details.pieces.len() - 2;
-                        assert_eq!(n, if sentence.contains(" or ") { 3 } else { 2 });
-                        for i in 0..2 {
-                            let [site] = details.pieces[n + i][..] else {
-                                panic!("missing issue")
-                            };
-                            let [owner] = details.pieces[1 + i % (n - 1)][..] else {
-                                panic!("missing owner")
-                            };
-                            assert_eq!(
-                                source.token(site).trim_start_matches("r#"),
-                                source.token(owner).trim_start_matches("r#")
-                            );
-                            assert!(issues.values().any(|a| a.contains(&site)));
-                        }
-                    } else {
-                        assert!(matches!(details.pieces.len(), 1 | 2));
-                    }
-                } else {
-                    assert_eq!(details.pieces.len(), 1 + usize::from(other.is_some()));
-                }
                 assert_eq!(label, name);
                 assert!(a < b && a >= heading);
-                let (read, exclusive) = match mark.attribute("data-rv-state").unwrap() {
-                    "full_privilege" => (true, true),
-                    "partial_privilege" => (true, false),
-                    "hidden" => {
-                        assert!(other.is_some());
-                        (false, false)
-                    }
-                    "full_privilege_uninit" => (false, false),
-                    s => panic!("unknown line state {s}"),
-                };
-                if !active.is_empty() && other.is_none() {
-                    assert_eq!(read, !active_mut && spent.is_none());
-                    assert!(!exclusive);
-                }
-                if !invalid.is_empty() {
-                    assert!(!read && !exclusive);
-                }
-                let question = Question {
-                    spelling: &spelling,
-                    read,
-                    exclusive,
-                    fixed,
-                    through: pointer.then_some(
-                        sentence.ends_with(&format!("You can read or write through {label}.")),
-                    ),
-                    active,
-                    spent,
-                    invalid,
-                    path,
-                    moved_pointer,
-                    may_be_empty,
-                };
+                let question = loans.ask(
+                    source,
+                    mark,
+                    &headers,
+                    slot,
+                    &spelling,
+                    other,
+                    &details,
+                    visits(mark),
+                );
+                let (read, exclusive) = (question.read, question.exclusive);
                 // Check every break offered by the line.
                 for row in a..b {
                     r.gaps.push(Gap {
@@ -1361,9 +955,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         full: read,
                         exclusive,
-                        borrowed_mutably: active_mut,
-                        borrowed_immutably: !question.active.is_empty()
-                            && sentence.contains(" is borrowed immutably by "),
+                        borrowed_mutably: question.active_mut,
+                        borrowed_immutably: question.active_shared,
                     });
                     // A numbered heading is a display label. The edit
                     // spells the actual declaration and can test only
@@ -1391,9 +984,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         // may lack an expected type (let q; ...).
                         if copies.contains(slot)
                             && (read
-                                || moved_pointer
+                                || question.moved()
                                 || !question.active.is_empty()
-                                || !question.invalid.is_empty())
+                                || question.lost_borrow())
                         {
                             question.check(source, row, &load);
                             r.probes += 1;
@@ -1540,9 +1133,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     | Notice::WildSubject
                     | Notice::WildValue
                     | Notice::SingleCase
-                    | Notice::ChosenUse
-                    | Notice::ChosenLocal
-                    | Notice::ExistingReference
                     | Notice::UnitArgument
                     | Notice::FormatArgument
                     | Notice::VectorRepeat
@@ -1660,19 +1250,22 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
-            Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
-            Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
-            Notice::ExistingReference => "an arm passes on an existing reference",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
-            Notice::FormatArgument => "this version needs a variable name for each formatting argument",
+            Notice::FormatArgument => {
+                "this version needs a variable name for each formatting argument"
+            }
             Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
             Notice::Unreachable => "this version doesn’t show `unreachable!`",
             Notice::EmptyTest => "this version doesn’t show the `is_empty` method",
             Notice::StringComparison => "this version doesn’t show comparisons of strings",
-            Notice::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
+            Notice::NotPosition => {
+                "this version shows `!` only when it reverses the whole `if` test"
+            }
             Notice::TestChoice => "an `if` or `match` occurs inside another test",
             Notice::CalculationChoice => "an `if` or `match` is part of a calculation",
-            Notice::AssignmentValue => "a `let` uses an assignment containing an `if` or `match` as its value",
+            Notice::AssignmentValue => {
+                "a `let` uses an assignment containing an `if` or `match` as its value"
+            }
             Notice::IfArgument => "an `if` stands inside an argument",
             Notice::MatchArgument => "a `match` stands inside an argument",
             Notice::IfWithReference => {
@@ -1681,7 +1274,9 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Notice::SecondReference => "a variable initialized with a reference gets another assignment",
+            Notice::SecondReference => {
+                "a variable initialized with a reference gets another assignment"
+            }
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"

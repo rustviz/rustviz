@@ -26,18 +26,11 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         return None;
     };
     let body = tcx.hir_body_owned_by(def);
-    let mut inputs = HashSet::new();
-    for arg in body.params {
-        arg.pat.each_binding(|_, id, _, _| {
-            inputs.insert(id);
-        });
-    }
     let mut scan = Search {
         tcx,
         nesting: Default::default(),
         expanded: HashSet::new(),
         file,
-        inputs,
         initialized: body
             .params
             .iter()
@@ -63,7 +56,6 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         }
     }
     if let E::Block(block, _) = body.value.kind {
-        scan.holders(block);
         scan.last = block
             .expr
             .or_else(|| match block.stmts.last()?.kind {
@@ -85,7 +77,6 @@ struct Search<'a, 'tcx> {
     nesting: expressions::Nesting,
     expanded: HashSet<rustc_span::ExpnId>,
     file: &'a File,
-    inputs: HashSet<hir::HirId>,
     initialized: HashSet<hir::HirId>,
     part: bool,
     independent: Option<Obstacle>,

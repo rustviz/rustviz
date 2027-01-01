@@ -260,8 +260,8 @@ fn parameter(mut r:&str) { r="new"; }
             null,
             null,
             null,
-            "ChosenUse",
-            "Outside",
+            null,
+            null,
             "IfArgument",
             "MatchArgument",
             "SecondReference"

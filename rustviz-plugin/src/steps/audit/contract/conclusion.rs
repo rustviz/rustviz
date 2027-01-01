@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Join, Line},
+    words::{Across, Borrowing, Extension, Join, Line},
     written::Binding,
 };
 
@@ -21,10 +21,30 @@ fn readable(line: &Line) -> bool {
     }
 }
 
+/// Premises alone describe the visit-local claim. Three questions
+/// also need evidence from the family. Which addresses reach this
+/// break, which accesses are certain, and would a new read extend
+/// a different restriction to a conflict?
+#[derive(Default)]
+pub(in crate::steps::audit) struct JointEvidence {
+    pub targets: Vec<Referent>,
+    pub extension: Option<Extension>,
+    pub certain: BTreeSet<usize>,
+}
+
 pub(in crate::steps::audit) fn conclusion(
     binding: &Binding,
     word: &Claim,
     premises: &[&Claim],
+) -> Result<()> {
+    check_conclusion(binding, word, premises, &JointEvidence::default())
+}
+
+pub(in crate::steps::audit) fn check_conclusion(
+    binding: &Binding,
+    word: &Claim,
+    premises: &[&Claim],
+    evidence: &JointEvidence,
 ) -> Result<()> {
     let Claim::AtBreak(line, rights) = word else {
         bail!("no statement at a break")
@@ -41,8 +61,20 @@ pub(in crate::steps::audit) fn conclusion(
         );
         arrivals.push(local);
     }
+    let actual = arrivals.iter().all(|a| readable(a));
+    let extended = evidence.extension.is_some();
     ensure!(
-        rights.read() == arrivals.iter().all(|a| readable(a)),
+        !extended || (actual && reference(&binding.ty)),
+        "false obstruction to an otherwise permitted edit"
+    );
+    if extended || evidence.targets.len() > 1 {
+        ensure!(
+            matches!(line, Line::Joined(Join::Across(_), _)),
+            "lost alternatives"
+        );
+    }
+    ensure!(
+        rights.read() == (actual && !extended),
         "wrong read permission at break"
     );
     // The through permission, too, must hold on every arrival.
@@ -73,7 +105,7 @@ pub(in crate::steps::audit) fn conclusion(
                     "wrong lookup at join"
                 );
             }
-            joined(binding, form, *rights, &arrivals, selected.is_some())
+            joined(binding, form, *rights, &arrivals, evidence)
         }
         Line::Borrowed {
             until, restriction, ..
@@ -141,7 +173,7 @@ fn joined(
     form: &Join,
     rights: Permissions,
     arrivals: &[&Line],
-    hidden: bool,
+    evidence: &JointEvidence,
 ) -> Result<()> {
     let label = &b.label;
     let valid = match form {
@@ -189,140 +221,185 @@ fn joined(
             };
             name == label && states && !rights.read()
         }
-        Join::InvalidOnWays {
-            name,
-            obstacles,
-            moves,
-            empty,
-        } => {
-            ensure!(reference(&b.ty), "obstacle on a ground value");
-            let mut lost = BTreeSet::new();
-            let mut vacant = false;
-            let mut evidence =
-                BTreeMap::<(&str, bool), (usize, BTreeMap<&Why, BTreeSet<usize>>)>::new();
-            for line in arrivals {
-                match line {
-                    Line::Invalid {
-                        name: r,
-                        owner,
-                        through,
-                        cause,
-                        line,
-                        ..
-                    } if r == name => {
-                        let (count, witnesses) = evidence.entry((owner, *through)).or_default();
-                        *count += 1;
-                        let clause = match cause {
-                            Why::Activation(None) | Why::Reservation => &Why::Borrow,
-                            _ => cause,
-                        };
-                        witnesses.entry(clause).or_default().insert(*line);
-                    }
-                    Line::Reference(..)
-                    | Line::MutableReference(..)
-                    | Line::Shadow {
-                        value: Hidden::Full,
-                        ..
-                    } => {}
-                    Line::Lost { line, .. }
-                    | Line::Shadow {
-                        value: Hidden::Moved(line),
-                        ..
-                    } => {
-                        lost.insert(*line);
-                    }
-                    Line::Empty(_)
-                    | Line::Shadow {
-                        value: Hidden::Empty,
-                        ..
-                    } => vacant = true,
-                    _ => bail!("lost fact at an unusable reference"),
-                }
-            }
-            for o in obstacles {
-                let (count, mut witnesses) = evidence
-                    .remove(&(o.owner.as_str(), o.through))
-                    .context("wrong or repeated place of loss")?;
-                ensure!(
-                    o.possible == (count < arrivals.len()),
-                    "wrong certainty of loss"
-                );
-                for (change, dates) in &o.causes {
-                    let expected = witnesses
-                        .remove(change)
-                        .context("invented or repeated cause")?;
-                    ensure!(
-                        expected.into_iter().eq(dates.iter().copied()),
-                        "wrong dates of loss"
-                    );
-                }
-                ensure!(witnesses.is_empty(), "missing obstacle");
-            }
-            name == label
-                && !obstacles.is_empty()
-                && evidence.is_empty()
-                && vacant == *empty
-                && lost.into_iter().eq(moves.iter().copied())
-                && !rights.read()
-        }
-        Join::EitherOwner {
-            name,
-            first,
-            second,
-        } => {
-            name == label
-                && first != second
-                && rights.read()
-                && matches!(arrivals,
-                    [Line::Reference(a, Referent::Local(x)), Line::Reference(b, Referent::Local(y))]
-                    if a == name && b == name && x == first && y == second)
-        }
-        Join::MaybeBorrowed {
-            owner,
-            holder,
-            moved,
-            until,
-        } => {
-            let [left, right] = arrivals else {
-                bail!("expected two alternatives")
-            };
-            let (loan, other) = if matches!(left, Line::Borrowed { .. }) {
-                (*left, *right)
-            } else {
-                (*right, *left)
-            };
-            let has_loan = matches!(loan,
-                Line::Borrowed {
-                    restriction, owner:x, holders, several:false, until:end, hidden:_
-                } if *restriction == Restriction::default()
-                    && x == owner && holders == std::slice::from_ref(holder)
-                    && end == &[*until]);
-            let alternative = match (moved, other) {
-                (None, Line::Full(..)) => rights.read(),
-                (
-                    None,
-                    Line::Shadow {
-                        value: Hidden::Full,
-                        ..
-                    },
-                ) => hidden && !rights.read(),
-                (
-                    Some(date),
-                    Line::Lost { line, .. }
-                    | Line::Shadow {
-                        value: Hidden::Moved(line),
-                        ..
-                    },
-                ) => !rights.read() && date == line,
-                _ => false,
-            };
-            owner == label
-                && b.ty == Kind::STRING
-                && rights.refuses_assignment()
-                && has_loan
-                && alternative
+        Join::Across(a) => {
+            evidence.exact(b, a, arrivals)?;
+            true
         }
     };
     ensure!(valid, "joined sentence contradicts its visits");
     Ok(())
+}
+
+// Invert the alternatives. Check the extent of each qualifier from
+// its own supporting premises. A holder can count once for a name
+// while accounting for several loans. An operation need only be the
+// first conflict on one arrival to be a reason for refusing a use.
+impl JointEvidence {
+    fn exact(&self, b: &Binding, a: &Across, arrivals: &[&Line]) -> Result<()> {
+        ensure!(
+            b.label == a.name && a.extension == self.extension && a.targets == self.targets,
+            "wrong subject, extension or set of objects"
+        );
+        let mut empty = false;
+        let mut moved = BTreeSet::new();
+        let mut last = BTreeSet::new();
+        let mut several = false;
+        let mut causes = Vec::new();
+        let mut uses = Vec::new();
+        let mut restricted = 0;
+        for (i, l) in arrivals.iter().enumerate() {
+            match l {
+                Line::Empty(_)
+                | Line::Shadow {
+                    value: Hidden::Empty,
+                    ..
+                } => empty = true,
+                Line::Lost { line, .. }
+                | Line::Shadow {
+                    value: Hidden::Moved(line),
+                    ..
+                } => {
+                    moved.insert(*line);
+                }
+                Line::Invalid {
+                    name,
+                    owner,
+                    through,
+                    cause,
+                    line,
+                    ..
+                } => {
+                    ensure!(
+                        reference(&b.ty) && name == &a.name,
+                        "wrong invalid reference"
+                    );
+                    causes.push((
+                        owner,
+                        *through,
+                        cause.phrase_key(),
+                        *line,
+                        self.certain.contains(&i),
+                    ));
+                }
+                Line::Borrowed {
+                    holders,
+                    restriction,
+                    until,
+                    several: many,
+                    owner,
+                    ..
+                } => {
+                    ensure!(owner == &a.name && until.len() == 1, "wrong ongoing demand");
+                    last.insert(until[0]);
+                    several |= *many;
+                    restricted += 1;
+                    let mut record = |labels: &[String], kind| {
+                        let how = Borrowing {
+                            through: restriction.through,
+                            kind,
+                        };
+                        for label in labels {
+                            uses.push((
+                                label.clone(),
+                                how,
+                                i,
+                                restriction.lifetime,
+                                restriction.indirect && kind == BorrowKind::Mutable,
+                            ));
+                        }
+                    };
+                    record(holders, BorrowKind::Shared);
+                    if let Some((names, kind)) = &restriction.mutable {
+                        record(names, *kind);
+                    }
+                }
+                Line::Full(..)
+                | Line::MutableReference(..)
+                | Line::Reference(..)
+                | Line::Shadow {
+                    value: Hidden::Full,
+                    ..
+                } => {}
+                Line::Joined(..) => bail!("unexpected conclusion as premise"),
+            }
+        }
+        ensure!(
+            empty == a.empty
+                && moved.into_iter().eq(a.moves.iter().copied())
+                && several == a.several
+                && last.into_iter().eq(a.until.iter().copied()),
+            "missing or wrong dates"
+        );
+        for k in &a.keepers {
+            let mut found = BTreeSet::new();
+            let (mut lifetime, mut indirect) = (false, false);
+            uses.retain(|&(ref name, access, i, l, r)| {
+                if name != &k.name || access != k.access {
+                    return true;
+                }
+                found.insert(i);
+                lifetime |= l;
+                indirect |= r;
+                false
+            });
+            ensure!(
+                !found.is_empty()
+                    && lifetime == k.lifetime
+                    && indirect == k.indirect
+                    && k.possible == (found.len() != arrivals.len()),
+                "wrong keeper or certainty of a borrow"
+            );
+        }
+        ensure!(uses.is_empty(), "missing keeper");
+        let complementary = arrivals.len() == 2
+            && restricted == 1
+            && !a.moves.is_empty()
+            && !a.several
+            && a.keepers.len() == 1
+            && a.keepers[0].access.direct_shared()
+            && !a.keepers[0].lifetime;
+        ensure!(a.opposite == complementary, "wrong opposition of arms");
+        for o in &a.obstacles {
+            ensure!(!o.causes.is_empty(), "no cause of loss");
+            let mut fixed = None;
+            let mut count = 0;
+            for (cause, rows) in &o.causes {
+                ensure!(!rows.is_empty(), "undated loss");
+                for row in rows {
+                    let mut n = 0;
+                    causes.retain(|&(label, through, why, line, certain)| {
+                        if label != &o.owner || through != o.through || why != cause || line != *row
+                        {
+                            return true;
+                        }
+                        // Where a conditional and an unconditional
+                        // occurrence share a line, pay them separately.
+                        if o.possible && certain {
+                            return true;
+                        }
+                        if fixed.is_some_and(|p| p != certain) {
+                            return true;
+                        }
+                        fixed = Some(certain);
+                        n += 1;
+                        false
+                    });
+                    ensure!(n != 0, "invented loss");
+                    count += n;
+                }
+            }
+            ensure!(
+                o.possible == (fixed == Some(false) && count < arrivals.len()),
+                "wrong certainty of an access"
+            );
+            if fixed == Some(true) {
+                ensure!(
+                    o.causes.len() == 1 && o.causes[0].1.len() == 1,
+                    "alternative given for certain access"
+                );
+            }
+        }
+        ensure!(causes.is_empty(), "missing cause of loss");
+        Ok(())
+    }
 }

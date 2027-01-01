@@ -1,0 +1,149 @@
+//! At a break the proposed action is either permitted or refused.
+//! Different reasons for the answer can have different supports.
+use super::*;
+
+impl Extension {
+    fn explain(&self, name: &str) -> String {
+        let kind = if self.access.kind == BorrowKind::Shared {
+            "immutable"
+        } else {
+            "mutable"
+        };
+        let what = self.access.target(&self.owner);
+        let from = self.from;
+        if let Some((cause, line)) = &self.conflict {
+            let event = match cause {
+                Change::Move => "move",
+                Change::Assignment => "assignment",
+                Change::End => "end of the scope",
+                Change::Read => "read",
+                Change::Update => "update",
+                Change::SharedBorrow => "immutable borrow",
+                Change::Reservation => "reservation",
+                Change::Borrow => "mutable borrow",
+                Change::Activation(_) => "call",
+            };
+            format!("Using {name} would make the {kind} borrow of {what} on L{from} conflict with the {event} on L{line}")
+        } else {
+            format!("Using {name} would keep the {kind} borrow of {what} from L{from} alive during that very use")
+        }
+    }
+}
+
+impl Keeper {
+    fn borrowing(&self, owner: &str) -> String {
+        let place = self.access.target(owner);
+        let who = &self.name;
+        if self.access.kind == BorrowKind::Reserved {
+            return format!("{who} has reserved a mutable borrow of {place}");
+        }
+        let shared = self.access.kind == BorrowKind::Shared;
+        if self.lifetime {
+            let how = if shared { "immutable" } else { "mutable" };
+            let verb = if self.possible {
+                "may still need"
+            } else {
+                "still needs"
+            };
+            return format!("Rust {verb} the {how} borrow of {place} for {who}");
+        }
+        let what = subject(owner, self.access.through);
+        let verb = if self.possible { "may be" } else { "is" };
+        if shared {
+            format!("{what} {verb} borrowed immutably by {who}")
+        } else if self.indirect {
+            format!("{what} {verb} borrowed mutably through {who}")
+        } else {
+            format!("{what} {verb} borrowed mutably by {who}")
+        }
+    }
+}
+
+impl Obstruction {
+    fn explain(&self) -> String {
+        let mut text = subject(&self.owner, self.through);
+        text.push_str(if self.possible { " may have " } else { " " });
+        for (i, (cause, lines)) in self.causes.iter().enumerate() {
+            if i != 0 {
+                if matches!(self.causes[i - 1].0, Change::Activation(Some(_))) {
+                    text.push(',');
+                }
+                text.push_str(" or ");
+            }
+            text.push_str(&cause.phrase(self.possible, lines));
+        }
+        text
+    }
+}
+
+impl Across {
+    pub(super) fn say(&self, allowed: Permissions, hidden: bool) -> String {
+        let name = &self.name;
+        let mut facts = vec![];
+        if !self.targets.is_empty() {
+            let how = if allowed.through().is_some() {
+                "a mutable"
+            } else {
+                "an immutable"
+            };
+            facts.push(format!(
+                "{name} is {how} reference to {}",
+                Referent::alternatives(&self.targets)
+            ));
+        }
+        if self.empty {
+            facts.push(format!("{name} may have no value yet"));
+        }
+        if !self.moves.is_empty() {
+            let mut moved = format!("{name} may have moved {}", dates(&self.moves));
+            if self.opposite && !hidden {
+                moved.push_str(&format!(", so you can’t use {name} here"));
+            }
+            facts.push(moved);
+        }
+        if self.opposite {
+            let who = &self.keepers[0].name;
+            let mut text = format!("On the other way {name} is borrowed immutably by {who}");
+            if !hidden && allowed.refuses_assignment() {
+                text.push_str(&format!(", so you can’t assign to {name} either"));
+            }
+            facts.push(text);
+        } else {
+            for k in &self.keepers {
+                facts.push(k.borrowing(name));
+            }
+        }
+        facts.extend(self.obstacles.iter().map(Obstruction::explain));
+        if let Some(e) = &self.extension {
+            facts.push(e.explain(name));
+        }
+        let mut answer = facts.join(". ");
+        if !self.opposite && !allowed.read() && (!hidden || !self.obstacles.is_empty()) {
+            answer.push_str(&format!(", {}", unavailable(name, allowed)));
+        }
+        if !self.until.is_empty() {
+            let which = if self.several || self.keepers.len() > 1 {
+                "The last borrow"
+            } else {
+                "This borrow"
+            };
+            answer.push_str(&format!(". {which} ends {}", dates(&self.until)));
+        }
+        answer.push('.');
+        if allowed.read() {
+            if let Some(t) = allowed.through() {
+                if t.write {
+                    answer.push_str(&format!(" You can read or write through {name}."));
+                } else if allowed.offers_assignment() {
+                    answer.push_str(&format!(" You can reassign {name} or read through it, but you can’t write through it or move it here."));
+                } else {
+                    answer.push_str(&format!(" You can read through {name}, but you can’t write through it or move it here."));
+                }
+            } else if !self.keepers.is_empty() {
+                answer.push(' ');
+                answer.push_str(&while_borrowed(name));
+            }
+        }
+        answer
+    }
+}

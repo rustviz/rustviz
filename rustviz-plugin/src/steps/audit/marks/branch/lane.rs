@@ -8,7 +8,7 @@ pub(super) enum Stop {
     Dot(Px, Px, Option<Access>),
     Return(Px),
     Pass(Px),
-    Lost(Px, bool),
+    Lost(Px),
     Begin(Px, Px, Ways),
     Open(Px, Px, Px, Ways, Px),
     Close(Px, Px, Px, Ways, Option<Px>),
@@ -18,7 +18,7 @@ impl Stop {
     fn y(&self) -> Option<Px> {
         match *self {
             Stop::Dot(y, ..)
-            | Stop::Lost(y, _)
+            | Stop::Lost(y)
             | Stop::Return(y)
             | Stop::Pass(y)
             | Stop::Open(y, ..)
@@ -331,16 +331,13 @@ impl Lines {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
                     }
-                    Stop::Lost(_, first) => {
+                    Stop::Lost(_) => {
                         let (_, prior) = active.context("loss outside lifetime")?;
-                        ensure!(
-                            first == (prior != Access::None),
-                            "wrong cause of invalidation"
-                        );
+                        ensure!(prior != Access::None, "wrong cause of invalidation");
                         active = Some((at, Access::None));
                     }
                     Stop::Pass(_) => {
-                        let (_, prior) = active.context("tip outside owner's lifetime")?;
+                        let (_, prior) = active.context("continuation outside owner's lifetime")?;
                         active = Some((at, prior));
                     }
                     Stop::Return(_) => {
@@ -451,7 +448,7 @@ impl Lines {
         let paint = &self.straight[&e];
         ensure!(
             paint.ways & g.ways == g.ways
-                && paint.access.map(|x| selection(&self.hidden[s], mid, x)) == Some(g.state)
+                && paint.access.map(|x| selection(&self.hidden[s], mid, x)) == Some(g.actual)
                 && self.hidden[s]
                     .range(first.max(e.a) + 1..last.min(e.b))
                     .next()
@@ -526,6 +523,15 @@ impl Lines {
                     format!("unexpected line on column {slot} at {x} from {a} to {b}")
                 })?;
             ensure!(ways == support, "line on other paths");
+            // A hypothetical edit can lose a permission at the
+            // break alone. The surrounding stroke is still owed.
+            let state = match &role {
+                Role::Answer(g) => {
+                    ensure!(state == g.actual, "wrong access before the edit");
+                    g.state
+                }
+                _ => state,
+            };
             let full = match role {
                 Role::Answer(g) => {
                     ensure!(m.kind == "line", "missing edit hover");
