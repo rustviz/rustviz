@@ -220,3 +220,23 @@ fn a_missing_loop_is_not_a_valid_omission_notice() {
         assert!(audit::publish(tcx, &file, &records, page).is_err());
     });
 }
+
+#[test]
+fn the_test_and_the_body_have_different_roles() {
+    use crate::steps::roles::Role;
+    with_compiler("69/while_examples", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "empty_body").unwrap();
+        let p = r
+            .positions
+            .edges
+            .values_mut()
+            .find(|v| v.role == Role::Condition)
+            .unwrap();
+        p.role = Role::Then;
+        let page = page::render(&file, &records);
+        let failure = audit::publish(tcx, &file, &records, page).unwrap_err();
+        assert!(format!("{failure:#}").contains("wrong expression role"));
+    });
+}

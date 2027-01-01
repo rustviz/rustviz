@@ -25,6 +25,7 @@ mod lowered;
 mod page;
 mod paths;
 mod replay;
+mod roles;
 pub(crate) mod selection;
 mod style;
 mod themes;
@@ -140,6 +141,8 @@ struct Obstacle {
 struct Record {
     #[serde(skip)]
     def: LocalDefId,
+    #[serde(skip)]
+    positions: roles::Positions,
     name: String,
     owner: u32,
     heading: Site,
@@ -323,13 +326,18 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             } else {
                 facts::drop_hint(tcx, d).map(|at| (Reason::DropHint, at))
             };
+            let positions = roles::Positions::read(tcx.hir_body_owned_by(d));
             let (written, lowered) = match boundary {
                 Some(why) => (Err(why), Err(why)),
-                None => (written::read(tcx, file, d), lowered::read(tcx, file, d)),
+                None => (
+                    written::at_positions(tcx, file, d, &positions),
+                    lowered::read(tcx, file, d),
+                ),
             };
             let decision = decide(&written, &lowered);
             Record {
                 def: d,
+                positions,
                 name: tcx.def_path_str(d),
                 owner,
                 heading,

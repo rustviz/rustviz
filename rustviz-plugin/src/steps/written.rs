@@ -594,6 +594,7 @@ pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> b
 }
 
 struct Reader<'a, 'tcx> {
+    positions: &'a super::roles::Positions,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -1329,7 +1330,22 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
+    at_positions(
+        tcx,
+        file,
+        def,
+        &super::roles::Positions::read(tcx.hir_body_owned_by(def)),
+    )
+}
+
+pub(super) fn at_positions(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    positions: &super::roles::Positions,
+) -> Check<Function> {
     let mut bangs = BTreeSet::new();
     let result = signature(tcx, file, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
@@ -1337,6 +1353,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, at));
     }
     let mut r = Reader {
+        positions,
         bangs,
         branching: false,
         cx: tcx,
@@ -1352,6 +1369,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         pending: vec![],
     };
     let e = body.value;
+    positions.require(e, super::roles::Entry::Body)?;
     source(tcx, e.hir_id, e.span)?;
     let E::Block(block, None) = e.kind else {
         return Err((Block, e.span));

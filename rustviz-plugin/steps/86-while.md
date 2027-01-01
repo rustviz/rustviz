@@ -101,3 +101,15 @@ object borrowed across the whole body, including on a path back to
 its only written use. A local pointer whose final use precedes the
 store to its owner should permit that store. The three-pointer
 shift above should show four different possible inputs.
+
+## Positions
+
+Take the table and both walks from 75-roles, efd0bd4fd. On this
+branch the older ordinary readers still pass their step 68 operands
+directly. Dispatch the new readers through the table, and check
+parents everywhere. No new HIR parent fields are needed for while.
+The expression in its block is a Tail. That expression is the
+generated If. Its real operands have the existing Condition and Then
+roles. The generated Else must jump to this very Loop. Replacing a
+Condition role by Then must prevent publication even if both select
+the same value reader and the picture is untouched.

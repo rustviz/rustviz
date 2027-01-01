@@ -28,7 +28,18 @@ impl<'tcx> Reader<'_, 'tcx> {
         let E::Loop(generated, None, hir::LoopSource::While, _) = expr.kind else {
             return Ok(None);
         };
+        use crate::steps::roles::{Entry, Input};
+        self.positions.require(
+            expr,
+            Entry::Value(if semi.is_some() {
+                Input::Finish
+            } else {
+                Input::Tail
+            }),
+        )?;
         let bad = (Branch, expr.span);
+        self.positions
+            .require(generated.expr.ok_or(bad)?, Entry::Value(Input::Tail))?;
         let [condition, owner] = &self.bindings[..] else {
             return Err(bad);
         };
@@ -56,6 +67,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         let E::If(test, yes, _) = generated.expr.ok_or(bad)?.kind else {
             return Err(bad);
         };
+        self.positions.require(test, Entry::Value(Input::Finish))?;
+        self.positions.require(yes, Entry::Value(Input::Finish))?;
         let E::Block(block, None) = yes.kind else {
             return Err(bad);
         };

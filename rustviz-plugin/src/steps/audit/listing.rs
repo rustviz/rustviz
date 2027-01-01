@@ -148,6 +148,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
             "wrong definition or source interval"
         );
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
+        roles::inspect(tcx, r)?;
         if let (Decision::Inside, Some(p)) = (
             &r.decision,
             r.lowered.as_ref().ok().and_then(|p| p.iteration.as_deref()),
