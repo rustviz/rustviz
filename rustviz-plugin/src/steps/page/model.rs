@@ -168,12 +168,20 @@ pub(super) struct Interval {
     pub word: Word,
 }
 
+// The projected lines can change at another column's mark.
+// Keep the changes themselves until every mark has a height.
+#[derive(Clone, Copy)]
+pub(super) enum Bend {
+    Occupancy(Brush),
+    Loan { entering: bool, exclusive: bool },
+}
+
 pub(super) struct Body {
     pub owner: u32,
     pub top: usize,
     pub bottom: usize,
     pub groups: crate::steps::groups::Groups,
-    pub bends: BTreeMap<Slot, Vec<(Fact, Brush)>>,
+    pub bends: BTreeMap<Slot, Vec<(Fact, Bend)>>,
     pub columns: Vec<Column>,
     // The remaining columns retain their original slot numbers.
     pub omitted: std::collections::BTreeSet<Slot>,

@@ -782,3 +782,39 @@ fn the_second_reader_checks_the_projection_of_the_field_address() {
         }
     });
 }
+
+#[test]
+fn a_whole_drop_means_all_and_only_the_glue_in_declaration_order() {
+    use crate::steps::{compiler_test::with_compiler, written};
+    with_compiler("61/records", |tcx, file| {
+        for (name, expected) in [("label", None), ("first", Some(vec![2, 3]))] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let machine = || Machine::load(tcx, &file, def, &f, &chain).unwrap();
+            let mut good = machine();
+            assert_eq!(good.retained.back().unwrap().fields, expected);
+            good.observe(chain.normal.single().unwrap()).unwrap();
+            for change in [
+                Some(vec![3, 2]),
+                Some(vec![0, 2, 3]),
+                Some(vec![1, 2, 3]),
+                Some(vec![2]),
+                None,
+            ] {
+                if change == expected || (name == "label" && change == Some(vec![0, 2, 3])) {
+                    continue;
+                }
+                let mut wrong = machine();
+                wrong.retained.back_mut().unwrap().fields = change;
+                assert!(matches!(
+                    wrong.observe(chain.normal.single().unwrap()),
+                    Err(Error::RuntimeDrop)
+                ));
+            }
+        }
+    })
+}

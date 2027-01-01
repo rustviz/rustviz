@@ -928,8 +928,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 && source.token(by[0]) == source.token(token)
                         ),
                         [site, key] => {
-                            assert_eq!(source.token(key[0]), part.name);
-                            assert_eq!(source.token(site[0]), source.token(token));
+                            fields::same(&source.token(key[0]), part.name);
+                            fields::same(&source.token(site[0]), &source.token(token));
                             assert!(sentence.contains(" moved on L"));
                         }
                         _ => panic!("unexplained field links {sentence}"),
@@ -1166,11 +1166,8 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
             Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
             Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
-            Notice::Field(FieldLimit::Use) => {
-                "a field is used outside a direct print or format argument"
-            }
-            Notice::Field(FieldLimit::BeforeCall) => {
-                "a field argument comes before a call in the same print or format"
+            Notice::Field(FieldLimit::Base) => {
+                "a field access doesn’t start from a local variable by name"
             }
             Notice::If if names.len() == 1 => "it has an `if`",
             Notice::If => "each has an `if`",

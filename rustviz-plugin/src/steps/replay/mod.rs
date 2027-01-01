@@ -727,25 +727,23 @@ impl<'tcx> Machine<'_, 'tcx> {
                 let root = self.named[slot].take();
                 let members = &self.outline.vars[slot].members;
                 if root.is_some() && !members.is_empty() {
-                    let due: Vec<_> = members
+                    // An unexpanded Drop invokes precisely the
+                    // record's full glue. A move of a non-Copy tag
+                    // with no destructor leaves that list unchanged.
+                    let glue: Vec<_> = members
                         .iter()
                         .enumerate()
-                        .filter(|(i, m)| m.drops() && !self.missing[slot][*i])
-                        .map(|(i, _)| i)
+                        .filter_map(|(i, m)| m.drops().then_some(i))
                         .collect();
-                    match &kept {
-                        None if due.is_empty() => None,
-                        Some(runtime::Group { fields: None, .. })
-                            if !self.missing[slot].contains(&true) && !due.is_empty() =>
-                        {
-                            root
-                        }
-                        Some(runtime::Group {
-                            fields: Some(actual),
-                            ..
-                        }) if actual == &due && !due.is_empty() => root,
-                        _ => return Err(Error::RuntimeDrop),
+                    let due = glue.iter().copied().filter(|&i| !self.missing[slot][i]);
+                    let actual = kept
+                        .as_ref()
+                        .map(|d| d.fields.as_deref().unwrap_or(&glue))
+                        .unwrap_or_default();
+                    if survives == actual.is_empty() || !actual.iter().copied().eq(due) {
+                        return Err(Error::RuntimeDrop);
                     }
+                    root.filter(|_| survives)
                 } else {
                     if kept.as_ref().is_some_and(|d| d.fields.is_some()) {
                         return Err(Error::RuntimeDrop);

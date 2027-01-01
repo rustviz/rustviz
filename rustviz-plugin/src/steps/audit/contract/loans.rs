@@ -862,7 +862,8 @@ impl Loans<'_> {
                     }
                     ensure!(
                         selection.is_none()
-                            || matches!(h.events[call].action, Action::Call { format: None, .. }),
+                            || matches!(h.events[call].action, Action::Call { format: None, .. })
+                            || args.iter().any(|input|matches!(input, Input::From(i) if *i>k && matches!(h.events[*i].action, Action::Call{..}))),
                         "unaccounted interval after field operand"
                     );
                     if k == operand && access.kind == BorrowKind::Shared {

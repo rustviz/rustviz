@@ -329,34 +329,6 @@ fn expression(
             use FieldLimit::*;
             match (why, e.kind) {
                 (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
-                (BeforeCall, E::Tup(items)) => {
-                    // A tuple of shared addresses introduced by the format
-                    // expansion, in argument order regardless of placeholders.
-                    if !matches!(
-                        e.span.ctxt().outer_expn_data().kind,
-                        ExpnKind::Desugaring(rustc_span::DesugaringKind::FormatLiteral {
-                            source: true
-                        })
-                    ) {
-                        return false;
-                    }
-                    let mut seen = false;
-                    for item in items {
-                        let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, input) =
-                            item.kind
-                        else {
-                            return false;
-                        };
-                        if seen
-                            && !input.span.from_expansion()
-                            && matches!(input.kind, E::Call(..) | E::MethodCall(..))
-                        {
-                            return true;
-                        }
-                        seen |= self.at(input) && matches!(input.kind, E::Field(..));
-                    }
-                    false
-                }
                 (Store, E::Assign(place, ..) | E::AssignOp(_, place, _))
                 | (Borrow, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, place)) => {
                     !e.span.from_expansion() && self.at(place) && matches!(place.kind, E::Field(..))
@@ -382,11 +354,9 @@ fn expression(
                     Temporary => {
                         matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..))
                     }
-                    Use => !matches!(
-                        self.tcx.parent_hir_node(e.hir_id),
-                        hir::Node::Expr(hir::Expr { kind: E::AddrOf(..), span, .. })
-                            if span.from_expansion()
-                    ),
+                    Base => {
+                        !matches!(base.kind,E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res, hir::def::Res::Local(_)))
+                    }
                     _ => false,
                 },
                 _ => false,

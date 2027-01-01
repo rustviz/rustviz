@@ -1157,11 +1157,8 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
         Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
         Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
-        Notice::Field(FieldLimit::Use) => {
-            "a field is used outside a direct print or format argument"
-        }
-        Notice::Field(FieldLimit::BeforeCall) => {
-            "a field argument comes before a call in the same print or format"
+        Notice::Field(FieldLimit::Base) => {
+            "a field access doesn’t start from a local variable by name"
         }
         Notice::Repeated => "this file is used more than once",
         Notice::Substitution => "some characters in this file can’t be shown exactly",

@@ -128,7 +128,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
             "update" => "Update",
             "holds" => "Reference",
             "temporary" => "Temporary",
-            "earlier" => "BeforeCall",
+            "earlier" => "Borrow",
             "packet" => "Packed",
             "method" => "Method",
             "lend_mut" => "Borrow",

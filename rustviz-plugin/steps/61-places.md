@@ -86,6 +86,15 @@ One whole listing still accounts for just one occasion. The
 clearing of checking bits at a scheduled destruction is independent
 of whether there is anything to destroy.
 
+In [label](61/records.rs) the move of a non-`Copy` tag breaks
+the root and changes no destructor. On the pinned compiler
+`ElaborateDrops` itself gathers paths only for types needing
+destruction. A surviving whole `Drop` here still means `first`,
+`second`, `spare`. Replacing the tag move by a move of `first`
+precludes that very same instruction. Comparing the two ordered
+lists after interpreting the whole instruction handles both
+without inferring fullness from glue.
+
 ## B · An edit at a place
 
 Retain the [cuts and scope of a binding](19-answers.md). Require
@@ -169,3 +178,36 @@ stays a separate question throughout. At each close a single
 triangle stands for the nonempty ordered list. Give distinct
 occasions distinct heights in execution order. Read the actual
 headings, tracks, sentences and links back with those obligations.
+
+## A print can hold one field across a call
+
+In [waiting](61/evaluating.rs), stop above `let n = p.name`.
+Putting `&mut p.name` here works. Both `&mut p` and `&mut p.age`
+would break the print. Below the move the address of `p.age`
+still belongs to the print. The completion of `size` cannot pay
+for its end.
+
+This also explains the restriction to final addresses in
+[60](60-print-fields.md). That restriction can now go for any
+field which has its own answers. The prefix through the last
+scalar producer is a sequence of ordinary operations. Date a
+named address there at the operand. In the suffix the join test
+can date a run of consecutive addresses at completion. In either
+part, preserve the two tokens, projection, temporary and position
+in the tuple. A live input at an insertion point must come from
+the prefix, with that very issue in the carrier chain of the
+format operation. Its effect on the edit is exactly the one in B.
+An intervening computation, close, break or earlier end forbids
+joining an issue and a release as one mark. Check the two marks
+and the interval in that case. An aligned print of a packed
+field still requires the final run, where no such interval is
+offered.
+
+The call returns once. Its last direct argument can carry its
+own end, yet the earlier address has a separate completion dot.
+The rule for ink between the two heights must be insensitive to
+the order of simultaneous releases in the accounts. Retain all
+changes until placement. A sweep counts open intervals in height
+order. The other reader intersects the occupied intervals and
+individual loan spans measured at the marks. Both must give the
+same answer on every resulting piece of every stroke.

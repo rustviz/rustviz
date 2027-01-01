@@ -6,30 +6,6 @@ use super::*;
 use history::Subject;
 use std::collections::BTreeSet;
 
-#[derive(Default, Clone, Copy)]
-struct Occupancy {
-    present: bool,
-    readers: usize,
-    writers: usize,
-}
-
-impl Occupancy {
-    fn brush(&self, mutable: bool) -> Brush {
-        if !self.present || self.writers != 0 {
-            Brush::Missing
-        } else if !mutable || self.readers != 0 {
-            Brush::Double
-        } else {
-            Brush::Full
-        }
-    }
-}
-
-enum ChangeAt {
-    Full(bool),
-    Loan { entering: bool, exclusive: bool },
-}
-
 impl Book<'_> {
     pub(super) fn bends(&mut self) {
         let b = &mut self.body;
@@ -44,8 +20,7 @@ impl Book<'_> {
                 _ => None,
             })
             .collect();
-        let mut axes = vec![Occupancy::default(); b.groups.named()];
-        let mut mark = |place: Subject, fact: Fact, change: ChangeAt| {
+        let mut mark = |place: Subject, fact: Fact, change: Bend| {
             let Some(family) = b.groups.families.get(&place.slot) else {
                 return;
             };
@@ -53,35 +28,19 @@ impl Book<'_> {
                 if !place.overlaps(b.groups.place(column)) {
                     continue;
                 }
-                let current = &mut axes[column];
-                match change {
-                    ChangeAt::Full(full) => current.present = full,
-                    ChangeAt::Loan {
-                        entering,
-                        exclusive,
-                    } => {
-                        let n = if exclusive {
-                            &mut current.writers
-                        } else {
-                            &mut current.readers
-                        };
-                        if entering {
-                            *n += 1
-                        } else {
-                            *n -= 1
-                        }
-                    }
-                }
-                let stroke = current.brush(self.f.bindings[place.slot].mutable);
-                b.bends.entry(column).or_default().push((fact, stroke));
+                b.bends.entry(column).or_default().push((fact, change));
             }
         };
         let mut ends = self.releases.iter().copied().peekable();
         for (i, e) in self.h.events.iter().enumerate() {
             let fact = Fact::Event(i);
             match &e.action {
-                Enter { slot } => mark(Subject::root(*slot), fact, ChangeAt::Full(true)),
-                Empty { slot } => mark(Subject::root(*slot), fact, ChangeAt::Full(false)),
+                Enter { slot } => mark(
+                    Subject::root(*slot),
+                    fact,
+                    Bend::Occupancy(held(self.f, *slot)),
+                ),
+                Empty { slot } => mark(Subject::root(*slot), fact, Bend::Occupancy(Brush::Missing)),
                 Write { target, input } => {
                     // The dot for the whole receipt belongs to the
                     // transfer of the operand which provided it.
@@ -90,7 +49,11 @@ impl Book<'_> {
                     } else {
                         fact
                     };
-                    mark(Subject::root(target.slot), at, ChangeAt::Full(true));
+                    mark(
+                        Subject::root(target.slot),
+                        at,
+                        Bend::Occupancy(held(self.f, target.slot)),
+                    );
                 }
                 Read {
                     source,
@@ -98,7 +61,11 @@ impl Book<'_> {
                     mode: Mode::Move,
                     ..
                 } => {
-                    mark(source.subject(field.as_ref()), fact, ChangeAt::Full(false));
+                    mark(
+                        source.subject(field.as_ref()),
+                        fact,
+                        Bend::Occupancy(Brush::Missing),
+                    );
                 }
                 Borrow {
                     source,
@@ -109,7 +76,7 @@ impl Book<'_> {
                     mark(
                         source.subject(field.as_ref()),
                         fact,
-                        ChangeAt::Loan {
+                        Bend::Loan {
                             entering: true,
                             exclusive: access.kind == BorrowKind::Mutable,
                         },
@@ -132,7 +99,7 @@ impl Book<'_> {
                 mark(
                     self.h.shared.loans[&issue].place(),
                     at,
-                    ChangeAt::Loan {
+                    Bend::Loan {
                         entering: false,
                         exclusive: access.kind == BorrowKind::Mutable,
                     },

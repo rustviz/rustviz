@@ -8,6 +8,7 @@ mod field_prints;
 mod grouping;
 mod inside;
 mod key;
+mod parts;
 mod stops;
 
 fn draw(example: &str) -> Value {

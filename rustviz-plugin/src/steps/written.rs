@@ -821,24 +821,33 @@ impl<'tcx> Reader<'_, 'tcx> {
             FieldLimit::Through
         } else if matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..)) {
             FieldLimit::Temporary
+        } else if !matches!(base.kind, E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res, Res::Local(_)))
+        {
+            FieldLimit::Base
         } else {
             match self.cx.parent_hir_node(e.hir_id) {
-                hir::Node::Expr(parent) => match parent.kind {
-                    E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
-                        FieldLimit::Store
+                hir::Node::Expr(parent) => {
+                    match parent.kind {
+                        E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
+                            FieldLimit::Store
+                        }
+                        E::MethodCall(_, receiver, ..)
+                            if receiver.hir_id == e.hir_id
+                                && self.types.expr_adjustments(e).iter().any(|a| {
+                                    matches!(a.kind, ty::adjustment::Adjust::Borrow(_))
+                                }) =>
+                        {
+                            FieldLimit::Method
+                        }
+                        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, _)
+                            if !parent.span.from_expansion() =>
+                        {
+                            FieldLimit::Borrow
+                        }
+                        _ => return (Projection, e.span),
                     }
-                    E::MethodCall(_, receiver, ..) if receiver.hir_id == e.hir_id => {
-                        FieldLimit::Method
-                    }
-                    E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, _)
-                        if !parent.span.from_expansion() =>
-                    {
-                        FieldLimit::Borrow
-                    }
-                    E::AddrOf(..) if parent.span.from_expansion() => return (Projection, e.span),
-                    _ => FieldLimit::Use,
-                },
-                _ => FieldLimit::Use,
+                }
+                _ => return (Projection, e.span),
             }
         };
         (FieldUse(why), e.span)

@@ -44,3 +44,24 @@ struct Point {
 fn select(p: Point) -> String {
     p.x
 }
+
+struct Parcel {
+    first: String,
+    tag: Tag,
+    second: String,
+    spare: String,
+}
+
+fn label(p: Parcel) {
+    let id = p.tag;
+}
+
+fn first(p: Parcel) {
+    let text = p.first;
+}
+
+fn discard_tag(mut p: Parcel, q: Parcel) {
+    let id = p.tag;
+    p = q;
+    let text = p.second;
+}

@@ -1202,9 +1202,25 @@ impl<'tcx> Walk<'_, 'tcx> {
                         let component = match loan.borrowed_place().projection.as_ref() {
                             [] => None,
                             [mir::PlaceElem::Field(i, _)] => {
-                                if self.formats.steps.contains_key(&loan.reserve_location())
-                                    || i.index() >= a.fields.len()
+                                if let Some(&(call, role)) =
+                                    self.formats.steps.get(&loan.reserve_location())
                                 {
+                                    let crate::steps::formatting::instructions::Role::Address(arg) =
+                                        role
+                                    else {
+                                        return Err(bad(lo, "no format carrier for a field"));
+                                    };
+                                    let input = &self.formats.calls[call].addresses[arg];
+                                    if !input.before_call
+                                        || input.field.as_ref().is_none_or(|s| s.index != i.index())
+                                    {
+                                        return Err(bad(
+                                            lo,
+                                            "wrong field held across a computation",
+                                        ));
+                                    }
+                                }
+                                if i.index() >= a.fields.len() {
                                     return Err(bad(
                                         lo,
                                         "unexpected field address at statement break",

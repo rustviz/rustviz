@@ -467,7 +467,7 @@ impl Figure {
         }
         // Every family begins and ends with the owner. Only actual
         // occurrences have dots. Other changes simply cut the line.
-        for (s, bends) in std::mem::take(&mut self.body.bends) {
+        for (s, mut bends) in std::mem::take(&mut self.body.bends) {
             if self.body.omitted.contains(&s) {
                 continue;
             }
@@ -475,7 +475,40 @@ impl Figure {
             first[s] = first[parent];
             let top = *stops[parent].first_key_value().unwrap().0;
             let mut paints = BTreeMap::from([(top, Some(Brush::Missing))]);
-            for (fact, brush) in bends {
+            // Simultaneous ends can be drawn at different heights.
+            // A joined end is on the last input. An earlier issue
+            // can still have a separate end dot below it. Count on
+            // the actual tracks, preserving order within a track.
+            bends.sort_by_key(|(fact, _)| dates[fact]);
+            let mut base = Brush::Missing;
+            let mut readers = 0usize;
+            let mut writers = 0usize;
+            for (fact, bend) in bends {
+                match bend {
+                    Bend::Occupancy(state) => base = state,
+                    Bend::Loan {
+                        entering,
+                        exclusive,
+                    } => {
+                        let count = if exclusive {
+                            &mut writers
+                        } else {
+                            &mut readers
+                        };
+                        if entering {
+                            *count += 1
+                        } else {
+                            *count -= 1
+                        }
+                    }
+                }
+                let brush = if writers != 0 {
+                    Brush::Missing
+                } else if readers != 0 && base == Brush::Full {
+                    Brush::Double
+                } else {
+                    base
+                };
                 paints.insert(dates[&fact], Some(brush));
             }
             paints.insert(dates[&Fact::End(parent)], None);

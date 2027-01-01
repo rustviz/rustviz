@@ -37,6 +37,7 @@ fn record_answers_from_operations_and_definitions_alone() {
         "61/people",
         "61/records",
         "61/operands",
+        "61/evaluating",
         "60/field_limits",
         "60/field_inputs",
     ] {
@@ -116,5 +117,60 @@ fn two_identical_dash_patterns_need_different_answers() {
             format!("{err:#}").contains("wrong loan ancestry"),
             "{err:#}"
         );
+    });
+}
+
+#[test]
+fn the_bracket_and_the_survivors_each_have_a_witness() {
+    with_compiler("61/letters", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let render = || page::render(&file, &records);
+        publish(tcx, &file, &records, render()).unwrap();
+        for (before, after) in [
+            (r#"data-rv-family="v"#, r#"data-rv-family="w"#),
+            (r#"v -5 H "#, r#"v -5 H 1"#),
+            (r#"opacity="0.07""#, r#"opacity="0""#),
+            (r#"pointer-events="none" x="#, r#"pointer-events="all" x="#),
+            (">p.name</text>", ">p.note</text>"),
+            ("p.name stays in p.", "p.note stays in p."),
+            ("You can still read p.name.", "You can still move p.name."),
+            ("You can assign to p.note.", "You can give p a new value."),
+            ("You can also move p.name.", "You can also move p.note."),
+            ("All its fields have moved.", "It has no fields."),
+        ] {
+            let mut p = render();
+            assert!(p.timeline_panel.contains(before), "{before}");
+            // Change both the visible wording and the structured item.
+            p.timeline_panel = p.timeline_panel.replace(before, after);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "accepted {after}"
+            );
+        }
+    });
+}
+
+#[test]
+fn equal_accounts_cannot_reverse_the_glue_or_swap_field_answers() {
+    with_compiler("61/records", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "label").unwrap();
+        both(r, |h| h.parts.drops.values_mut().next().unwrap().reverse());
+        let bad = facts(&file, r).unwrap_err();
+        assert!(format!("{bad:#}").contains("wrong remainder"), "{bad:#}");
+    });
+    with_compiler("61/evaluating", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "waiting").unwrap();
+        both(r, |h| {
+            let a = &mut h.gaps.iter_mut().find(|g| g.first == 14).unwrap().slots[0];
+            a.fields.swap(0, 1);
+        });
+        let bad = facts(&file, r).unwrap_err();
+        assert!(format!("{bad:#}").contains("wrong permissions"), "{bad:#}");
     });
 }

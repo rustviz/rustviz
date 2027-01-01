@@ -1508,7 +1508,13 @@ fn check_edit(
 ) {
     let permitted = key
         .split('.')
-        .fold(&gap(h, row)[slot], |field, k| &field[k])
+        .fold(&gap(h, row)[slot], |field, k| {
+            if field.is_array() {
+                &field[k.parse::<usize>().unwrap()]
+            } else {
+                &field[k]
+            }
+        })
         .as_bool()
         .unwrap();
     assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
@@ -2094,6 +2100,7 @@ mod dereference;
 mod everyday;
 mod exclusive;
 mod methods;
+mod parts;
 mod pointers;
 mod reborrows;
 mod vectors;

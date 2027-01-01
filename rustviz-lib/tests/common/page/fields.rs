@@ -57,8 +57,8 @@ impl<'a> Places<'a> {
                 let (&[base], &[key]) = (&base[..], &key[..]) else {
                     panic!("split token")
                 };
-                assert_eq!(bare(&source.token(base)), bare(&source.token(decl)));
-                assert_eq!(bare(&source.token(key)), bare(member));
+                same(&source.token(base), &source.token(decl));
+                same(&source.token(key), member);
                 assert!(fields
                     .insert(
                         slot,
@@ -92,15 +92,26 @@ impl<'a> Places<'a> {
                 mark.attribute("data-rv-event"),
                 Some("move" | "copy" | "borrow")
             );
-            let Some(subject) =
-                printed.or_else(|| (transfer && fields.contains_key(first)).then_some(name))
+            let Some(subject) = printed
+                .or_else(|| ((!arrow || transfer) && fields.contains_key(first)).then_some(name))
             else {
                 continue;
             };
-            if arrow && !transfer {
+            let evidence = caption(mark, source);
+            let item = &evidence.items[0];
+            if item.fact["Release"].is_number() {
+                // A separate end may have a label on a dot or an
+                // arrow. The issuing operand must be linked again.
+                if let Some(label) = printed {
+                    assert!(item.text.contains(&format!("borrow of {label} ends here")));
+                    assert!(selected.iter().any(|(token, (field, place))| place == label
+                        && evidence.pieces.contains(&vec![*token])
+                        && evidence.pieces.contains(&vec![*field])));
+                }
                 continue;
             }
-            let evidence = caption(mark, source);
+            assert!(item.fact["Event"].is_number() || item.fact["Direct"].is_array());
+            assert!(!arrow || transfer);
             let [base] = evidence.pieces[0][..] else {
                 panic!("missing source token")
             };
@@ -111,18 +122,22 @@ impl<'a> Places<'a> {
             if printed.is_some() {
                 assert_eq!(name, root);
             }
-            assert_eq!(bare(&source.token(field)), bare(suffix));
+            let token = source.token(field);
+            same(&token, suffix);
+            let written = format!("{root}.{token}");
+            if printed.is_some() {
+                assert_eq!(written, subject);
+            }
             let a = source.bytes(base);
             let b = source.bytes(field);
             assert!(source.text[a.end..b.start].contains('.'));
-            let item = &evidence.items[0];
             assert!(item.pieces.contains(&1) && item.pieces.contains(&2));
             if mark.attribute("data-rv-event") == Some("borrow") {
-                assert!(item.text.contains(&format!(" borrows {subject} immutably")));
+                assert!(item.text.contains(&format!(" borrows {written} immutably")));
                 if item.text.starts_with("println!") || item.text.starts_with("format!") {
                     assert!(item
                         .text
-                        .contains(&format!(" borrows {subject} immutably until it returns.")));
+                        .contains(&format!(" borrows {written} immutably until it returns.")));
                 }
             }
             if let Some(old) = selected.insert(base, (field, subject.to_owned())) {
@@ -155,6 +170,8 @@ impl<'a> Places<'a> {
         let mut lost = source.bytes(base[0]);
         if let Some((field, subject)) = self.selected.get(&base[0]) {
             assert_eq!(rest, &[vec![*field]]);
+            let (root, _) = subject.split_once('.').unwrap();
+            let subject = format!("{root}.{}", source.token(*field));
             assert!(
                 sentence.contains(&format!(
                     "{subject} was borrowed immutably on L{}",
@@ -171,6 +188,16 @@ impl<'a> Places<'a> {
     }
 }
 
-fn bare(name: &str) -> &str {
-    name.strip_prefix("r#").unwrap_or(name)
+pub(super) fn same(given: &str, declared: &str) {
+    let bare = |name: &str| name.trim_start_matches("r#").to_owned();
+    if bare(given) == bare(declared) {
+        return;
+    }
+    // A decomposed occurrence can name the very same field. Ask
+    // rustc to resolve that pair, not the test runner's Unicode table.
+    let src = format!("struct S {{ {declared}: u8 }} fn check(s:S)->u8{{s.{given}}}");
+    assert!(
+        diagnostics(&src).unwrap().is_empty(),
+        "{given} vs {declared}"
+    );
 }

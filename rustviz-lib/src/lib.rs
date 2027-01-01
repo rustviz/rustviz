@@ -538,8 +538,7 @@ pub enum FieldLimit {
     Borrow,
     Packed,
     Method,
-    Use,
-    BeforeCall,
+    Base,
 }
 
 /// A rendered RustViz visualization: the code panel, the timeline

@@ -245,15 +245,16 @@ impl Scan<'_> {
                 format,
             } => {
                 let mut fields = Vec::with_capacity(args.len());
-                let mut selected = false;
+                let mut packed = false;
                 for (arg, at) in format_sites(args, e.ungrouped) {
                     let id = match arg {
                         FormatInput::Address { source, field } => {
-                            selected |= field.is_some();
+                            packed |= field.is_some()
+                                && self.basis.f.bindings[source.slot].members.is_empty();
                             self.address(*source, field.as_ref(), history::Access::SHARED, at.last)?
                         }
                         FormatInput::Scalar(x) => {
-                            ensure!(!selected, "field loan before computed input");
+                            ensure!(!packed, "packed field loan before computed input");
                             ensure!(
                                 scalar(&x.ty) && matches!(x.form, Form::Call { .. }),
                                 "wrong format result"

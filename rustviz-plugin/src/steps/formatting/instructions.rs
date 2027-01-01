@@ -346,7 +346,12 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let operand = self.file.original_site(self.body.source_info(loc).span)?;
             let (token, field, target) = match place.projection.as_ref() {
                 [] => (operand, None, self.ty(source)),
-                [P::Field(..)] if named && !before_call => {
+                [P::Field(..)] if named => {
+                    if before_call
+                        && !matches!(self.ty(source).kind(),ty::Adt(d,_) if d.is_struct() && !d.repr().packed())
+                    {
+                        return None;
+                    }
                     let (root, token) = self.tokens.selection(operand)?;
                     let field = lowered::selection(
                         self.tcx,

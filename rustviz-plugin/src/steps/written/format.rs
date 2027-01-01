@@ -134,7 +134,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Expansion, b.span));
         }
         let mut inputs = vec![];
-        let mut selection = None;
+        let mut packed = None;
         for elem in *elements {
             let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = elem.kind else {
                 return Err((Projection, elem.span));
@@ -142,23 +142,24 @@ impl<'tcx> Reader<'_, 'tcx> {
             if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
                 return Err((Adjustment, arg.span));
             }
-            // An address of a field may wait only for more addresses.
             inputs.push(match arg.kind {
                 E::Path(..) => FormatInput::Address {
                     source: self.place(arg)?,
                     field: None,
                 },
                 E::Field(..) if !arg.span.from_expansion() => {
-                    selection = Some(arg.span);
                     let (source, field) = self.selection(arg)?;
+                    if self.bindings[source.slot].members.is_empty() {
+                        packed = Some(arg.span);
+                    }
                     FormatInput::Address {
                         source,
                         field: Some(field),
                     }
                 }
                 E::Call(..) | E::MethodCall(..) if !arg.span.from_expansion() => {
-                    if let Some(at) = selection {
-                        return Err((FieldUse(FieldLimit::BeforeCall), at));
+                    if let Some(at) = packed {
+                        return Err((FieldUse(FieldLimit::Packed), at));
                     }
                     // Recover only original expressions inside this
                     // expansion. A second bang needs a separate proof.

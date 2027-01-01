@@ -1205,8 +1205,7 @@ pub enum FieldLimit {
     Borrow,
     Packed,
     Method,
-    Use,
-    BeforeCall,
+    Base,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -1249,11 +1248,8 @@ impl Notice {
             Self::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
             Self::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
             Self::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
-            Self::Field(FieldLimit::Use) => {
-                "a field is used outside a direct print or format argument"
-            }
-            Self::Field(FieldLimit::BeforeCall) => {
-                "a field argument comes before a call in the same print or format"
+            Self::Field(FieldLimit::Base) => {
+                "a field access doesn’t start from a local variable by name"
             }
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::MutableBlock => "a block gives a mutable reference",
