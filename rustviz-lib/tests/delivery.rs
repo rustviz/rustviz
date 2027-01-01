@@ -654,6 +654,11 @@ fn moves_and_omissions_reach_the_library() {
             (9, 0, 0),
         ),
         (
+            "store_tracks",
+            include_str!("../../rustviz-plugin/steps/18/store_tracks.rs"),
+            (3, 0, 0),
+        ),
+        (
             "final_return",
             include_str!("../../rustviz-plugin/steps/18/final_return.rs"),
             (9, 0, 0),

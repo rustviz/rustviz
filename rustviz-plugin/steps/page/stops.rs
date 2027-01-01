@@ -113,3 +113,51 @@ fn a_change_of_name_has_a_row_but_no_track_of_its_own() {
     assert_eq!(errors[0]["code"]["code"], "E0596");
     check_compiler(&after, &[]);
 }
+
+#[test]
+fn the_triangle_and_the_store_are_stops_for_old() {
+    let page = draw("18/store_tracks");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
+    for row in [8, 16] {
+        // The final dot of p returns its borrow on this same row.
+        // The preceding dot is the first conflict for old.
+        let dots: Vec<_> = marks(&doc, "dot")
+            .filter(|&m| at(m, &row.to_string(), "p"))
+            .collect();
+        let &[.., change, end] = dots.as_slice() else {
+            panic!("missing store or end")
+        };
+        assert_eq!(center(end), last[row]);
+        assert_eq!(center(change) + 36, center(end));
+        assert_eq!(change.has_attribute("data-rv-drop"), row == 8);
+        assert!(
+            marks(&doc, "connector").any(|m| m.attribute("data-rv-label") == Some("old")
+                && ends(m) == (last[row - 1], center(change))
+                && m.attribute("data-rv-state") == Some("partial_privilege"))
+        );
+        pale(
+            &doc,
+            "old",
+            center(change),
+            last[row + 1],
+            &["1.6", "1.6"],
+            Some("4 3"),
+        );
+        let after = marks(&doc, "line")
+            .find(|&m| at(m, &(row + 1).to_string(), "old"))
+            .unwrap();
+        assert_eq!(
+            after.attribute("data-rv-state"),
+            Some("full_privilege_uninit")
+        );
+    }
+    let src = include_str!("../18/store_tracks.rs");
+    let inside = src
+        .replace("        title()", "        (title(), { let _ = &old; }).0")
+        .replace("        1", "        (1, { let _ = &old; }).0");
+    assert_eq!(inside.matches("&old").count(), 2);
+    check_compiler(&inside, &[]);
+    let after = src.replace("    );", "    ); let _ = &old;");
+    check_compiler(&after, &[("E0506", 7, 6), ("E0506", 15, 14)]);
+}
