@@ -2620,12 +2620,12 @@ fn read_the_star_and_the_triangle_independently() {
                 "The old value of r is dropped.",
             ),
             (
-                "a String from String::new moves",
                 "the result of String::new moves",
+                "the result of String::from moves",
             ),
             (
-                "a String from String::new moves into x through r.",
-                "a String from String::new moves into x through q.",
+                "the result of String::new moves into x through r.",
+                "the result of String::new moves into x through q.",
             ),
             (
                 "The old value is dropped. Then the value from y moves into what r points to.",
@@ -2677,6 +2677,36 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
             );
         };
         let i = records.iter().position(|r| r.name == "reset").unwrap();
+        // The result type is recovered from the heading of r.
+        // Substitute another type with drop glue on both walks.
+        // Even the words on the arrow are unchanged.
+        let original = page::render(&file, &records).timeline_panel;
+        change(&mut records[i], |h| {
+            use crate::steps::words::{Ground, Transfer, Whole};
+            let history::Action::Call { result, .. } = &mut h.events[6].action else {
+                panic!("expected give")
+            };
+            assert_eq!(*result, Kind::STRING);
+            *result = Kind::Value(Ground::Whole(std::rc::Rc::new(Whole {
+                name: "Option<String>".into(),
+                definitions: vec![],
+                transfer: Transfer::MoveWithDrop,
+            })));
+        });
+        let p = page::render(&file, &records);
+        assert_eq!(original, p.timeline_panel);
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong contents delivered"),
+            "{err:#}"
+        );
+        change(&mut records[i], |h| {
+            let history::Action::Call { result, .. } = &mut h.events[6].action else {
+                unreachable!()
+            };
+            *result = Kind::STRING;
+        });
+
         // Drop what arrived at entry, skipping the possible change
         // by give(). Neither the name nor the drop symbol changes.
         change(&mut records[i], |h| {

@@ -599,10 +599,7 @@ impl Reader<'_> {
                         self.take(x)?;
                         self.take(if takes(t) { " moves" } else { " is copied" })?;
                     }
-                    WriteFrom::Call(f) if drop => {
-                        self.noun(t, false, false)?;
-                        self.take(format!(" from {f} moves"))?;
-                    }
+                    WriteFrom::Call(f) if drop => self.take(format!("the result of {f} moves"))?,
                     _ if drop => bail!("wrong supplier of replacement"),
                     WriteFrom::Call(f) if takes(t) => {
                         self.take(f)?;

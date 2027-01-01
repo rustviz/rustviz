@@ -748,7 +748,7 @@ impl Claim {
                     WriteFrom::Binding(y) if drop => format!("the value from {y} moves"),
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
-                    WriteFrom::Call(f) if drop => format!("{} from {f} moves", ty.noun()),
+                    WriteFrom::Call(f) if drop => format!("the result of {f} moves"),
                     WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
                     WriteFrom::Call(f) => format!("The result of {f} goes"),
                     WriteFrom::Literal => "This value goes".into(),

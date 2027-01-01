@@ -163,7 +163,7 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
             Some(if slot == "book" {
                 "The String that book owned is dropped here. a moves into book."
             } else {
-                "The old value of book is dropped. Then a String from title moves into book through p."
+                "The old value of book is dropped. Then the result of title moves into book through p."
             })
         );
         let y = center(dot);
@@ -306,6 +306,6 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         "24",
         "r",
         true,
-        "The old value of s is dropped. Then a String from give moves into s through r.",
+        "The old value of s is dropped. Then the result of give moves into s through r.",
     );
 }
