@@ -122,3 +122,50 @@ the destruction flag and type. Require each relevant word,
 event order, link and triangle. The column's line is faded
 because an insertion can never name it. The reading of these
 words with the key still has one human check.
+
+## A constructor in that position
+
+In `println!("{:?}", vec![a, b])` rustc supplies an address
+with the **source coordinates of a line in alloc**. Several
+such operands can have exactly the same coordinates. Use the
+checked producer of the actual place to obtain the written
+invocation and require the argument tokens to cover it. When
+the address has a generated site, also require the coordinates
+to agree with that producer. A position in the array and a
+position in the formatting tuple are different obligations.
+The first supplies the list. The second lends it to the sink.
+
+Nested expansion ancestry has one more possible edge. A
+written input of vec! can itself have a vec! parent. A
+written argument of a format macro can have a format_args
+parent with an enclosing standard emitter. Check the exact
+pair including the newline case, consuming both edges. This
+does not waive the check of each literal, tuple, record,
+consumer or bang. In particular a user macro with the same
+spelling as a library macro does not provide the edge.
+Use only the roots of generated address operands to re-enter
+lexical traversal. Keep the private call tree behind each
+root out of the ordinary expression walk.
+
+A tuple, struct or variant uses an ordinary aggregate
+instruction instead of that conversion. In either case
+require the complete result in its own place immediately
+before the address. Check normal and exceptional drops of
+its inputs independently of any destruction of the output.
+When a temporary list carries an address, the list creation
+bridges the end of element evaluation and the loan of the
+temporary. The same position proof covers a repeated or
+a nested input and a last use on another line.
+
+Neither a user field nor a dereference is a constructor.
+Taking its address as if it were a newly built temporary
+would invent a delivery and could end the loan too early.
+A reference returned by a call still needs its own path back
+to the lender. This change does not supply that path.
+
+Here “immediately” describes the retained effects. Analysis
+MIR has candidate drops of the moved fields of Some or a
+tuple between its aggregate and its loan. These are still
+ordinary instructions. Require a drop of a moved input to be
+absent after elaboration. Check that the immediately preceding
+**producer event** is the assignment to this exact place.
