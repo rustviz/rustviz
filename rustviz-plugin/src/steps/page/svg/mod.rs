@@ -478,13 +478,7 @@ impl Artist<'_> {
         let attrs = self.attributes("dot", d.row, d.row, &d.item.words) + &masks(d.ways);
         let mut possible = false;
         let drop = if let Some(b) = &self.fig.body.branches {
-            let key = d
-                .item
-                .words
-                .iter()
-                .find(|w| !matches!(w.fact, Fact::Prior(_)))
-                .unwrap()
-                .fact;
+            let key = d.item.words.last().unwrap().fact;
             b.drops.get(&(d.item.slot, key)).map(|&mask| {
                 possible = mask != d.ways;
                 let certainty = if possible { "may" } else { "true" };
@@ -534,7 +528,7 @@ impl Artist<'_> {
     fn sign(&mut self, s: &At<Sign>) {
         let who = self.subject(s.item.port);
         if let Port::Build(_, n) = s.item.port {
-            let attrs = self.attributes("build", s.row, s.row, &s.item.words);
+            let attrs = self.attributes("build", s.row, s.row, &s.item.words) + &masks(s.ways);
             let (x, y, r) = (s.x, s.y, radius(s.item.port));
             write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="{}" height="28" fill="transparent"/><polygon points="{x},{} {},{y} {x},{} {},{y}" fill="var(--rv-bg)" stroke="var(--ink)" stroke-width="2"/><text class="label" style="font-size:12px" text-anchor="middle" x="{x}" y="{}">{n}</text></g>"#,x-r,y-14,2*r,y-13,x+r-2,y+13,x-r+2,y+4).unwrap();
             return;

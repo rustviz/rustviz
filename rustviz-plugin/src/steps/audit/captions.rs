@@ -35,7 +35,7 @@ pub(super) enum Fact {
     Gap(usize, Slot),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Sentence {
     pub fact: Fact,
     pub claim: Claim,
@@ -80,6 +80,13 @@ impl Sentence {
             // which issue it ends, including repeated call inputs.
             Fact::Release(_) => Fact::ReleaseAt(self.sites[1].start, self.sites[0].start),
             Fact::Function(_) => Fact::Function(self.sites[0].start),
+            Fact::Element(id, n) => {
+                let Action::Build { shape, .. } = &h.events[id].action else {
+                    unreachable!()
+                };
+                Fact::Element(shape.head.start, n)
+            }
+            Fact::ResultType(_) => Fact::ResultType(self.sites[0].start),
             other => other,
         };
         w

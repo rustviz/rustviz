@@ -320,6 +320,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                 _ => return Err(Error::Operand),
             },
             Input::From(i) => match self.events[i].action {
+                // A head inside the arm could be a nested product.
+                // Require the complete supplier before using its head.
+                Build {
+                    site, ref shape, ..
+                } if site == leaf => shape.head,
                 Call { path, .. } => path,
                 Read { source, .. } => source.token,
                 Borrow { source, access, .. }

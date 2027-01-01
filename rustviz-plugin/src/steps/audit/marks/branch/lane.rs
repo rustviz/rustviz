@@ -429,7 +429,7 @@ impl Lines {
         grid: &Grid,
         family: &'a Family<'_>,
         strokes: Vec<(Slot, Ways, Mark<'_>)>,
-        signs: &BTreeMap<Px, Vec<Px>>,
+        signs: &BTreeMap<Px, Vec<(Px, Px)>>,
     ) -> Result<()> {
         ensure!(self.slopes.is_empty(), "missing slope");
         let mut parts: BTreeMap<Edge, Vec<_>> = BTreeMap::new();
@@ -442,8 +442,8 @@ impl Lines {
         for (e, p) in self.straight {
             for (_, positions) in signs.range(e.a..=e.b) {
                 ensure!(
-                    positions.iter().all(|x| (x - e.x).abs() > 16),
-                    "function sign across a lane"
+                    positions.iter().all(|&(x, r)| (x - e.x).abs() > r + 6),
+                    "sign across a lane"
                 );
             }
             let state = p.access.context("empty stroke")?;

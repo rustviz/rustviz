@@ -137,6 +137,16 @@ fn steps(
                 (c.cut, c.block.end, 0)
             }
             Fact::TestEnd(..) => (m.dots[0].drop.expect("end of a temporary"), usize::MAX, 0),
+            Fact::Element(id, n) => {
+                let Action::Build { fields, .. } = &h.events[id].action else {
+                    unreachable!()
+                };
+                let part = &fields[n];
+                let history::Element::Constant { cut, .. } = part.element else {
+                    unreachable!()
+                };
+                (cut, part.field.expression.end, 1)
+            }
             Fact::Event(k) | Fact::Direct(k, _) => (k, usize::MAX, 0),
             Fact::Release(r) => {
                 let (k, byte) = h.shared.ends[r].at(&h.turns);
@@ -178,6 +188,13 @@ fn steps(
                     Fact::ReleaseAt(source.token.start, at)
                 }
                 Fact::Function(_) => Fact::Function(at),
+                Fact::ResultType(_) => Fact::ResultType(at),
+                Fact::Element(id, n) => {
+                    let Action::Build { shape, .. } = &h.events[id].action else {
+                        unreachable!()
+                    };
+                    Fact::Element(shape.head.start, n)
+                }
                 other => other,
             };
         };
@@ -219,6 +236,11 @@ fn port(h: &History, port: Port) -> Port {
             unreachable!()
         };
         Port::Function(path.start)
+    } else if let Port::Build(i, n) = port {
+        let Action::Build { shape, .. } = &h.events[i].action else {
+            unreachable!()
+        };
+        Port::Build(shape.head.start, n)
     } else {
         port
     }
@@ -854,6 +876,13 @@ impl Fold {
                 if result {
                     debug_assert!(ty.moves() && ty.needs_drop());
                     incoming.claim = Claim::AfterDrop(name.clone());
+                } else if let Claim::Finish { number, .. } = &incoming.claim {
+                    // Order the old drop before the installation.
+                    // Private packing can be on either side of it.
+                    incoming.claim = Claim::Move(
+                        format!("◇{number}"),
+                        crate::steps::words::To::Named(name.clone()),
+                    );
                 }
                 old.claim = if destroyed != ways {
                     Claim::MaybeReplaced {
@@ -1032,6 +1061,7 @@ pub(super) fn describe(
     heading: Site,
     f: &Function,
     paths: &Paths<History>,
+    products: Vec<BTreeMap<Id, describe::construction::Mount>>,
 ) -> Body {
     let mut common: Option<Body> = None;
     let mut request = None;
@@ -1043,10 +1073,10 @@ pub(super) fn describe(
     };
     let mut visits = vec![];
     let mut changing = vec![];
-    for (i, path) in paths.iter().enumerate() {
+    for (i, (path, builds)) in paths.iter().zip(products).enumerate() {
         let bit = 1 << i;
         let h = &path.value;
-        let mut b = describe::body(file, owner, heading, f, h, &fold.plan);
+        let mut b = describe::body(file, owner, heading, f, h, &fold.plan, builds);
         if common.is_none() {
             request = project::Request::new(file, f, &b);
             // The whole list is shared, including empty columns

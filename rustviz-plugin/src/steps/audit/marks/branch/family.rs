@@ -86,6 +86,7 @@ impl Dot {
         fact: Fact,
     ) -> Result<(usize, Vec<Sentence>)> {
         let mut before = None;
+        let mut last_field: Option<Option<Sentence>> = None;
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
         for &(v, i) in &self.changes {
@@ -151,6 +152,16 @@ impl Dot {
                     word.claim == common.claim && change.after.is_some(),
                     "different transfers"
                 );
+                if matches!(word.claim, Claim::Fresh(..)) {
+                    let input = iter.next().map(|w| w.printed(&visit.history));
+                    ensure!(
+                        input
+                            .as_ref()
+                            .is_none_or(|w| matches!(w.claim, Claim::Contribute { .. }))
+                            && *last_field.get_or_insert_with(|| input.clone()) == input,
+                        "inconsistent final input"
+                    );
+                }
                 if change.destruction.is_some() {
                     let old = iter
                         .next()
@@ -197,6 +208,13 @@ impl Dot {
                 );
                 word.claim = Claim::AfterDrop(b.label.clone());
                 old.claim = Claim::OldValue(b.label.clone(), b.ty.clone());
+            } else if let Claim::Finish { number, ty, to } = &word.claim {
+                use crate::steps::words::{Delivery, To};
+                ensure!(
+                    ty == &b.ty && drops(ty) && to == &Delivery::Named(b.label.clone()),
+                    "wrong installed product"
+                );
+                word.claim = Claim::Move(format!("◇{number}"), To::Named(b.label.clone()));
             }
             if self.destroyed != self.ways {
                 let still = self.changes.iter().all(|&(v, i)| {
@@ -217,6 +235,8 @@ impl Dot {
                 };
             }
             vec![old, word]
+        } else if let Some(Some(field)) = last_field {
+            vec![field, word]
         } else {
             vec![word]
         };
@@ -488,6 +508,32 @@ pub(super) struct Family<'a> {
     pub paired: Option<fresh::Return>,
 }
 
+// A fresh column can first receive individual fields. They must
+// precede the whole receipt in this arm, with no intervening effect.
+fn first_receipt(col: &Column, arm: std::ops::Range<usize>) -> Result<&Change> {
+    let mut prefix = false;
+    for d in &col.changes {
+        ensure!(
+            arm.contains(&d.order) && d.destruction.is_none(),
+            "interrupted first receipt"
+        );
+        let word = d.words.last().context("empty receipt")?;
+        if !matches!(word.claim, Claim::Contribute { .. }) {
+            ensure!(
+                !prefix || matches!(word.claim, Claim::Fresh(..)),
+                "missing whole receipt"
+            );
+            return Ok(d);
+        }
+        ensure!(
+            d.words.len() == 1 && d.after == Some(Access::None),
+            "unearned access to a partial product"
+        );
+        prefix = true;
+    }
+    bail!("incomplete initial assembly")
+}
+
 // Determine every incidence from the complete contracts. These
 // columns already owe a control mark, before considering an excerpt.
 pub(in crate::steps::audit) fn forks(
@@ -586,7 +632,8 @@ pub(in crate::steps::audit) fn forks(
                     fork.columns.insert(s);
                     let first = &col.changes[0];
                     if first.order >= t.start {
-                        let event = &h.events[first.order];
+                        let receipt = first_receipt(col, t.start..t.end)?;
+                        let event = &h.events[receipt.order];
                         let site = event.arm_value.context("missing initial supplier")?;
                         let region = t.fork.arms[t.arm].body.context("initial value on a skip")?;
                         ensure!(
@@ -594,7 +641,6 @@ pub(in crate::steps::audit) fn forks(
                                 if target.token == f.bindings[s].token)
                                 && region.start <= site.start
                                 && site.end <= region.end
-                                && first.destruction.is_none()
                                 && fresh.replace(s).is_none(),
                             "wrong first receipt in arm"
                         );

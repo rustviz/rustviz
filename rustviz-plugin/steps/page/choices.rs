@@ -231,3 +231,72 @@ fn beside_a_skip_or_a_one_line_arm() {
     change(src, 6, "let _ = &parcel;", &[("E0382", 6, 5)]);
     change(src, 17, "let _ = &item; }", &[("E0382", 17, 16)]);
 }
+
+#[test]
+fn construction_heads_have_one_number_across_their_visits() {
+    for f in ["58/products", "58/ordering", "58/numbering", "58/excerpt"] {
+        for r in super::super::checked(f) {
+            assert_eq!(r["decision"], "Inside", "{}", r["name"]);
+        }
+        let page = draw(f);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        assert!(marks(&doc, "build").count() > 0);
+        for n in marks(&doc, "build") {
+            let data = details(n);
+            let facts = data["items"].as_array().unwrap();
+            if let Some(head) = facts.last().unwrap()["fact"]["ResultType"].as_u64() {
+                let key = n.attribute("data-rv-var").unwrap();
+                assert_eq!(key.split_once('-').unwrap().1, head.to_string());
+            }
+        }
+        match f {
+            "58/ordering" => {
+                for row in ["12", "18"] {
+                    let d = marks(&doc, "dot").find(|&n| at(n, row, "x")).unwrap();
+                    assert_eq!(d.attribute("data-rv-ways"), Some("3"));
+                    assert_eq!(d.attribute("data-rv-drop-ways"), Some("2"));
+                    assert_eq!(
+                        d.attribute("data-tooltip-text"),
+                        Some(
+                            "If x still has a value, that value is dropped first. ◇1 moves into x."
+                        )
+                    );
+                }
+            }
+            "58/numbering" => {
+                let numbers = marks(&doc, "build")
+                    .filter(|n| {
+                        n.attribute("data-rv-line")
+                            .unwrap()
+                            .parse::<usize>()
+                            .unwrap()
+                            <= 16
+                    })
+                    .map(|n| {
+                        (
+                            n.attribute("data-rv-label").unwrap(),
+                            n.attribute("data-rv-ways").unwrap(),
+                        )
+                    })
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(
+                    numbers,
+                    BTreeSet::from([
+                        ("◇1", "1"),
+                        ("◇2", "1"),
+                        ("◇3", "1"),
+                        ("◇4", "3"),
+                        ("◇5", "3"),
+                        ("◇6", "3"),
+                        ("◇7", "3")
+                    ])
+                );
+            }
+            "58/excerpt" => {
+                assert!(marks(&doc, "build").all(|n| at(n, "9", "◇2")));
+                assert!(marks(&doc, "header").any(|n| n.attribute("data-rv-label") == Some("p")));
+            }
+            _ => {}
+        }
+    }
+}

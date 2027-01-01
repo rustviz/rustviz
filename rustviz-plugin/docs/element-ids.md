@@ -117,6 +117,17 @@ there, in place of one event id. `data-rv-drop` is `true` for the full
 set or `may` for a proper subset. Neither attribute occurs on a dot
 with no destruction.
 
+For a branching body use the start byte of the constructor head
+in `d{owner}-{offset}`, `ResultType(offset)` and `Element([offset,index])`.
+The head of a tuple is its opening parenthesis inside any grouping.
+Each retained diamond has one number in source order over the union
+of visits, before an author excerpt. Follow its first item's fact
+for the transfer or contribution and the additional `ResultType`
+on delivery for the completed type. Both have the sign's visit mask.
+A fresh binding can receive several contributions directly. The
+last can be on the same dot as the whole receipt. Follow the first
+item for the arrow in this case and the last for installation.
+
 In a [match](../steps/22-match.md), each arm has a `Case` label.
 Its `pattern` is the original site, including a wildcard if present.
 Its `selector` is `Bits` (hexadecimal string at the operand width,

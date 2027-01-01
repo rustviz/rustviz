@@ -145,7 +145,7 @@ struct Ink<'a> {
     stems: Vec<(Slot, Ways, Mark<'a>)>,
     arrows: Vec<(Ways, Mark<'a>)>,
     glyphs: Vec<(Ways, Mark<'a>)>,
-    signs: BTreeMap<Px, Vec<Px>>,
+    signs: BTreeMap<Px, Vec<(Px, Px)>>,
     pending: BTreeMap<Px, BTreeSet<Px>>,
     joint: Option<(Px, Px)>,
 }
@@ -181,13 +181,14 @@ impl<'a> Ink<'a> {
         s: Slot,
         ways: Ways,
     ) -> Result<()> {
-        let fact = m
+        let transfer = m
             .caption()?
             .items
             .iter()
             .map(|w| w.fact)
             .find(|f| !matches!(f, Fact::Prior(_)))
             .context("unaccompanied replacement")?;
+        let fact = m.caption()?.items.last().context("empty dot")?.fact;
         let due = family.dots.remove(&(s, fact)).context("extra dot")?;
         ensure!(ways == due.ways, "wrong paths on dot");
         destruction::check(&due, &family.visits, f, s, fact, m.caption()?)
@@ -240,7 +241,7 @@ impl<'a> Ink<'a> {
                     })
                     .map_or(Use::Step(fact), |(&k, _)| Use::Split(k))
             }
-            _ => Use::Step(fact),
+            _ => Use::Step(transfer),
         };
         self.reserve(y, role, ways)?;
         if destruction.is_some() {
@@ -306,7 +307,7 @@ impl<'a> Ink<'a> {
             self.reserve(y, Use::Transfer, ways)?;
             return Ok(());
         }
-        if matches!(mark.kind, "arrow" | "fn") {
+        if matches!(mark.kind, "arrow" | "fn" | "build") {
             let fact = mark.caption()?.items[0].fact;
             ensure!(
                 family.glyphs.get(&fact) == Some(&ways),
@@ -315,11 +316,18 @@ impl<'a> Ink<'a> {
             if mark.kind == "arrow" {
                 self.arrows.push((ways, mark));
             } else {
-                let [_, glyph] = children(mark.el)?;
-                let x = number(glyph.attribute("x").context("missing sign x")?)?;
-                let y = number(glyph.attribute("y").context("missing sign y")?)? - 6;
+                // The per-visit reader below also checks the rectangle
+                // exactly against the sign, including its numeral.
+                let hit = mark
+                    .el
+                    .first_element_child()
+                    .context("missing sign target")?;
+                let coord = |name| number(hit.attribute(name).context("sign target coordinate")?);
+                let r = coord("width")? / 2;
+                let x = coord("x")? + r;
+                let y = coord("y")? + coord("height")? / 2;
                 self.transfer(y, ways)?;
-                self.signs.entry(y).or_default().push(x);
+                self.signs.entry(y).or_default().push((x, r));
                 self.glyphs.push((ways, mark));
             }
             return Ok(());
@@ -520,7 +528,7 @@ impl<'a> Ink<'a> {
                 && self
                     .signs
                     .get(&y)
-                    .is_some_and(|signs| signs.as_slice() == [x + 40]),
+                    .is_some_and(|signs| signs.as_slice() == [(x + 40, 10)]),
             "obstructed return or missing common call sign"
         );
         for i in 0..2 {
@@ -616,7 +624,7 @@ pub(super) fn read(
             "leg" | "fork" => 1,
             "arrow" | "stem" => 2,
             "dot" => 3,
-            "fn" => 4,
+            "fn" | "build" => 4,
             _ => bail!("unexpected branch mark"),
         };
         ensure!(z >= layer, "changed paint order");
@@ -633,13 +641,13 @@ pub(super) fn read(
         grid.scope_pairs
             .extend(ys.iter().copied().zip(ys.iter().skip(1).copied()));
     }
-    // Check the whole row of 20 by 26 hit rectangles before
+    // Check the whole row of sign hit rectangles before
     // selecting visits. Vertical clearance uses all visits too.
     for xs in ink.signs.values_mut() {
         xs.sort_unstable();
         ensure!(
-            xs.windows(2).all(|p| p[1] - p[0] >= 20),
-            "overlapping call signs"
+            xs.windows(2).all(|p| p[1].0 - p[0].0 >= p[0].1 + p[1].1),
+            "overlapping signs"
         );
     }
     // Recover each first loss at the owner's observed dot. Split

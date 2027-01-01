@@ -372,7 +372,16 @@ fn expression(
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
         Form::Format { .. } => Ok(Cost::ONE),
-        Form::Borrow { .. } | Form::Build { .. } => Err((Branch, e.site)),
+        Form::Borrow { .. } => Err((Branch, e.site)),
+        Form::Build { fields, .. } => {
+            // Each contribution is evaluated once, left to right.
+            // The delivery of the assembled whole can itself be a
+            // choice result, but no partial product spans a decision.
+            for input in fields {
+                expression(&input.value, position.operand(), bindings)?;
+            }
+            Ok(Cost::ONE)
+        }
         Form::Call { args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.
@@ -453,16 +462,6 @@ fn scope(
             Action::Let { slot, .. } if bindings[*slot].ty.is_mutable_reference() => {
                 return Err((Branch, s.site))
             }
-            // With no fields and a direct initializer, the
-            // construction and the first receipt are adjacent.
-            Action::Let {
-                value:
-                    Some(Expr {
-                        form: Form::Build { fields, .. },
-                        ..
-                    }),
-                ..
-            } if fields.is_empty() => Cost::ONE,
             Action::Let { value: Some(e), .. } => {
                 if e.ty.is_reference() && matches!(e.form, Form::Block(_)) {
                     return Err((Branch, e.site));

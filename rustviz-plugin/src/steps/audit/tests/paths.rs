@@ -483,3 +483,60 @@ fn the_result_cannot_use_the_first_operands_key() {
         }
     });
 }
+
+#[test]
+fn a_nested_constructor_cannot_pay_for_the_result_of_the_arm() {
+    refused(
+        "58/numbering",
+        "grouped",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let site = h
+                    .events
+                    .iter()
+                    .find_map(|e| match e.action {
+                        Action::Build { site, .. } => Some(site),
+                        _ => None,
+                    })
+                    .unwrap();
+                let link = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| e.arm_value.as_mut())
+                    .unwrap();
+                assert!(link.start < site.start && site.end < link.end);
+                *link = site;
+            }
+            None
+        },
+        "nested product in place of arm result",
+    );
+}
+
+#[test]
+fn a_correct_diamond_on_the_wrong_legs_is_not_a_payment() {
+    with_compiler("58/numbering", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut draft = page::render(&file, &records);
+        let xml = &mut draft.timeline_panel;
+        let range = Document::parse(xml)
+            .unwrap()
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("build")
+                    && n.attribute("data-rv-line") == Some("7")
+            })
+            .unwrap()
+            .range();
+        let text = &xml[range.clone()];
+        assert!(text.contains("data-rv-ways=\"1\""));
+        let changed = text.replace("data-rv-ways=\"1\"", "data-rv-ways=\"3\"");
+        xml.replace_range(range, &changed);
+        let err = publish(tcx, &file, &records, draft).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("glyph on wrong paths"),
+            "{err:#}"
+        );
+    });
+}

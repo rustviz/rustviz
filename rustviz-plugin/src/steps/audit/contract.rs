@@ -332,6 +332,9 @@ impl Contract {
             Subject::Call(k) if !self.printed.is_empty() => {
                 Subject::Call(self.calls[&k].1.start).key(owner)
             }
+            Subject::Build(i, n) if !self.printed.is_empty() => {
+                Subject::Build(self.builds[&i].identity.sites[0].start, n).key(owner)
+            }
             _ => p.key(owner),
         }
     }
@@ -341,6 +344,25 @@ impl Contract {
             ensure!(
                 self.printed.insert(Fact::Function(s.start), id).is_none(),
                 "ambiguous call"
+            );
+        }
+        for (&id, diamond) in &mut self.builds {
+            diamond.identity = diamond.identity.printed(h);
+            ensure!(
+                self.printed.insert(diamond.identity.fact, id).is_none(),
+                "ambiguous product"
+            );
+        }
+        // Keep the visit-local keys of loose signs. Geometry pays
+        // the input at the original event, or between two events.
+        for (&key, (_, _, word)) in &mut self.loose {
+            let (Fact::Event(id) | Fact::Element(id, _)) = key else {
+                bail!("wrong product key")
+            };
+            *word = word.printed(h);
+            ensure!(
+                self.printed.insert(word.fact, id).is_none(),
+                "ambiguous contribution"
             );
         }
         for word in self
@@ -1038,6 +1060,7 @@ impl Contract {
     }
 
     pub fn derive(
+        self,
         file: &File,
         member: &Member<'_>,
         h: &Facts<'_>,
@@ -1047,7 +1070,7 @@ impl Contract {
     ) -> Result<Self> {
         use Action::*;
         let mut literal = h.literal;
-        let mut c = Self::default();
+        let mut c = self;
         let f = member.f;
         c.declarations(file, f)?;
         c.columns.extend(
@@ -1065,7 +1088,6 @@ impl Contract {
             c.columns.push(subject.column(i));
         }
         let mut dropped_tests = BTreeSet::new();
-        c.constructions(file, f, h)?;
         // Basis has verified the ordered union. A visit with no
         // operation at a particular semicolon has the same column
         // as all other visits, with no changes.
@@ -1104,6 +1126,9 @@ impl Contract {
                     Input::Constant => literals::result(file, leaf)?.first,
                     Input::From(k) | Input::Computed(k) => {
                         ensure!(*k < i, "later arm supplier");
+                        if let Action::Build { site, .. } = h.events[*k].action {
+                            ensure!(site == leaf, "nested product in place of arm result");
+                        }
                         h.events[*k].row
                     }
                 };

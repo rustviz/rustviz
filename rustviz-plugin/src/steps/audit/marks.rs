@@ -575,7 +575,14 @@ fn diamond(
     c: &Contract,
     free: &mut BTreeSet<Fact>,
 ) -> Result<()> {
-    let id = mark.index('d', owner)?;
+    let head = mark.index('d', owner)?;
+    let id = if c.printed.is_empty() {
+        head
+    } else {
+        *c.printed
+            .get(&Fact::ResultType(head))
+            .context("diamond on another visit")?
+    };
     let descriptor = c.builds.get(&id).context("unassigned diamond")?;
     let number = descriptor.number;
     let port = Subject::Build(id, number);
@@ -626,6 +633,16 @@ fn diamond(
         t.row
     } else {
         let key = mark.caption()?.items[0].fact;
+        let key = if c.printed.is_empty() {
+            key
+        } else {
+            let k = *c.printed.get(&key).context("unknown product mark")?;
+            match key {
+                Fact::Element(_, i) => Fact::Element(k, i),
+                Fact::At(_) | Fact::Calculated(..) => Fact::Event(k),
+                _ => bail!("wrong product mark"),
+            }
+        };
         let (which, row, sentence) = c.loose.get(&key).context("extra diamond")?;
         ensure!(
             port == *which && free.insert(key),

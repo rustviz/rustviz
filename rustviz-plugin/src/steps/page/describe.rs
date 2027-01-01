@@ -1,6 +1,6 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
-mod construction;
+pub(super) mod construction;
 mod indirect;
 mod loss;
 
@@ -457,6 +457,7 @@ pub(super) fn body(
     f: &Function,
     h: &History,
     plan: &branch::Plan,
+    builds: BTreeMap<Id, construction::Mount>,
 ) -> Body {
     let mut b = Body {
         owner,
@@ -692,7 +693,7 @@ pub(super) fn body(
         h,
         body: b,
         plan,
-        builds: construction::mounts(f, h, &to),
+        builds,
         to,
         until,
         losses,

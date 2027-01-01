@@ -284,6 +284,7 @@ fn supply<'h>(
         let (kind, source) = match &h.events[k].action {
             Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
             Action::Call { path, result, .. } => (result, *path),
+            Action::Build { shape, result, .. } => (result, shape.head),
             _ => bail!("wrong supplier"),
         };
         ensure!(
@@ -332,7 +333,10 @@ pub(super) fn argument(
     );
     if let Some(k) = source {
         c.use_input(h, k, Destination::Argument(call), seen)?;
-        if matches!(h.events[k].action, Action::Read { .. }) {
+        if matches!(
+            h.events[k].action,
+            Action::Read { .. } | Action::Build { .. }
+        ) {
             let tr = c
                 .transfers
                 .get_mut(&k)
