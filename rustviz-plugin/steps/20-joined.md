@@ -264,7 +264,8 @@ one interpretation. Reading the examples or inserting statements
 gives evidence about that interpretation. It does not remove
 those assumptions.
 
-See also [the Book](20-book.md) and
+See also [the library checks and handover](20-handover.md),
+[the Book](20-book.md) and
 [files shared with other work](20-shared.md).
 
 ## Who can supply a call
