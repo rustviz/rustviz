@@ -20,7 +20,10 @@
 [data-rv-panel] .label { fill:var(--ink); font-weight:bold; }
 [data-rv-panel] .var, [data-rv-panel] .label { paint-order:stroke; stroke:var(--ink); stroke-width:.2; }
 [data-rv-panel] .emph { stroke:var(--rv-underline); stroke-width:1.5; }
-[data-rv-panel] .tooltip-trigger { cursor:help; }
+[data-rv-panel] .tooltip-trigger { cursor:default; }
+@media screen {
+    [data-rv-panel] .tooltip-trigger.rv-hover { filter:url(#rv-mark-glow); }
+}
 [data-rv-panel] .shaft { stroke:var(--rv-arrow); fill:none; stroke-linejoin:round; }
 [data-rv-panel] .arrow-head { fill:var(--rv-arrow); }
 [data-rv-panel] .notch { fill:var(--rv-drop-notch); }
