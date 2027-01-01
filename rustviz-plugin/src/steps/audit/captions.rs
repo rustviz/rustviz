@@ -492,8 +492,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 bail!("no receiver of the slice")
             };
             ensure!(
-                matches!(call.rsplit("::").next(), Some("as_str" | "r#as_str"))
-                    && owners.as_slice() == std::slice::from_ref(owner)
+                matches!(
+                    call.strip_suffix("()").unwrap_or(call).rsplit("::").next(),
+                    Some("as_str" | "r#as_str")
+                ) && owners.as_slice() == std::slice::from_ref(owner)
                     && text == format!("{name} is assigned an immutable reference into {owner}."),
                 "wrong String slice"
             );
@@ -509,7 +511,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     bail!("missing destination for String view")
                 };
                 ensure!(
-                    matches!(call.rsplit("::").next(), Some("as_str" | "r#as_str")),
+                    matches!(
+                        call.strip_suffix("()").unwrap_or(call).rsplit("::").next(),
+                        Some("as_str" | "r#as_str")
+                    ),
                     "wrong slice method"
                 );
                 format!("{x} is assigned a slice of the String that {receiver} refers to.")

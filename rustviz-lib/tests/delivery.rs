@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "same_number",
+            include_str!("../../rustviz-plugin/steps/47/same_number.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_owner",
+            include_str!("../../rustviz-plugin/steps/47/same_owner.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_getter",
+            include_str!("../../rustviz-plugin/steps/47/same_getter.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "same_slice",
+            include_str!("../../rustviz-plugin/steps/47/same_slice.rs"),
+            (4, 0, 0),
+        ),
+        (
             "split_assignment",
             include_str!("../../rustviz-plugin/steps/46/split_assignment.rs"),
             (2, 0, 0),

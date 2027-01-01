@@ -3,6 +3,36 @@
 use super::*;
 
 #[test]
+fn a_call_and_a_binding_of_the_same_name_keep_the_original_loan() {
+    for (example, src, body, row, slot, read, site) in [
+        (
+            "same_getter",
+            include_str!("47/same_getter.rs"),
+            1,
+            13,
+            2,
+            "let again = copy;",
+            10,
+        ),
+        (
+            "same_slice",
+            include_str!("47/same_slice.rs"),
+            0,
+            7,
+            2,
+            "let again = copy;",
+            4,
+        ),
+    ] {
+        let key = format!("47/{example}");
+        let rows = checked(&key);
+        let h = &rows[body]["values"]["Ok"];
+        check_edit(src, h, row - 1, slot, "read", read, &[]);
+        check_edit(src, h, row, slot, "read", read, &[("E0505", row - 1, site)]);
+    }
+}
+
+#[test]
 fn a_split_reassignment_is_reported_at_the_target() {
     let src = include_str!("46/split_assignment.rs");
     let items = checked("46/split_assignment");

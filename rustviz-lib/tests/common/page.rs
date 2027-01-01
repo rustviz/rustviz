@@ -494,12 +494,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // that delivered the result, including when a later name is a copy.
     let mut string_inputs = BTreeSet::new();
     let mut slices = BTreeSet::new();
+    let mut labels = BTreeSet::new();
     for mark in group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("header"))
     {
         let name = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-var").unwrap();
+        labels.insert(name.trim_start_matches("r#"));
         let d = caption(mark, source);
         if d.items[0].text.starts_with(&format!("{name}: &String,")) {
             string_inputs.insert(slot);
@@ -509,6 +511,21 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     let mut results = BTreeMap::new();
     let mut via_string = BTreeSet::new();
+    // A call has the same label at every endpoint. It cannot have
+    // the label of a variable in this function, even in its own let.
+    let mut calls = BTreeMap::new();
+    for mark in group.children().filter(|n| n.has_attribute("data-rv-id")) {
+        for (end, label) in [
+            ("data-rv-var", "data-rv-label"),
+            ("data-rv-to", "data-rv-to-label"),
+        ] {
+            if let Some(id) = mark.attribute(end).filter(|id| id.starts_with('f')) {
+                let name = mark.attribute(label).unwrap();
+                assert!(!labels.contains(name.trim_start_matches("r#")), "{name}");
+                assert_eq!(*calls.entry(id).or_insert(name), name);
+            }
+        }
+    }
     let unused = unused_signs(group, source);
     for mark in group.children().filter(|n| {
         matches!(
@@ -564,7 +581,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .and_then(|s| s.split_once(" refers to."));
         if let Some((receiver, _)) = through {
             assert!(matches!(
-                call.rsplit("::").next(),
+                call.strip_suffix("()").unwrap_or(call).rsplit("::").next(),
                 Some("as_str" | "r#as_str")
             ));
             assert!(slices.contains(slot));
@@ -606,7 +623,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .and_then(|s| s.strip_suffix('.'))
         {
             assert!(matches!(
-                call.rsplit("::").next(),
+                call.strip_suffix("()").unwrap_or(call).rsplit("::").next(),
                 Some("as_str" | "r#as_str")
             ));
             assert_eq!(d.pieces.len(), 3);

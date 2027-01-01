@@ -9,6 +9,38 @@ fn first(s: &mut String, old: &str, new: &str) {
 }
 
 #[test]
+fn matching_names_need_parentheses_even_when_all_wording_agrees() {
+    for (case, original, changed) in [
+        ("same_owner", "make()", "make"),
+        ("same_number", "number()", "number"),
+        ("same_getter", "name()", "name"),
+        ("same_getter", "that name() returns", "that name returns"),
+        (
+            "same_getter",
+            "By name()’s signature",
+            "By name’s signature",
+        ),
+        ("same_slice", "as_str()", "as_str"),
+        ("same_number", "crate::take", "crate::take()"),
+        ("same_number", "println!", "println!()"),
+    ] {
+        with_compiler(&format!("47/{case}"), |tcx| {
+            let mut file = File::select(tcx, None).unwrap();
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let mut page = page::render(&file, &records);
+            assert!(
+                page.timeline_panel.matches(original).count() >= 2,
+                "{original}"
+            );
+            page.timeline_panel = page.timeline_panel.replace(original, changed);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(&file, &records, page).is_err(), "{changed}");
+        });
+    }
+}
+
+#[test]
 fn a_reassignment_names_the_underlined_line_and_the_old_value() {
     with_compiler("46/split_assignment", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

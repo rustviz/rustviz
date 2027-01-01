@@ -10,7 +10,7 @@ use crate::steps::words::{
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
 
-fn path(file: &File, site: Site) -> String {
+fn path(file: &File, site: Site, f: &Function) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
     let mut name = String::new();
@@ -25,6 +25,15 @@ fn path(file: &File, site: Site) -> String {
             name.push_str(if word == "as" { " as " } else { word });
         }
         at = end;
+    }
+    // A binding is not in scope in its own initializer. A call there
+    // can have exactly its name. Use the same label throughout the body.
+    let symbol = name.strip_prefix("r#").unwrap_or(&name);
+    if rustc_lexer::is_ident(symbol) {
+        let identity = rustc_parse::lexer::nfc_normalize(symbol);
+        if f.bindings.iter().any(|v| v.name == identity.as_str()) {
+            name.push_str("()");
+        }
     }
     name
 }
@@ -418,7 +427,7 @@ pub(super) fn body(
             Call {
                 path: site, args, ..
             } => {
-                b.calls.insert(id, (path(file, *site), *site));
+                b.calls.insert(id, (path(file, *site, f), *site));
                 b.tokens.push((*site, Port::Function(id)));
                 for arg in args {
                     if let Input::From(i) = arg {

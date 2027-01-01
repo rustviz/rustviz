@@ -63,6 +63,98 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn a_call_has_one_distinct_label_on_all_its_signs_and_arrows() {
+    fn check(case: &str, src: &str, names: &[(&str, usize, usize)]) {
+        let page = draw(&format!("47/{case}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        for &(label, row, from) in names {
+            let printed = label.strip_suffix("()").unwrap_or(label);
+            let to = from + printed.len();
+            assert_eq!(&src.lines().nth(row - 1).unwrap()[from..to], printed);
+            let link = json!([[row, from, to]]);
+            let sign = marks(&doc, "fn")
+                .find(|&n| details(n)["pieces"][0] == link)
+                .unwrap_or_else(|| panic!("{case} line {row} col {from}"));
+            let id = sign.attribute("data-rv-var").unwrap();
+            assert_eq!(sign.attribute("data-rv-label"), Some(label));
+            for mark in doc.descendants().filter(|n| n.has_attribute("data-rv-id")) {
+                for (end, attr) in [
+                    ("data-rv-var", "data-rv-label"),
+                    ("data-rv-to", "data-rv-to-label"),
+                ] {
+                    if mark.attribute(end) == Some(id) {
+                        assert_eq!(mark.attribute(attr), Some(label));
+                    }
+                }
+            }
+        }
+    }
+    check(
+        "same_number",
+        include_str!("47/same_number.rs"),
+        &[
+            ("number()", 7, 17),
+            ("take()", 8, 15),
+            ("take()", 8, 20),
+            ("crate::take", 12, 4),
+            ("println!", 16, 4),
+        ],
+    );
+    check(
+        "same_owner",
+        include_str!("47/same_owner.rs"),
+        &[("make()", 7, 15), ("make()", 11, 20), ("r#type()", 15, 17)],
+    );
+    check(
+        "same_getter",
+        include_str!("47/same_getter.rs"),
+        &[("name()", 10, 20), ("name()", 16, 9)],
+    );
+    check(
+        "same_slice",
+        include_str!("47/same_slice.rs"),
+        &[
+            ("as_str()", 4, 19),
+            ("as_str()", 10, 19),
+            ("as_str()", 17, 17),
+        ],
+    );
+}
+
+#[test]
+fn sentences_distinguish_the_call_from_the_value_and_keep_the_same_source() {
+    for (case,expected) in [
+        ("same_number",&[
+        ("arrow","number is copied into take()."),
+        ("arrow","take is copied into crate::take."),
+        ("arrow","println! borrows println immutably until it returns."),
+        ][..]),
+        ("same_owner",&[
+        ("arrow","make() moves a String into make."),
+        ("arrow","The result of make() moves into make (field 0 of Some)."),
+        ("arrow","r#type() moves a String into r#type."),
+        ][..]),
+        ("same_getter",&[
+        ("arrow","name is assigned the immutable reference that name() returns. By name()’s signature, using name keeps book borrowed."),
+        ("line","copy holds the immutable reference returned by name()."),
+        ("line","book moved on L12, so you can’t use copy. By name()’s signature, using copy would keep book borrowed."),
+        ("fn","The immutable reference that name() returns isn’t used."),
+        ][..]),
+        ("same_slice",&[
+        ("arrow","as_str is assigned an immutable reference into s."),
+        ("arrow","as_str is assigned a slice of the String that s refers to."),
+        ("arrow","as_str is assigned the immutable reference that as_str() returns."),
+        ][..]),
+    ] {
+        let page=draw(&format!("47/{case}"));
+        let doc=Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        for &(kind,sentence) in expected {
+            assert!(marks(&doc,kind).any(|n|n.attribute("data-tooltip-text")==Some(sentence)), "{case} {sentence}");
+        }
+    }
+}
+
+#[test]
 fn the_dashes_name_the_assignment_target_but_the_dot_dates_delivery() {
     for (example, binding, owner, row, delivered, mutable) in [
         ("split_assignment", "r", "s", 5, 6, true),

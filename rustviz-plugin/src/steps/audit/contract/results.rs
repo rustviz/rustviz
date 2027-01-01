@@ -29,7 +29,20 @@ impl Contract {
                     );
                 }
                 Action::Call { path, args, .. } => {
-                    let name = spelling(file.snippet(*path));
+                    let mut name = spelling(file.snippet(*path));
+                    // Compare the unqualified name with the compiled bindings.
+                    // Macro punctuation and qualified paths are already distinct.
+                    let single = {
+                        let mut lex = tokenize(&name, FrontmatterAllowed::No);
+                        matches!(lex.next().map(|t| t.kind), Some(K::Ident | K::RawIdent))
+                            && lex.next().is_none()
+                    };
+                    if single {
+                        let id = rustc_parse::lexer::nfc_normalize(name.trim_start_matches("r#"));
+                        if f.bindings.iter().any(|b| id.as_str() == b.name) {
+                            name.push_str("()");
+                        }
+                    }
                     self.calls.insert(i, (name.clone(), *path));
                     for input in args {
                         if let Input::From(k) = input {
