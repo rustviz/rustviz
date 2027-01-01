@@ -99,9 +99,11 @@ fn a_verified_page_needs_its_ink_and_its_links() {
             change(&mut page.timeline_panel);
             assert_ne!(page.timeline_panel, old, "absent target {name}");
             Document::parse(&page.timeline_panel).unwrap();
+            let why =
+                audit::publish(tcx, &file, &records, page).expect_err(&format!("published {name}"));
             assert!(
-                audit::publish(tcx, &file, &records, page).is_err(),
-                "published {name}"
+                !format!("{why:#}").contains("timeline group sizes"),
+                "only the byte count caught {name}"
             );
         };
         for (was, now) in [
@@ -156,7 +158,9 @@ fn a_verified_page_needs_its_ink_and_its_links() {
         });
         bad("missing paint despite a working target", &|s| {
             let part = by_kind(s, "leave", "");
-            let broken = s[part.clone()].replacen(r#"stroke="var(--ink)""#, r#"stroke="none""#, 1);
+            // Keep the byte count unchanged. The hit target still
+            // works but there is no longer a visible route.
+            let broken = s[part.clone()].replacen(r#"stroke-width="2""#, r#"stroke-width="0""#, 1);
             s.replace_range(part, &broken);
         });
         bad("changed arrow hit", &|s| {
