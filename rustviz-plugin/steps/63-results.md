@@ -21,8 +21,9 @@ the move before the test is legal even though the arm uses the result.
 **A name still has its one source on every path reaching a use.**
 A result with one installation can arrive before, after or inside
 a choice. A [mutable result](54-mutable.md) still needs the single
-fresh input, including any private reborrows in its delivery. Keep the [transfer rule](66-edges.md). To
-follow a contributing read back to a named predecessor, that
+fresh input, including any private reborrows in its delivery.
+Keep the [transfer rule](66-edges.md). To follow a contributing
+read back to a named predecessor, that
 predecessor must already be installed on this path. To follow a
 borrow, start at its issue and include the loans on the way to its
 base. Thus the obligations of the one installation already include
@@ -73,7 +74,7 @@ The same signature must justify the complete list of owners.
 `bonus`, the test can lead to a write through the result of
 `counter`. The update of `score` on line 27 then prevents a further
 use of `p`. On the other way it is the read on line 29 that prevents
-it. The read itself occurs on both ways. In `pass`, the move into
+it. The [read](66-reads.md) itself occurs on both ways. In `pass`, the move into
 `q` makes `p` unavailable even before a conflict with the original
 borrow. A later write through `p` needs both a value and a usable
 loan.

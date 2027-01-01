@@ -1664,13 +1664,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             let owners = kept.as_ref().expect("missing required owners");
                             let old = !fixed && other.is_none();
                             let value = if old { "that value" } else { label };
-                            let suffix = if old {
-                                "’s old value"
-                            } else if other.is_none() {
-                                " here"
-                            } else {
-                                ""
-                            };
+                            let suffix = if old { "’s old value" } else { "" };
                             let prefix = using(call, links[0][0]);
                             let expected = format!(", so you can’t use {label}{suffix}.{prefix} {value} would keep {owners} borrowed.");
                             assert!(sentence.contains(&expected), "{sentence} {expected}");

@@ -74,7 +74,7 @@ fn the_two_obstacles_to_using_the_result_have_different_owners() {
     let line = marks(&doc, "line")
         .find(|n| at(*n, "14", "text") && n.attribute("data-rv-ways") == Some("3"))
         .unwrap();
-    assert_eq!(line.attribute("data-tooltip-text"), Some("left may have been borrowed mutably on L11. right may have been reassigned on L13, so you can’t use text here. By label’s signature, using text would keep left and right borrowed."));
+    assert_eq!(line.attribute("data-tooltip-text"), Some("left may have been borrowed mutably on L11. right may have been reassigned on L13, so you can’t use text. By label’s signature, using text would keep left and right borrowed."));
     assert_eq!(
         details(line)["pieces"],
         json!([
@@ -106,6 +106,30 @@ fn the_two_obstacles_to_using_the_result_have_different_owners() {
 
 #[test]
 fn a_read_on_both_ways_is_the_first_obstacle_on_only_one() {
+    let page = page("after_change");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut reads = marks(&doc, "dot").filter(|n| at(*n, "29", "score"));
+    let read = reads.next().unwrap();
+    assert!(reads.next().is_none());
+    assert_eq!(read.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        read.attribute("data-tooltip-text"),
+        Some("score is read here.")
+    );
+    assert_eq!(details(read)["pieces"], json!([[[29, 16, 21]]]));
+    let loss = marks(&doc, "line").find(|n| at(*n, "29", "p")).unwrap();
+    assert_eq!(loss.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        loss.attribute("data-tooltip-text"),
+        Some(concat!(
+            "score was updated on L27 or was read on L29, so you can’t use p. ",
+            "By counter’s signature, using p would keep score borrowed."
+        ))
+    );
+    let pieces = details(loss);
+    assert_eq!(pieces["pieces"][4], json!([[27, 8, 13]]));
+    assert_eq!(pieces["pieces"][5], json!([[29, 16, 21]]));
+
     let rows = checked("63/after_change");
     let paths = rows[3]["values"]["Ok"].as_array().unwrap();
     assert_eq!(paths.len(), 2);
