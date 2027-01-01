@@ -129,8 +129,8 @@ outgoing role even with no named inputs.
 
 For repetition read the value and length as **inputs to vec!**.
 The receipt or outgoing diamond explains repetition once. Only
-a checked constant usize licenses a numerical length. On the
-ordinary path for String, `alloc/src/vec/spec_from_elem.rs` selects
+a checked constant usize licenses a numerical length. See [the rule for every element type](20-repetition.md).
+On the ordinary path for String, `alloc/src/vec/spec_from_elem.rs` selects
 the general implementation. In `Vec::extend_with` the loop clones
 for positions before the last and the last takes the supplied
 String. The page says how many are clones and leaves their
