@@ -210,7 +210,7 @@ impl ResultPlace {
         ensure!(
             col.changes
                 .last()
-                .is_some_and(|change| change.order == k && change.after == Some(Access::Waiting))
+                .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting))
                 && h.events[k + 1..i]
                     .iter()
                     .all(|e| matches!(e.action, Action::Drop { .. })),

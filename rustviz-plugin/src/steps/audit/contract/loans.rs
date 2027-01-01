@@ -374,7 +374,7 @@ impl Loans<'_> {
             let dot = c.columns[loan.owner]
                 .changes
                 .iter_mut()
-                .find(|d| d.order == id)
+                .find(|d| d.marks(id))
                 .context("missing reservation dot")?;
             for word in [&mut tr.word, &mut dot.words[0]] {
                 let Claim::CallBorrow {
@@ -891,7 +891,7 @@ impl Loans<'_> {
                                     let dot = c.columns[owner]
                                         .changes
                                         .iter_mut()
-                                        .find(|d| d.order == k)
+                                        .find(|d| d.marks(k))
                                         .context("no borrow dot")?;
                                     for word in [&mut tr.word, &mut dot.words[0]] {
                                         if let Claim::CallBorrow {

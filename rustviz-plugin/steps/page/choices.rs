@@ -162,3 +162,39 @@ fn grouped_activation_has_its_own_date() {
     change(&src, 8, "{ let _ = &old; count(old) }", &[]);
     change(&src, 10, ", { let _ = &old; }).0;", &[("E0502", 7, 10)]);
 }
+
+#[test]
+fn an_entry_release_is_not_the_next_assignment() {
+    let page = draw("41/first_write");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let rows = super::super::checked("41/first_write");
+    // A write on entry, one after a skip and one after two
+    // releases on entry to a wildcard arm.
+    for (body, leg, at, store, count) in [(1, 0, 5, 6, 1), (2, 1, 14, 17, 1), (3, 2, 26, 27, 2)] {
+        let h = &rows[body]["values"]["Ok"][leg]["value"];
+        let k = h["turns"][0]["start"].as_u64().unwrap() as usize;
+        let e = &h["events"][k];
+        assert_eq!(e["op"], "Write");
+        assert_eq!(e["row"], store);
+        let ends = h["shared"]["ends"].as_array().unwrap();
+        assert_eq!(ends.iter().filter(|end| end["turn"] == 0).count(), count);
+        let facts = |line: u64, kind: &str| {
+            marks(&doc, "dot")
+                .filter(|m| {
+                    m.attribute("data-rv-label") == Some("points")
+                        && m.attribute("data-rv-line").unwrap().parse::<u64>().unwrap() == line
+                })
+                .map(|m| {
+                    details(m)["items"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|i| !i["fact"][kind].is_null())
+                        .count()
+                })
+                .sum::<usize>()
+        };
+        assert_eq!(facts(at, "ReleaseAt"), count);
+        assert_eq!(facts(store, "At"), 1);
+    }
+}

@@ -80,6 +80,15 @@ pub(super) struct Change {
     pub after: Option<Access>,
 }
 
+impl Change {
+    // Order alone is not identity. Entry releases are *before*
+    // the event of the same number. Ordinary releases are after
+    // it. Neither one can pay for the operation at that number.
+    fn marks(&self, event: Id) -> bool {
+        self.order == event && !matches!(self.words[0].fact, Fact::Release(_) | Fact::End(_))
+    }
+}
+
 pub(super) struct Interval {
     pub first: usize,
     pub last: usize,
@@ -875,7 +884,7 @@ impl Contract {
                 if dropped {
                     c.destruction == Some(k)
                 } else {
-                    c.order == k
+                    c.marks(k)
                 }
             })
             .context("missing assignment dot")?;
@@ -981,7 +990,7 @@ impl Contract {
                         let dot = self.columns[source.slot]
                             .changes
                             .iter()
-                            .find(|c| c.order == k)
+                            .find(|c| c.marks(k))
                             .context("missing immutable borrow dot")?;
                         rows.push((source.token.first, dot.row));
                     }

@@ -1638,6 +1638,11 @@ fn moves_and_omissions_reach_the_library() {
             (1, 0, 0),
         ),
         (
+            "first_write",
+            include_str!("../../rustviz-plugin/steps/41/first_write.rs"),
+            (4, 0, 0),
+        ),
+        (
             "separate_functions",
             include_str!("../../rustviz-plugin/steps/36/separate_functions.rs"),
             (3, 0, 5),
