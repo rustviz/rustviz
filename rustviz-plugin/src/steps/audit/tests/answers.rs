@@ -4,6 +4,8 @@
 use super::*;
 use history::{Demand, Holder, Loss, State, Through};
 
+mod returned;
+
 fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sentence: Option<&str>) {
     with_compiler(example, |tcx, mut file| {
         let mut records = read(tcx, &mut file);

@@ -1,0 +1,310 @@
+//! A lifetime, a saved operand and a loan need different keys.
+use super::*;
+use crate::steps::{
+    words::{Line, Referent},
+    written,
+};
+use history::Action::Call;
+
+#[test]
+fn neither_copy_of_the_choice_can_replace_the_declaration() {
+    with_compiler("56/two_positions", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records.iter_mut().find(|r| r.name == "main").unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let values = r.values.as_mut().unwrap().as_mut().unwrap();
+        let f = r.written.as_mut().ok().unwrap();
+        // Remove the obligation from 'b: 'a. Both inputs copy
+        // name, so the result still requires exactly one loan.
+        let written::Action::Let { value: Some(e), .. } = &mut f.body.statements[2].action else {
+            panic!()
+        };
+        let written::Form::Call { selected, .. } = &mut e.form else {
+            panic!()
+        };
+        assert_eq!(selected.remove(0), 0);
+        let observed = &mut proof.single_mut().observed;
+        for h in [values.single_mut(), &mut *observed] {
+            let Call { requires, .. } = &mut h.events[11].action else {
+                panic!()
+            };
+            assert_eq!(requires.remove(0).position, 0);
+            assert_eq!(h.shared.results[&11], [2]);
+        }
+        assert_eq!(values.single_mut(), observed);
+        let check = |f: &Function| {
+            let error = Facts::check(tcx, r.def, &file, f, proof)
+                .err()
+                .expect("missing lifetime bound");
+            format!("{error:#}")
+        };
+        let error = check(f);
+        assert!(error.contains("wrong written requirement"), "{error}");
+        let sig = f
+            .interfaces
+            .values_mut()
+            .find(|s| !s.bounds.is_empty())
+            .unwrap();
+        assert_eq!(sig.bounds.len(), 1);
+        sig.bounds.clear();
+        assert_eq!(sig.selected.remove(0), 0);
+        let error = check(f);
+        assert!(
+            error.contains("wrong declared lifetime relation"),
+            "{error}"
+        );
+    });
+}
+
+#[test]
+fn each_occurrence_needs_its_own_range_and_waiting_copy() {
+    const FILE: &str = "56/two_positions";
+    reject(
+        FILE,
+        "main",
+        |h| {
+            let Call { requires, .. } = &mut h.events[11].action else {
+                panic!()
+            };
+            let (first, second) = (requires[0].site, &mut requires[1].site);
+            assert_eq!(second.end - second.start, first.end - first.start + 2);
+            second.start += 1;
+            second.end -= 1;
+        },
+        "wrong required input, occurrence",
+        None,
+    );
+    reject(
+        FILE,
+        "main",
+        |h| {
+            let left = h.shared.arguments.remove(&7).unwrap();
+            let right = &h.shared.arguments[&8];
+            assert_eq!((left.call, left.issues), (right.call, right.issues.clone()));
+        },
+        "wrong held operands",
+        None,
+    );
+    reject(
+        FILE,
+        "main",
+        |h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 11).unwrap();
+            let owed = &mut g.slots[0].demands;
+            assert_eq!(owed.len(), 2);
+            assert_eq!(owed[0].issue, owed[1].issue);
+            assert_ne!(owed[0].by, owed[1].by);
+            owed.pop();
+        },
+        "wrong permissions at break",
+        Some("card is borrowed immutably by label."),
+    );
+}
+
+#[test]
+fn a_result_can_require_two_loans_or_none() {
+    reject(
+        "56/two_sources",
+        "main",
+        |h| {
+            let need = h.shared.results.get_mut(&11).unwrap();
+            assert_eq!(*need, [4, 7]);
+            need.pop();
+        },
+        "wrong issues required by a result",
+        None,
+    );
+    reject(
+        "56/two_sources",
+        "main",
+        |h| {
+            let saved = h.shared.arguments.get_mut(&17).unwrap();
+            assert_eq!(saved.issues, [17, 4, 7]);
+            saved.issues.pop();
+        },
+        "wrong held operands",
+        None,
+    );
+    reject(
+        "31/permanent",
+        "use_it",
+        |h| {
+            let need = h.shared.results.values_mut().next().unwrap();
+            assert!(need.is_empty());
+            need.push(*h.shared.loans.keys().next().unwrap());
+        },
+        "wrong issues required by a result",
+        None,
+    );
+}
+
+#[test]
+fn the_first_loss_does_not_prove_the_other_one() {
+    reject(
+        "56/old_label",
+        "change",
+        |h| {
+            let r = h.shared.references.get_mut(&8).unwrap();
+            assert_eq!(
+                r.conflicts,
+                [(4, Loss::Replace(14)), (5, Loss::Replace(11))]
+            );
+            r.conflicts.remove(0);
+            assert_eq!(r.lost, Some(Loss::Replace(11)));
+        },
+        "wrong reference or first obstacle",
+        Some("date was reassigned on L9"),
+    );
+}
+
+#[test]
+fn the_two_objects_have_different_last_writes() {
+    reject(
+        "56/next_count",
+        "count",
+        |h| {
+            // The write through next updates what the result points
+            // to. The later read of total still sees an unknown value.
+            let c = h.shared.contents[&12];
+            assert_eq!((c.root, c.since), (1, 11));
+            let total = h.shared.contents.get_mut(&14).unwrap();
+            assert_eq!((total.root, total.since), (0, 3));
+            total.since = c.since;
+        },
+        "wrong current contents",
+        None,
+    );
+}
+
+fn line<'a>(c: &'a mut Contract, label: &str, select: fn(&Line) -> bool) -> &'a mut Line {
+    c.columns
+        .iter_mut()
+        .find(|col| col.label == label)
+        .unwrap()
+        .intervals
+        .iter_mut()
+        .find_map(|g| match &mut g.word.claim {
+            Claim::AtBreak(l, _) if select(l) => Some(l),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn requiring_an_owner_never_proves_that_the_result_points_into_it() {
+    wrong_words(
+        "32/namesake",
+        "separate",
+        |c| {
+            let Line::Reference(_, p) = line(c, "b", |l| matches!(l, Line::Reference(..))) else {
+                panic!()
+            };
+            assert_eq!(*p, Referent::Result("as_str".into()));
+            *p = Referent::LocalSlice("s".into());
+        },
+        "b is an immutable reference into s.",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        "34/after_call",
+        "later",
+        |c| {
+            let Line::Reference(_, p) = line(c, "z", |l| matches!(l, Line::Reference(..))) else {
+                panic!()
+            };
+            assert_eq!(*p, Referent::ResultSlice("id".into()));
+            *p = Referent::Result("id".into());
+        },
+        "z holds the immutable reference returned by id.",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        "34/first",
+        "direct",
+        |c| {
+            let Line::Reference(_, p) = line(c, "v", |l| matches!(l, Line::Reference(..))) else {
+                panic!()
+            };
+            assert_eq!(*p, Referent::LocalSlice("x".into()));
+            *p = Referent::Local("x".into());
+        },
+        "v is an immutable reference to x.",
+        "sentence contradicts the answer",
+    );
+}
+
+#[test]
+fn the_first_holder_and_the_reborrow_make_different_claims() {
+    const FILE: &str = "56/next_count";
+    wrong_words(
+        FILE,
+        "count",
+        |c| {
+            let Line::MutableReference(_, p) =
+                line(c, "next", |l| matches!(l, Line::MutableReference(..)))
+            else {
+                panic!()
+            };
+            assert_eq!(*p, Referent::Reborrow("slot".into()));
+            *p = Referent::Result("slot".into());
+        },
+        "next holds the mutable reference returned by slot.",
+        "sentence contradicts the answer",
+    );
+    wrong_words(
+        FILE,
+        "count",
+        |c| {
+            let Line::Borrowed { restriction: r, .. } =
+                line(c, "total", |l| matches!(l, Line::Borrowed { .. }))
+            else {
+                panic!()
+            };
+            assert_eq!(r.signature.as_deref(), Some("slot"));
+            r.signature = Some("count".into());
+        },
+        "By count’s signature, using current keeps total borrowed mutably",
+        "wrong borrow explanation",
+    );
+    wrong_words(FILE,"count",|c|{
+        let Line::Borrowed{until,..}=line(c,"total",|l|matches!(l,Line::Borrowed{..})) else{panic!()};
+        assert_eq!(*until,[11]);
+        until[0]=10;
+    },"By slot’s signature, using current keeps total borrowed mutably, so you can’t use total here. This borrow ends on L10.","sentence contradicts the answer");
+}
+
+#[test]
+fn a_holder_needs_the_call_that_returned_this_reference() {
+    wrong_words(
+        "52/trim_receivers",
+        "check",
+        |c| {
+            let Line::Borrowed { holders, .. } =
+                line(c, "title", |l| matches!(l, Line::Borrowed { .. }))
+            else {
+                panic!()
+            };
+            assert_eq!(*holders, ["view (from trim)"]);
+            holders[0] = "view (from as_str)".into();
+        },
+        "title is borrowed immutably by view (from as_str).",
+        "wrong or missing holder",
+    );
+    wrong_words(
+        "56/old_label",
+        "change",
+        |c| {
+            let Line::Invalid { via, .. } = line(c, "label", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            let (_, owners) = via.as_mut().unwrap();
+            assert_eq!(*owners, ["name", "date"]);
+            owners.remove(0);
+        },
+        "using that value would keep date borrowed.",
+        "sentence contradicts the answer",
+    );
+}

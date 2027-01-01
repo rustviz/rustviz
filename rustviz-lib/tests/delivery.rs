@@ -214,7 +214,7 @@ fn accounting(
             assert!(!gap(r, "r", 8));
             assert!(rv
                 .timeline_panel_string()
-                .contains("s was borrowed mutably on L34, so you can’t use old’s old value."));
+                .contains("s was borrowed mutably on L34, so you can’t use old until you assign it a new value."));
         }
         "copy_out" => {
             assert!(!gap(r, "x", 8) && gap(r, "x", 9));
@@ -964,6 +964,24 @@ fn accounting(
             assert_eq!(reasons, [&PatternBinding, &PatternBinding]);
             assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
+        }
+        "two_positions" => {
+            assert!(gap(r, "card", 10) && gap(r, "text", 13));
+            assert!(!gap(r, "name", 14) && !gap(r, "text", 14));
+        }
+        "two_sources" => {
+            for who in ["heading", "line"] {
+                assert!(gap(r, who, 12) && !gap(r, who, 13));
+            }
+            assert!(gap(r, "month", 13) && !gap(r, "month", 14));
+        }
+        "next_count" => {
+            assert!(!gap(r, "total", 10) && gap(r, "total", 11));
+            assert!(!gap(r, "current", 9) && gap(r, "current", 10));
+            assert!(gap(r, "next", 10) && !gap(r, "next", 11));
+        }
+        "old_label" => {
+            assert!(gap(r, "label", 8) && !gap(r, "label", 9));
         }
         "first_item" => {
             assert!(gap(r, "name", 11) && !gap(r, "name", 12));
@@ -2808,7 +2826,7 @@ fn moves_and_omissions_reach_the_library() {
             (8, 0, 0),
         ),
         (
-            "last_use",
+            "past_storage",
             include_str!("../../rustviz-plugin/steps/19/last_use.rs"),
             (5, 0, 0),
         ),
@@ -3241,6 +3259,26 @@ fn moves_and_omissions_reach_the_library() {
             "returned_bound",
             include_str!("../../rustviz-plugin/steps/53/returned_bound.rs"),
             (2, 0, 1),
+        ),
+        (
+            "two_positions",
+            include_str!("../../rustviz-plugin/steps/56/two_positions.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_sources",
+            include_str!("../../rustviz-plugin/steps/56/two_sources.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "next_count",
+            include_str!("../../rustviz-plugin/steps/56/next_count.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "old_label",
+            include_str!("../../rustviz-plugin/steps/56/old_label.rs"),
+            (2, 0, 0),
         ),
         (
             "first_item",

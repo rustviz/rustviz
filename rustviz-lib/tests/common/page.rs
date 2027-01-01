@@ -1469,13 +1469,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     // At a result, check the call and all its required loans.
                     // A plain reference instead follows the received pointers
                     // above, including the loan through each intermediate name.
-                    if !branching && results.contains_key(&evidence[0]) {
+                    let from_result = !branching && results.contains_key(&evidence[0]);
+                    // A hidden name would assign a different binding.
+                    // Only a loss explained by a call goes on to say
+                    // which loans using the old value would require.
+                    let replaceable = !fixed && other.is_none();
+                    if from_result {
                         let [via, others @ .., _, _, _] = evidence else {
                             unreachable!()
                         };
                         let (call, kept) = &results[via];
                         let owners = kept.as_deref().expect("a result loss needs an owner");
-                        let what = if fixed { name } else { "that value" };
+                        let what = if replaceable { "that value" } else { name };
                         assert!(sentence.ends_with(&format!(
                             " By {call}’s signature, using {what} would keep {owners} borrowed."
                         )));
@@ -1536,7 +1541,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         codes.insert("E0502");
                     }
                     if !branching {
-                        let suffix = if fixed { "" } else { "’s old value" };
+                        let suffix = if !replaceable {
+                            ""
+                        } else if from_result {
+                            "’s old value"
+                        } else {
+                            " until you assign it a new value"
+                        };
                         let (_, denial) = sentence.split_once(", so you can’t use ").unwrap();
                         let (object, _) = denial.split_once([',', '.']).unwrap();
                         assert_eq!(object, format!("{name}{suffix}"));
