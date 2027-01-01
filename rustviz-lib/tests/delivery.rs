@@ -823,7 +823,17 @@ fn moves_and_omissions_reach_the_library() {
         (
             "method_limits",
             include_str!("../../rustviz-plugin/steps/methods/method_limits.rs"),
-            (2, 0, 15),
+            (3, 0, 14),
+        ),
+        (
+            "taking",
+            include_str!("../../rustviz-plugin/steps/everyday/taking.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "by_value",
+            include_str!("../../rustviz-plugin/steps/everyday/by_value.rs"),
+            (2, 0, 7),
         ),
         (
             "tokens",

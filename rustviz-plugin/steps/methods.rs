@@ -96,7 +96,7 @@ fn a_written_mutable_address_and_a_reservation_can_wait_for_the_same_call() {
 }
 
 #[test]
-fn either_reader_can_exclude_a_borrowed_result_or_a_consuming_receiver() {
+fn either_reader_can_exclude_a_borrowed_result_or_a_pointer_taken_as_self() {
     let rows = checked("methods/method_limits");
     let callers = rows
         .iter()
@@ -105,7 +105,12 @@ fn either_reader_can_exclude_a_borrowed_result_or_a_consuming_receiver() {
     assert_eq!(callers.len(), 10);
     assert_eq!(callers[0]["decision"], "Inside");
     assert_eq!(callers[9]["decision"], "Inside");
-    for r in &callers[1..9] {
+    assert_eq!(callers[5]["name"], "takes_card");
+    assert_eq!(callers[5]["decision"], "Inside");
+    let taken = &callers[5]["values"]["Ok"];
+    assert_eq!(taken["events"][1]["mode"], "Move");
+    assert_eq!(taken["events"][2]["args"], json!([{"From":1}]));
+    for r in callers[1..5].iter().chain(&callers[6..9]) {
         assert_eq!(r["decision"], "Outside", "{}", r["name"]);
         assert!(r["written"]["Err"].is_object());
         assert_eq!(r["lowered"]["Err"]["reason"], "Call", "{}", r["name"]);

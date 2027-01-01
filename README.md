@@ -346,8 +346,11 @@ Or try `let r = &v; v.push(r.len());` and hover over the
 include `s.clear()`, `s.insert(0, 'x')` and `s.is_empty()`. Follow the
 [two borrows at `clear`](rustviz-plugin/steps/methods/clear.rs).
 When `v` holds strings, [`v.pop()`](rustviz-plugin/steps/methods/pop.rs)
-gives back a whole `Option<String>`. Methods that return a reference
-or move the receiver are outside this rule.
+gives back a whole `Option<String>`. A [method taking the value
+itself](rustviz-plugin/steps/everyday.md) can copy it or move it.
+Compare [`unwrap_or` on numbers](rustviz-plugin/tests/book/c6_09_option_unwrap_or.rs)
+with [`expect` on a String](rustviz-plugin/tests/book/c9_03_expect_string.rs).
+Methods that return a reference are outside these rules.
 
 Functions using field access, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same

@@ -63,8 +63,9 @@ shared loan in `measure`. In the latter scope the trait's
 `&String` candidate precedes the inherent `&mut String` one.
 Both calls qualify on their own signatures. In [interfaces](methods/interfaces.rs)
 even a method named `len` can require mutable access.
-A method taking `self` by value is outside, even if method lookup
-can borrow a value to supply a `Self` that is itself a pointer.
+The [value receiver rule](everyday.md) adds a method taking a closed
+`self` by value. A method taking `self` with `Self` itself a pointer
+stays outside, even if method lookup can borrow a value to supply it.
 A conversion from String to `str` via `Deref` is outside. A call
 on an existing `&str` needs no such conversion. Checking a method
 call does not admit the definition of an impl item for drawing.

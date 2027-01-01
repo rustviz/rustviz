@@ -159,15 +159,8 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             E::Unary(hir::UnOp::Neg, arg) if !matches!(arg.kind, E::Lit(_)) => {
                 self.calculations.push((e, arg))
             }
-            E::MethodCall(_, receiver, _, _) => {
-                // A written address contributes its own place.
-                if !matches!(receiver.kind, E::AddrOf(..)) {
-                    self.addresses.push(receiver);
-                }
-                self.calls.push(e);
-            }
             E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
-            E::Call(..) => self.calls.push(e),
+            E::Call(..) | E::MethodCall(..) => self.calls.push(e),
             _ => {}
         }
         intravisit::walk_expr(self, e);
@@ -479,6 +472,17 @@ impl Outline {
                 && !types.expr_adjustments(e).is_empty()
             {
                 syntax.addresses.push(e);
+            }
+        }
+        // Only a borrowed receiver contributes a place here. For
+        // (*p).take() a value receiver still needs a separate load.
+        for call in &syntax.calls {
+            if let E::MethodCall(_, receiver, _, _) = call.kind {
+                if types.expr_ty_adjusted(receiver).is_ref()
+                    && !matches!(receiver.kind, E::AddrOf(..))
+                {
+                    syntax.addresses.push(receiver);
+                }
             }
         }
         syntax.addresses.sort_by_key(|e| e.span.lo());

@@ -185,12 +185,42 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    fn receiver(&mut self, e: &hir::Expr<'tcx>, self_ty: Ty<'tcx>) -> Check<Expr> {
+        // Take a closed Self by value exactly as a first argument.
+        // In particular no implicit dereference can supply a copy.
+        if self.types.expr_adjustments(e).is_empty() {
+            if self_ty.is_ref() || self.types.expr_ty(e) != self_ty {
+                return Err((Adjustment, e.span));
+            }
+            return self.expr(e, Use::Argument);
+        }
+
+        source(self.cx, e.hir_id, e.span)?;
+        let (base, mode) = self.autoref(e)?;
+        if self_ty != base || mode == BorrowKind::Mutable {
+            return Err((Adjustment, e.span));
+        }
+        // A written address gets the same inner borrow and outer
+        // adjustment as it would in an ordinary argument list.
+        if matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+            return self.expr(e, Use::Argument);
+        }
+        let source = if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
+            self.dereference(e, mode != BorrowKind::Shared)?
+        } else {
+            self.local(e)?
+        };
+        let access = Access {
+            kind: mode,
+            through: self.bindings[source.slot].ty.is_reference(),
+        };
+        self.lent(e, source, access, None)
+    }
+
     pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: &Kind) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
         };
-        source(self.cx, receiver.hir_id, receiver.span)?;
-        let (base, mode) = self.autoref(receiver)?;
         let id = self
             .types
             .type_dependent_def_id(e.hir_id)
@@ -198,7 +228,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         let tcx = self.cx;
         let params = self.types.node_args(e.hir_id);
         if result.is_reference()
-            || mode == BorrowKind::Mutable
             || segment.args.is_some()
             || tcx.def_kind(id) != DefKind::AssocFn
             || !tcx.associated_item(id).is_method()
@@ -217,7 +246,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, e.span));
         };
         let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
-        if self_ty != base || !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
+        if !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
             return Err((Call, e.span));
         }
         // The adjusted operands are checked below by the ordinary
@@ -230,24 +259,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, e.span));
         }
 
-        // The receiver is the first argument. A written address
-        // gets the same inner borrow and outer adjustment as it
-        // would in the argument list of an ordinary function.
-        let first = if matches!(receiver.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-            self.expr(receiver, Use::Argument)?
-        } else {
-            let source = if matches!(receiver.kind, E::Unary(hir::UnOp::Deref, _)) {
-                self.dereference(receiver, mode != BorrowKind::Shared)?
-            } else {
-                self.local(receiver)?
-            };
-            let access = Access {
-                kind: mode,
-                through: self.bindings[source.slot].ty.is_reference(),
-            };
-            self.lent(receiver, source, access, None)?
-        };
-        let mut args = vec![first];
+        let mut args = vec![self.receiver(receiver, self_ty)?];
         for a in rest {
             args.push(self.expr(a, Use::Argument)?);
         }

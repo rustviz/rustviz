@@ -1,5 +1,5 @@
 //! Only direct borrows of named whole values and builtin pointer
-//! dereferences. A method must consume the freshly borrowed receiver.
+//! dereferences. A method takes Self itself or a fresh borrow of it.
 use super::*;
 use crate::steps::history::{Access, BorrowKind};
 
@@ -92,27 +92,11 @@ pub(super) fn method<'tcx>(
     let Some(first) = args.first() else {
         return false;
     };
-    let Operand::Move(p) = first.node else {
-        return false;
+    let input = first.node.ty(&b.local_decls, tcx);
+    let base = match *input.kind() {
+        ty::Ref(_, referent, _) => referent,
+        _ => input,
     };
-    let Some(local) = p.as_local() else {
-        return false;
-    };
-    let Some(&receiver) = receivers.get(&local) else {
-        return false;
-    };
-    let ty::Ref(_, base, mutable) = *b.local_decls[local].ty.kind() else {
-        return false;
-    };
-    let expected = if mutable.is_mut() {
-        BorrowKind::Reserved
-    } else {
-        BorrowKind::Shared
-    };
-    if receiver.mode != expected {
-        return false;
-    }
-
     // Recover Self from the actual FnDef. In particular, moving
     // a freshly made pointer to a by-value method is insufficient.
     let parent = tcx.parent(id);
@@ -140,5 +124,22 @@ pub(super) fn method<'tcx>(
     {
         return false;
     }
-    receivers.remove(&local) == Some(receiver)
+    // With Self itself the ordinary operand walk must find the
+    // move or copy at its producer. A reference needs the fresh
+    // Ref instruction, with both phases if it grants write access.
+    let ty::Ref(_, _, mutable) = *input.kind() else {
+        return true;
+    };
+    let Operand::Move(p) = first.node else {
+        return false;
+    };
+    let Some(local) = p.as_local() else {
+        return false;
+    };
+    let expected = if mutable.is_mut() {
+        BorrowKind::Reserved
+    } else {
+        BorrowKind::Shared
+    };
+    receivers.remove(&local).is_some_and(|r| r.mode == expected)
 }

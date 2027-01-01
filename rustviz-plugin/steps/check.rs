@@ -2089,6 +2089,7 @@ fn after(x:i32) -> i32 { x }
 
 mod construction;
 mod dereference;
+mod everyday;
 mod exclusive;
 mod methods;
 mod pointers;
