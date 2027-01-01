@@ -122,8 +122,9 @@ impl Walk<'_, '_> {
         let set = &self.facts.borrow_set;
         let mut expected = BTreeMap::<usize, Location>::new();
         for (&local, &holder) in &self.saved {
-            let Holder::Argument { operand, call } = holder else {
-                return Err(bad(0, "call argument"));
+            let operand = match holder {
+                Holder::Argument { operand, .. } | Holder::Element { operand, .. } => operand,
+                _ => return Err(bad(0, "unsaved operand")),
             };
             let mut reservation = match h.events[operand].action {
                 Action::Borrow { access, .. } if access.kind == BorrowKind::Reserved => {
@@ -150,15 +151,22 @@ impl Walk<'_, '_> {
                 }
             }
             if let Some(index) = reservation {
-                let step = self.points[call] - 1;
+                // The operand walk identified the one instruction
+                // which consumes this saved pointer, including the
+                // array assembly before a vector's completion.
+                let c = self
+                    .carriers
+                    .get(&local)
+                    .ok_or(bad(0, "reservation carrier"))?;
+                let step = c.last.ok_or(bad(0, "unconsumed reservation"))?;
                 let activate = self.path[step];
                 let Some((_, data)) = set.location_map().get_index(index) else {
                     return Err(bad(step, "missing reservation"));
                 };
                 if data.assigned_place().as_local() != Some(local)
-                    || self.carriers[&local].trail.last() != Some(&index)
+                    || c.trail.last() != Some(&index)
                     || !self.alive(index, step)
-                    || self.carriers[&local].first > step
+                    || c.first > step
                     || expected.insert(index, activate).is_some()
                 {
                     return Err(bad(step, "activation operand"));

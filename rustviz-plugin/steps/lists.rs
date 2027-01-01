@@ -644,3 +644,32 @@ fn adding_a_word_and_extending_a_name_take_different_arguments() {
     assert!(xml.contains("+= borrows name mutably until it returns."));
     assert!(xml.contains("The result of + moves into ◇1, a new Vec&lt;String&gt; (element 0)."));
 }
+
+#[test]
+fn an_overwritten_option_cannot_be_read_by_its_old_name() {
+    let rows = inside("20/replacing_books");
+    for (name, old, current) in [
+        ("best_book", "4", "8"),
+        ("last_book", "10", "15"),
+        ("book_and_page", "4", "8"),
+        ("choose_again", "4", "11"),
+        ("borrowed_twice", "4", "8"),
+        ("last_title", "9", "12"),
+    ] {
+        let barriers = &history(&rows, name)["shared"]["blocked"];
+        assert!(barriers[old].is_null(), "{name}");
+        assert!(barriers[current].is_object(), "{name}");
+    }
+    let best = history(&rows, "best_book");
+    let src = include_str!("20/replacing_books.rs");
+    check_edit(src, best, 5, 2, "read", "&best;", &[]);
+    check_edit(src, best, 7, 2, "read", "&best;", &[]);
+    check_edit(src, best, 8, 2, "read", "&best;", &[("E0505", 7, 5)]);
+    let proof =
+        &rows.iter().find(|r| r["name"] == "borrowed_twice").unwrap()["proof"]["Ok"]["loans"];
+    let private = &proof["forwarded"]["6"][0];
+    let index = private["index"].as_u64().unwrap().to_string();
+    assert_eq!(private["reserve"], json!([0, 10]));
+    assert_eq!(proof["activations"][index], json!([0, 11]));
+    panel("20/replacing_books");
+}

@@ -381,6 +381,7 @@ pub(super) fn obstructions(
     shared: &mut Shared,
     closes: &[Close],
     losses: &BTreeMap<Id, (Id, Loss)>,
+    removed: &BTreeMap<Id, Id>,
 ) {
     if shared.enclosed.is_empty() {
         return;
@@ -389,23 +390,6 @@ pub(super) fn obstructions(
     for c in closes {
         for &slot in &c.slots {
             left[slot] = (c.cut, c.block.end);
-        }
-    }
-    let mut until = BTreeMap::new();
-    for (id, e) in events.iter().enumerate() {
-        match e.action {
-            Read {
-                receipt,
-                mode: Mode::Move,
-                ..
-            }
-            | Drop {
-                value: receipt,
-                cause: Cause::Replace(_),
-            } => {
-                until.insert(receipt, (id, usize::MAX));
-            }
-            _ => {}
         }
     }
     // For each issue walk the component containing its first
@@ -449,7 +433,9 @@ pub(super) fn obstructions(
         if key != receipt {
             continue;
         }
-        let stop = until.get(&receipt).copied().unwrap_or(left[slot]);
+        let stop = removed
+            .get(&receipt)
+            .map_or(left[slot], |&end| (end, usize::MAX));
         let first = held
             .issues
             .iter()

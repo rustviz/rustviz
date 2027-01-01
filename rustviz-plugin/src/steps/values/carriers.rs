@@ -47,6 +47,9 @@ pub(super) fn predict(
         return Ok(shared);
     }
     let mut latest = vec![None; f.bindings.len()];
+    // A use by name cannot reach a receipt once it gives up this
+    // slot, whether or not that change involves a destructor.
+    let mut removed = BTreeMap::new();
     let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
@@ -157,6 +160,7 @@ pub(super) fn predict(
                 if latest[*slot].take() != Some(*value) {
                     return Err(Error::Carrier);
                 }
+                removed.insert(*value, id);
                 pending[*slot].access(&mut losses, id, Loss::Replace(id));
                 continue;
             }
@@ -166,10 +170,11 @@ pub(super) fn predict(
                 ..
             } => {
                 let slot = *slot;
-                if latest[slot].replace(id).is_some() {
+                if let Some(old) = latest[slot].replace(id) {
                     if f.bindings[slot].ty.is_reference() || f.bindings[slot].ty.needs_drop() {
                         return Err(Error::Carrier);
                     }
+                    removed.insert(old, id);
                     pending[slot].access(&mut losses, id, Loss::Replace(id));
                 }
                 if !f.bindings[slot].ty.is_reference() {
@@ -201,6 +206,7 @@ pub(super) fn predict(
                         if latest[slot].take() != Some(*receipt) {
                             return Err(Error::Carrier);
                         }
+                        removed.insert(*receipt, id);
                         Loss::Move(id)
                     }
                     Mode::Copy | Mode::Share => Loss::Read(id),
@@ -311,7 +317,7 @@ pub(super) fn predict(
             .unwrap()
             .obstruct(issue, cause);
     }
-    super::enclosed::obstructions(f, events, &mut shared, closes, &losses);
+    super::enclosed::obstructions(f, events, &mut shared, closes, &losses, &removed);
     // Intermediates on the way to a direct installation are never
     // live at an editable cut. They establish continuity only.
     shared

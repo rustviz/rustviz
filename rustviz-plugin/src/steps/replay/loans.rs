@@ -268,8 +268,8 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     walk.suppliers(m.tcx, h, input)?;
     walk.arguments(m.tcx, h, input)?;
     walk.contents(h)?;
-    walk.activations(h)?;
     walk.enclosures(h, input, &m.program.vectors)?;
+    walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
     walk.losses(h, input)?;
     walk.questions(h)?;
