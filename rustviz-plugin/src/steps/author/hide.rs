@@ -1,6 +1,7 @@
 //! The compiler premise of a hide. The writer and the page reader
 //! separately locate the declarations and account for their rows.
 //! See steps/19-hide.md.
+use super::printed::Names;
 use super::*;
 use crate::steps::written;
 use rustc_hir::{
@@ -8,7 +9,6 @@ use rustc_hir::{
     def_id::CRATE_DEF_ID,
     ItemKind, UseKind,
 };
-use rustc_lexer::{DocStyle, TokenKind as K};
 use rustc_span::{hygiene::AstPass, sym, ExpnKind, Symbol};
 use std::collections::HashSet;
 
@@ -41,94 +41,79 @@ fn prelude(tcx: TyCtxt<'_>, path: &rustc_hir::UsePath<'_>) -> Option<HashSet<Sym
     (!children.is_empty()).then(|| children.iter().map(|c| c.ident.name).collect())
 }
 
-// Even an attribute discarded by expansion must not attach to
-// the next declaration. Require a fresh start after a crate attribute,
-// a complete item or the start of the file. Only ordinary trivia can
-// intervene. An outer doc comment is an attribute.
-fn starts(file: &File) -> BTreeSet<usize> {
-    // A parsed crate attribute such as #![no_std] need not have
-    // an accessible HIR span. Match the original #![...] brackets.
-    let mut brackets = Vec::new();
-    let mut previous = [K::Eof; 2];
-    let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
-    let mut clear = true;
-    let mut starts = BTreeSet::new();
-    for token in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
-        let start = at;
-        at += token.len as usize;
-        if matches!(
-            token.kind,
-            K::Whitespace
-                | K::LineComment { doc_style: None }
-                | K::BlockComment {
-                    doc_style: None,
-                    ..
-                }
-        ) {
-            continue;
+// A refusal belongs to the written request, even when there is
+// no active definition on that line. An otherwise eligible item
+// still has to pass the separate test for whole rows.
+#[derive(PartialEq, Eq)]
+pub(in crate::steps) enum Hide {
+    CheckRows(LocalDefId),
+    Keep(&'static str),
+}
+
+impl Hide {
+    // A successful whole-row check consumes the request.
+    pub fn warning(&self) -> &'static str {
+        match self {
+            Self::Keep(reason) => reason,
+            Self::CheckRows(_) => "hide found other text on the same lines as this function",
         }
-        if clear && token.kind == K::Ident {
-            starts.insert(start);
-        }
-        clear = match token.kind {
-            K::OpenBracket => {
-                brackets.push(previous == [K::Pound, K::Bang]);
-                false
-            }
-            K::CloseBracket => brackets.pop().unwrap_or(false),
-            K::Semi
-            | K::CloseBrace
-            | K::LineComment {
-                doc_style: Some(DocStyle::Inner),
-            }
-            | K::BlockComment {
-                doc_style: Some(DocStyle::Inner),
-                ..
-            } => true,
-            _ => false,
-        };
-        previous = [previous[1], token.kind];
     }
-    starts
 }
 
 pub(in crate::steps) fn helpers(
     tcx: TyCtxt<'_>,
     file: &File,
     hides: &BTreeSet<usize>,
-) -> HashSet<LocalDefId> {
-    if hides.is_empty() || file.reused() {
-        return HashSet::new();
+) -> BTreeMap<usize, Hide> {
+    use Hide::*;
+    let mut requests = BTreeMap::new();
+    if hides.is_empty() {
+        return requests;
+    }
+    let reused = file.reused();
+    for &row in hides {
+        let issue = if reused {
+            "hide found more than one use of this source file"
+        } else {
+            "hide found no active free function starting on this line at the crate root"
+        };
+        requests.insert(row, Keep(issue));
+    }
+    if reused {
+        return requests;
     }
     // Use parentage, not overlap with an item's printed span. An impl
     // in a macro can point back into the macro's definition.
-    let mut keep = HashSet::new();
+    let mut children = HashSet::new();
     for id in tcx.iter_local_def_id() {
         if id != CRATE_DEF_ID && tcx.def_kind(id) != DefKind::LifetimeParam {
-            keep.insert(tcx.local_parent(id));
+            children.insert(tcx.local_parent(id));
         }
     }
+    let mut imports = HashSet::new();
     let mut names = None;
+    let mut printed = Names::read(tcx, file);
     let mut functions = vec![];
     for key in tcx.hir_free_items() {
         let id = key.owner_id.def_id;
         let item = tcx.hir_item(key);
         match item.kind {
             ItemKind::Use(path, UseKind::Glob) => {
-                if names.is_some()
-                    || !matches!(
+                if names.is_none()
+                    && matches!(
                         item.span.ctxt().outer_expn_data().kind,
                         ExpnKind::AstPass(AstPass::StdImports)
                     )
                 {
-                    return HashSet::new();
+                    names = prelude(tcx, path);
+                } else {
+                    printed.glob = true;
                 }
-                names = prelude(tcx, path);
             }
             ItemKind::Use(path, _) => {
                 if let Some(Res::Def(_, def)) = path.res.value_ns {
                     if let Some(local) = def.as_local() {
-                        keep.insert(local);
+                        imports.insert(local);
                     }
                 }
             }
@@ -137,29 +122,48 @@ pub(in crate::steps) fn helpers(
                 sig,
                 has_body: true,
                 ..
-            } if tcx.local_parent(id) == CRATE_DEF_ID
-                && tcx.expn_that_defined(id.to_def_id()) == ExpnId::root()
-                && ident.name != sym::main
-                && tcx.hir_attrs(item.hir_id()).is_empty()
-                && written::ordinary_header(&sig) =>
-            {
+            } => {
                 if let Ok(s) = file.written(item.span) {
                     if hides.contains(&s.first) {
-                        functions.push((id, ident.name, s.start));
+                        functions.push((id, item, ident, sig, s));
                     }
                 }
             }
             _ => {}
         }
     }
-    let Some(names) = names else {
-        return HashSet::new();
-    };
-    let starts = starts(file);
-    functions
-        .into_iter()
-        .filter_map(|(id, name, start)| {
-            (!keep.contains(&id) && !names.contains(&name) && starts.contains(&start)).then_some(id)
-        })
-        .collect()
+    // There can only be one request on a line. Only the first
+    // declaration could take that whole line. In particular, a nested
+    // declaration cannot supply its parent's refusal.
+    functions.sort_by_key(|(.., site)| site.start);
+    functions.dedup_by_key(|(.., site)| site.first);
+    for (id, item, ident, sig, s) in functions {
+        let issue = if tcx.local_parent(id) != CRATE_DEF_ID {
+            Keep("hide found a function outside the crate root")
+        } else if tcx.expn_that_defined(id.to_def_id()) != ExpnId::root() {
+            Keep("hide found a function produced by expansion")
+        } else if ident.name == sym::main {
+            Keep("hide cannot omit main")
+        } else if !tcx.hir_attrs(item.hir_id()).is_empty() || !printed.starts.contains(&s.start) {
+            Keep("hide would leave an attribute, documentation or other text attached to the next item")
+        } else if !written::ordinary_header(&sig) {
+            Keep("hide needs an ordinary safe Rust function without const, async or a special calling convention")
+        } else if children.contains(&id) {
+            Keep("hide found another definition in the signature or body, such as a generic parameter, impl Trait, item or closure")
+        } else if printed.glob {
+            Keep("hide found a glob import that could supply another meaning for this name")
+        } else if imports.contains(&id) {
+            Keep("hide found an import of this function")
+        } else if names.is_none() {
+            Keep("hide could not check the names in the prelude")
+        } else if names.as_ref().is_some_and(|set| set.contains(&ident.name)) {
+            Keep("hide found this name in the prelude")
+        } else if !printed.unique(file, id, ident) {
+            Keep("hide found this name elsewhere without a clear reference to this function")
+        } else {
+            CheckRows(id)
+        };
+        requests.insert(s.first, issue);
+    }
+    requests
 }

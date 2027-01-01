@@ -93,17 +93,29 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
     let mut code = String::from(r#"<g id="code">"#);
     for (i, (raw, text)) in file.text.split('\n').zip(contents).enumerate() {
         let n = i + 1;
-        if file.author.hidden(n) {
-            continue;
-        }
         let row = &scene.rows[n];
+        let y = usize::midpoint(row.first, row.last) + 5;
+        match row.listing {
+            ListingRow::Source => {}
+            ListingRow::Continuation => continue,
+            ListingRow::Omission(last) => {
+                let message = if last == n {
+                    format!("Line {n} not shown.")
+                } else {
+                    format!("Lines {n} to {last} not shown.")
+                };
+                let x = 12 + 9 * (digits + 3);
+                width = width.max(x + 9 * message.len() + 20);
+                write!(code, r#"<text data-rv-kind="omission" x="{x}" y="{y}" style="fill:var(--rv-line-number)">{message}</text>"#).unwrap();
+                continue;
+            }
+        }
         let tracks = row.tracks();
         let spread = if tracks > 1 {
             format!(r#" data-rv-spread="{}""#, row.last - row.first)
         } else {
             String::new()
         };
-        let y = usize::midpoint(row.first, row.last) + 5;
         let raw = match file.author.limit(n, file.lines[i]) {
             Some(end) => &file.text[file.lines[i]..end],
             None => raw,

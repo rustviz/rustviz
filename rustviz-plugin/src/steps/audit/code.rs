@@ -401,6 +401,25 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
     Ok(())
 }
 
+fn read_omission(node: Element<'_>, first: usize, last: usize, digits: usize) -> Result<Px> {
+    let mut tag = Tag::open(node, "text")?;
+    tag.expect("data-rv-kind", "omission")?;
+    tag.expect("x", (12 + 9 * (digits + 3)).to_string())?;
+    tag.expect("style", "fill:var(--rv-line-number)")?;
+    let y = tag.coord("y")?;
+    tag.finish()?;
+    let range = if first == last {
+        format!("Line {first}")
+    } else {
+        format!("Lines {first} to {last}")
+    };
+    ensure!(
+        text(node)? == format!("{range} not shown."),
+        "wrong omission"
+    );
+    Ok(y - 5)
+}
+
 pub(super) fn inspect(
     file: &Listing,
     doc: &Document<'_>,
@@ -424,27 +443,43 @@ pub(super) fn inspect(
     let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;
     let mut previous: Option<&Row> = None;
+    let mut omitted_through = 0;
     for (i, row) in grid.rows.iter_mut().enumerate() {
-        if file.author.hidden(i + 1) {
-            ensure!(!headers.contains(&(i + 1)), "heading on hidden row");
-            // An empty interval cannot receive a track. Lower bounds
-            // on last still find the original, printed row.
-            row.last = previous.map_or(0, |p| p.last);
+        let n = i + 1;
+        let hidden = file.author.hidden(n);
+        ensure!(!hidden || !headers.contains(&n), "heading on hidden row");
+        if n <= omitted_through {
+            // No baseline. Searches by height still find the marker.
+            row.last = previous.context("missing omission")?.last;
             row.first = row.last + 1;
             continue;
         }
         let start = row.start;
-        let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;
-        let (center, tracks, spread) = read_line(line, i + 1, digits, &mut spans, raw)?;
-        // Every advertised track must be occupied (see complete).
-        ensure!(
-            (1..=height / 22 + 1).contains(&tracks)
-                && spread % 2 == 0
-                && (22 * (tracks - 1)..=34 * (tracks - 1)).contains(&spread),
-            "invalid track count or extent"
-        );
-        row.count = tracks;
+        let (center, spread, raw) = if hidden {
+            omitted_through = (n..=file.lines.len())
+                .take_while(|&k| file.author.hidden(k))
+                .last()
+                .unwrap();
+            // Leave count at zero. Even the marker has no track.
+            (
+                read_omission(line, n, omitted_through, digits)?,
+                0,
+                text(line)?,
+            )
+        } else {
+            let raw = &file.text[start..row.end];
+            let (center, tracks, spread) = read_line(line, n, digits, &mut spans, raw)?;
+            // Every advertised track must be occupied (see complete).
+            ensure!(
+                (1..=height / 22 + 1).contains(&tracks)
+                    && spread % 2 == 0
+                    && (22 * (tracks - 1)..=34 * (tracks - 1)).contains(&spread),
+                "invalid track count or extent"
+            );
+            row.count = tracks;
+            (center, spread, raw)
+        };
         let half = spread / 2;
         row.first = center - half;
         row.last = center + half;

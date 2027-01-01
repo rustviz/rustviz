@@ -95,13 +95,20 @@ fn displayed(s: &str) -> String {
         .collect()
 }
 
-// Put a fresh identifier just before every possible directive in
+#[derive(Default)]
+struct Comments {
+    directives: BTreeMap<usize, usize>,
+    whole: BTreeSet<usize>,
+}
+
+// Put a fresh identifier just before every possible directive or
+// ordinary line comment at the start of a row in
 // a test copy. It becomes an identifier token precisely outside
 // strings, block comments and earlier line comments. Preserve
 // line numbers so the probe below can still edit the full file.
-fn directives(text: &str) -> BTreeMap<usize, usize> {
+fn comments(text: &str) -> Comments {
     use proc_macro2::{TokenStream, TokenTree};
-    let mut result = BTreeMap::new();
+    let mut result = Comments::default();
     if !text.contains("rustviz") {
         return result;
     }
@@ -118,14 +125,20 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
             continue;
         }
         for (i, _) in line.match_indices("//") {
-            let Some((a, _)) = line[i + 2..].split_once(':') else {
-                continue;
-            };
-            if a.trim() != "rustviz" {
+            let tail = &line[i + 2..];
+            let directive = tail
+                .split_once(':')
+                .is_some_and(|(a, _)| a.trim() == "rustviz");
+            let whole = line[..i]
+                .chars()
+                .all(|c| c.is_whitespace() || matches!(c, '\u{200e}' | '\u{200f}'))
+                && !tail.starts_with('!')
+                && (!tail.starts_with('/') || tail.starts_with("//"));
+            if !directive && !whole {
                 continue;
             }
             let name = format!("{prefix}{}", tags.len());
-            tags.insert(name.clone(), (n + 1, i));
+            tags.insert(name.clone(), (n + 1, i, directive, whole));
             tagged.push_str(&line[cursor..i]);
             tagged.push_str(&format!(" {name} "));
             cursor = i;
@@ -140,8 +153,13 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
                 match token {
                     TokenTree::Group(g) => pending.push(g.stream()),
                     TokenTree::Ident(id) => {
-                        if let Some(&(n, i)) = tags.get(&id.to_string()) {
-                            assert!(result.insert(n, i).is_none());
+                        if let Some(&(n, i, directive, whole)) = tags.get(&id.to_string()) {
+                            if directive {
+                                assert!(result.directives.insert(n, i).is_none());
+                            }
+                            if whole {
+                                assert!(result.whole.insert(n));
+                            }
                         }
                     }
                     _ => {}
@@ -153,12 +171,8 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
 }
 
 // Use the original syntax, independently of the plugin's line map.
-// Each hidden interval must be one whole, requested root function.
-fn hidden_rows(
-    text: &str,
-    directives: &BTreeMap<usize, usize>,
-    inventory: &[Function],
-) -> BTreeSet<usize> {
+// Account for each requested root function and its ordinary comments.
+fn hidden_rows(text: &str, comments: &Comments, inventory: &[Function]) -> BTreeSet<usize> {
     use syn::spanned::Spanned;
     let mut expected = BTreeMap::new();
     for f in inventory {
@@ -183,13 +197,17 @@ fn hidden_rows(
         assert_eq!(heading.first, line);
         assert_eq!(heading.start, start + f.span().byte_range().start);
         assert!(f.attrs.is_empty() && f.sig.constness.is_none() && f.sig.asyncness.is_none());
-        let comment = &lines[line - 1][directives[&line]..];
+        let comment = &lines[line - 1][comments.directives[&line]..];
         assert_eq!(
             comment.split_once(':').unwrap().1.split_whitespace().next(),
             Some("hide")
         );
         let last = f.block.brace_token.span.close().end().line;
-        for row in line..=last {
+        let mut first = line;
+        while comments.whole.contains(&(first - 1)) {
+            first -= 1;
+        }
+        for row in first..=last {
             assert!(hidden.insert(row));
         }
     }
@@ -211,14 +229,36 @@ impl<'a> Source<'a> {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
-        let directives = directives(text);
-        let hidden = hidden_rows(text, &directives, inventory);
+        let comments = comments(text);
+        let hidden = hidden_rows(text, &comments, inventory);
         let mut printed = code.descendants().filter(|n| n.has_tag_name("text"));
         let mut baselines = BTreeMap::new();
+        let mut previous = 0;
+        let mut first = 0;
         for (index, raw) in text.split('\n').enumerate() {
             let i = index + 1;
             if hidden.contains(&i) {
                 visible.push(String::new());
+                if !hidden.contains(&(i - 1)) {
+                    first = i;
+                }
+                if !hidden.contains(&(i + 1)) {
+                    let marker = printed.next().expect("missing omission");
+                    assert_eq!(marker.attribute("data-rv-kind"), Some("omission"));
+                    assert!(
+                        !marker.has_attribute("data-rv-line")
+                            && !marker.has_attribute("data-rv-id")
+                    );
+                    let message = if first == i {
+                        format!("Line {first} not shown.")
+                    } else {
+                        format!("Lines {first} to {i} not shown.")
+                    };
+                    assert_eq!(marker.text().unwrap(), message);
+                    let y = number(marker, "y");
+                    assert!(y > previous);
+                    previous = y;
+                }
                 continue;
             }
             let row = printed.next().expect("missing source row");
@@ -226,7 +266,8 @@ impl<'a> Source<'a> {
             assert_eq!(row.attribute("data-rv-id").unwrap(), format!("code:L{i}"));
             assert_eq!(row.attribute("data-rv-kind"), Some("code_line"));
             let y = number(row, "y");
-            assert!(baselines.last_key_value().is_none_or(|(_, &prev)| y > prev));
+            assert!(y > previous);
+            previous = y;
             baselines.insert(i, y);
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
@@ -238,7 +279,7 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
+            let prefix = comments.directives.get(&i).map_or(raw, |&end| &raw[..end]);
             assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }

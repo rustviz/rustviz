@@ -41,8 +41,19 @@ struct Band {
     offset: usize,
 }
 
+// One ordinary baseline for a maximal omission. None of its
+// physical rows can receive a heading or a track.
+#[derive(Default)]
+pub(super) enum ListingRow {
+    #[default]
+    Source,
+    Omission(usize),
+    Continuation,
+}
+
 #[derive(Default)]
 pub(super) struct Row {
+    pub listing: ListingRow,
     pub first: usize,
     pub last: usize,
     header: bool,
@@ -764,10 +775,17 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
     for (n, row) in rows.iter_mut().enumerate().skip(1) {
         if file.author.hidden(n) {
             anyhow::ensure!(row.bands.is_empty() && !row.header, "mark on hidden row");
-            // Keep last monotone for searches by height. There is no
-            // baseline or pitch for this row.
-            row.last = previous.map_or(0, |(last, _)| last);
-            continue;
+            if file.author.hidden(n - 1) {
+                row.listing = ListingRow::Continuation;
+                // Keep last monotone for searches by height.
+                row.last = previous.unwrap().0;
+                continue;
+            }
+            let mut last = n;
+            while file.author.hidden(last + 1) {
+                last += 1;
+            }
+            row.listing = ListingRow::Omission(last);
         }
         // Centre the text among its marks. The gap between the nearest
         // tracks must exceed the difference in half-heights or a mark

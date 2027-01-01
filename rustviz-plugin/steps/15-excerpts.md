@@ -21,12 +21,13 @@ starting at its two slashes. Keep that row unless the whole helper leaves.
 * On the start of a `let`, `skip` requests all its binding columns.
   Omit a group only if it is closed under the full obligations below.
 * `// rustviz: hide` on the first line of an [eligible helper](19-hide.md)
-  omits both its code and its drawing. Otherwise the request has no
-  effect, even on a `let` that could have been skipped.
+  omits its code, its drawing and ordinary `//` lines immediately
+  above it. Otherwise the request has no effect, even on a `let`
+  that could have been skipped.
 * On an ineffective request or unknown keyword the author gets one
   diagnostic on the original line. A request which removes something
-  on the row is effective. There is no student-facing notice about
-  the request.
+  on the row is effective. Students see the range of missing rows.
+  The reason for a refusal goes only to the author.
 
 A `skip` can address several starts on its row. A function
 starts with its declaration, including visibility and independently
@@ -44,7 +45,8 @@ macro a call invokes. Even matching every printed name would leave
 the question of changed implementations open.
 
 Preserve the original coordinates. Omit the entire run of rows
-of a hidden helper. [The helper rule](19-hide.md)
+of a hidden helper with its comments. Adjacent runs share an
+unnumbered line giving the original range. [The helper rule](19-hide.md)
 requires an isolated declaration, without attached attributes, whose
 removal cannot give a surviving name another meaning. Elsewhere
 retain the prefix before a directive or the full row. The omitted
@@ -79,12 +81,14 @@ heading and a later interval starts too late. Compare the resulting
 set of decisions exactly. A false claim of a skipped function
 would otherwise lose a complete group without any notice.
 
-For `hide` the writer and reader share the [compiler test for
-eligibility](../src/steps/author/hide.rs). The writer checks the
-text before and after the function separately. The reader requires
-the entire run of rows, less whitespace and the directive, to equal
-the text of exactly one such compiler item. It checks the omitted
-rows, the owner and the set of refused requests. The [tests](page/hide.rs)
+For `hide` the writer and reader share the [compiler test](../src/steps/author/hide.rs)
+and [printed name check](../src/steps/author/printed.rs). Only the
+first declaration on a line could take the whole line. The writer
+checks the text on either side of the function separately and walks
+back over its comments. The reader matches the declaration rows,
+less whitespace and the directive, to the text of one compiler
+item and finds the comments by reading forward. It checks the
+omitted rows, the owner and the reason for each refusal. The [tests](page/hide.rs)
 compare the surviving arrows with `skip`, the refused requests with
 inert directives and the proposed borrows with rustc.
 

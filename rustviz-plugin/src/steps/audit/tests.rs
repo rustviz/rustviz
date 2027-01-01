@@ -2082,7 +2082,7 @@ fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
         let helper = records.iter().find(|r| r.name == "helper").unwrap();
         let line = helper.heading.first;
         let plan = &mut file.listing.author;
-        assert!(plan.refused_hides.remove(&line));
+        assert!(plan.refused_hides.remove(&line).is_some());
         plan.cuts.insert(line, crate::steps::author::Cut::Hidden);
         plan.owners
             .insert(helper.owner, Decision::Author { line, hidden: true });
@@ -2119,5 +2119,45 @@ fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
         let page = page::render(&file, &records);
         assert!(page.code_panel.contains("&lt;&amp;&gt;"));
         assert!(publish(tcx, &file, &records, page).is_err());
+    });
+}
+
+#[test]
+fn an_omission_accounts_for_the_entire_interval() {
+    with_compiler("92/a_comment_on_its_helper", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for change in ["missing", "range", "height", "address", "duplicate"] {
+            let mut bad = page::render(&file, &records);
+            let code = &mut bad.code_panel;
+            let doc = Document::parse(code).unwrap();
+            let node = doc
+                .descendants()
+                .find(|n| n.attribute("data-rv-kind") == Some("omission"))
+                .unwrap();
+            let range = node.range();
+            let marker = &code[range.clone()];
+            let replacement = match change {
+                "missing" => String::new(),
+                "range" => marker.replace("7 to 8", "6 to 8"),
+                "height" => marker.replace(
+                    &format!("y=\"{}\"", node.attribute("y").unwrap()),
+                    "y=\"50\"",
+                ),
+                "address" => marker.replace("<text ", "<text data-rv-line=\"7\" "),
+                "duplicate" => marker.repeat(2),
+                _ => unreachable!(),
+            };
+            assert_ne!(marker, replacement);
+            code.replace_range(range, &replacement);
+            Document::parse(code).unwrap();
+            assert!(publish(tcx, &file, &records, bad).is_err(), "{change}");
+        }
+        // Even a consistent drawing of the wrong interval must fail.
+        file.listing.author.cuts.remove(&7).unwrap();
+        let bad = page::render(&file, &records);
+        assert!(bad.code_panel.contains("takes ownership"));
+        assert!(publish(tcx, &file, &records, bad).is_err());
     });
 }

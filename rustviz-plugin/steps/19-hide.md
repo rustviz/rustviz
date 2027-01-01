@@ -103,10 +103,13 @@ imports made by expansion and for the edition prelude.
 Token trees deserve care. A macro can return a token as an
 expression even when its input looks like a declaration. Within
 a macro's input require unmistakable call syntax as well. For
-example in `assert!(compare_strings(a, b))` the identifier
-comes immediately after an opening parenthesis and immediately
-before the argument list, ignoring trivia. No import or
-declaration can give its name that position. An ambiguous
+example, in `assert!(compare_strings(a, b))` and
+`println!("{}", title())` the identifier starts an argument
+of a parenthesized list and immediately precedes its own argument
+list, ignoring trivia. No import or declaration can give its name
+that position. A comma alone is insufficient. In
+`enum Book { Plain, Illustrated() }` the apparent call after
+a comma is a variant in a braced list. An ambiguous
 occurrence keeps the helper. This sufficient test deliberately
 declines some other macro arguments and inactive calls.
 

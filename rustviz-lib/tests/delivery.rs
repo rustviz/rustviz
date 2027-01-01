@@ -378,6 +378,26 @@ fn accounting(
 fn moves_and_omissions_reach_the_library() {
     let examples = [
         (
+            "a_comment_on_its_helper",
+            include_str!("../../rustviz-plugin/steps/92/a_comment_on_its_helper.rs"),
+            (2, 1, 0),
+        ),
+        (
+            "two_titles",
+            include_str!("../../rustviz-plugin/steps/92/two_titles.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "borrow_a_ticket",
+            include_str!("../../rustviz-plugin/steps/92/borrow_a_ticket.rs"),
+            (2, 3, 0),
+        ),
+        (
+            "comments_and_strings",
+            include_str!("../../rustviz-plugin/steps/92/comments_and_strings.rs"),
+            (1, 1, 0),
+        ),
+        (
             "groups",
             include_str!("../../rustviz-plugin/steps/15/groups.rs"),
             (18, 0, 0),
