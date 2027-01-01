@@ -2,8 +2,9 @@
 //! phrase in order, including every article, negative, date and final
 //! stop. Only the fact vocabulary is common with the writer.
 use super::*;
+use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden,
+    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden, Line,
     Pointee, Product, ReadFor, Referent, Restriction, Supply, To, WriteFrom,
 };
 
@@ -296,7 +297,21 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn permission(&mut self, x: &str, limit: &Restriction) -> Result<()> {
+    // Recognize an offer only at this production in the grammar.
+    // An arbitrary string search would not identify its subject.
+    fn offer(&mut self, prefix: &str, allowed: Permissions) -> Result<bool> {
+        let present = self.0.starts_with(prefix);
+        ensure!(
+            present == allowed.offers_assignment(),
+            "missing or false assignment offer"
+        );
+        if present {
+            self.take(prefix)?;
+        }
+        Ok(present)
+    }
+
+    fn permission(&mut self, x: &str, limit: &Restriction, allowed: Permissions) -> Result<()> {
         let exclusive = matches!(limit.mutable, Some((_, BorrowKind::Mutable)));
         if !limit.through {
             if let Some((call, BorrowKind::Reserved)) = &limit.mutable {
@@ -310,20 +325,23 @@ impl Reader<'_> {
                     ". While it’s borrowed, you can only read {x} or borrow it immutably"
                 ))?;
             }
-        } else if exclusive {
-            if limit.replace {
-                self.take(format!(". You can reassign {x}, but you can’t move it"))?;
-            } else {
-                self.take(format!(". You can’t move {x}"))?;
-            }
-            self.take(" or read or write through it here")?;
         } else {
-            if limit.replace {
-                self.take(format!(". You can reassign {x} or read through it"))?;
+            let assign = self.offer(". You can reassign ", allowed)?;
+            if exclusive {
+                if assign {
+                    self.take(format!("{x}, but you can’t move it"))?;
+                } else {
+                    self.take(format!(". You can’t move {x}"))?;
+                }
+                self.take(" or read or write through it here")?;
             } else {
-                self.take(format!(". You can read through {x}"))?;
+                if assign {
+                    self.take(format!("{x} or read through it"))?;
+                } else {
+                    self.take(format!(". You can read through {x}"))?;
+                }
+                self.take(", but you can’t write through it or move it here")?;
             }
-            self.take(", but you can’t write through it or move it here")?;
         }
         Ok(())
     }
@@ -488,9 +506,112 @@ impl Reader<'_> {
         }
     }
 
+    fn line(&mut self, claim: &Line, allowed: Permissions) -> Result<()> {
+        use Line::*;
+        match claim {
+            Empty(x) => self.take(format!("{x} has no value yet"))?,
+            Full(x, t) => {
+                self.take(format!("{x} {} ", possession(t)))?;
+                self.noun(t, false, true)?;
+            }
+            Lost { name, line } => {
+                self.take(format!("{name} moved on L{line}, so you can’t use {name}"))?;
+                self.offer(" until you assign it a new value", allowed)?;
+            }
+            Shadow {
+                name,
+                value,
+                spelling,
+                by,
+            } => {
+                self.take(name)?;
+                match value {
+                    Hidden::Full => self.take(" has a value, but")?,
+                    Hidden::Empty => self.take(" has no value, and")?,
+                    Hidden::Moved(line) => self.take(format!(" moved on L{line}, and"))?,
+                }
+                self.take(format!(" here {spelling} means {by}"))?;
+            }
+            Reference(x, referent) | MutableReference(x, referent) => {
+                let mutable = matches!(claim, MutableReference(..));
+                self.take(x)?;
+                self.take(if mutable {
+                    " is a mutable reference to "
+                } else {
+                    " is an immutable reference to "
+                })?;
+                match referent {
+                    Referent::Local(owner) => self.take(owner)?,
+                    Referent::External(t) => self.object(t, false, false)?,
+                    Referent::Literal => self.take("a string literal")?,
+                }
+                if mutable {
+                    self.take(format!(". You can read or write through {x}"))?;
+                }
+            }
+            Borrowed {
+                restriction,
+                owner,
+                holders,
+                several,
+                until,
+                hidden,
+            } => {
+                if let Some((spelling, by)) = hidden {
+                    self.take(format!(
+                        "{owner} has a value, but here {spelling} means {by}. "
+                    ))?;
+                }
+                self.demands(owner, restriction, holders, hidden.is_some())?;
+                self.take(if *several {
+                    ". The last of these borrows"
+                } else {
+                    ". This borrow"
+                })?;
+                self.take(format!(" ends on L{until}"))?;
+                if hidden.is_none() {
+                    self.permission(owner, restriction, allowed)?;
+                }
+            }
+            Invalid {
+                name,
+                owner,
+                through,
+                cause,
+                line,
+                hidden,
+            } => {
+                self.subject(owner, *through)?;
+                self.take(match cause {
+                    Change::Move => " moved",
+                    Change::Assignment => " was reassigned",
+                    Change::End => " went out of scope",
+                    Change::Borrow | Change::Activation(_) | Change::Reservation => {
+                        " was borrowed mutably"
+                    }
+                    Change::SharedBorrow => " was borrowed immutably",
+                    Change::Read => " was read",
+                    Change::Update => " was updated",
+                })?;
+                if let Change::Activation(Some(call)) = cause {
+                    self.take(" once ")?;
+                    self.take(call)?;
+                    self.take("’s arguments were ready,")?;
+                }
+                self.take(format!(" on L{line}, so you can’t use {name}"))?;
+                self.offer(" until you assign it a new value", allowed)?;
+                if let Some((spelling, by)) = hidden {
+                    self.take(format!(", and here {spelling} means {by}"))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn sentence(&mut self, claim: &Claim) -> Result<()> {
         use Claim::*;
         match claim {
+            AtBreak(line, allowed) => self.line(line, *allowed)?,
             Function(f) => return self.take(f),
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {
@@ -531,9 +652,9 @@ impl Reader<'_> {
                     Kind::Value(_) | Kind::Shared(Ground::Str) | Kind::Mutable(Ground::Str) => {}
                     Kind::Shared(base) | Kind::Mutable(base) => {
                         if takes(&Kind::Value(base.clone())) {
-                            self.take(". You can’t move ")?;
-                            self.object(base, false, false)?;
-                            self.take(format!(" out through {x}"))?;
+                            self.take(". You can’t move the ")?;
+                            self.take(ground(base))?;
+                            self.take(format!(" out of *{x}"))?;
                         } else {
                             self.take(format!(". *{x} is "))?;
                             self.object(base, false, false)?;
@@ -570,20 +691,6 @@ impl Reader<'_> {
                 self.take(format!(" into {x}"))?;
             }
             Empty(x) => self.take(format!("{x} has no value yet"))?,
-            Full(x, t) => {
-                self.take(format!("{x} {} ", possession(t)))?;
-                self.noun(t, false, true)?;
-            }
-            Lost {
-                name,
-                line,
-                mutable,
-            } => {
-                self.take(format!("{name} moved on L{line}, so you can’t use {name}"))?;
-                if *mutable {
-                    self.take(" until you assign it a new value")?;
-                }
-            }
             Assigned(x, t) => {
                 self.take(format!("{x} is assigned "))?;
                 if matches!(t, Kind::Shared(Ground::Str)) {
@@ -655,20 +762,6 @@ impl Reader<'_> {
             TemporaryEnd(t, n) => {
                 self.take(format!("The temporary {}{}", spelled(t), suffix(*n)))?;
                 self.leaves(t, &Exit::Dropped)?;
-            }
-            Shadow {
-                name,
-                value,
-                spelling,
-                by,
-            } => {
-                self.take(name)?;
-                match value {
-                    Hidden::Full => self.take(" still has its value, but")?,
-                    Hidden::Empty => self.take(" has no value, and")?,
-                    Hidden::Moved(line) => self.take(format!(" moved on L{line}, and"))?,
-                }
-                self.take(format!(" here {spelling} means {by}"))?;
             }
             Borrow {
                 name,
@@ -806,81 +899,6 @@ impl Reader<'_> {
                 self.take(format!("{last} isn’t used after L{line}, so "))?;
                 self.end(owner, *access, *still)?;
             }
-            Reference(x, referent) | MutableReference(x, referent) => {
-                let mutable = matches!(claim, MutableReference(..));
-                self.take(x)?;
-                self.take(if mutable {
-                    " is a mutable reference to "
-                } else {
-                    " is an immutable reference to "
-                })?;
-                match referent {
-                    Referent::Local(owner) => self.take(owner)?,
-                    Referent::External(t) => self.object(t, false, false)?,
-                    Referent::Literal => self.take("a string literal")?,
-                }
-                if mutable {
-                    self.take(format!(". You can read or write through {x}"))?;
-                }
-            }
-            Borrowed {
-                restriction,
-                owner,
-                holders,
-                several,
-                until,
-                hidden,
-            } => {
-                if let Some((spelling, by)) = hidden {
-                    self.take(format!(
-                        "{owner} still has its value, but here {spelling} means {by}. "
-                    ))?;
-                }
-                self.demands(owner, restriction, holders, hidden.is_some())?;
-                self.take(if *several {
-                    ". The last of these borrows"
-                } else {
-                    ". This borrow"
-                })?;
-                self.take(format!(" ends on L{until}"))?;
-                if hidden.is_none() {
-                    self.permission(owner, restriction)?;
-                }
-            }
-            Invalid {
-                name,
-                owner,
-                through,
-                mutable,
-                cause,
-                line,
-                hidden,
-            } => {
-                self.subject(owner, *through)?;
-                self.take(match cause {
-                    Change::Move => " moved",
-                    Change::Assignment => " was reassigned",
-                    Change::End => " went out of scope",
-                    Change::Borrow | Change::Activation(_) | Change::Reservation => {
-                        " was borrowed mutably"
-                    }
-                    Change::SharedBorrow => " was borrowed immutably",
-                    Change::Read => " was read",
-                    Change::Update => " was updated",
-                })?;
-                if let Change::Activation(Some(call)) = cause {
-                    self.take(" once ")?;
-                    self.take(call)?;
-                    self.take("’s arguments were ready,")?;
-                }
-                self.take(format!(" on L{line}, so you can’t use {name}"))?;
-                if *mutable {
-                    self.take(" until you assign it a new value")?;
-                }
-                if let Some((spelling, by)) = hidden {
-                    self.take(format!(", and here {spelling} means {by}"))?;
-                }
-            }
             Contribute {
                 from,
                 position,
@@ -904,7 +922,7 @@ impl Reader<'_> {
 pub(super) fn check(claim: &Claim, text: &str) -> Result<()> {
     let mut input = Reader(text);
     let parsed = input.sentence(claim).and_then(|_| input.done());
-    if matches!(claim, Claim::Shadow { .. }) {
+    if matches!(claim, Claim::AtBreak(Line::Shadow { .. }, _)) {
         parsed.context("wrong hidden declaration or selected name")
     } else {
         parsed
@@ -954,16 +972,16 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::steps::words::examples::{readable, replaceable};
     use crate::steps::words::{Transfer as Behaviour, Whole};
     use std::rc::Rc;
 
     #[test]
     fn denying_a_permission_or_a_drop_changes_the_answer() {
-        let mutable = Claim::Lost {
+        let mutable = replaceable(Line::Lost {
             name: "x".into(),
             line: 12,
-            mutable: true,
-        };
+        });
         let v = Kind::Value(Ground::Whole(Rc::new(Whole {
             transfer: Behaviour::MoveWithDrop,
             name: "Vec<i32>".into(),
@@ -984,7 +1002,11 @@ mod tests {
             ),
             (Claim::Fixed("x".into()), "isn’t mut", "is mut"),
             (Claim::Heading("v".into(), v.clone()), "moved", "copied"),
-            (Claim::Full("v".into(), v.clone()), "Vec<i32>", "Box<i32>"),
+            (
+                readable(Line::Full("v".into(), v.clone())),
+                "Vec<i32>",
+                "Box<i32>",
+            ),
             (Claim::Parameter("v".into(), v.clone()), "moves", "copies"),
             (
                 Claim::Replaced("v".into(), v.clone()),
@@ -1004,20 +1026,22 @@ mod tests {
             ),
             (Claim::Return(unit), "is returned", "is dropped"),
             (
-                Claim::Invalid {
+                replaceable(Line::Invalid {
                     through: false,
-                    mutable: true,
                     name: "r".into(),
                     owner: "x".into(),
                     cause: Change::End,
                     line: 2,
                     hidden: None,
-                },
+                }),
                 "can’t",
                 "can",
             ),
             (
-                Claim::Reference("r".into(), Referent::External(Ground::String)),
+                readable(Line::Reference(
+                    "r".into(),
+                    Referent::External(Ground::String),
+                )),
                 "a String",
                 "a unit value",
             ),
@@ -1032,10 +1056,9 @@ mod tests {
                 "You can still change what it points to",
             ),
             (
-                Claim::Borrowed {
+                replaceable(Line::Borrowed {
                     restriction: Restriction {
                         through: true,
-                        replace: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,
                     },
@@ -1044,19 +1067,19 @@ mod tests {
                     several: false,
                     until: 8,
                     hidden: None,
-                },
+                }),
                 "you can’t move it",
                 "you can move it",
             ),
             (
-                Claim::Borrowed {
+                readable(Line::Borrowed {
                     restriction: Restriction::default(),
                     owner: "x".into(),
                     holders: vec!["r".into(), "r2".into(), "r3".into()],
                     several: true,
                     until: 4,
                     hidden: None,
-                },
+                }),
                 "r, r2",
                 "r2, r",
             ),

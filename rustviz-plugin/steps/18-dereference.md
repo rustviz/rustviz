@@ -175,8 +175,10 @@ long the original owner remains restricted.
 
 The supplier is independent and well typed. No proposed use
 extends past the statement. The copy has the same read
-conflicts as a short shared borrow through the pointer. Moving
-a non-Copy value out through either reference is forbidden.
+conflicts as a short shared borrow through the pointer. A direct
+read cannot move a non-Copy value out of `*r`. An operation
+such as `std::mem::take(r)` replaces the value. It is a call
+with its own effect on the object.
 The store requires exclusive access but leaves both
 initializations and all needed address paths available. The
 fresh ground replacement and its possible destruction add no

@@ -2,7 +2,7 @@
 //! that relation once from the actual suppliers. Then read the
 //! releases and the intervals between them as separate obligations.
 use super::*;
-use crate::steps::words::{BorrowedPlace, Readers};
+use crate::steps::words::{BorrowedPlace, Line, Readers};
 
 struct Loans<'a> {
     h: &'a Facts<'a>,
@@ -50,7 +50,7 @@ impl Loans<'_> {
         })
     }
 
-    fn reference(&self, slot: Slot, receipt: Id, links: &mut Vec<Site>) -> Result<Claim> {
+    fn reference(&self, slot: Slot, receipt: Id, links: &mut Vec<Site>) -> Result<Line> {
         let (h, f) = (self.h, self.f);
         let b = &f.bindings[slot];
         let r = h.shared.references.get(&receipt).context("no supplier")?;
@@ -80,9 +80,9 @@ impl Loans<'_> {
             }
         };
         Ok(if matches!(b.ty, Kind::Mutable(_)) {
-            Claim::MutableReference(b.label.clone(), target)
+            Line::MutableReference(b.label.clone(), target)
         } else {
-            Claim::Reference(b.label.clone(), target)
+            Line::Reference(b.label.clone(), target)
         })
     }
 
@@ -135,7 +135,7 @@ impl Loans<'_> {
         let (h, f) = (self.h, self.f);
         let mut runs = BTreeMap::<Slot, Vec<Id>>::new();
         for (id, end) in h.shared.ends.iter().enumerate() {
-            if let Holder::Storage { slot } = end.by {
+            if let Holder::Storage { slot, .. } = end.by {
                 runs.entry(slot).or_default().push(id)
             }
         }
@@ -205,10 +205,7 @@ impl Loans<'_> {
         let (h, f, file) = (self.h, self.f, self.file);
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
-            ensure!(
-                until.insert(e.issue, e.after).is_none(),
-                "two ends on a chain"
-            );
+            ensure!(until.insert(e.issue, e).is_none(), "two ends on a chain");
         }
         ensure!(
             until.keys().eq(h.shared.loans.keys()),
@@ -219,7 +216,7 @@ impl Loans<'_> {
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
             for (&issue, loan) in h.shared.loans.range(..gap.cut) {
-                if gap.cut <= until[&issue] {
+                if gap.cut <= until[&issue].after {
                     open.entry(loan.owner).or_default().insert(issue);
                 }
             }
@@ -235,7 +232,7 @@ impl Loans<'_> {
                 let other = answer.hidden_by.map(|s| &f.bindings[s]);
                 let hidden = other.map(|v| (b.spelling.clone(), v.label.clone()));
                 let mut links = vec![];
-                let claim = if let Some(lost) = answer.invalid {
+                let line = if let Some(lost) = answer.invalid {
                     let State::Full(receipt) = answer.state else {
                         bail!("empty reference")
                     };
@@ -419,9 +416,8 @@ impl Loans<'_> {
                             (Why::End, owner.scope.last, false)
                         }
                     };
-                    Claim::Invalid {
+                    Line::Invalid {
                         through,
-                        mutable: b.mutable,
                         name,
                         owner: owner.label.clone(),
                         cause,
@@ -430,16 +426,16 @@ impl Loans<'_> {
                     }
                 } else if !answer.demands.is_empty() {
                     let mut holders = vec![];
-                    let mut restriction = Restriction {
-                        replace: answer.assign,
-                        ..Default::default()
-                    };
+                    let mut restriction = Restriction::default();
                     let mut waiting = BTreeSet::new();
-                    let mut latest = None;
+                    let mut dates = BTreeMap::<Id, Id>::new();
                     let mut exclusive = None;
                     for d in &answer.demands {
                         let l = &h.shared.loans[&d.issue];
-                        let after = until[&d.issue];
+                        let after = until[&d.issue].after;
+                        let date = *h.through_use.get(&d.by).context("undated keeper")?;
+                        let end = dates.entry(d.issue).or_insert(date);
+                        *end = (*end).max(date);
                         ensure!(
                             l.owner == slot && d.issue < gap.cut && gap.cut <= after,
                             "wrong outstanding obligation"
@@ -508,7 +504,6 @@ impl Loans<'_> {
                                 let (name, path) = &c.calls[&call];
                                 links.push(*path);
                                 if !waiting.insert(call) {
-                                    latest = latest.max(Some(after));
                                     continue;
                                 }
                                 name.clone()
@@ -522,12 +517,21 @@ impl Loans<'_> {
                             ensure!(*kind == access.kind, "inconsistent mutable access");
                             names.push(label);
                         }
-                        latest = latest.max(Some(after));
                     }
-                    let last = latest.context("missing last demand")?;
+                    // Each issue has to agree on its own, even where
+                    // the sentence gives only the last of several ends.
+                    for (issue, &date) in &dates {
+                        let end = until[issue];
+                        let usage = match end.by {
+                            Holder::Storage { last, .. } => last,
+                            Holder::Named { .. } | Holder::Argument { .. } => end.after,
+                        };
+                        ensure!(date == usage, "keepers disagree on the end of a borrow");
+                    }
+                    let last = *dates.values().max().context("missing last demand")?;
                     links.push(self.last_token(last)?);
                     ensure!(!blocked || holders.is_empty(), "incompatible loans");
-                    Claim::Borrowed {
+                    Line::Borrowed {
                         restriction,
                         owner: name,
                         holders,
@@ -541,7 +545,7 @@ impl Loans<'_> {
                         State::Full(_) => Hidden::Full,
                         State::Empty => Hidden::Empty,
                     };
-                    Claim::Shadow {
+                    Line::Shadow {
                         name,
                         value,
                         spelling: b.spelling.clone(),
@@ -549,18 +553,18 @@ impl Loans<'_> {
                     }
                 } else {
                     match answer.state {
-                        State::Empty => Claim::Empty(name),
-                        State::Moved(id) => Claim::Lost {
+                        State::Empty => Line::Empty(name),
+                        State::Moved(id) => Line::Lost {
                             name,
                             line: h.events[id].row,
-                            mutable: b.mutable,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
                             self.reference(slot, receipt, &mut links)?
                         }
-                        State::Full(_) => Claim::Full(name, b.ty.clone()),
+                        State::Full(_) => Line::Full(name, b.ty.clone()),
                     }
                 };
+                let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
                 let mut word =
                     Sentence::at(Fact::Gap(i, slot), claim, b.token).to(other.map(|v| v.token));
                 for site in links {
@@ -679,9 +683,10 @@ impl Loans<'_> {
             let label = f.bindings[owner].label.clone();
             let mut sign = vec![];
             let (word, from) = match l.by {
-                Holder::Storage { slot } => {
+                Holder::Storage { slot, last } => {
                     ensure!(
                         slot == owner
+                            && last > l.after
                             && access.through
                             && matches!(h.events[l.after].action,Action::Retire {slot:s} if s==owner),
                         "false storage end"

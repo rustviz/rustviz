@@ -68,9 +68,13 @@ with no hover and fields omitted in the serialized trace.
 | Every break with its first and last row, cut and active slots | Whole-body token stream, complete item extents and operation positions |
 | State at exit, reference suppliers, loans and their parents | [Installations and uses](../src/steps/audit/contract/basis/chains.rs) |
 | First loss and the affected link of every reference, including absence | [Next incompatible access](../src/steps/audit/contract/basis/conflicts.rs) |
-| Waiting operands, each loan end and its witness | The intervals of all holders on all paths from suppliers |
-| Contents and grants of write access at calls | [Objects and versions](../src/steps/audit/contract/basis/contents.rs) |
+| Waiting operands, each restriction end and its witness, including a later demand across the close | The intervals of all holders on all paths from suppliers and a reverse scan over deliveries between holders |
+| Objects reached by references, contents and grants of write access at calls | [Objects and versions](../src/steps/audit/contract/basis/contents.rs) |
 | Readers at a reservation and all answers at a break | [Permissions](../src/steps/audit/contract/basis/permissions.rs), including state, lookup, exact keepers, loss, read, exclusive borrow, move, assignment and both accesses through a mutable reference |
+
+The [sentence tables below](#b-and-f--what-the-sentences-assert)
+give the next comparison, from these answers to the words and
+their linked ranges.
 
 Only the resulting `Facts` enter the contract and geometry
 checks. Adding a field to `History` breaks the exhaustive
@@ -124,7 +128,7 @@ a parent's loan without keeping the parent **name** in use.
 Take the maximum last event separately for each issue. On a
 tie at a call take its last contributing operand. Cap that
 maximum at the retirement of this issue's base. This gives the
-end and its witness even if the interval contains no break.
+restriction end and its witness even if the interval contains no break.
 Conversely at each break the resulting open issues must be
 exactly the projection of the due holders. Check both the full
 ordered lists and this projection. Just before a reservation
@@ -153,6 +157,175 @@ reference left to extend. The prefix before a break now decides
 loss or absence of loss independently of the answer proposed
 for that break. Apply [16](16-exclusive.md#checking-an-answer-from-the-events)
 to the actual slot, outstanding demands and suffix uses.
+
+## C · Two dates for one issue
+
+In [across](19/last_use.rs), q holds a borrow of what r
+points to. At line 8 there ceases to be a place `*r` to
+restrict. At line 9 q still writes to x. The question about
+the place and the sentence about the borrow have different
+subjects.
+
+For issue i let U(i) be the last event demanding i by any of
+the paths above. Let R(i) be the earlier of U(i) and retirement
+of the base of i, taking an absent retirement as infinity.
+These dates are **events**, ordered by evaluation. Printed row
+numbers need not increase. The restriction, its effect on edit
+answers and its closing mark use R. The sentence “this borrow
+ends” at a break uses U. When R precedes U, record both in
+the storage end. Charge the end of the restriction at the
+intermediate pointer's closing dot. Do not draw a return to a
+column after it has closed.
+
+* The [source walk](../src/steps/values/carriers.rs) records
+  the last demand before capping at retirement.
+* The [instruction walk](../src/steps/replay/loans.rs) checks
+  the actual kill against the complete borrow set. Independently
+  take the latest use of any carrier with that compiler loan
+  on its path, including operands in formatting storage. The
+  path still records this supplier after the kill. Require a
+  later instruction and recover its demanding event from the
+  named receipt or last contributing argument there.
+* The [page reader](../src/steps/audit/contract/basis/chains.rs)
+  takes the end of the union of the holder intervals for U,
+  and checks the retirement separately. Equality of the whole
+  record is required even for an issue with no intervening line.
+
+There is a second way to read the date at a break. Give a
+waiting operand the completion of its call. Give a receipt its
+last direct use, or installation if unused. Give it also the
+dates of all the references subsequently supplied from it,
+including by copy, move and reborrow. Take the maximum, D(h),
+for each such holder h. No reference comes back from a call,
+and a delivery into a name has an earlier supplier. Thus a
+reverse traversal of installations suffices. This computation
+uses neither loan ends nor the parent relation.
+
+**Claim.** At any break where i restricts its base,
+
+```text
+U(i) = max { D(h) | h is a keeper of i at this break }.
+```
+
+Take a future demand for i. If its holder is already present,
+its interval crosses the break. Otherwise follow the deliveries
+back to the break. Each supplier passes on all the earlier
+issues the delivery needs. There is no unaccounted reference
+in flight at a break by [19](19-pointers.md). Thus one of the
+present keepers reaches that demand. Conversely a later use
+of a keeper or of any reference derived from it requires
+every issue the keeper carries. In particular a reborrow, a
+move into another name and the formatting of the reference
+itself all continue that demand. A saved operand has just the
+one continuation. This proves both inequalities.
+
+The [comparison](../src/steps/audit/contract/loans.rs) requires
+the equality separately for **every** open issue before taking
+the last of several ends. It links the use, including the call
+name for completion. Listing all pairs of columns is unnecessary.
+One date per receipt or saved operand gives equal contributions
+to every column that names it. Equal groups imply equal last
+events. A larger group can have a later end. In `another` just
+above line 18, the lines for p and r both name q. Each links
+to line 20 via last. The line for x also names p and links to
+line 21. Grouping by spelling would confuse separate calls
+with the same name. Each comparison fits within the existing
+visits to deliveries, carrier paths and keeper lists, with
+ordered lookups by identity.
+
+## B and F · What the sentences assert
+
+Fix the answer for one break and one column. All edits below
+are alternatives, one independent statement with a well-typed
+operand of sufficient lifetime. In [either](19/one_statement.rs)
+before line 47, either push in the comment works. Inserting
+both, in the order shown, gives a later use of r across the
+first push. The answer to the first question then changes.
+
+An editable line has its own [vocabulary](../src/steps/words.rs)
+`Line`. The checker rejects an event sentence at a break and a
+line sentence on a dot. Every editable line carries [permissions](../src/steps/answer.rs) obtained
+from a whole answer. Only this module can construct them.
+In particular, neither the explanation of a loss nor the
+description of a restriction takes a mutability flag to
+authorize reassignment. The [check of assertions](../src/steps/audit/contract/statements.rs)
+walks the breaks against **all** columns before excerpts. It
+matches the line forms exhaustively and checks the permissions
+against the independently derived answer at that exact break.
+A genuine permission from another line is insufficient.
+
+The [grammar](../src/steps/audit/speech.rs) consumes every
+word of the delivered text against the resulting obligation.
+It recognizes reassignment offers only at their position in
+the sentence and requires presence exactly where offered.
+[Captions](../src/steps/audit/captions.rs) bind these words to
+the fact number, visible title and exact source ranges. The
+table gives the predicates for each family of line phrases.
+Names and types stand for their checked spellings. In each row
+the assertion check and grammar apply in addition to the more
+specific comparison named there.
+
+| Phrase | What must be true | Where compared |
+|---|---|---|
+| “has no value yet” | Empty, visible and unreadable. This says nothing about the first assignment. | `Empty` against state and lookup |
+| “holds”, “owns” | A visible readable ground value of the displayed type. “Owns” uses the destruction class. | `Full` and the heading's type |
+| “has a value”, “has no value”, “moved on L…” beside a hidden name | Full, empty or moved at the stated event. A full slot can contain new contents. | `Shadow`, or `Borrowed` for a full slot with keepers |
+| “here x means x₂” | The named later declaration wins lookup. No edit using x names the older slot. | `hidden_by` and the two linked declarations |
+| “is an immutable reference”, “is a mutable reference”, “to …” | An available reference of that kind, with this local object, incoming referent or literal. | `Reference` and `MutableReference` against the [object table](../src/steps/audit/contract/basis/contents.rs) used for stores and calls |
+| “you can read or write through r” | Both through answers are yes. | `MutableReference` |
+| “moved on L…”, “so you can’t use …” | The last occupant moved. No read, exclusive borrow, move or through access works. | `Lost` and the move event |
+| “moved”, “was reassigned”, “went out of scope”, “was updated”, “was read”, “was borrowed …”, “once … arguments were ready” causing loss | The first incompatible operation on the required chain, with its subject, kind and date. No use of this pointer works. | `Invalid`, [first conflict](../src/steps/audit/contract/basis/conflicts.rs) and [witness](../src/steps/audit/contract/loans.rs) |
+| “borrowed … by”, “still borrowed … through”, “has reserved” | All the named holders and waiting calls, the right kind of issue and the right place. A shared child can require a mutable ancestor. | `Borrowed` and the receipt, operand and issue checks in `Loans::gaps` |
+| “this borrow ends”, “the last of these borrows ends” | One or several distinct issues respectively. The stated row contains the last demand for this group. | Both derivations of U above |
+| “you can’t use … here” on the owner | An active exclusive issue on that slot prevents every use and assignment. | `Borrowed`, read, exclusive access, move and assignment |
+| “until … begins”, “while it’s borrowed”, “only read … or borrow it immutably” | A reservation or shared restriction on the variable. Short shared access works. Exclusive access, moving and replacement fail. | `Borrowed` and the [phase table](16-exclusive.md#b--which-edits-work) |
+| “can’t move … or read or write through”, “can read through … but …” | No move and no write through the pointer. The first forbids a through read, the second permits it. | `Borrowed` against `take` and both `through` answers |
+| “until you assign it a new value”, “you can reassign” | `assign` is yes **here**. The assignment replaces the slot, even when access to the old value fails. | `Lost`, `Invalid` and `Borrowed`, plus `Reader::offer` |
+
+At a lost value or invalid reference give the offer when
+assignment works. Give it also on a visible pointer with a
+restriction through it when assignment works. Omit both forms
+for a parameter of type `&mut T`. Its incoming lifetime may
+require much more than a fresh local. The omission leaves
+the assignment question unchanged.
+
+For example, try `r = &mut y;` just before `*q += 1;` in
+[incoming and local](19/one_statement.rs). The value parameter
+y lives long enough for the local r. In `incoming` it would
+have to live for the caller's lifetime (E0597). Even in `local`,
+`r = &mut 5;` fails here (E0716). The later use of q requires
+the replacement to outlive the temporary. The same statement
+works one line later. Each offer concerns the left side with
+a suitable right side. Silence leaves that question open.
+
+Likewise a heading gives the transfer mode
+of the type. Whether an extra move *here* works depends on
+the suffix too.
+
+### Facts away from statement breaks
+
+| Phrase family | What it asserts and where compared |
+|---|---|
+| Type, “can be moved”, “can be copied”, “isn’t mut”, scope and numbered names | A property of the declaration, type or lookup order. [Declarations](../src/steps/audit/contract.rs) check these against bindings and source, including the semicolon. |
+| “reading it makes a copy”, “can’t move the … out of `*r`” | The transfer mode of the pointee and the [rule for a direct read](18-dereference.md). This says nothing about calling a function that replaces the contents. |
+| Entry, installation, move, copy, calculation, transfer across a block, result and return, “isn’t kept” | The named operation, receipt, consumer and type in the [contract](../src/steps/audit/contract.rs). “Point to the same value” at a copy means the same referent then. |
+| “through …”, “what … points to”, “old value … dropped first” | Pointer and object, mode of access, saved input and preceding destruction, if any. See [indirect accesses](../src/steps/audit/contract/indirect.rs) and the object table. |
+| Part of a construction, field number, variant, empty vector, finished result | The supplied operand, product and destination of the [checked construction](../src/steps/audit/contract/construction.rs). A type alone cannot establish the variant or emptiness. |
+| Borrow, reborrow, weakening, reservation, allowed readers, activation, return and surviving borrow | Place and issue, effective argument, live predecessors, phase or particular release. [Loan checks](../src/steps/audit/contract/loans.rs) distinguish a closing pointer's storage from the surviving object. |
+| “goes out of scope”, destruction and temporary | Lexical close, exit state and the actual named or temporary drop, checked by the contract. |
+| Function name and “Not drawn” | The linked call or the [inventory and exclusion evidence](../src/steps/audit/listing.rs). |
+
+There is **no** answer for preservation of a value since the
+last named installation. A store through a second name can
+replace it and a call with write access can leave the outcome
+unknown. The former “still has its value” would require such
+an answer. There is also no general answer for a particular
+replacement expression, for a sequence of edits or for which
+facts a student will infer. The [key](19-key.md) and the
+English interpretation in the tables remain explicit premises.
+A new line form forces a decision in the writer, grammar and
+assertion check. No type system here detects a change of
+English meaning made in concert in all three.
 
 ## D2, E and F · Refusing a consistent mistake
 

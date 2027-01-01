@@ -293,7 +293,7 @@ impl Copy for Token {}
             "{claim}"
         );
         assert_eq!(
-            claim.contains("You can’t move a Token out through r."),
+            claim.contains("You can’t move the Token out of *r."),
             !copy,
             "{claim}"
         );

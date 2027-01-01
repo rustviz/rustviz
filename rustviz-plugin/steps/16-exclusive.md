@@ -305,10 +305,13 @@ that place, but listing just the uses of the referent would
 undercount the uses of r. In `through`, at either break in the
 block, try `let _ = &r;` as well as `let _ = &*r;`. The first
 takes the address of the pointer itself. It needs no dereference.
-Reassigning a mutable r still works. Give it a fresh String before
-line 38. Writing through the replacement is legal too. The original
-address remains saved. A hidden name gets the shadowing explanation
-in place of an offer to use it.
+A replacement of sufficient lifetime for a mutable r still
+works. The original address remains saved. Since r in this
+example is an incoming mutable reference, an ordinary fresh
+local would be too short-lived. The [offer](19-answers.md)
+is left out. Compare `incoming` and `local` in
+[one_statement](19/one_statement.rs). A hidden name gets the
+shadowing explanation in place of an offer to use it.
 
 ### Checking an answer from the events
 

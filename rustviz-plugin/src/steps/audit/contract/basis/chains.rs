@@ -237,6 +237,52 @@ impl Basis<'_> {
         })
     }
 
+    // A second route to the date in a sentence. Follow deliveries
+    // between holders, without consulting issues, paths or storage
+    // ends. Each operand is a leaf. Each named receipt can supply
+    // later receipts, so propagate their dates in reverse order.
+    pub(super) fn through_use(
+        &self,
+        s: &Sources,
+        arguments: &BTreeMap<Id, Waiting>,
+    ) -> Result<BTreeMap<Holder, Id>> {
+        let mut dates = BTreeMap::new();
+        let mut last = s.last.clone();
+        let extend = |last: &mut BTreeMap<Id, Id>, source: Id, date| -> Result<()> {
+            let (Read { receipt, .. } | Borrow { receipt, .. }) = self.events[source].action else {
+                bail!("not a reference operand");
+            };
+            if s.references.contains_key(&receipt) {
+                let end = last.get_mut(&receipt).context("missing pointer use")?;
+                *end = (*end).max(date);
+            }
+            Ok(())
+        };
+        for (&operand, &Waiting { call, .. }) in arguments {
+            let end = call - 1; // Complete, checked by coverage
+            dates.insert(Holder::Argument { operand, call }, end);
+            extend(&mut last, operand, end)?;
+        }
+        for (&receipt, r) in s.references.iter().rev() {
+            let end = last.get(&receipt).copied().unwrap_or(receipt);
+            dates.insert(
+                Holder::Named {
+                    slot: r.slot,
+                    receipt,
+                },
+                end,
+            );
+            if let Write {
+                input: Input::From(source),
+                ..
+            } = self.events[receipt].action
+            {
+                extend(&mut last, source, end)?;
+            }
+        }
+        Ok(dates)
+    }
+
     pub(super) fn coverage(&self, s: &Sources) -> Result<Coverage> {
         let mut held = Held::new();
         let mut arguments = BTreeMap::new();
@@ -335,7 +381,7 @@ impl Basis<'_> {
         for (issue, (after, by)) in final_use {
             let slot = s.loans[&issue].owner;
             let (after, by) = match s.retired.get(&slot) {
-                Some(&at) if at < after => (at, Holder::Storage { slot }),
+                Some(&at) if at < after => (at, Holder::Storage { slot, last: after }),
                 _ => (after, by),
             };
             ends.push(LoanEnd { issue, after, by });
