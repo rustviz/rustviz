@@ -140,8 +140,11 @@ pub(super) fn method<'tcx>(
             [_] => {
                 (string || vector)
                     && shared
-                    && tcx.item_name(id) == rustc_span::sym::len
-                    && dest == tcx.types.usize
+                    && match tcx.item_name(id).as_str() {
+                        "len" => dest == tcx.types.usize,
+                        "is_empty" => dest == tcx.types.bool,
+                        _ => false,
+                    }
             }
             [_, extra] if reserved && dest.is_unit() => {
                 (string

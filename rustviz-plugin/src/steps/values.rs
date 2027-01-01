@@ -10,6 +10,7 @@ use super::{
 };
 use serde::Serialize;
 
+mod boolean;
 mod carriers;
 mod choices;
 
@@ -318,7 +319,7 @@ impl Frame<'_> {
     // An immediate choice fills the operand before closing the arm.
     // Its consumer can be an assignment or a later call.
     fn operand(&mut self, e: &Expr) -> Check<Pending> {
-        if let Form::Choose { .. } = &e.form {
+        if e.arm_result() {
             self.branch(e, e.site, Delivery::direct(Destination::Temporary(e.site)))?
                 .ok_or(Error::MissingResult)
         } else {
@@ -700,7 +701,8 @@ impl Frame<'_> {
     fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
         let Form::Choose {
             test,
-            negated,
+            dispatch,
+            reversed,
             arms,
             outgoing,
         } = &e.form
@@ -714,11 +716,14 @@ impl Frame<'_> {
         }
         .input;
         let index = self.turns.len();
-        let arm = self.prefix.get(index).copied().unwrap_or(0);
+        let fixed = self.determined(arms[0].label, test, *reversed, &input);
+        let arm = fixed
+            .or_else(|| self.prefix.get(index).copied())
+            .unwrap_or(0);
         let fork = Fork {
             extent: e.site,
             join: e.ungrouped.last,
-            test: negated.unwrap_or(test.site),
+            test: *dispatch,
             arms: arms
                 .iter()
                 .map(|a| Arm {
@@ -728,12 +733,23 @@ impl Frame<'_> {
                 .collect(),
         };
         self.turns.push(Turn {
+            determined: fixed.is_some(),
             fork,
             arm,
             input,
             start: self.events.len(),
             end: 0,
         });
+        let selected = arms.get(arm).ok_or(Error::Choices)?;
+        if let Label::Right(op) = arms[0].label {
+            let right = selected
+                .body
+                .as_ref()
+                .map(|body| self.eval(body))
+                .transpose()?;
+            self.turns[index].end = self.events.len();
+            return self.boolean(e, op, right, dest);
+        }
         // Testing a temporary inspects the tag and leaves the
         // whole value to be destroyed. In 2024 the failure edge
         // of an if let leaves that scope before the next arm.
@@ -774,7 +790,7 @@ impl Frame<'_> {
         }
         dest.through_choice = e.ty != Kind::UNIT;
         let (dest, after_join) = dest.deferred(*outgoing);
-        let mut pending = match &arms.get(arm).ok_or(Error::Choices)?.body {
+        let mut pending = match &selected.body {
             Some(body) => self.arm(body, dest)?,
             None => match dest.destination {
                 Destination::Operand => Some(Pending {
@@ -1024,9 +1040,12 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
                 test: t.fork.test,
                 arm: t.arm,
                 arity: t.fork.arms.len(),
+                determined: t.determined,
             })
             .collect();
-        let next = via.iter().rposition(|c| c.arm + 1 < c.arity);
+        let next = via
+            .iter()
+            .rposition(|c| !c.determined && c.arm + 1 < c.arity);
         if let Some(i) = next {
             prefix = via[..=i].iter().map(|c| c.arm).collect();
             prefix[i] += 1;

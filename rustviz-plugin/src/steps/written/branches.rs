@@ -173,22 +173,24 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Match, at));
         }
         self.references.join(installed);
-        self.choice(ungrouped, test, None, arms)
+        self.choice(ungrouped, test.site, false, test, arms)
     }
 
-    fn choice(
+    pub(super) fn choice(
         &mut self,
         ungrouped: Site,
+        dispatch: Site,
+        reversed: bool,
         test: Box<Expr>,
-        negated: Option<Site>,
         arms: Vec<Alternative>,
     ) -> Check<Form> {
         self.branching = true;
-        self.charge(negated.unwrap_or(test.site));
+        self.charge(dispatch);
         *self.transfers.entry(ungrouped.last).or_default() += 1;
         Ok(Form::Choose {
             test,
-            negated,
+            dispatch,
+            reversed,
             arms,
             outgoing: None,
         })
@@ -218,7 +220,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
         }
         let contains_let = has_let(test)?;
-        let mut negated = None;
+        let dispatch = self.file.written(test.span)?;
+        let mut reversed = false;
         let (test, first) = if let E::Let(l) = test.kind {
             self.plain(test)?;
             let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
@@ -239,17 +242,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             // place. A ! in another position is a different case.
             let mut operand = test;
             while let E::Unary(hir::UnOp::Not, arg) = operand.kind {
-                let whole = self.plain(operand)?;
-                let inner = self.file.ungrouped(operand)?;
-                let at = operand.span.lo() + BytePos((inner.start - whole.start) as u32);
-                if self.types.type_dependent_def_id(operand.hir_id).is_some()
-                    || !self.types.expr_ty(arg).is_bool()
-                    || !self.file.snippet(inner).starts_with('!')
-                    || !self.bangs.remove(&at)
-                {
-                    return Err((Expression, operand.span));
-                }
-                negated.get_or_insert(whole);
+                self.bang(operand, arg)?;
+                reversed = !reversed;
                 operand = arg;
             }
             (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
@@ -260,8 +254,13 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.references.join(installed);
         self.choice(
             ungrouped,
+            if first == Label::Then {
+                dispatch
+            } else {
+                test.site
+            },
+            reversed,
             test,
-            negated,
             vec![
                 Alternative {
                     label: first,
@@ -302,9 +301,9 @@ impl Cost {
 }
 
 // A result position passes the same destination to every tail.
-// For an assignment or argument this is a temporary. Computations
-// and tests remain straight. A call holding a reference in its list
-// of arguments cannot enclose a choice during their evaluation.
+// For an assignment or argument this is a temporary. An ordinary
+// arm result still needs its own destination. A short circuit in
+// an operand only produces a Boolean.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
@@ -322,6 +321,7 @@ impl Position {
     }
 }
 
+mod outcomes;
 fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
         Form::Mention { body, .. } => {
@@ -330,7 +330,16 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             expression(body, position)
         }
-        Form::Choose { test, arms, .. } => {
+        Form::Choose {
+            test,
+            arms,
+            reversed,
+            ..
+        } => {
+            if let Label::Right(op) = arms[0].label {
+                let yes = expression(arms[0].body.as_ref().unwrap(), position.operand())?;
+                return Ok(outcomes::test(test)?.choose(op.continues(), yes, Cost::ONE));
+            }
             let reason = match (&arms[0].label, position) {
                 (Label::Case { .. }, Position::Argument) => return Err((MatchArgument, e.site)),
                 (_, Position::Argument) => return Err((IfArgument, e.site)),
@@ -349,17 +358,27 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             {
                 return Err((reason, e.site));
             }
-            expression(test, Position::Operand)?;
             let mut cost = Cost::default();
+            let mut first = None;
             for arm in arms {
                 let n = match &arm.body {
                     Some(b) if b.ty == e.ty => expression(b, position)?,
                     None if position == Position::Unit => Cost::ONE,
                     _ => return Err((reason, e.site)),
                 };
-                cost.arm(n);
+                if arms[0].label == Label::Then && first.is_none() {
+                    first = Some(n);
+                } else {
+                    cost.arm(n);
+                }
             }
-            Ok(cost)
+            if let Some(yes) = first {
+                Ok(outcomes::test(test)?.choose(!reversed, yes, cost))
+            } else {
+                let mut result = expression(test, Position::Operand)?;
+                result.then(cost);
+                Ok(result)
+            }
         }
         // The adjustments, modes and supplier of a pointer are
         // checked on the straight piece that creates it. A block
@@ -373,22 +392,20 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // closed operand, including at the end of an arm.
         Form::Format { .. } => Ok(Cost::ONE),
         Form::Build { fields, .. } => {
-            // Each contribution is evaluated once, left to right.
-            // The delivery of the assembled whole can itself be a
-            // choice result, but no partial product spans a decision.
+            let mut cost = Cost::ONE;
             for input in fields {
-                expression(&input.value, position.operand())?;
+                cost.then(expression(&input.value, position.operand())?);
             }
-            Ok(Cost::ONE)
+            Ok(cost)
         }
         Form::Call { args, .. } => {
             // An earlier argument can wait through a later choice.
-            // On this step no saved address crosses that choice.
+            // An ordinary selected result needs its own temporary.
             let borrowed = args.iter().any(|a| a.ty.is_reference());
             let mut cost = Cost::ONE;
             for arg in args {
                 let at = match &arg.form {
-                    Form::Choose { arms, .. } if borrowed => {
+                    Form::Choose { arms, .. } if arg.arm_result() && borrowed => {
                         return Err((
                             match arms[0].label {
                                 Label::Case { .. } => MatchWithReference,
@@ -398,7 +415,8 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
                         ))
                     }
                     Form::Choose { .. }
-                        if matches!(position, Position::Result | Position::Unit)
+                        if arg.arm_result()
+                            && matches!(position, Position::Result | Position::Unit)
                             && arg.ty != Kind::UNIT =>
                     {
                         Position::Result
@@ -410,10 +428,11 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             Ok(cost)
         }
         Form::Calculate { args, .. } => {
+            let mut cost = Cost::ONE;
             for arg in args {
-                expression(arg, position.operand())?;
+                cost.then(expression(arg, position.operand())?);
             }
-            Ok(Cost::ONE)
+            Ok(cost)
         }
         Form::Assign { value, target }
             if position == Position::Unit

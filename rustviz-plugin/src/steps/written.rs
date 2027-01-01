@@ -1,5 +1,6 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod boolean;
 mod borrowing;
 mod branches;
 mod construction;
@@ -200,10 +201,11 @@ pub(super) enum Form {
         body: Box<Expr>,
     },
     Choose {
-        /// The switch can test the inner operand of one or more
-        /// written ! operators. Retain the complete condition too.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        negated: Option<Site>,
+        /// A condition, a match subject or the exact logical operator.
+        dispatch: Site,
+        /// Leading negations of an if exchange its two destinations.
+        #[serde(skip)]
+        reversed: bool,
         test: Box<Expr>,
         arms: Vec<Alternative>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -1272,6 +1274,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                 // The leading minus dates the value. Include its
                 // operand in the link, even when it starts later.
                 Form::Literal(ungrouped)
+            }
+            E::Unary(hir::UnOp::Not, arg) => self.not(e, arg)?,
+            E::Binary(op, left, right)
+                if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) =>
+            {
+                self.logical(e, ungrouped, op, left, right)?
             }
             E::Unary(hir::UnOp::Neg, _) | E::Binary(..) | E::AssignOp(..) => {
                 self.calculation(e, ty.clone())?

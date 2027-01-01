@@ -88,7 +88,7 @@ pub(super) struct Visit {
     /// Instruction on the real edge into the arm, beyond any
     /// empty pre-binding block with an imaginary successor.
     pub(super) entry: usize,
-    after: usize,
+    pub(super) after: usize,
     join: BasicBlock,
 }
 
@@ -100,6 +100,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         targets: &mir::SwitchTargets,
     ) -> Check<BasicBlock> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
+        if edge.determined {
+            return Err(Error::Choices);
+        }
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
         let input = if let Some(test) = &switch.matching {
@@ -152,8 +155,39 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
         } else {
             let span = self.body[bb].terminator().source_info.span;
-            self.operand(discr, span)?.input
+            let operand = self.operand(discr, span)?;
+            self.tested_boolean(edge.test, Some(operand))?
         };
+        self.enter(edge, fork, input, next, switch.join);
+        // One physical edge can finish several short circuits. Do
+        // not take another runtime decision for their consequences.
+        while self
+            .outline
+            .tests
+            .front()
+            .is_some_and(|(c, _)| c.determined)
+        {
+            let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
+            let input = self.tested_boolean(edge.test, None)?;
+            let consumer = self
+                .program
+                .switches
+                .values()
+                .find(|s| s.test == edge.test)
+                .ok_or(Error::Choices)?;
+            self.enter(edge, fork, input, next, consumer.join);
+        }
+        Ok(next)
+    }
+
+    fn enter(
+        &mut self,
+        edge: Choice,
+        fork: Fork,
+        input: Input,
+        next: BasicBlock,
+        join: BasicBlock,
+    ) {
         self.open.push(self.turns.len());
         let candidate = self.body[next].statements.is_empty()
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
@@ -161,16 +195,16 @@ impl<'tcx> Machine<'_, 'tcx> {
             first: self.path.len(),
             entry: self.path.len() + usize::from(candidate),
             after: 0,
-            join: switch.join,
+            join,
         });
         self.turns.push(Turn {
+            determined: edge.determined,
             fork,
             input,
             arm: edge.arm,
             start: self.events.len(),
             end: 0,
         });
-        Ok(next)
     }
 
     // Consume the actual anonymous enum place. A match must
@@ -226,6 +260,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             let visit = &mut self.visits[i];
             if visit.join != bb {
                 break;
+            }
+            if matches!(self.turns[i].fork.arms[0].label, Label::Right(_)) {
+                self.join_boolean(i)?;
+                continue;
             }
             visit.after = self.path.len();
             let turn = &mut self.turns[i];
@@ -372,6 +410,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         let mut first = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
         let mut last = self.path.len().checked_sub(1).ok_or(Error::Order)?;
+        let mut entry = None;
         let mut join = None;
         for (turn, visit) in turns.iter().zip(&self.visits) {
             if g.first > turn.fork.extent.last {
@@ -383,6 +422,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 .is_some_and(|arm| arm.first < g.first && g.last <= arm.last)
             {
                 first = first.max(visit.entry);
+                entry = Some(visit.entry);
                 last = last.min(visit.after);
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
             }
@@ -457,6 +497,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             first,
             last,
             steady_through,
+            entry,
             join,
         })
     }
@@ -482,7 +523,10 @@ pub(super) struct Bracket {
     pub first: usize,
     pub last: usize,
     pub steady_through: usize,
-    // At this index we must stop *on* the selected incoming edge.
+    // At an arm boundary use the selected incoming edge. In
+    // particular a direct bypass and the end of a second test
+    // can have different first positions before a shared block.
+    entry: Option<usize>,
     join: Option<usize>,
 }
 
@@ -492,7 +536,7 @@ impl Bracket {
             return Err(Error::Order);
         }
         let loc = path.get(at).ok_or(Error::Order)?;
-        if self.join == Some(at) {
+        if self.join == Some(at) || self.entry == Some(at) {
             let prev = path
                 .get(at.checked_sub(1).ok_or(Error::Order)?)
                 .ok_or(Error::Order)?;

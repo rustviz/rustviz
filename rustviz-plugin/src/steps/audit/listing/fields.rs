@@ -2,7 +2,7 @@
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
 use super::*;
-use crate::steps::history::{Action, Constructor, Field, Label};
+use crate::steps::history::{Action, Constructor, Field, Label, Logical, Operator};
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -32,7 +32,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
                 | E::Path(..)
                 | E::Binary(..)
                 | E::AssignOp(..)
-                | E::Unary(hir::UnOp::Neg | hir::UnOp::Deref, _)
+                | E::Unary(hir::UnOp::Neg | hir::UnOp::Deref | hir::UnOp::Not, _)
         ) {
             self.0.push(e);
         }
@@ -57,7 +57,10 @@ pub(super) fn inspect(
         ensure!(
             path.via.len() == h.turns.len()
                 && path.via.iter().zip(&h.turns).all(|(key, t)| {
-                    key.test == t.fork.test && key.arity == t.fork.arms.len() && key.arm == t.arm
+                    key.test == t.fork.test
+                        && key.arity == t.fork.arms.len()
+                        && key.arm == t.arm
+                        && key.determined == t.determined
                 }),
             "different control word"
         );
@@ -83,6 +86,24 @@ fn choice<'tcx>(
         Ok(())
     };
     let (test, selected) = match e.kind {
+        E::Binary(op, left, right) => {
+            let symbol = match op.node {
+                hir::BinOpKind::And => Logical::And,
+                hir::BinOpKind::Or => Logical::Or,
+                _ => bail!("eager operation used as a choice"),
+            };
+            ensure!(
+                fork.arms.len() == 2
+                    && fork.arms[0].label == Label::Right(symbol)
+                    && fork.arms[1].label == Label::Skip
+                    && fork.arms[1].body.is_none()
+                    && locate(op.span) == Some(fork.test)
+                    && [e, left, right].iter().all(|x| types.expr_ty(x).is_bool()),
+                "wrong Boolean dispatch"
+            );
+            body(0, right)?;
+            return Ok(None);
+        }
         E::If(condition, yes, no) => {
             ensure!(fork.arms.len() == 2, "wrong if arity");
             body(0, yes)?;
@@ -154,8 +175,17 @@ fn visit<'tcx>(
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
     // Visit the HIR in preorder, suppressing exactly the bodies
-    // refused by earlier choices. Tests cannot have inner choices.
-    let mut choices = turns.iter();
+    // refused by earlier choices. The dispatch of an if with a
+    // compound test comes after the choices in its condition.
+    let mut choices = BTreeMap::new();
+    for t in turns {
+        let s = t.fork.extent;
+        ensure!(
+            choices.insert((s.start, s.end), t).is_none(),
+            "duplicate choice"
+        );
+    }
+    let mut inversions = std::collections::HashSet::new();
     let mut outside = Vec::<Site>::new();
     let mut mentions = events.iter().filter_map(|e| match e.action {
         Action::Mention {
@@ -248,11 +278,24 @@ fn visit<'tcx>(
         if e.span.from_expansion() {
             continue;
         }
-        if matches!(e.kind, E::If(..) | E::Match(..))
-            && !outside
-                .iter()
-                .any(|s| s.start <= at.start && at.end <= s.end)
+        if outside
+            .iter()
+            .any(|s| s.start <= at.start && at.end <= s.end)
         {
+            continue;
+        }
+        let logical = match e.kind {
+            E::Binary(op, ..) if op.node == hir::BinOpKind::And => Some(Logical::And),
+            E::Binary(op, ..) if op.node == hir::BinOpKind::Or => Some(Logical::Or),
+            _ => None,
+        };
+        if let E::If(mut test, ..) = e.kind {
+            while let E::Unary(hir::UnOp::Not, arg) = test.kind {
+                inversions.insert(test.hir_id);
+                test = arg;
+            }
+        }
+        if matches!(e.kind, E::If(..) | E::Match(..)) || logical.is_some() {
             if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
                 let (place, pattern) = mentions.next().context("missing wildcard mention")?;
                 let subject = locate(input.span).context("missing mentioned place")?;
@@ -267,7 +310,9 @@ fn visit<'tcx>(
                 );
                 continue;
             }
-            let t = choices.next().context("missing written choice")?;
+            let t = choices
+                .remove(&(at.start, at.end))
+                .context("missing written choice")?;
             ensure!(at == t.fork.extent, "incomplete choice");
             if let Some(s) = choice(e, types, t, locate)? {
                 ensure!(
@@ -281,6 +326,17 @@ fn visit<'tcx>(
                 }
             }
         }
+        let boolean = logical.map(Operator::Logical).or_else(|| {
+            (matches!(e.kind, E::Unary(hir::UnOp::Not, _)) && !inversions.contains(&e.hir_id))
+                .then_some(Operator::Not)
+        });
+        if let Some(op) = boolean {
+            ensure!(
+                matches!(wanted.get(&(at.start, at.end)), Some((_, Action::Compute {operator, ..})) if *operator == op)
+                    && types.expr_ty(e).is_bool(),
+                "missing Boolean operation"
+            );
+        }
         let Some((claimed, action)) = wanted.remove(&(at.start, at.end)) else {
             continue;
         };
@@ -289,7 +345,7 @@ fn visit<'tcx>(
             ensure!(
                 matches!(
                     e.kind,
-                    E::Binary(..) | E::AssignOp(..) | E::Unary(hir::UnOp::Neg, _)
+                    E::Binary(..) | E::AssignOp(..) | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
                 ),
                 "calculation without an operator"
             );
@@ -345,7 +401,7 @@ fn visit<'tcx>(
             _ => bail!("missing constructor"),
         }
     }
-    ensure!(choices.next().is_none(), "extra choice");
+    ensure!(choices.is_empty(), "extra choice");
     ensure!(mentions.next().is_none(), "extra mention");
     ensure!(suppliers.is_empty(), "extra arm value");
     ensure!(loads.is_empty(), "missing copy through a pointer");

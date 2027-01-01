@@ -1,107 +1,164 @@
-//! In an if condition rustc lowers each leading Boolean ! by
-//! interchanging the successors. The switch still has the span
-//! of its actual operand. Recover the omitted prefix from that
-//! span and the tokens, independently of the written tree.
+//! Read a switch from its last tested operand. Each if and each
+//! short-circuit operator has one such occurrence, even when an
+//! earlier edge can bypass it. Pattern switches have a separate table.
 use super::*;
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    BinOpKind::{And, Or},
+    ExprKind as E,
+};
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::BytePos;
 
-pub(in crate::steps::lowered) struct Prefix {
-    first: BytePos,
-    pairs: usize,
-    reversed: bool,
+struct Consumer {
+    operand: Site,
+    test: Site,
+    first: bool,
 }
 
-fn tokens(s: &str, mut position: BytePos) -> impl Iterator<Item = (K, BytePos, BytePos)> + '_ {
-    tokenize(s, FrontmatterAllowed::No).filter_map(move |t| {
-        let start = position;
-        position = start + BytePos(t.len);
-        (!matches!(
-            t.kind,
-            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
-        ))
-        .then_some((t.kind, start, position))
-    })
+#[derive(Default)]
+pub(in crate::steps::lowered) struct Conditions {
+    consumers: BTreeMap<usize, Consumer>,
+    // Operator byte -> decision following its bypass, if any.
+    consequence: BTreeMap<usize, Choice>,
 }
 
-pub(in crate::steps::lowered) fn prefixes(
-    span: Span,
-    text: &str,
-    bangs: &mut BTreeSet<BytePos>,
-) -> Check<BTreeMap<BytePos, Prefix>> {
-    let mut prefixes = BTreeMap::new();
-    if bangs.is_empty() {
-        return Ok(prefixes);
+#[derive(Default)]
+struct Syntax<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
+
+impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
+    fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if e.span.from_expansion() {
+            return;
+        }
+        if matches!(
+            e.kind,
+            E::If(..) | E::Unary(hir::UnOp::Not, _) | E::Binary(..)
+        ) {
+            self.0.push(e);
+        }
+        intravisit::walk_expr(self, e);
     }
-    let mut iter = tokens(text, span.lo()).peekable();
-    while let Some((kind, at, end)) = iter.next() {
-        let word = &text[(at - span.lo()).0 as usize..(end - span.lo()).0 as usize];
-        if kind != K::Ident || word != "if" {
-            continue;
-        }
-        let Some(&(_, first, _)) = iter.peek() else {
-            break;
-        };
-        let mut pairs = 0;
-        let mut reversed = false;
-        let mut found = None;
-        while let Some(&(kind, pos, _)) = iter.peek() {
-            match kind {
-                K::OpenParen => {
-                    pairs += 1;
-                    iter.next();
-                }
-                K::Bang if bangs.remove(&pos) => {
-                    reversed = !reversed;
-                    iter.next();
-                    let &(_, operand, _) = iter.peek().ok_or((Branch, span))?;
-                    found = Some((
-                        operand,
-                        Prefix {
-                            first,
-                            pairs,
-                            reversed,
-                        },
-                    ));
-                }
-                _ => break,
-            }
-        }
-        if let Some((operand, prefix)) = found {
-            if prefixes.insert(operand, prefix).is_some() {
-                return Err((Branch, span));
-            }
-        }
-    }
-    Ok(prefixes)
 }
 
-impl Prefix {
-    pub(super) fn apply(&self, file: &File, at: Span, switch: &mut Switch) -> Check<()> {
-        if switch.matching.is_some() || switch.then_value() != Some(true) {
-            return Err((Branch, at));
-        }
-        let mut rest = tokens(&file.text[switch.test.end..], at.hi());
-        let mut end = at.hi();
-        // Parentheses beginning before the last bang belong to
-        // the condition. Any later pair belongs to the operand.
-        for _ in 0..self.pairs {
-            let Some((K::CloseParen, _, close)) = rest.next() else {
-                return Err((Branch, at));
+impl Conditions {
+    pub(in crate::steps::lowered) fn read(
+        tcx: TyCtxt<'_>,
+        id: LocalDefId,
+        file: &File,
+        bangs: &mut BTreeSet<BytePos>,
+    ) -> Check<Self> {
+        let mut terms = Syntax::default();
+        terms.visit_body(tcx.hir_body_owned_by(id));
+        let mut out = Self::default();
+        for e in terms.0 {
+            let (test, mut operand, mut first) = match e.kind {
+                E::If(c, ..) if !matches!(c.kind, E::Let(_)) => (file.written(c.span)?, c, true),
+                E::Binary(op, l, _) if matches!(op.node, And | Or) => {
+                    (file.written(op.span)?, l, op.node == And)
+                }
+                E::Unary(hir::UnOp::Not, _) => {
+                    // A forwarded position cannot excuse an unrelated
+                    // macro bang. Pay exactly the operator's own token.
+                    let mut pos = e.span.lo();
+                    let text = file.snippet(file.written(e.span)?);
+                    for t in tokenize(text, FrontmatterAllowed::No) {
+                        if !matches!(
+                            t.kind,
+                            K::OpenParen
+                                | K::Whitespace
+                                | K::LineComment { .. }
+                                | K::BlockComment { .. }
+                        ) {
+                            if t.kind != K::Bang || !bangs.remove(&pos) {
+                                return Err((Expansion, e.span));
+                            }
+                            break;
+                        }
+                        pos = pos + BytePos(t.len);
+                    }
+                    continue;
+                }
+                _ => continue,
             };
-            end = close;
+            loop {
+                match operand.kind {
+                    E::Unary(hir::UnOp::Not, arg) => {
+                        first = !first;
+                        operand = arg;
+                    }
+                    E::Binary(op, _, right) if matches!(op.node, And | Or) => {
+                        let skip = op.node == Or;
+                        let edge = Choice {
+                            test,
+                            arm: usize::from(skip != first),
+                            arity: 2,
+                            determined: true,
+                        };
+                        let key = file.written(op.span)?.start;
+                        if out.consequence.insert(key, edge).is_some() {
+                            return Err((Branch, op.span));
+                        }
+                        operand = right;
+                    }
+                    _ => break,
+                }
+            }
+            let operand = file.written(operand.span)?;
+            if out
+                .consumers
+                .insert(
+                    operand.start,
+                    Consumer {
+                        operand,
+                        test,
+                        first,
+                    },
+                )
+                .is_some()
+            {
+                return Err((Branch, e.span));
+            }
         }
-        if !matches!(rest.next(), Some((K::OpenBrace, ..))) {
+        Ok(out)
+    }
+
+    pub(super) fn apply(&mut self, at: Span, switch: &mut Switch) -> Check<()> {
+        if switch.matching.is_some() {
+            return Ok(());
+        }
+        let c = self
+            .consumers
+            .remove(&switch.test.start)
+            .ok_or((Branch, at))?;
+        if c.operand != switch.test || switch.then_value() != Some(true) {
             return Err((Branch, at));
         }
-        switch.test = file.written(at.with_lo(self.first).with_hi(end))?;
-        if self.reversed {
+        switch.test = c.test;
+        if !c.first {
             switch.cases.reverse();
         }
         Ok(())
     }
-}
 
+    pub(super) fn complete(&self) -> bool {
+        self.consumers.is_empty()
+    }
+
+    pub(super) fn follow(&self, key: &mut Vec<Choice>, mut edge: Choice) {
+        key.push(edge);
+        while edge.arm == 1 {
+            let Some(&next) = self.consequence.get(&edge.test.start) else {
+                break;
+            };
+            // Each next consumer ends farther out in the expression.
+            debug_assert!(next.test.end > edge.test.end);
+            key.push(next);
+            edge = next;
+        }
+    }
+}
 #[test]
 fn an_empty_arm_still_needs_the_correct_edge() {
     use crate::steps::{compiler_test, lowered, replay, values, written};

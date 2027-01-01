@@ -34,13 +34,36 @@ impl Extent {
             })
     }
 
-    fn branch<'tcx>(&mut self, arm: Option<&'tcx hir::Expr<'tcx>>) {
-        let mut here = Self::ONE;
-        if let Some(e) = arm {
-            here.visit_expr(e)
+    fn value(e: Option<&hir::Expr<'_>>) -> Self {
+        let mut total = Self::ONE;
+        if let Some(e) = e {
+            total.visit_expr(e);
         }
-        self.ways = self.ways.saturating_add(here.ways);
-        self.lanes = self.lanes.saturating_add(here.lanes);
+        total
+    }
+
+    // Push the two suffix counts backwards down the HIR. Width
+    // belongs only to the test, never to either continuation.
+    fn test(e: &hir::Expr<'_>, yes: usize, no: usize) -> Self {
+        use hir::BinOpKind::{And, Or};
+        match e.kind {
+            E::Unary(hir::UnOp::Not, arg) => Self::test(arg, no, yes),
+            E::Binary(op, l, r) if matches!(op.node, And | Or) => {
+                let right = Self::test(r, yes, no);
+                let mut left = if op.node == And {
+                    Self::test(l, right.ways, no)
+                } else {
+                    Self::test(l, yes, right.ways)
+                };
+                left.lanes = left.lanes.max(right.lanes.saturating_add(1));
+                left
+            }
+            _ => {
+                let mut leaf = Self::value(Some(e));
+                leaf.ways = leaf.ways.saturating_mul(yes.saturating_add(no));
+                leaf
+            }
+        }
     }
 }
 
@@ -53,14 +76,26 @@ impl<'tcx> Visitor<'tcx> for Extent {
         let mut split = Self::default();
         match e.kind {
             E::If(test, yes, no) => {
-                self.visit_expr(test);
-                split.branch(Some(yes));
-                split.branch(no);
+                let first = Self::value(Some(yes));
+                let second = Self::value(no);
+                split = Self::test(test, first.ways, second.ways);
+                split.lanes = split.lanes.max(first.lanes.saturating_add(second.lanes));
+            }
+            E::Binary(op, l, r) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) => {
+                let right = Self::value(Some(r));
+                split = if op.node == hir::BinOpKind::And {
+                    Self::test(l, right.ways, 1)
+                } else {
+                    Self::test(l, 1, right.ways)
+                };
+                split.lanes = split.lanes.max(right.lanes.saturating_add(1));
             }
             E::Match(subject, arms, hir::MatchSource::Normal) => {
                 self.visit_expr(subject);
                 for a in arms {
-                    split.branch(Some(a.body))
+                    let arm = Self::value(Some(a.body));
+                    split.ways = split.ways.saturating_add(arm.ways);
+                    split.lanes = split.lanes.saturating_add(arm.lanes);
                 }
             }
             _ => return intravisit::walk_expr(self, e),

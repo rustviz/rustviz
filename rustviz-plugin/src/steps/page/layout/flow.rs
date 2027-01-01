@@ -24,6 +24,7 @@ impl Tick {
 pub struct Leg {
     pub x: usize,
     pub ways: Ways,
+    pub before: Option<Brush>,
     // An if let temporary has been dropped on this leg.
     pub after: Option<Brush>,
 }
@@ -94,10 +95,10 @@ impl Links {
         for (a, b, mut j) in self.splits {
             j.start = a.map(|t| t.y(rows));
             j.end = b.y(rows);
-            if let Some(y) = j.start {
-                j.before = j.before.map(|b| paint(j.slot, y, b));
-            }
             for l in &mut j.legs {
+                if let Some(y) = j.start {
+                    l.before = l.before.map(|b| paint(j.slot, y, b));
+                }
                 l.after = l.after.map(|b| paint(j.slot, j.end - 1, b));
             }
             fig.junctions.push(j);
@@ -488,23 +489,25 @@ impl Drawing<'_> {
                 let count = arm.widths.get(&s).copied().unwrap_or(1);
                 self.x[s] = *left + (count - 1) * self.pitch[s] / 2;
                 *left += count * self.pitch[s];
-                self.pen[s] = j.before.map(|brush| Pen {
+                let before = arm.incoming.get(&s).copied().or(j.before);
+                j.legs.push(Leg {
+                    x: self.x[s],
+                    ways: arm.ways,
+                    before,
+                    after: None,
+                });
+                self.pen[s] = before.map(|brush| Pen {
                     when: top.expect("upper slope"),
                     brush,
                     ways: arm.ways,
                     shoulder,
                 });
             }
-            let selected = arm.ways;
             self.trail(arm);
             for (_, j, _, ends) in &mut columns {
                 let s = j.slot;
                 let pen = self.pen[s].take();
-                j.legs.push(Leg {
-                    x: self.x[s],
-                    ways: selected,
-                    after: pen.map(|p| p.brush),
-                });
+                j.legs.last_mut().unwrap().after = pen.map(|p| p.brush);
                 ends.extend(pen);
             }
         }

@@ -153,6 +153,7 @@ impl Switch {
         (0..self.cases.len()).map(|arm| Choice {
             test: self.test,
             arity: self.cases.len(),
+            determined: false,
             arm,
         })
     }
@@ -171,7 +172,7 @@ pub(super) fn walks<'tcx>(
     normal: &[usize],
     size: &mut Size,
     counts: &[usize],
-    mut prefixes: BTreeMap<rustc_span::BytePos, conditions::Prefix>,
+    mut conditions: conditions::Conditions,
 ) -> Check<Routes> {
     // Count suffixes per *edge*. In particular, a repeated successor
     // cannot erase the second choice. Do no unfolding above the bound.
@@ -196,9 +197,7 @@ pub(super) fn walks<'tcx>(
             }
             T::SwitchInt { targets, .. } => {
                 let mut switch = markers.switch(tcx, file, b, bb, counts)?;
-                if let Some(prefix) = prefixes.remove(&at.lo()) {
-                    prefix.apply(file, at, &mut switch)?;
-                }
+                conditions.apply(at, &mut switch)?;
                 let mut ways = 0usize;
                 for c in switch.edges() {
                     let target = switch.target(targets, c).ok_or((Branch, at))?;
@@ -219,7 +218,7 @@ pub(super) fn walks<'tcx>(
         };
     }
     let ways = suffix[mir::START_BLOCK.index()];
-    if ways == 0 || !markers.pending.is_empty() || !prefixes.is_empty() {
+    if ways == 0 || !markers.pending.is_empty() || !conditions.complete() {
         return Err((Branch, b.span));
     }
     let controls = markers.statements;
@@ -303,7 +302,7 @@ pub(super) fn walks<'tcx>(
                     let switch = &switches[&bb];
                     for c in switch.edges().rev() {
                         let mut key = via.clone();
-                        key.push(c);
+                        conditions.follow(&mut key, c);
                         let target = switch
                             .target(targets, c)
                             .ok_or((Branch, term.source_info.span))?;

@@ -473,7 +473,10 @@ impl<'a> Ink<'a> {
                     let &(x, _) = self.legs.get(&(s, ways)).context("missing leg")?;
                     let (mut lo, mut hi) = (x, x);
                     for (&(_, inner), &(z, _)) in self.legs.range((s, 0)..=(s, Ways::MAX)) {
-                        if inner & ways == inner {
+                        let other = family.arms[&inner].0;
+                        if inner & ways == inner
+                            && fork.contains(family.forks[&other].syntax.extent)
+                        {
                             lo = lo.min(z);
                             hi = hi.max(z);
                         }
@@ -589,7 +592,11 @@ impl<'a> Ink<'a> {
     ) -> Result<()> {
         for (i, t) in v.history.turns.iter().enumerate() {
             let k = t.fork.test.start;
-            let fork = &forks[&k];
+            let Some(fork) = forks.get(&k) else {
+                // The independent incidence check found no public
+                // occasion on either alternative of this operation.
+                continue;
+            };
             let ways = fork.choices[t.arm];
             let (a, b) = self.dates(fork)?;
             v.geo.boundaries(i, t, a, b)?;

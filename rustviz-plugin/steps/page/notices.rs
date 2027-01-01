@@ -35,8 +35,8 @@ fn early_exits_and_short_circuiting() {
             ("save", "", ""),
             ("before", "", ""),
             ("store", "EarlyReturn", "return"),
-            ("twice", "And", "&&"),
-            ("either", "Or", "||"),
+            ("twice", "", ""),
+            ("either", "", ""),
             ("after", "", ""),
         ],
     );
@@ -123,9 +123,9 @@ fn the_same_operator_can_have_different_roles() {
         include_str!("../50/conditions.rs"),
         &[
             ("reversed", "", ""),
-            ("earlier", "NotPosition", "!c"),
+            ("earlier", "", ""),
             ("string", "StringComparison", r#"s == "ready""#),
-            ("method", "EmptyTest", "is_empty"),
+            ("method", "", ""),
             ("calculation", "CalculationChoice", "if c { 1 } else { 0 }"),
             ("surprise", "Unreachable", "unreachable!()"),
             ("number", "", ""),
@@ -165,19 +165,18 @@ fn a_prefix_of_one_operand_can_stand_first_in_the_test() {
         include_str!("../53/whole_test.rs"),
         &[
             ("reverse", "", ""),
-            ("first", "NotPosition", "!a"),
-            ("left", "NotPosition", "!a"),
-            ("right", "And", "&&"),
-            ("alone", "Or", "||"),
-            ("chain", "And", "&&"),
+            ("first", "", ""),
+            ("left", "", ""),
+            ("right", "", ""),
+            ("alone", "", ""),
+            ("chain", "PatternBinding", "Some(x)"),
             ("twice", "", ""),
         ],
     );
-    // Keep the membership failure although the displayed reason
-    // detects a short circuit in the whole let chain.
+    // The conjunction itself is admissible. Point at the pattern.
     let records = super::super::checked("53/whole_test");
     assert_eq!(records[5]["written"]["Err"]["reason"], "PatternBinding");
-    assert_eq!(records[5]["obstacle"]["kind"], "And");
+    assert_eq!(records[5]["obstacle"]["kind"], "PatternBinding");
 }
 
 #[test]

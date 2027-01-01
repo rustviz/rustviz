@@ -13,7 +13,7 @@ impl Index<'_, '_> {
             {
                 self.add(TestChoice, site)
             }
-            E::AssignOp(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _) => {
+            E::AssignOp(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _) => {
                 self.add(CalculationChoice, site)
             }
             E::Assign(_, rhs, _) if rhs.hir_id == child => {
@@ -27,24 +27,8 @@ impl Index<'_, '_> {
         }
     }
 
-    fn prefix(&self, e: &hir::Expr<'_>) -> bool {
-        let mut value = e.hir_id;
-        for (id, node) in self.tcx.hir_parent_iter(value) {
-            let Node::Expr(parent) = node else {
-                return false;
-            };
-            match parent.kind {
-                E::Unary(hir::UnOp::Not, _) => value = id,
-                E::If(test, ..) => return !parent.span.from_expansion() && test.hir_id == value,
-                _ => return false,
-            }
-        }
-        false
-    }
-
     pub(super) fn expression(&mut self, e: &hir::Expr<'_>) {
         match e.kind {
-            E::Unary(hir::UnOp::Not, _) if !self.prefix(e) => self.add(NotPosition, e.span),
             E::Binary(op, x, y) => {
                 if op.node.is_comparison()
                     && self.types.type_dependent_def_id(e.hir_id).is_some()
@@ -77,9 +61,6 @@ impl Index<'_, '_> {
                         self.add(BlockAssignment, v.span)
                     }
                 }
-            }
-            E::MethodCall(path, ..) if path.ident.name == Symbol::intern("is_empty") => {
-                self.add(EmptyTest, path.ident.span)
             }
             E::Call(f, _) if choices::drop_call(self.tcx, self.types, self.file, self.at, f) => {
                 self.add(DropCall, f.span)

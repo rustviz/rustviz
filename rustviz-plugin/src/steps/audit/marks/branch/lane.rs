@@ -29,13 +29,13 @@ impl Stop {
 }
 
 #[derive(Default)]
-struct Paint {
+pub(super) struct Paint {
     ways: Ways,
-    access: Option<Access>,
+    pub(super) access: Option<Access>,
 }
 
 impl Paint {
-    fn add(&mut self, bit: Ways, a: Access) -> Result<()> {
+    pub(super) fn add(&mut self, bit: Ways, a: Access) -> Result<()> {
         ensure!(self.ways & bit == 0, "duplicate incidence");
         self.ways |= bit;
         self.access = Some(match (self.access, a) {

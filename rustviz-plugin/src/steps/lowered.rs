@@ -708,7 +708,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
-    let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
+    let conditions = flow::conditions::Conditions::read(tcx, id, file, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
@@ -795,7 +795,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         }
     }
     let (mut size, counts) = size(facts, snippet.lines().count())?;
-    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     instructions(
         tcx,

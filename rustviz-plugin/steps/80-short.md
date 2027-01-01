@@ -205,3 +205,57 @@ checks for unrelated columns and uncoloured membership notices.
 These arguments depend on the stated lowering properties of the
 pin. The runs below can refute those premises or a claimed
 implementation. They cannot prove the premises for every program.
+
+## Two refinements to 21
+
+In [after_test](80/lines.rs) two predecessors enter the first
+block. The first position of 21 on the bypass is already in the
+shared block. The first position after evaluating the second test
+can still be one private StorageDead and a Goto earlier. It would
+be wrong to check all arrivals at the shared instruction against
+the bypass alone. Use the incoming edge at either limit of an arm
+if the chosen position is that limit. In the middle the ordinary
+point still applies. All histories passing through each selected
+position must choose it. This equality is checked independently
+for each frontier, even for a slot with identical bits on both
+histories. The assigned values of all active slots are constant
+on each prefix in this interval. Additional arrivals can be
+admitted en route, so apply the location lemma to the **union
+over the frontier**. An arrival coming in through another edge
+is already represented by its own frontier point. Nothing in
+this change relaxes the region or initialization tests.
+
+A second consequence concerns the stroke on a leg. See
+[given_on_the_right](80/lines.rs). The line immediately below
+the calculation joins initialized and empty visits. The first
+block receives only initialized visits. Therefore the stroke for
+an incident leg is the meet of the individual strokes **on that
+leg**. A meet over the incoming stem would throw away precisely
+the distinction rustc makes. Keep individual states until the
+incident support is known, even when no event changes the column
+between decisions. Require a split when the differentiation would
+otherwise hide a change of access. Check slopes and verticals
+from the separate per-visit changes, as in 34.
+
+## Checks of these claims
+
+Before compiling the edits in [short_circuit](short_circuit.rs)
+I expected E0382 after the optional move and before a refill
+even in a block of the subsequent decision. I expected E0381
+after a conditional initialization, but a successful read in
+the block which requires it. A pending reference use or earlier
+argument should deny assignment (E0506) and an exclusive borrow
+(E0502) until its last use or the edge missing that use.
+Extending the old address past a replacement should make the
+replacement fail (E0506). The 32 edits gave these answers on
+the pin, including the read inside an otherwise empty block.
+
+The [word tests](80/ways.rs) include fresh and determined
+tests. The [page tests](page/short_circuit.rs) ask for both
+silence and the presence of marks. I expected the check to
+refuse the removal of a leg, a changed link, wrong words,
+wrong visits or wrong drop support. It refused these
+[changes](../src/steps/audit/tests/short_circuit.rs). It also
+refused synchronized mistakes in the two histories about inputs
+from an entered or bypassed right expression and the consequence
+of an earlier test. All are tests on particular examples.

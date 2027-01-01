@@ -147,9 +147,15 @@ impl Reasons {
                     operand < after && matches!(b.events[after].action,Complete{call:k} if k==call),
                     "missing call completion"
                 );
+                // On this visit the argument belongs to the
+                // surrounding call, beyond every intervening arm.
+                // The sweep below holds it across the whole interval.
                 ensure!(
-                    !turns.iter().any(|t| operand < t.start && t.start <= after),
-                    "address held across a choice"
+                    turns
+                        .iter()
+                        .filter(|t| operand < t.start && t.start <= after)
+                        .all(|t| t.end <= after),
+                    "call in only one arm after saving an address"
                 );
                 let first = if address { Some(operand) } else { inner };
                 let through = if address && format.is_some() {

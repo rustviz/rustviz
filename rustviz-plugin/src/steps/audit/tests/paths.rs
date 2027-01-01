@@ -745,3 +745,64 @@ fn continuation_by_lifetime_alone_does_not_promise_a_value_use() {
         refuse_phrases(file, &[(from, to)]);
     }
 }
+
+#[test]
+fn the_bypass_and_the_right_side_owe_different_inputs() {
+    let sample = "80/ways";
+    refused(
+        sample,
+        "both",
+        |_, h| {
+            let t = &h.turns[0];
+            let Action::Compute { args, .. } = &mut h.events[t.end].action else {
+                panic!()
+            };
+            if t.arm == 0 {
+                assert!(args.pop().is_some());
+            }
+            None
+        },
+        "wrong short-circuit result",
+    );
+    refused(
+        sample,
+        "either",
+        |_, h| {
+            let t = &h.turns[0];
+            let Action::Compute { args, .. } = &mut h.events[t.end].action else {
+                panic!()
+            };
+            if t.arm == 1 {
+                args.push(history::Input::Constant);
+            }
+            None
+        },
+        "wrong short-circuit result",
+    );
+    refused(
+        sample,
+        "both",
+        |_, h| {
+            let t = &h.turns[0];
+            let Action::Compute { operator, .. } = &mut h.events[t.end].action else {
+                panic!()
+            };
+            *operator = history::Operator::Logical(history::Logical::Or);
+            None
+        },
+        "wrong short-circuit result",
+    );
+    refused(
+        sample,
+        "turned",
+        |_, h| {
+            if h.turns[0].arm == 1 {
+                let t = h.turns.last_mut().unwrap();
+                assert!(t.determined);
+                t.determined = false;
+            }
+            None
+        },
+        "wrong dispatch",
+    );
+}

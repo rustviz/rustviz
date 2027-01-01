@@ -3,7 +3,54 @@
 //! the exact choice it must answer. The operation positions locate
 //! the cuts even when there is no operation in an arm.
 use super::*;
-use history::{Arm, Fork, Label, Turn};
+use crate::steps::words::Ground;
+use history::{Arm, Fork, Label, Logical, Operator, Turn};
+
+// A skip fixes an answer only along a direct test chain. A
+// comparison, a block and even the use of a saved Boolean are
+// fresh tests. Use the previously visited syntax, never a value
+// guessed from the contents of a slot.
+fn forced(turns: &[Turn], label: Label, reversed: bool, mut e: &Expr) -> Result<Option<usize>> {
+    let mut first = match label {
+        Label::Then => !reversed,
+        Label::Right(op) => op == Logical::And,
+        _ => return Ok(None),
+    };
+    loop {
+        match &e.form {
+            Form::Calculate {
+                op: Operator::Not,
+                args,
+            } => {
+                first = !first;
+                e = args.first().context("missing negated test")?;
+            }
+            Form::Choose { arms, dispatch, .. } => {
+                let Some(Label::Right(op)) = arms.first().map(|a| a.label) else {
+                    return Ok(None);
+                };
+                let t = turns
+                    .iter()
+                    .rev()
+                    .find(|t| t.fork.test == *dispatch)
+                    .context("missing earlier decision")?;
+                if t.arm == 1 {
+                    return Ok(Some(usize::from(first != (op == Logical::Or))));
+                }
+                e = arms[0].body.as_ref().context("missing right side")?;
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
+fn source(events: &[Event], id: Option<Id>) -> Input {
+    match id {
+        Some(k) if matches!(events[k].action, Action::Compute { .. }) => Input::Computed(k),
+        Some(k) => Input::From(k),
+        None => Input::Constant,
+    }
+}
 
 impl Scan<'_> {
     pub(super) fn select(
@@ -11,10 +58,12 @@ impl Scan<'_> {
         e: &Expr,
         test: &Expr,
         subject_site: Site,
+        reversed: bool,
         arms: &[written::Alternative],
         outgoing: Option<Outgoing>,
         inherited: Option<Site>,
     ) -> Result<Option<Id>> {
+        let subject = self.expression(test)?;
         let n = self.result.turns.len();
         let edge = self.basis.via.get(n).context("missing choice in word")?;
         ensure!(
@@ -23,18 +72,15 @@ impl Scan<'_> {
         );
         let arm = edge.arm;
         let selected = arms.get(arm).context("unknown chosen arm")?;
-        let subject = self.expression(test)?;
-        ensure!(self.result.turns.len() == n, "dispatch inside a test");
+        let fixed = forced(&self.result.turns, arms[0].label, reversed, test)?;
+        ensure!(
+            edge.determined == fixed.is_some() && fixed.is_none_or(|i| i == arm),
+            "wrong consequence of earlier test"
+        );
         let points = self.basis.positions;
         let start = points.partition_point(|&p| p <= subject_site.end);
-        let input = match subject {
-            Some(k) if k >= start => bail!("late test result"),
-            Some(k) if matches!(self.basis.events[k].action, Action::Compute { .. }) => {
-                Input::Computed(k)
-            }
-            Some(k) => Input::From(k),
-            None => Input::Constant,
-        };
+        ensure!(subject.is_none_or(|k| k < start), "late test result");
+        let input = source(self.basis.events, subject);
         self.boundary(start, None)?;
         let fork = Fork {
             extent: e.site,
@@ -50,6 +96,7 @@ impl Scan<'_> {
         };
         self.result.turns.push(Turn {
             fork,
+            determined: edge.determined,
             arm,
             input,
             start,
@@ -60,6 +107,28 @@ impl Scan<'_> {
             Some(body) => self.delivered(body, delay)?,
             None => None,
         };
+        if let Label::Right(op) = arms[0].label {
+            let end = self.need(At::Compute(e.site))?;
+            let event = &self.basis.events[end];
+            let expected: Vec<_> = selected
+                .body
+                .as_ref()
+                .map(|_| source(self.basis.events, supplied))
+                .into_iter()
+                .collect();
+            let boolean = Kind::Value(Ground::Bool);
+            ensure!(
+                start <= end
+                    && points[end] == e.site.end
+                    && event.row == e.ungrouped.last
+                    && matches!(&event.action, Action::Compute {
+                        operator: Operator::Logical(actual), kind, result, args, ..
+                    } if *actual == op && *kind == boolean && *result == boolean && *args == expected),
+                "wrong short-circuit result"
+            );
+            self.result.turns[n].end = end;
+            return Ok(Some(end));
+        }
         // Closing a block uses its final byte. The assignment from a
         // saved result and the common drop of a match are later.
         // In 2024 the end of an if-let temporary is still on the leg,
@@ -128,7 +197,7 @@ impl Scan<'_> {
     // a visible temporary. A reference has its own private chain.
     pub(super) fn operand(&mut self, value: &Expr) -> Result<()> {
         self.expression(value)?;
-        if matches!(value.form, Form::Choose { .. }) && !reference(&value.ty) {
+        if value.arm_result() && !reference(&value.ty) {
             self.need(At::Save(value.site))?;
         }
         Ok(())

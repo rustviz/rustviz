@@ -3,10 +3,13 @@
 //! of declarations and statement boundaries that emit no instruction.
 //! All points are byte boundaries. A display row alone cannot order
 //! a receipt, inner drops and a later operation on that same row.
+mod boolean;
+pub(super) use boolean::{Boolean, Finish};
+
 use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
-    history::{Arm, Fork, Label},
+    history::{Arm, Fork, Label, Logical},
     lowered,
     paths::Choice,
     written::{Place, Slot, Target},
@@ -98,6 +101,7 @@ pub(super) struct Mention {
 }
 
 pub(super) struct Outline {
+    pub boolean: Boolean,
     pub tests: VecDeque<(Choice, Fork)>,
     pub mentions: VecDeque<Mention>,
     pub block: Site,
@@ -213,7 +217,12 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.assignments.push(e);
                 self.calculations.push((e, rhs));
             }
-            E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
+            E::Binary(op, ..) if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) => {
+                self.branches.push(e)
+            }
+            E::Binary(_, _, rhs) | E::Unary(hir::UnOp::Not, rhs) => {
+                self.calculations.push((e, rhs))
+            }
             E::Unary(hir::UnOp::Neg, arg) if !matches!(arg.kind, E::Lit(_)) => {
                 self.calculations.push((e, arg))
             }
@@ -241,6 +250,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
 /// for arms that have no instructions on this particular visit.
 #[derive(Default)]
 struct Route<'tcx> {
+    boolean: Boolean,
     tests: VecDeque<(Choice, Fork)>,
     mentions: Vec<(hir::HirId, Site, Site)>,
     selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
@@ -311,7 +321,10 @@ impl<'tcx> Route<'tcx> {
     ) -> Check<Self> {
         let mut route = Self::default();
         let mut choices = via.iter();
-        for e in &syntax.branches {
+        // Ordering by the end of the tested expression places a
+        // decision in an operand before the enclosing decision.
+        syntax.branches.sort_by_key(|e| boolean::order(e));
+        for &e in &syntax.branches {
             if !route.entered(e.span) {
                 continue;
             }
@@ -348,7 +361,29 @@ impl<'tcx> Route<'tcx> {
                 return Err(Error::Choices);
             }
             let mut alternatives = vec![];
+            let mut logical = None;
             let subject = match (e.kind, &switch.matching) {
+                (E::Binary(op, left, right), None) => {
+                    let operator = match op.node {
+                        hir::BinOpKind::And => Logical::And,
+                        hir::BinOpKind::Or => Logical::Or,
+                        _ => return Err(Error::Choices),
+                    };
+                    route.boolean.test(
+                        file,
+                        types,
+                        left,
+                        c,
+                        operator == Logical::And,
+                        false,
+                        via,
+                        switch.then_value(),
+                    )?;
+                    logical = Some((site(file, op.span)?, site(file, right.span)?.last));
+                    alternatives.push((Label::Right(operator), Some(right)));
+                    alternatives.push((Label::Skip, None));
+                    left
+                }
                 (E::If(cond, yes, no), table) => {
                     let (label, input) = match (cond.kind, table) {
                         (E::Let(l), Some(table)) => {
@@ -359,23 +394,16 @@ impl<'tcx> Route<'tcx> {
                         }
                         (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
                         (_, None) => {
-                            // An ordinary if always takes its first arm
-                            // on true. Ask which value below the typed
-                            // negations would do that at the MIR switch.
-                            let mut operand = cond;
-                            let mut needed = true;
-                            while let E::Unary(hir::UnOp::Not, inner) = operand.kind {
-                                if types.type_dependent_def_id(operand.hir_id).is_some()
-                                    || !types.expr_ty(inner).is_bool()
-                                {
-                                    return Err(Error::Choices);
-                                }
-                                needed = !needed;
-                                operand = inner;
-                            }
-                            if switch.then_value() != Some(needed) {
-                                return Err(Error::Choices);
-                            }
+                            route.boolean.test(
+                                file,
+                                types,
+                                cond,
+                                c,
+                                true,
+                                true,
+                                via,
+                                switch.then_value(),
+                            )?;
                             (Label::Then, cond)
                         }
                     };
@@ -405,7 +433,10 @@ impl<'tcx> Route<'tcx> {
                 }
                 _ => return Err(Error::Choices),
             };
-            let test = site(file, subject.span)?;
+            let (test, join) = match logical {
+                Some(pair) => pair,
+                None => (site(file, subject.span)?, choice_end(file, e.span)?),
+            };
             if c.test != test || c.arity != alternatives.len() || c.arm >= alternatives.len() {
                 return Err(Error::Choices);
             }
@@ -418,7 +449,9 @@ impl<'tcx> Route<'tcx> {
                         .transpose()?,
                 });
                 if c.arm == i {
-                    route.selected.insert(e.hir_id, body);
+                    if logical.is_none() {
+                        route.selected.insert(e.hir_id, body);
+                    }
                 } else if let Some(body) = body {
                     route.skipped.push(body.span.source_callsite());
                 }
@@ -427,7 +460,7 @@ impl<'tcx> Route<'tcx> {
                 c,
                 Fork {
                     extent: site(file, e.span)?,
-                    join: choice_end(file, e.span)?,
+                    join,
                     test,
                     arms,
                 },
@@ -439,7 +472,9 @@ impl<'tcx> Route<'tcx> {
         syntax.assignments.retain(|e| route.entered(e.span));
         syntax.addresses.retain(|e| route.entered(e.span));
         syntax.stars.retain(|e| route.entered(e.span));
-        syntax.calculations.retain(|(e, _)| route.entered(e.span));
+        syntax
+            .calculations
+            .retain(|(e, _)| route.entered(e.span) && route.boolean.calculated(e.hir_id));
         // Inventory all generated invocations against the body,
         // then expect a sink only on the selected visit.
         syntax
@@ -645,7 +680,8 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let route = Route::read(file, types, &mut syntax, via, program)?;
+        let mut route = Route::read(file, types, &mut syntax, via, program)?;
+        route.boolean.stores(file, b, &route.tests)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -998,7 +1034,7 @@ impl Outline {
             let last = match rhs.kind {
                 E::Block(b, _) => Some(site(file, b.span)?.last),
                 E::Lit(_) => Some(token(file, rhs.span, false)?.first),
-                E::Unary(_, arg) if matches!(arg.kind, E::Lit(_)) => {
+                E::Unary(hir::UnOp::Neg, arg) if matches!(arg.kind, E::Lit(_)) => {
                     Some(token(file, rhs.span, false)?.first)
                 }
                 _ => None,
@@ -1169,6 +1205,7 @@ impl Outline {
             })
             .collect::<Check<_>>()?;
         Ok(Self {
+            boolean: route.boolean,
             tests: route.tests,
             mentions,
             builds: builds.into(),

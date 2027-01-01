@@ -81,11 +81,25 @@ pub(super) fn find(
                 match e.kind {
                     E::Loop(..) => index.add(Loop, e.span),
                     E::Ret(..) if !terminal(e, index.body.value) => index.add(EarlyReturn, e.span),
-                    E::Binary(op, ..) => match op.node {
-                        hir::BinOpKind::Or => index.add(Or, op.span),
-                        hir::BinOpKind::And => index.add(And, op.span),
-                        _ => {}
-                    },
+                    E::Binary(op, ..)
+                        if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) =>
+                    {
+                        choices = true;
+                    }
+                    E::Let(l) => {
+                        if let Node::Expr(parent) = tcx.parent_hir_node(e.hir_id) {
+                            if matches!(parent.kind, E::Binary(op, ..) if op.node == hir::BinOpKind::And)
+                            {
+                                let mut binds = false;
+                                l.pat.each_binding(|_, _, _, _| binds = true);
+                                if binds {
+                                    index.add(PatternBinding, l.pat.span);
+                                } else {
+                                    index.add(LetChain, e.span);
+                                }
+                            }
+                        }
+                    }
                     E::If(test, ..) => {
                         choices |= locate(e.span)
                             .and_then(|s| fragment(file, s))
@@ -184,7 +198,7 @@ impl Index<'_, '_> {
                 .flatten()
                 .min_by_key(|x| (x.site.start, x.site.end, x.kind))
         };
-        if matches!(kind, Notice::And | Notice::Or | Notice::SecondReference) {
+        if matches!(kind, Notice::SecondReference) {
             self.independent = earlier(self.independent)
         }
         self.result = earlier(self.result);

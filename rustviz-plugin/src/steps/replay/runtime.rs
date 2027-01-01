@@ -90,7 +90,7 @@ impl<'tcx> Runtime<'tcx> {
         program: &lowered::Program,
         via: &[Choice],
     ) -> Check<VecDeque<BasicBlock>> {
-        let mut choices = via.iter();
+        let mut choices = via.iter().filter(|edge| !edge.determined);
         let mut flags = BTreeMap::new();
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();

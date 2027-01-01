@@ -38,6 +38,7 @@ mod page;
 mod paired;
 mod printing;
 mod results;
+mod short_circuit;
 mod stored;
 mod suppliers;
 mod temporaries;
@@ -1072,8 +1073,13 @@ fn overflow_checks_change_the_instructions_but_preserve_the_value_history() {
         assert_eq!(ledger(left), ledger(right));
         for (a, b) in left.iter().zip(right) {
             if a["decision"] == "Inside" {
-                assert!(a["proof"]["Ok"].is_object(), "{file} {a}");
-                assert!(b["proof"]["Ok"].is_object(), "{file} {b}");
+                for r in [a, b] {
+                    if r["proof"]["Ok"].is_array() {
+                        branches::family(r);
+                    } else {
+                        assert!(r["proof"]["Ok"].is_object(), "{file} {r}");
+                    }
+                }
                 assert_eq!(a["values"], b["values"], "{file} {}", a["name"]);
             }
         }
@@ -1113,8 +1119,8 @@ fn one_operation_consumes_each_materialized_operand_once() {
         [
             ("compare", "Inside"),
             ("observe", "Inside"),
-            ("guarded", "Outside"),
-            ("inverted", "Outside"),
+            ("guarded", "Inside"),
+            ("inverted", "Inside"),
             ("text", "Outside"),
             ("bits", "Outside"),
             ("converted", "Outside")

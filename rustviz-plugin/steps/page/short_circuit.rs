@@ -1,0 +1,59 @@
+use super::*;
+
+#[test]
+fn a_silent_calculation_needs_no_fork_but_a_short_borrow_does() {
+    let page = draw("80/first_steps");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let legs: Vec<_> = marks(&doc, "leg")
+        .map(|n| {
+            (
+                n.attribute("data-rv-ways").unwrap(),
+                n.attribute("data-tooltip-text").unwrap(),
+                details(n)["pieces"][0].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        legs,
+        [
+            ("3", "The right side of &&.", json!([[4, 16, 30]])),
+            (
+                "4",
+                "The right side of && is skipped.",
+                json!([[4, 13, 15]])
+            ),
+            ("1", "The if block.", json!([[4, 31, 32]])),
+            ("6", "The else branch.", json!([[6, 6, 10]])),
+            ("1", "The if block.", json!([[4, 31, 32]])),
+            ("6", "The else branch.", json!([[6, 6, 10]])),
+            ("1", "The right side of &&.", json!([[12, 18, 25]])),
+            (
+                "2",
+                "The right side of && is skipped.",
+                json!([[12, 15, 17]])
+            ),
+        ]
+    );
+    let exit = marks(&doc, "dot").find(|&n| at(n, "15", "s")).unwrap();
+    assert_eq!(exit.attribute("data-rv-drop"), Some("may"));
+    assert_eq!(exit.attribute("data-rv-drop-ways"), Some("2"));
+    assert!(marks(&doc, "line").any(|n| n.attribute("data-tooltip-text")
+        == Some("s may have moved on L12, so you can’t use s.")));
+}
+
+#[test]
+fn a_question_in_an_empty_block_has_a_support_of_its_own() {
+    let page = draw("80/lines");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(
+        marks(&doc, "leg").any(|n| n.attribute("data-rv-line") == Some("40")
+            && n.attribute("data-tooltip-text") == Some("The right side of || is skipped."))
+    );
+    let write = marks(&doc, "dot").find(|&n| at(n, "22", "s")).unwrap();
+    assert_eq!(write.attribute("data-rv-ways"), Some("5"));
+    assert_eq!(write.attribute("data-rv-drop-ways"), Some("4"));
+    for example in ["80/ways", "80/positions", "80/borrow_ends", "80/no_use"] {
+        assert!(draw(example).get("notes").is_none(), "{example}");
+    }
+}

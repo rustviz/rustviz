@@ -183,9 +183,9 @@ fn beside(a: bool) { if /* ! */ !a { println!("!"); } }
     );
     for (name, want) in [
         ("overload", "Outside"),
-        ("part", "Outside"),
+        ("part", "Inside"),
         ("via_macro", "Outside"),
-        ("result", "Outside"),
+        ("result", "Inside"),
         ("different", "Inside"),
         ("beside", "Inside"),
     ] {

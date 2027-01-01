@@ -292,6 +292,7 @@ impl<'a, 'tcx> Decoder<'a, 'tcx> {
         let checks = self.checks;
         let boolean = self.tcx.types.bool;
         let (operator, input, result) = match first.value {
+            R::UnaryOp(UnOp::Not, v) if self.ty(v)? == boolean => (Op::Not, boolean, boolean),
             R::UnaryOp(UnOp::Neg, v) => {
                 let t = self.ty(v)?;
                 if !(t.is_floating_point() || (t.is_integral() && t.is_signed() && !checks)) {

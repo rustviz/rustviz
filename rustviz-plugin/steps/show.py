@@ -36,7 +36,8 @@ its column.</p>
 An arrow back or an end dot shows where the borrow ends.
 A short borrow by a call can show its end on the outgoing arrow.
 Short double dashes mean you can’t use this variable here. Round dots mean a different variable now has that name.
-A read used only in a calculation or comparison has no mark.</p>""")
+A read used only in a calculation or comparison has no mark.</p>
+<p><code>&amp;&amp;</code> and <code>||</code> can split a line too: the first way is for their right side, the second skips it.</p>""")
 for note in page.get("notes", []):
     names = re.sub(r"`([^`]+)`", r'<code dir="auto">\1</code>', html.escape(note))
     print(f"<p>{names}</p>")

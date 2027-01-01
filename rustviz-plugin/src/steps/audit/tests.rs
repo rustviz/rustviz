@@ -1040,15 +1040,15 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
-        // The if is real. Its condition contains no &&.
+        // The if is real. Its condition contains no let chain.
         let e = p
             .inventory
             .iter_mut()
             .find(|e| e.name == "pattern")
             .unwrap();
         assert_eq!(e.notice, Some(Notice::Destructure));
-        e.notice = Some(Notice::And);
-        p.notes[1] = Notice::And.say(&["pattern".into()]);
+        e.notice = Some(Notice::LetChain);
+        p.notes[1] = Notice::LetChain.say(&["pattern".into()]);
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
@@ -3574,18 +3574,19 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
 }
 
 mod paths;
+mod short_circuit;
 
 #[test]
 fn a_true_obstacle_belongs_to_one_occurrence() {
     use crate::steps::{Obstacle, Reason};
-    with_compiler("48/early", |tcx, mut file| {
+    with_compiler("80/patterns", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let i = records.iter().position(|r| r.name == "twice").unwrap();
         let actual = records[i].obstacle.unwrap();
         let [here, there]: [Site; 2] = file
             .text
-            .match_indices("&&")
+            .match_indices("Some(index)")
             .map(|(j, s)| file.range(j, j + s.len()).unwrap())
             .collect::<Vec<_>>()
             .try_into()
@@ -3593,7 +3594,7 @@ fn a_true_obstacle_belongs_to_one_occurrence() {
         assert_eq!(
             actual,
             Obstacle {
-                kind: Notice::And,
+                kind: Notice::PatternBinding,
                 site: here
             }
         );
@@ -3610,7 +3611,7 @@ fn a_true_obstacle_belongs_to_one_occurrence() {
                 ..actual
             }),
             Some(Obstacle {
-                kind: Notice::Or,
+                kind: Notice::PatternFields,
                 ..actual
             }),
             records[i - 1].obstacle,
@@ -3653,7 +3654,7 @@ fn the_same_destination_is_not_evidence_of_a_second_installation() {
                 ..other
             },
             Obstacle {
-                kind: Notice::And,
+                kind: Notice::LetChain,
                 ..other
             },
             Obstacle {

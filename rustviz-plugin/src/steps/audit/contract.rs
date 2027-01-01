@@ -335,7 +335,7 @@ pub(super) fn completion(h: &Facts<'_>, end: &history::LoanEnd) -> (Id, usize) {
     }
 }
 
-fn position(h: &Facts<'_>, rank: &[usize], d: &Change) -> ((Id, usize), Option<usize>) {
+pub(super) fn position(h: &Facts<'_>, rank: &[usize], d: &Change) -> ((Id, usize), Option<usize>) {
     match d.words[0].fact {
         Fact::Release(id) => (completion(h, &h.shared.ends[id]), Some(rank[id])),
         Fact::End(_) => ((d.order, d.words[0].sites[0].end), None),
@@ -1570,6 +1570,7 @@ impl Contract {
         // A test consumes its operand, including a direct read which
         // would otherwise look like an unused copy.
         for (n, turn) in h.turns.iter().enumerate() {
+            let logical = matches!(turn.fork.arms[0].label, Label::Right(_));
             match turn.input {
                 Input::From(k) => {
                     ensure!(k < turn.start && seen.insert(k), "reused test value");
@@ -1597,7 +1598,22 @@ impl Contract {
                                 "wrong kind of test read"
                             );
                             let col = &mut c.columns[source.slot];
-                            let claim = Claim::Test(col.label.clone());
+                            let claim = if logical {
+                                ensure!(
+                                    *kind == Kind::Value(Ground::Bool),
+                                    "non-Boolean left side"
+                                );
+                                let Some(&slot) = member
+                                    .required_reads
+                                    .get(&(source.token.start, source.token.end))
+                                else {
+                                    continue;
+                                };
+                                ensure!(slot == source.slot, "wrong Boolean slot");
+                                Claim::Read(col.label.clone())
+                            } else {
+                                Claim::Test(col.label.clone())
+                            };
                             col.add(
                                 k,
                                 h.events[k].row,
@@ -1611,7 +1627,16 @@ impl Contract {
                             result,
                             ..
                         } if scalar(result) => {
-                            c.load(h, k, ReadFor::Test, None)?;
+                            c.load(
+                                h,
+                                k,
+                                if logical {
+                                    ReadFor::Calculation
+                                } else {
+                                    ReadFor::Test
+                                },
+                                None,
+                            )?;
                         }
                         Call { result, .. } if !scalar(result) => {
                             ensure!(

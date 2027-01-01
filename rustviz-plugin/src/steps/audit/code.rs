@@ -449,9 +449,8 @@ pub(super) fn inspect(
         .collect();
     let ends: BTreeSet<_> = bodies
         .iter()
-        .flat_map(|m| &m.visits)
-        .flat_map(|h| &h.turns)
-        .flat_map(|t| [t.fork.test.last, t.fork.join])
+        .flat_map(|m| m.forks.values())
+        .flat_map(|t| [t.syntax.test.last, t.syntax.join])
         .collect();
     grid.fixed_pitch.extend(&ends);
     let mut spans = Spans::new();

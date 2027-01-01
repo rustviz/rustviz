@@ -48,11 +48,11 @@ impl Rows {
             }
             Form::Choose {
                 test,
-                negated,
+                dispatch,
                 arms,
                 ..
             } => {
-                self.add(negated.unwrap_or(test.site).first, 1);
+                self.add(dispatch.first, 1);
                 self.term(test, false);
                 for a in arms {
                     if let Some(b) = &a.body {

@@ -108,7 +108,7 @@ impl Search<'_, '_> {
                     *slot = Some(Obstacle { site, kind })
                 }
             };
-            if matches!(kind, Notice::SecondReference | Notice::And | Notice::Or) {
+            if matches!(kind, Notice::SecondReference) {
                 insert(&mut self.independent)
             }
             insert(&mut self.first);
@@ -272,8 +272,20 @@ impl<'tcx> Search<'_, 'tcx> {
                     self.choice = true;
                     self.cases(e, input, arms);
                 }
-                E::Binary(op, ..) if op.node == hir::BinOpKind::And => self.record(op.span, And),
-                E::Binary(op, ..) if op.node == hir::BinOpKind::Or => self.record(op.span, Or),
+                E::Binary(op, left, right)
+                    if matches!(op.node, hir::BinOpKind::And | hir::BinOpKind::Or) =>
+                {
+                    self.choice = true;
+                    for side in [left, right] {
+                        if let E::Let(l) = side.kind {
+                            if l.pat.walk_short(|p| !matches!(p.kind, P::Binding(..))) {
+                                self.record(side.span, LetChain);
+                            } else {
+                                self.record(l.pat.span, PatternBinding);
+                            }
+                        }
+                    }
+                }
                 E::Ret(_) if Some(e.hir_id) != self.last => self.record(e.span, EarlyReturn),
                 E::Loop(..) => self.record(e.span, Loop),
                 _ => {}

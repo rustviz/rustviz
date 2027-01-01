@@ -39,7 +39,11 @@ pub(super) fn family(r: &Value) {
             assert_eq!(edge["arm"], t["arm"]);
             let arity = t["fork"]["arms"].as_array().unwrap().len();
             assert_eq!(edge["arity"], arity);
-            let info = (edge["test"]["start"].as_u64().unwrap(), arity);
+            let fixed = (edge["determined"] == true).then(|| {
+                assert!(!prefix.is_empty() && arity == 2);
+                edge["arm"].as_u64().unwrap() as usize
+            });
+            let info = (edge["test"]["start"].as_u64().unwrap(), arity, fixed);
             assert_eq!(*internal.entry(prefix.clone()).or_insert(info), info);
             let index = edge["arm"].as_u64().unwrap() as usize;
             assert!(index < arity);
@@ -64,12 +68,15 @@ pub(super) fn family(r: &Value) {
             }
         }
     }
-    for (prefix, &(_, n)) in &internal {
+    for (prefix, &(_, n, fixed)) in &internal {
         assert!(!leaves.contains(prefix));
         for arm in 0..n {
             let mut child = prefix.clone();
             child.push(arm);
-            assert!(leaves.contains(&child) || internal.contains_key(&child));
+            assert_eq!(
+                leaves.contains(&child) || internal.contains_key(&child),
+                fixed.is_none_or(|only| only == arm)
+            );
         }
     }
 }

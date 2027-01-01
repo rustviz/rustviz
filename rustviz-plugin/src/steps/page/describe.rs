@@ -637,6 +637,9 @@ pub(super) fn body(
     for t in &h.turns {
         if let Input::From(k) = t.input {
             to[k] = match plan.tested.get(&t.fork.extent.start) {
+                _ if matches!(t.fork.arms[0].label, history::Label::Right(_)) => {
+                    Destination::Calculation
+                }
                 Some(&place) => Destination::Testing(place),
                 None => Destination::Test,
             };
@@ -2048,6 +2051,7 @@ impl Book<'_> {
                         match result.form {
                             Form::Literal(site) => site,
                             Form::Calculate { .. } => result.site,
+                            _ if result.logical().is_some() => result.site,
                             _ => unreachable!("value without a named source"),
                         }
                     });

@@ -1,6 +1,7 @@
 //! Reconstruct the history from the compiler's actual operands,
 //! ordinary successors and elaborated drops. The proposed events
 //! enter only in compare(). No calls into the source interpreter.
+mod boolean;
 mod construction;
 mod control;
 mod loans;
@@ -143,6 +144,7 @@ struct Machine<'a, 'tcx> {
     dead: BTreeMap<Local, usize>,
     turns: Vec<Turn>,
     visits: Vec<control::Visit>,
+    booleans: boolean::Results,
     open: Vec<usize>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
@@ -424,7 +426,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         })
     }
 
-    fn store(&mut self, p: mir::Place<'tcx>, value: Value, span: Span) -> Check<()> {
+    fn receive(&mut self, p: mir::Place<'tcx>, value: Value, span: Span) -> Check<()> {
         let dst = p.local;
         let through = !p.projection.is_empty();
         let ty = lowered::place_type(self.body, p, true).ok_or(Error::Destination)?;
@@ -1222,7 +1224,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.outline.tests.is_empty()
+        if !self.outline.boolean.stored.is_empty()
+            || !self.outline.boolean.inputs.is_empty()
+            || !self.outline.tests.is_empty()
             || !self.outline.mentions.is_empty()
             || !self.open.is_empty()
         {
@@ -1410,6 +1414,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             dead: BTreeMap::new(),
             turns: vec![],
             visits: vec![],
+            booleans: boolean::Results::default(),
             open: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),

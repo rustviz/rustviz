@@ -14,6 +14,9 @@ pub(super) struct Choice {
     /// From zero in written order, including an implicit skip.
     pub arm: usize,
     pub arity: usize,
+    /// A consequence of an earlier switch has one child on this prefix.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub determined: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,6 +56,17 @@ impl<T> Paths<T> {
                 }
                 continue;
             };
+            if head.determined {
+                if depth == 0
+                    || head.arity != 2
+                    || head.arm >= 2
+                    || !group.iter().all(|p| p.via.get(depth) == Some(&head))
+                {
+                    return false;
+                }
+                groups.push((group, depth + 1));
+                continue;
+            }
             if head.arity < 2 || head.arity > group.len() {
                 return false;
             }
@@ -169,6 +183,7 @@ mod tests {
             },
             arm,
             arity: 2,
+            determined: false,
         }
     }
 
@@ -207,6 +222,30 @@ mod tests {
         assert!(a.pair(&other).is_none());
         assert!(a.pair(&Paths::straight(5)).is_none());
         assert!(Paths::straight(5).pair(&a).is_none());
+    }
+
+    #[test]
+    fn an_implied_arm_is_the_only_continuation_at_its_prefix() {
+        let mut paths = family();
+        let fixed = Choice {
+            determined: true,
+            ..edge(17, 1)
+        };
+        paths.0[2].via.push(fixed);
+        assert!(paths.complete());
+        let edits: &[fn(&mut Vec<Path<usize>>)] = &[
+            |v| v[2].via[1].arity = 3,
+            |v| v[2].via[1].arm = 2,
+            |v| v[2].via[1].determined = false,
+            |v| v[0].via[1].determined = true,
+            |v| v[1].via[1].determined = true,
+            |v| v[0].via[0].determined = true,
+        ];
+        for change in edits {
+            let mut a = paths.try_map(|p| Ok::<_, ()>(p.value)).unwrap();
+            change(&mut a.0);
+            assert!(Paths::try_from(a.0).is_err());
+        }
     }
 
     #[test]

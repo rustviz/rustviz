@@ -616,6 +616,18 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Logical {
+    And,
+    Or,
+}
+
+impl Logical {
+    pub fn continues(self) -> bool {
+        self == Self::And
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     AtBreak(Line, Permissions),
@@ -704,6 +716,8 @@ pub enum Claim {
         reference: bool,
         pointer_moves: bool,
     },
+    RightSide(Logical),
+    SkipSide(Logical),
     Then,
     Else,
     Skip,
@@ -1320,6 +1334,10 @@ impl Claim {
                 }
                 text
             }
+            RightSide(Logical::And) => "The right side of &&.".into(),
+            RightSide(Logical::Or) => "The right side of ||.".into(),
+            SkipSide(Logical::And) => "The right side of && is skipped.".into(),
+            SkipSide(Logical::Or) => "The right side of || is skipped.".into(),
             Then => "The if block.".into(),
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),
@@ -1462,8 +1480,7 @@ pub enum Notice {
     Generic,
     NamedLifetime,
     Destructure,
-    And,
-    Or,
+    LetChain,
     IfWildcard,
     Guard,
     PatternOr,
@@ -1477,9 +1494,7 @@ pub enum Notice {
     FormatArgument,
     VectorRepeat,
     Unreachable,
-    EmptyTest,
     StringComparison,
-    NotPosition,
     IfArgument,
     MatchArgument,
     IfWithReference,
@@ -1514,8 +1529,7 @@ impl Notice {
             Self::Generic => "this version doesn’t show generic functions",
             Self::NamedLifetime => "this version doesn’t show named lifetime parameters",
             Self::Destructure => "a `let` statement uses a destructuring pattern",
-            Self::And => "this version doesn’t show `&&`",
-            Self::Or => "this version doesn’t show `||`",
+            Self::LetChain => "a chain of conditions includes a `let`",
             Self::IfWildcard => "this version doesn’t show `if let _`",
             Self::Guard => "a `match` arm has a guard",
             Self::PatternOr => "a pattern uses `|`",
@@ -1535,9 +1549,7 @@ impl Notice {
             }
             Self::VectorRepeat => "this version doesn’t show `vec![value; count]`",
             Self::Unreachable => "this version doesn’t show `unreachable!`",
-            Self::EmptyTest => "this version doesn’t show the `is_empty` method",
             Self::StringComparison => "this version doesn’t show comparisons of strings",
-            Self::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
             Self::TestChoice => "an `if` or `match` occurs inside another test",
             Self::CalculationChoice => "an `if` or `match` is part of a calculation",
             Self::AssignmentValue => {
@@ -2174,9 +2186,9 @@ mod tests {
                 "Not drawn, because a `match` arm has a guard: `a`, `m::b`.",
             ),
             (
-                Notice::And,
-                "Not drawn, because this version doesn’t show `&&`: `a`.",
-                "Not drawn, because this version doesn’t show `&&`: `a`, `m::b`.",
+                Notice::LetChain,
+                "Not drawn, because a chain of conditions includes a `let`: `a`.",
+                "Not drawn, because a chain of conditions includes a `let`: `a`, `m::b`.",
             ),
             (
                 Notice::IfArgument,

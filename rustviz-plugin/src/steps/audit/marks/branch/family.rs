@@ -6,6 +6,7 @@ mod gaps;
 pub(super) use gaps::Gap;
 mod payments;
 mod remaining;
+mod support;
 use super::*;
 use crate::steps::{
     answer::Permissions,
@@ -305,10 +306,14 @@ pub(in crate::steps::audit) fn forks(
     first: Slot,
 ) -> Result<BTreeMap<usize, Fork>> {
     let mut forks = BTreeMap::new();
+    let mut visible = BTreeSet::new();
     let f = m.f;
     for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         let bit = 1 << v;
         for t in &h.turns {
+            if support::needed(t, h, c) {
+                visible.insert(t.fork.test.start);
+            }
             let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
                 syntax: t.fork.clone(),
                 ways: 0,
@@ -330,7 +335,7 @@ pub(in crate::steps::audit) fn forks(
                 // arm either continues or receives its first value.
                 let inside = |i: &usize| (t.start..t.end).contains(i);
                 let region = t.fork.extent;
-                let during = |span: Site| region.start <= span.start && span.end <= region.end;
+                let during = |span: Site| support::within(t, span);
                 let expires = h.shared.references.values().any(|r| {
                     r.slot == s
                         && r.lost.is_some_and(|loss| match loss {
@@ -359,7 +364,8 @@ pub(in crate::steps::audit) fn forks(
                         && match d.words[0].fact {
                             Fact::Release(k) => match h.shared.ends[k].point {
                                 history::End::Entry { turn, .. } => {
-                                    during(h.turns[turn].fork.extent)
+                                    h.turns[turn].fork.test == t.fork.test
+                                        || during(h.turns[turn].fork.extent)
                                 }
                                 history::End::Use(u) => inside(&u.after),
                             },
@@ -427,6 +433,8 @@ pub(in crate::steps::audit) fn forks(
             fork.choices[t.arm] |= bit;
         }
     }
+    forks.retain(|k, _| visible.contains(k));
+    support::incident(m, &mut forks)?;
     Ok(forks)
 }
 
@@ -464,16 +472,12 @@ impl<'a> Family<'a> {
             .forks
             .values()
             .filter(|b| b.columns.iter().all(|s| Some(*s) == b.spent))
-            .map(|b| b.syntax.extent)
+            .map(|b| b.syntax.clone())
             .collect();
         for (&key, fork) in &mut family.forks {
             let span = fork.syntax.extent;
-            if empty
-                .iter()
-                .any(|e| span.start <= e.start && e.end <= span.end)
-                && empty
-                    .iter()
-                    .any(|e| e.start <= span.start && span.end <= e.end)
+            if empty.iter().any(|e| fork.contains(e.extent))
+                && empty.iter().any(|e| support::contains(e, span))
             {
                 fork.columns.insert(neutral);
             }

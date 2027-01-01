@@ -1004,7 +1004,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let read = |loan: rustc_borrowck::consumers::BorrowIndex| loan.as_usize();
             let before: BTreeSet<_> = state.iter().map(read).collect();
-            // Only installed names can carry demand over dispatch.
+            // A reference evaluated for an earlier argument can
+            // wait for the same call over both arms. Its consumer
+            // must already be established by the carrier check.
             if statement.is_none()
                 && matches!(
                     block.terminator().kind,
@@ -1012,8 +1014,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                 )
                 && self
                     .carriers
-                    .values()
-                    .any(|c| c.live(i) && c.receipt.is_none())
+                    .iter()
+                    .any(|(l, c)| c.live(i) && c.receipt.is_none() && !self.saved.contains_key(l))
             {
                 return Err(bad(i, "waiting operand at dispatch"));
             }
@@ -1267,7 +1269,14 @@ impl<'tcx> Walk<'_, 'tcx> {
             let test = visit.first.checked_sub(1).ok_or(Error::Choices)?;
             for (&l, c) in &self.carriers {
                 if let (Some(id), Origin::Issue(_)) = (c.receipt, c.origin) {
-                    if c.live(test) && self.live.across(l, self.path[test]) {
+                    // A consequence has only the selected
+                    // continuation of this switch remaining.
+                    let later = if h.turns[turn].determined {
+                        self.live.needed(l, self.path[visit.entry])
+                    } else {
+                        self.live.across(l, self.path[test])
+                    };
+                    if c.live(test) && later {
                         h.shared.carried.insert(id, turn);
                     }
                 }

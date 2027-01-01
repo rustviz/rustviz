@@ -85,6 +85,31 @@ pub fn arm_label(
     let a = fork.arms.get(i).context("no such arm")?;
     let span = fork.extent;
     let key = fork.test.start;
+    if let Label::Right(op) = fork.arms[0].label {
+        let right = fork.arms[0].body.context("missing right side")?;
+        let symbol = match op {
+            history::Logical::And => "&&",
+            history::Logical::Or => "||",
+        };
+        ensure!(
+            fork.arms.len() == 2
+                && fork.arms[1].label == Label::Skip
+                && fork.arms[1].body.is_none()
+                && span.start < key
+                && fork.test.end <= right.start
+                && right.end <= span.end
+                && fork.join == right.last
+                && file.range(span.start, span.end) == Some(span)
+                && file.range(right.start, right.end) == Some(right)
+                && fragment(file, fork.test) == Some(symbol),
+            "wrong short-circuit leg"
+        );
+        return Ok(if i == 0 {
+            (Claim::RightSide(op), right)
+        } else {
+            (Claim::SkipSide(op), fork.test)
+        });
+    }
     if i == 0 {
         // Follow the complete subject to its separator, including
         // any grouping after the last operand. Then find the end of

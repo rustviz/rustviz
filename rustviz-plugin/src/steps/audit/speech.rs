@@ -931,6 +931,16 @@ impl Reader<'_> {
                     self.take(". The reference still has to be valid here")?;
                 }
             }
+            RightSide(op) | SkipSide(op) => {
+                self.take("The right side of ")?;
+                self.take(match op {
+                    history::Logical::And => "&&",
+                    history::Logical::Or => "||",
+                })?;
+                if matches!(claim, SkipSide(_)) {
+                    self.take(" is skipped")?;
+                }
+            }
             Then => self.take("The if block")?,
             Else => self.take("The else branch")?,
             Skip => self.take("Skip the block")?,
@@ -1353,8 +1363,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Generic => "this version doesn’t show generic functions",
         Notice::NamedLifetime => "this version doesn’t show named lifetime parameters",
         Notice::Destructure => "a `let` statement uses a destructuring pattern",
-        Notice::And => "this version doesn’t show `&&`",
-        Notice::Or => "this version doesn’t show `||`",
+        Notice::LetChain => "a chain of conditions includes a `let`",
         Notice::IfWildcard => "this version doesn’t show `if let _`",
         Notice::Guard => "a `match` arm has a guard",
         Notice::PatternOr => "a pattern uses `|`",
@@ -1372,9 +1381,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
         Notice::Unreachable => "this version doesn’t show `unreachable!`",
-        Notice::EmptyTest => "this version doesn’t show the `is_empty` method",
         Notice::StringComparison => "this version doesn’t show comparisons of strings",
-        Notice::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
         Notice::TestChoice => "an `if` or `match` occurs inside another test",
         Notice::CalculationChoice => "an `if` or `match` is part of a calculation",
         Notice::AssignmentValue => {

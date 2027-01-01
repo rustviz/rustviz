@@ -47,6 +47,7 @@ pub(super) struct Arm {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Label {
+    Right(Logical),
     Then,
     Let { pattern: Site, selector: Selector },
     Else,
@@ -70,6 +71,9 @@ fn exact<S: serde::Serializer>(value: &u128, s: S) -> Result<S::Ok, S::Error> {
 /// have identical cuts. It is the choice that identifies the visit.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Turn {
+    /// A previous edge already selected this arm. No new switch.
+    #[serde(skip)]
+    pub determined: bool,
     pub fork: Fork,
     pub arm: usize,
     pub input: Input,
@@ -135,8 +139,12 @@ pub(super) struct Event {
     pub action: Action,
 }
 
+pub(super) use super::words::Logical;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Operator {
+    Logical(Logical),
+    Not,
     Neg,
     Add,
     Sub,

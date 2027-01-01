@@ -207,18 +207,10 @@ impl Scan<'_> {
             Form::Choose {
                 test,
                 arms,
-                negated,
+                dispatch,
+                reversed,
                 outgoing,
-            } => {
-                return self.select(
-                    e,
-                    test,
-                    negated.unwrap_or(test.site),
-                    arms,
-                    *outgoing,
-                    delay,
-                )
-            }
+            } => return self.select(e, test, *dispatch, *reversed, arms, *outgoing, delay),
             Form::Mention {
                 source,
                 pattern,
@@ -246,11 +238,16 @@ impl Scan<'_> {
                 }
                 self.need(At::Build(e.site))?
             }
-            Form::Calculate { args, .. } => {
+            Form::Calculate { op, args } => {
                 for arg in args {
                     self.expression(arg)?;
                 }
-                self.need(At::Compute(e.site))?
+                let k = self.need(At::Compute(e.site))?;
+                ensure!(
+                    matches!(self.basis.events[k].action, Action::Compute { operator, .. } if operator == *op),
+                    "wrong operator"
+                );
+                k
             }
             Form::Call { path, args, .. } => {
                 for arg in args {

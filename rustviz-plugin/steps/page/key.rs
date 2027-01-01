@@ -546,7 +546,7 @@ fn each_kind_has_its_own_visible_explanation() {
             "You may still be able to give it a new value."
         )),
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
-        ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
+        ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block. && and || can split a line too: the first way is for their right side, the second skips it."),
         ("ring", "The ways part or meet here."),
         ("control", "A grey fork with no name shows the ways through the code. It carries no value."),
         ("result", "A thin grey line from a dot carries the result of an expression."),

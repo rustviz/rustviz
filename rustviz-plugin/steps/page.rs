@@ -10,6 +10,7 @@ mod grouping;
 mod inside;
 mod key;
 mod notices;
+mod short_circuit;
 mod stops;
 
 pub(super) fn draw(example: &str) -> Value {

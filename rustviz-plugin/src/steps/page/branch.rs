@@ -5,6 +5,7 @@
 //! it. A source span is never a substitute for an operand identity.
 mod after;
 mod gaps;
+mod incoming;
 mod order;
 mod qualifications;
 mod releases;
@@ -43,6 +44,8 @@ pub(super) struct Trail {
     pub stages: Vec<Stage>,
     // Widths in lanes. Parallel widths add, successive ones take max.
     pub widths: BTreeMap<Slot, usize>,
+    // Only where restricting the incident visits matters.
+    pub incoming: BTreeMap<Slot, Brush>,
 }
 
 pub(super) enum Stage {
@@ -610,7 +613,14 @@ struct Fold {
 
 pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
     let a = &fork.arms[i];
+    if let Label::Right(op) = fork.arms[0].label {
+        return match a.body {
+            Some(right) => (Claim::RightSide(op), right),
+            None => (Claim::SkipSide(op), fork.test),
+        };
+    }
     match a.label {
+        Label::Right(_) => unreachable!(),
         Label::Case { pattern, .. } => (Claim::Arm(i + 1), pattern),
         Label::Let { pattern, .. } => (Claim::Then, pattern),
         Label::Then => {
@@ -923,19 +933,12 @@ impl Fold {
                         };
                         branches[arm].push(v);
                     }
+                    let arrivals = incoming::separate(&branches, f);
                     let mut arms = vec![];
                     let mut split = BTreeSet::new();
-                    for (i, group) in branches.iter_mut().enumerate() {
-                        let arm = self.trail(group, f, file);
-                        self.body_rows(file, &fork.arms[i], arm.ways);
-                        let (claim, token) = entrance(file, &fork, i);
-                        self.legs.insert(
-                            arm.ways,
-                            Arm {
-                                word: Word::new(Fact::Way(fork.test.start, i), claim, token),
-                                body: fork.arms[i].body,
-                            },
-                        );
+                    for (group, incoming) in branches.iter_mut().zip(arrivals) {
+                        let mut arm = self.trail(group, f, file);
+                        arm.incoming = incoming;
                         for (&s, &width) in &arm.widths {
                             let before = if let Some(b) = f.bindings.get(s) {
                                 b.token.start < fork.extent.start
@@ -955,6 +958,35 @@ impl Fold {
                             }
                         }
                         arms.push(arm);
+                    }
+                    // A calculation can be completely silent. An
+                    // insertion in a block still has a support even
+                    // if neither arm has a dot, sign or arrow.
+                    if matches!(fork.arms[0].label, Label::Right(_))
+                        && arms.iter().all(|arm| arm.stages.is_empty())
+                    {
+                        let right = fork.arms[0].body.unwrap();
+                        // An insertion above the whole statement can
+                        // have the very same row as the right side.
+                        if !self
+                            .gap_paths
+                            .range(right.first..=right.last)
+                            .any(|(_, &at)| at & !arms[0].ways == 0)
+                        {
+                            continue;
+                        }
+                    }
+                    for (i, arm) in arms.iter().enumerate() {
+                        split.extend(arm.incoming.keys().copied());
+                        self.body_rows(file, &fork.arms[i], arm.ways);
+                        let (claim, token) = entrance(file, &fork, i);
+                        self.legs.insert(
+                            arm.ways,
+                            Arm {
+                                word: Word::new(Fact::Way(fork.test.start, i), claim, token),
+                                body: fork.arms[i].body,
+                            },
+                        );
                     }
                     for &slot in &split {
                         let sum = arms

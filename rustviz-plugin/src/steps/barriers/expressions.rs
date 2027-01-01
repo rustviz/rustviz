@@ -11,22 +11,11 @@ pub(super) struct Nesting {
     pub(super) inside: Option<Notice>,
     pub(super) assignment: HashSet<hir::HirId>,
     tests: HashSet<hir::HirId>,
-    prefix: HashSet<hir::HirId>,
 }
 
 impl Nesting {
     fn enter(&mut self, why: Notice) {
         self.inside = Some(self.inside.map_or(why, |old| old.min(why)));
-    }
-    fn test(&mut self, t: &hir::Expr<'_>, conditional: bool) {
-        self.tests.insert(t.hir_id);
-        if conditional {
-            let mut e = t;
-            while let E::Unary(hir::UnOp::Not, inner) = e.kind {
-                self.prefix.insert(e.hir_id);
-                e = inner;
-            }
-        }
     }
 }
 
@@ -46,12 +35,9 @@ impl Search<'_, '_> {
                 if let Some(reason) = self.nesting.inside {
                     self.record(e.span, reason)
                 }
-                self.nesting.test(t, matches!(e.kind, E::If(..)));
+                self.nesting.tests.insert(t.hir_id);
             }
-            E::Unary(hir::UnOp::Not, _) if !self.nesting.prefix.remove(&e.hir_id) => {
-                self.record(e.span, NotPosition)
-            }
-            E::Unary(hir::UnOp::Neg, _) => self.nesting.enter(CalculationChoice),
+            E::Unary(hir::UnOp::Not | hir::UnOp::Neg, _) => self.nesting.enter(CalculationChoice),
             E::Binary(op, l, r) => {
                 self.nesting.enter(CalculationChoice);
                 use hir::BinOpKind::*;
@@ -80,9 +66,6 @@ impl Search<'_, '_> {
                         self.record(rhs.span, BlockAssignment)
                     }
                 }
-            }
-            E::MethodCall(name, ..) if name.ident.as_str() == "is_empty" => {
-                self.record(name.ident.span, EmptyTest)
             }
             E::Call(f, _) => {
                 if let E::Path(ref q) = f.kind {

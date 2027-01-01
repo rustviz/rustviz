@@ -209,10 +209,15 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Call, e.span));
             }
             match self.cx.item_name(id).as_str() {
-                "len" => {
+                name @ ("len" | "is_empty") => {
                     (string || vector)
                         && rest.is_empty()
-                        && result == length
+                        && result
+                            == if name == "len" {
+                                length
+                            } else {
+                                Kind::Value(Ground::Bool)
+                            }
                         && mode == BorrowKind::Shared
                 }
                 operation @ ("push" | "push_str") => {
