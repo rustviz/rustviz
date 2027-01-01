@@ -95,3 +95,12 @@ the set has 22 pages, 169 functions, 167 drawings, 5,872 hovers
 and 3,550 edits. The same two pattern notices remain. All the
 edits agreed with rustc, including the uses of a borrowed title
 after a short circuit in [choosing_a_title](84/choosing_a_title.rs).
+
+## Reading a number or a Boolean out of a vector
+
+The three further lessons in 84 gave 25 pages, 196 functions,
+194 drawings, 6,656 hovers and 3,821 edits. The two notices are
+unchanged. The public check first mistook the long link from
+a break in a key block for a branch label. With both brackets
+and the sign matched, all 52 edits in choosing_a_seat and the
+rest of the edits agreed with the pin.

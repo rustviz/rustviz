@@ -1599,8 +1599,8 @@ fn index_explanations_identify_the_endpoint_and_the_borrowed_place() {
     );
     reject_word_change(
         "55/copied_number",
-        "until Rust copies the element",
-        "until the method returns the element",
+        "This borrow ends once the element is copied",
+        "This borrow ends before the element is copied",
     );
 }
 

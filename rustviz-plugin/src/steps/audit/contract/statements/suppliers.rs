@@ -86,6 +86,18 @@ impl Wording<'_> {
         ))
     }
 
+    fn pending(&self, k: Id) -> Result<String> {
+        let Action::Call { path, .. } = self.h.events[k].action else {
+            bail!("missing pending operand")
+        };
+        if fragment(self.file, path)
+            .is_some_and(|text| text.starts_with('[') && text.ends_with(']'))
+        {
+            return Ok(format!("the brackets on L{}", path.first));
+        }
+        self.name(k)
+    }
+
     pub(super) fn points_to(&self, a: &Answer, target: &Referent) -> Result<bool> {
         let State::Full(receipt) = a.state else {
             return Ok(false);
@@ -254,7 +266,7 @@ impl Wording<'_> {
                     if !by_call.insert(call) {
                         continue;
                     }
-                    self.name(call)?
+                    self.pending(call)?
                 }
                 Holder::Contribution { build, .. } => {
                     indirect |= exclusive;
@@ -272,7 +284,7 @@ impl Wording<'_> {
                         if !by_call.insert(call) {
                             continue;
                         }
-                        self.name(call)?
+                        self.pending(call)?
                     } else {
                         if !by_name.insert(slot) {
                             continue;

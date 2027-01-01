@@ -942,14 +942,19 @@ impl Reader<'_> {
                 "wrong slice method"
             );
         }
-        if let Receipt::Element(name) = to {
+        if let Receipt::Element(copy) = to {
             ensure!(
-                call == "Index::index" && matches!(form, ResultForm::Original),
+                brackets && matches!(form, ResultForm::Original),
                 "unexpected element reference"
             );
-            self.take(call)?;
-            self.take(" returns an immutable reference. Rust copies the value it points to into ")?;
-            return self.take(name);
+            self.take(copy.expression.as_deref().unwrap_or("Rust"))?;
+            self.take(" copies an element out of ")?;
+            self.take(&copy.owner)?;
+            if let Some(name) = &copy.name {
+                self.take(" into ")?;
+                self.take(name)?;
+            }
+            return Ok(());
         }
         match (to, form) {
             (Receipt::Binding(x), ResultForm::Into(owner)) => {
@@ -1143,24 +1148,20 @@ impl Reader<'_> {
         still: Option<Remaining>,
     ) -> Result<()> {
         match &c.to {
-            Receipt::Element(name) => {
+            Receipt::Element(copy) => {
                 ensure!(
-                    call == "Index::index"
+                    copy.owner == owner
                         && !joined
                         && !slice
                         && !c.slice_result
-                        && access.direct_shared(),
+                        && access.direct_shared()
+                        && matches!(c.until, BorrowDate::End(_)),
                     "unexpected borrow for element"
                 );
-                self.take(call)?;
-                self.take(format!(
-                    " borrows {owner} immutably until Rust copies the element into "
-                ))?;
-                self.take(name)?;
-                let BorrowDate::End(n) = c.until else {
-                    bail!("delayed element copy")
-                };
-                self.take(format!(" on L{n}"))
+                self.take(owner)?;
+                self.take(" is borrowed immutably for ")?;
+                self.take(copy.expression.as_deref().unwrap_or("this access"))?;
+                self.take(". This borrow ends once the element is copied")
             }
             Receipt::Part => {
                 ensure!(!joined && still.is_none(), "contribution already ended");
@@ -1689,6 +1690,16 @@ impl Reader<'_> {
                 })?;
                 self.take(place)?;
             }
+            IndexKey(name) => {
+                self.take("Rust copies ")?;
+                self.take(name)?;
+                self.take(" to use as the index")?;
+            }
+            IndexRead(name) => {
+                self.take("Rust borrows through ")?;
+                self.take(name)?;
+                self.take(" immutably to read the element")?;
+            }
             IndexThrough(name) => {
                 self.take("Rust borrows through ")?;
                 self.take(name)?;
@@ -1897,7 +1908,7 @@ impl Reader<'_> {
                 }
             }
             AfterCopy { owner, still } => {
-                self.take("Rust has copied the element, so ")?;
+                self.take("The element has been copied, so ")?;
                 self.end(owner, Borrowing::SHARED, *still)?;
             }
             Returned {

@@ -109,3 +109,10 @@ the lifetime of an indexed operand within a calculation,
 and the title needs the lifetime of the copied reference.
 These are precise causes found by checking the source. The
 page sometimes gives the more general Outside notice.
+
+## After giving each copy its own date
+
+The next run accepted and executed all forty again. The list
+programs reached **20 of 20**, including total_score and last_seat.
+The decisions stayed at **15 of 20**. The first five rows in the
+preceding table still apply. There is one program per obstacle.

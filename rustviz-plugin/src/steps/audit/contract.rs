@@ -826,7 +826,19 @@ impl Contract {
                                 ensure!(self.columns[q].kind == *shared, "changed shared target");
                                 Claim::SameValue(self.name(dest).into(), who)
                             }
-                            Call(i) if self.subscripts.contains(&i) => Claim::IndexThrough(who),
+                            Call(i) if self.subscripts.contains(&i) => {
+                                if matches!(
+                                    &self.results[&i].claim,
+                                    Claim::ReferenceResult {
+                                        to: crate::steps::words::Receipt::Element(_),
+                                        ..
+                                    }
+                                ) {
+                                    Claim::IndexRead(who)
+                                } else {
+                                    Claim::IndexThrough(who)
+                                }
+                            }
                             Call(_) | Caller => Claim::Copy(who, target),
                             _ => bail!("missing shared destination"),
                         }
@@ -847,6 +859,14 @@ impl Contract {
                                 _ => bail!("input in the wrong range position"),
                             };
                             Claim::Bound { name: who, end }
+                        } else if matches!(
+                            &self.results[&k].claim,
+                            Claim::ReferenceResult {
+                                to: crate::steps::words::Receipt::Element(_),
+                                ..
+                            }
+                        ) {
+                            Claim::IndexKey(who)
                         } else {
                             Claim::Copy(who, target)
                         }
@@ -917,11 +937,26 @@ impl Contract {
         let mut sign = vec![];
         if let (Call(i), _) | (_, Call(i)) = (from, dest) {
             let (name, path) = &self.calls[&i];
-            sign.push(Sentence::at(
-                Fact::Function(i),
-                Claim::Function(name.clone()),
-                *path,
-            ));
+            if let Some(result) = self.results.get(&i).filter(|r| {
+                matches!(
+                    r.claim,
+                    Claim::ReferenceResult {
+                        to: crate::steps::words::Receipt::Element(_),
+                        ..
+                    }
+                )
+            }) {
+                sign.push(Sentence {
+                    fact: Fact::Function(i),
+                    ..result.clone()
+                });
+            } else {
+                sign.push(Sentence::at(
+                    Fact::Function(i),
+                    Claim::Function(name.clone()),
+                    *path,
+                ));
+            }
         }
         if let Slot(s) = from {
             if from != dest {
@@ -1388,6 +1423,22 @@ impl Contract {
                         row,
                         Sentence::event(i, Claim::Empty(b.label.clone()), b.token),
                         Access::None,
+                    );
+                }
+                Compute {
+                    operator: history::Operator::CopyElement,
+                    kind,
+                    result,
+                    ..
+                } => {
+                    let (k, _) =
+                        elements::copy(f, h.events, i)?.context("missing copied element")?;
+                    ensure!(
+                        seen.insert(k)
+                            && scalar(result)
+                            && *result != Kind::UNIT
+                            && supply(f, h.events, k)? == kind,
+                        "wrong element operand"
                     );
                 }
                 Compute { args, kind, .. } => {

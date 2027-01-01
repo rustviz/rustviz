@@ -753,6 +753,9 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
     }
     let k = match events[receipt].action {
         Complete { call } if call > receipt => call,
+        ref a @ Compute { .. } => elements::operand(a)
+            .filter(|&k| k + 1 == receipt)
+            .context("wrong source of copied element")?,
         Read { .. } | Load { .. } | Mention { .. } | Retire { .. } | Build { .. } => receipt,
         Write {
             input: Input::From(k),
@@ -1003,7 +1006,8 @@ pub(super) fn verify(
         };
         let write = event(proof, date, |a| {
             matches!(a, Write { target, input: Input::From(k) }
-                if target.slot == slot && *k == call)
+                if Some(target.slot) == slot && *k == call)
+                || elements::operand(a) == Some(call)
         })?;
         let Call { path, .. } = h.events[call].action else {
             bail!("missing index")
@@ -1018,7 +1022,7 @@ pub(super) fn verify(
                 && expression.start < path.start
                 && path.end <= expression.end
                 && file.snippet(path).starts_with('[')
-                && !f.bindings[slot].ty.is_reference()
+                && elements::copy(f, &h.events, write)?.is_some_and(|(k, _)| k == call)
                 && copies.insert(call),
             "wrong element consumer"
         );
@@ -1034,17 +1038,12 @@ pub(super) fn verify(
             departure: None,
         });
     }
-    for e in &h.events {
-        if let Write {
-            target,
-            input: Input::From(k),
-        } = e.action
-        {
-            if h.shared.results.contains_key(&k) && !f.bindings[target.slot].ty.is_reference() {
-                ensure!(copies.contains(&k), "missing element read");
-            }
+    for id in 0..h.events.len() {
+        if let Some((call, _)) = elements::copy(f, &h.events, id)? {
+            ensure!(copies.remove(&call), "missing element read");
         }
     }
+    ensure!(copies.is_empty(), "unreported physical copy");
     // The return local supplies one more possible holder. A
     // reborrow delivered to the caller must never get a local end.
     if matches!(f.result, Kind::Mutable(_)) {

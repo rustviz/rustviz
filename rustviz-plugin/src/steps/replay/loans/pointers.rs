@@ -28,7 +28,7 @@ pub(in crate::steps) struct Instructions {
     pub named: BTreeMap<Slot, usize>,
     pub uses: BTreeMap<usize, Vec<usize>>,
     /// For each copied element, the private pointer, date, target and expression.
-    pub elements: BTreeMap<usize, (usize, Slot, rustc_span::Span)>,
+    pub elements: BTreeMap<usize, (usize, Option<Slot>, rustc_span::Span)>,
 }
 
 #[derive(Debug)]
@@ -136,10 +136,8 @@ impl Walk<'_, '_> {
                         && self.outline.named(p.local).is_none()
                         && !self.formats.private.contains_key(&a.0.local)
                     {
-                        let slot =
-                            a.0.as_local()
-                                .and_then(|l| self.outline.named(l))
-                                .ok_or(bad(i, "element destination"))?;
+                        let destination = a.0.as_local().ok_or(bad(i, "element destination"))?;
+                        let slot = self.outline.named(destination);
                         if elements
                             .insert(p.local.index(), (i + 1, slot, s.source_info.span))
                             .is_some()

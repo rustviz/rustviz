@@ -23,6 +23,7 @@ mod captions;
 mod choices;
 mod code;
 mod contract;
+mod elements;
 mod listing;
 pub(super) use listing::DropHint;
 mod marks;

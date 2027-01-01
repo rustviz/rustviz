@@ -73,6 +73,7 @@ impl Family<'_> {
                         Claim::SelectedEnd(_) => None,
                         Claim::Release { still, .. }
                         | Claim::Returned { still, .. }
+                        | Claim::AfterCopy { still, .. }
                         | Claim::Away { still, .. }
                         | Claim::Ends { still, .. } => still.take(),
                         _ => bail!("wrong payment"),
@@ -130,6 +131,7 @@ impl Family<'_> {
                     Claim::SelectedEnd(_) => {}
                     Claim::Release { still, .. }
                     | Claim::Returned { still, .. }
+                    | Claim::AfterCopy { still, .. }
                     | Claim::Ends { still, .. }
                     | Claim::Away { still, .. } => {
                         if let Some(mut r) = g.remaining {

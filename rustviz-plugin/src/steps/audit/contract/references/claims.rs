@@ -48,10 +48,19 @@ impl Application<'_> {
             {
                 Ok(Some(*path))
             }
-            (Receipt::Binding(x) | Receipt::Element(x), Some(Action::Write { target, .. })) => {
+            (Receipt::Element(_), Some(_)) => {
+                let (call, target) =
+                    elements::copy(self.f, self.h.events, user.context("missing copy")?)?
+                        .context("wrong copy consumer")?;
+                let (expected, link) =
+                    elements::receipt(self.file, self.f, self.h.events, call, target)?;
+                ensure!(call == k && *to == expected, "wrong copied element");
+                Ok(link)
+            }
+            (Receipt::Binding(x), Some(Action::Write { target, .. })) => {
                 let b = &self.f.bindings[target.slot];
                 ensure!(
-                    *x == b.label && matches!(to, Receipt::Binding(_)) == reference(&b.ty),
+                    *x == b.label && reference(&b.ty),
                     "wrong reference or element recipient"
                 );
                 Ok(Some(target.token))
@@ -457,9 +466,9 @@ impl Contract {
                     check.result(k, word)?;
                     shown.insert(k);
                 }
-                (Fact::Function(k), Claim::ReferenceResult { .. }) => {
+                (Fact::Function(k), Claim::ReferenceResult { to, .. }) => {
                     ensure!(
-                        h.recipients.get(&k) == Some(&None),
+                        h.recipients.get(&k) == Some(&None) || matches!(to, Receipt::Element(_)),
                         "unexpected result at function sign"
                     );
                     check.result(k, word)?;

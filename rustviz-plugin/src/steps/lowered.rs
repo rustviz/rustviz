@@ -591,8 +591,7 @@ fn statement<'tcx>(
                             ty::Ref(_, t, mir::Mutability::Not) if t == result)
                         && scalar(tcx, result).is_some()
                         && !result.is_unit()
-                        && pair.0.projection.is_empty()
-                        && b.local_decls[pair.0.local].is_user_variable() =>
+                        && pair.0.projection.is_empty() =>
                 {
                     // Replay must identify this pointer as the result
                     // of the immediately preceding Index call.

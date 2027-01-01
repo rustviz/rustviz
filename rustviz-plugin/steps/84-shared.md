@@ -168,3 +168,34 @@ See [84-macro-inputs](84-macro-inputs.md) for the reasoning.
 * audit/marks checks the activation of a method on a temporary.
   The step and delivery tests in short_circuit and the changes to
   private evidence in audit/tests/short_circuit cover these inputs.
+
+## Value positions for a copied element
+
+The new replay/elements, page/describe/elements and
+audit/elements modules handle the address, its presentation
+and the independent check. [84-elements](84-elements.md)
+states the argument. The changes to shared files are as follows.
+
+* history, written and written/branches give an unnamed copy a
+  calculation operand in the existing position table. A direct
+  installation still supplies the original Write.
+* lowered, replay, replay/outline, replay/loans and
+  replay/loans/pointers admit and date the actual dereference
+  into a private place. values/choices keeps the loan through it.
+* words, page/describe, page/describe/results, page/branch/after
+  and page/branch/releases use the actual brackets and handle
+  other loans still present after the copy, including on a branch.
+* audit/mod, audit/listing/fields, audit/witnesses/holders,
+  audit/contract/basis/blocks/operands, audit/contract/basis/chains
+  and audit/contract/basis/coverage match the call, its consumer,
+  date and obligations to compiler evidence.
+* audit/contract, audit/contract/loans, audit/contract/references,
+  audit/contract/references/claims, audit/contract/statements/suppliers
+  and audit/speech require the copy, its own input, and a
+  separate end. audit/marks/branch/family/payments and remaining
+  match the end and any surviving borrow across visits.
+* audit/tests and audit/tests/short_circuit change the words,
+  spans, dates and payments in copies. The step and delivery
+  tests in short_circuit check the actions, legal edits and
+  wording. rustviz-lib/tests/common/page/loans identifies
+  multiline bracket expressions using the two visible panels.

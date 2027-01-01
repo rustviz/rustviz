@@ -209,6 +209,9 @@ impl Scan<'_> {
                     *site == e.site && operator == op && *result == e.ty && *inputs == supply,
                     "wrong calculation input"
                 );
+                if let Some((call, _)) = elements::copy(self.basis.f, self.basis.events, id)? {
+                    self.recipient(Some(call), Some(id))?;
+                }
                 Ok(id)
             }
 

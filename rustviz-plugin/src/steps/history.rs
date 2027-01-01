@@ -30,6 +30,25 @@ pub(super) struct History {
 }
 
 impl Action {
+    /// The two ways an assignment can consume a returned address.
+    pub fn installation_or_copy(&self) -> Option<Id> {
+        match self {
+            Self::Write {
+                input: Input::From(k),
+                ..
+            } => Some(*k),
+            Self::Compute {
+                operator: Operator::CopyElement,
+                args,
+                ..
+            } => match args[..] {
+                [Input::From(k)] => Some(k),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     // An immutable address of a freshly reborrowed mutable pointer
     // keeps the exclusive loan, but does not grant a write.
     pub fn saved_pointer(&self, operand: Id) -> bool {
@@ -162,6 +181,8 @@ pub(super) use super::words::Logical;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Operator {
+    /// Read the entire element through the private address returned by Index.
+    CopyElement,
     Logical(Logical),
     Not,
     Neg,

@@ -86,6 +86,37 @@ pointer, or consuming a result twice must each fail.
 The sign names the actual expression, e.g. “points[0] copies
 an element out of points.” The receiver and brackets have
 separate source links. The copy adds no column and no second
-function sign. Use the existing return to date the end.
+function sign. Use the existing end dot to date the release.
 Keep a subscript compact on a single line. Never echo a
 condition or a statement block as the name of a call.
+
+## Tests of the boundaries
+
+In [choosing_a_seat](84/choosing_a_seat.rs), try inserting
+`flags.push(false);` before L24, then before L27. The page
+refuses the first and permits the second. Rust reports E0502
+for the first, citing the borrow on L23, and accepts the second.
+The input and the sign say “this access” and “Rust copies”
+when the key is a block. While evaluating it, “the brackets on
+L23” identifies the waiting input. The public checker requires
+a multiline bracket link to agree with the real brackets in the
+code and the complete link on a function sign.
+
+[First seats](84/first_seat.rs) also tests the case where the
+same owner supplies the key and the result. In
+`seats[seats[last]]`, the first end says seats is still
+borrowed. It is the inner read that has completed. The last
+end releases the outer borrow. In a call to push the reservation
+can also survive the copy.
+
+The [three scores](84/reading_a_score.rs) are three different
+addresses. In a copy of the records, swap two instruction
+uses, including their dates and spans. In copies of the page
+substitute the other brackets in the explanation or take
+away just one end dot. Each change fails the check.
+
+An if *as the key* is an argument choice with another reference
+outstanding. The general notice in [65-brackets](65-brackets.md)
+still applies. The same notice is used for the named-initializer
+case. Nothing here assigns a lifetime to an address selected by
+another operation, such as an overloaded Index for a local type.

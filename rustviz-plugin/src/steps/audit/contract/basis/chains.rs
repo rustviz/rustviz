@@ -469,6 +469,11 @@ impl Basis<'_> {
         }
         for (i, e) in self.events.iter().enumerate().rev() {
             let date = need[i];
+            if let Some((k, _)) = elements::copy(self.f, self.events, i)? {
+                let end = operation(i);
+                dates.insert(Holder::Element { call: k }, end);
+                extend(&mut need[k], end);
+            }
             if let Some(r) = s.references.get(&i) {
                 let end = date.context("undated reference")?;
                 dates.insert(
@@ -485,14 +490,6 @@ impl Basis<'_> {
                     ..
                 } if s.references.contains_key(&i) => {
                     extend(&mut need[*k], date.context("missing reference delivery")?);
-                }
-                Write {
-                    input: Input::From(k),
-                    ..
-                } if s.results.contains_key(k) => {
-                    let end = operation(i);
-                    dates.insert(Holder::Element { call: *k }, end);
-                    extend(&mut need[*k], end);
                 }
                 Call { args, requires, .. } => {
                     for (position, a) in args.iter().enumerate() {

@@ -1,6 +1,7 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
 pub(super) mod construction;
+mod elements;
 mod indirect;
 mod lifetime;
 pub(super) mod loss;
@@ -111,6 +112,19 @@ fn last_use(f: &Function, h: &History, end: Id) -> Site {
         Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => target.token,
         Inspect { slot, .. } => f.bindings[slot].token,
         Retire { slot } => last_byte(f.bindings[slot].scope),
+        Compute {
+            operator: history::Operator::CopyElement,
+            ref args,
+            ..
+        } => {
+            let [Input::From(call)] = args[..] else {
+                unreachable!()
+            };
+            let Call { path, .. } = h.events[call].action else {
+                unreachable!()
+            };
+            path
+        }
         Complete { call } => {
             let Call { path, .. } = h.events[call].action else {
                 unreachable!()
@@ -268,6 +282,14 @@ impl Book<'_> {
     fn explanation(&self, gap_id: usize, slot: Slot, answer: &history::Answer) -> Word {
         let (f, h, body) = (self.f, self.h, &self.body);
         let var = &f.bindings[slot];
+        let waiting_for = |call: Id| {
+            let (name, path) = &body.calls[&call];
+            if self.file.snippet(*path).starts_with('[') {
+                format!("the brackets on L{}", path.first)
+            } else {
+                name.clone()
+            }
+        };
         let name = var.label.clone();
         let mut links = vec![];
         let hidden = answer.hidden_by.map(|by| {
@@ -357,12 +379,12 @@ impl Book<'_> {
                         restriction.lifetime = true;
                         links.push(argument(h, d.issue));
                         if let Some((operand, call)) = input {
-                            let (name, path) = &body.calls[&call];
+                            let (_, path) = &body.calls[&call];
                             links.extend([argument(h, operand), *path]);
                             if !calls.insert(call) {
                                 continue;
                             }
-                            name.clone()
+                            waiting_for(call)
                         } else {
                             links.push(f.bindings[s].token);
                             if !named.insert(s) {
@@ -425,12 +447,12 @@ impl Book<'_> {
                         {
                             restriction.indirect = true
                         }
-                        let (name, site) = &body.calls[&call];
+                        let (_, site) = &body.calls[&call];
                         links.extend([argument(h, operand), *site]);
                         if !calls.insert(call) {
                             continue;
                         }
-                        name.clone()
+                        waiting_for(call)
                     }
                 };
                 if let Holder::Parameter { slot: s }
@@ -1156,7 +1178,8 @@ impl Book<'_> {
             .into_iter()
             .filter_map(|port| {
                 let caption = match port {
-                    Port::Function(id) if self.unused.get(&id) == Some(&word.fact) => {
+                    Port::Function(id) if self.unused.get(&id) == Some(&word.fact)
+                        || self.h.shared.results.contains_key(&id) && self.copies_element(id) => {
                         // This sign still dates its arrow. The sentence
                         // describes the disposition of the result.
                         Word {
@@ -1922,14 +1945,16 @@ impl Book<'_> {
                         Port::Function(i) => match &self.h.events[i].action {
                             Call {
                                 args, path, range, ..
-                            } if self.file.snippet(*path).starts_with('[') => Some((args, *range)),
+                            } if self.file.snippet(*path).starts_with('[') => {
+                                Some((i, args, *range))
+                            }
                             _ => None,
                         },
                         _ => None,
                     };
                     if moved {
                         Claim::Move(name, to)
-                    } else if let Some((args, range)) = index {
+                    } else if let Some((call, args, range)) = index {
                         if matches!(
                             self.h.events[id].action,
                             Read {
@@ -1937,12 +1962,18 @@ impl Book<'_> {
                                 ..
                             }
                         ) {
-                            Claim::IndexThrough(name)
+                            if self.copies_element(call) {
+                                Claim::IndexRead(name)
+                            } else {
+                                Claim::IndexThrough(name)
+                            }
                         } else if let Some(bounds) = range {
                             let end = matches!(bounds, SliceRange::To)
                                 || bounds == SliceRange::Between
                                     && args.last() == Some(&Input::From(id));
                             Claim::Bound { name, end }
+                        } else if self.copies_element(call) {
+                            Claim::IndexKey(name)
                         } else {
                             Claim::Copy(name, to)
                         }

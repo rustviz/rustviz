@@ -563,3 +563,51 @@ fn a_printed_test_has_one_address_after_either_definition() {
         }
     }
 }
+
+#[test]
+fn the_borrow_covers_the_key_and_ends_before_the_next_operand() {
+    let src = include_str!("84/choosing_a_seat.rs");
+    let rows = checked("84/choosing_a_seat");
+    let push = "points.push(5);";
+    let book = "flags.push(false);";
+    for (id, line, issued, after) in [(0, 5, 4, 8), (1, 14, 13, 17)] {
+        let h = &rows[id]["values"]["Ok"];
+        check_edit(
+            src,
+            h,
+            line,
+            0,
+            "exclusive",
+            push,
+            &[("E0502", line, issued)],
+        );
+        check_edit(src, h, after, 0, "exclusive", push, &[]);
+    }
+    let ways = paths(&rows[2]);
+    assert_eq!(ways.len(), 3);
+    for visit in &ways[..2] {
+        assert_eq!(gap(&visit["value"], 24)[0]["exclusive"], false);
+    }
+    check_insertion(src, 24, book, false, &[("E0502", 24, 23)]);
+    check_edit(src, &ways[0]["value"], 27, 0, "exclusive", book, &[]);
+    assert!(ways[2]["value"]["shared"]["loans"].is_null());
+}
+
+#[test]
+fn three_reads_need_three_distinct_private_addresses() {
+    let rows = checked("84/reading_a_score");
+    let h = &rows[0]["values"]["Ok"];
+    let e = h["events"].as_array().unwrap();
+    let ends = h["shared"]["ends"].as_array().unwrap();
+    assert_eq!(ends.len(), 3);
+    for (pos, end) in ends.iter().enumerate() {
+        let k = end["by"]["Element"]["call"].as_u64().unwrap() as usize;
+        assert_eq!(e[k]["definition"], "std::ops::Index::index");
+        assert_eq!(e[k + 1]["operator"], "CopyElement");
+        assert_eq!(e[k + 1]["args"], json!([{"From": k}]));
+        assert_eq!(end["after"], k + 1);
+        if pos > 0 {
+            assert!(ends[pos - 1]["after"].as_u64().unwrap() < end["issue"].as_u64().unwrap());
+        }
+    }
+}

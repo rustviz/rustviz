@@ -6,6 +6,7 @@ mod calculated;
 pub(super) use calculated::earlier_reads;
 mod construction;
 mod control;
+mod elements;
 mod loans;
 mod outline;
 mod parameters;
@@ -903,28 +904,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     Rvalue::Use(Operand::Copy(p))
                         if !p.projection.is_empty() && self.outline.named(p.local).is_none() =>
                     {
-                        let value = self.scratch[p.local.index()].take().ok_or(Error::Operand)?;
-                        let Input::From(k) = value.input else {
-                            return Err(Error::Operand);
-                        };
-                        let Call {
-                            path,
-                            result: Kind::Shared(_),
-                            ..
-                        } = self.events[k].action
-                        else {
-                            return Err(Error::Operand);
-                        };
-                        let expr = site(self.file, span)?;
-                        if k + 1 != self.events.len()
-                            || !self.file.snippet(path).starts_with('[')
-                            || expr.start >= path.start
-                            || expr.end < path.end
-                            || self.outline.named(a.0.local).is_none()
-                        {
-                            return Err(Error::Operand);
-                        }
-                        value
+                        self.copy_element(p.local, a.0.local, span)?
                     }
                     Rvalue::Use(arg) => self.operand(arg, span)?,
                     Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span)?,
@@ -1734,6 +1714,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             || !self.arguments.is_empty()
             || !self.outline.builds.is_empty()
             || !self.outline.calculations.is_empty()
+            || !self.outline.elements.is_empty()
             || !self.outline.calls.is_empty()
             || !self.outline.discards.is_empty()
         {

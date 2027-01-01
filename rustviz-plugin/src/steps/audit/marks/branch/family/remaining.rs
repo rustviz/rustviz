@@ -23,6 +23,18 @@ fn corresponding(v: &Facts<'_>, e: &history::LoanEnd, w: &Facts<'_>) -> Result<D
         return Ok((other.start, other.fork.test.end));
     };
     let same = |a: &history::Action| match (&v.events[u.after].action, a) {
+        (
+            Compute {
+                operator: history::Operator::CopyElement,
+                site: left,
+                ..
+            },
+            Compute {
+                operator: history::Operator::CopyElement,
+                site: right,
+                ..
+            },
+        ) => left == right,
         (Complete { call: x }, Complete { call: y }) => {
             matches!((&v.events[*x].action,&w.events[*y].action),(Call{path:a,..},Call{path:b,..}) if a==b)
         }

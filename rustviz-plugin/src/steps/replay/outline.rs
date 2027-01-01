@@ -126,6 +126,9 @@ pub(super) struct Outline {
     pub loads: BTreeMap<usize, (Place, usize)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
+    /// The full source of each element copied into a larger expression,
+    /// indexed by the brackets of the call that supplies the address.
+    pub elements: BTreeMap<usize, Site>,
     // A resolved operator has the extent of its entire expression
     // as the constant operand of its call instruction.
     operators: BTreeMap<(usize, usize), Site>,
@@ -1225,6 +1228,7 @@ impl Outline {
             return Err(Error::Operand);
         }
         let mut builds = vec![];
+        let mut elements = BTreeMap::new();
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
@@ -1263,6 +1267,17 @@ impl Outline {
             }
             if let E::Index(receiver, _, brackets) = e.kind {
                 let path = site(file, brackets)?;
+                match tcx.hir_parent_iter(e.hir_id).next() {
+                    // A direct installation already consumes the pointer.
+                    Some((_, hir::Node::LetStmt(l)))
+                        if l.init.is_some_and(|x| x.hir_id == e.hir_id) => {}
+                    Some((_, hir::Node::Expr(parent))) if matches!(parent.kind, E::AddrOf(..)) => {}
+                    _ => {
+                        if elements.insert(path.start, site(file, e.span)?).is_some() {
+                            return Err(Error::Operand);
+                        }
+                    }
+                }
                 let call = Call {
                     definition: types.type_dependent_def_id(e.hir_id),
                     sites: vec![site(file, receiver.span)?],
@@ -1427,6 +1442,7 @@ impl Outline {
             slot,
             calculations: calculations.into(),
             calls,
+            elements,
             operators,
             discards: discards.into(),
             match_statements,

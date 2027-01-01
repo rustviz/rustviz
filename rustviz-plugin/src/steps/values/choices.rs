@@ -282,40 +282,36 @@ impl Schedule {
     // here and the inclusion comes from another arm.
     fn operands(&mut self, h: &History, supply: &Supplies) -> Check<()> {
         for (id, e) in h.events.iter().enumerate() {
-            match e.action {
-                Write {
-                    input: Input::From(k),
-                    ..
-                } => {
-                    let place = h.shared.references.get(&id);
-                    let mut required = if let Some(r) = place {
-                        h.shared.obligations(r.origin)
-                    } else if h.shared.results.contains_key(&k) {
-                        // A scalar access through the Index result.
-                        h.shared.obligations(Origin::Result(k))
-                    } else {
-                        continue;
-                    };
-                    for input in h.shared.contributors(k) {
-                        if let Read { source, .. } | Borrow { source, .. } = h.events[input].action
-                        {
-                            if let Some(others) = supply.get(&source.slot) {
-                                required.extend(others);
-                            }
+            if let Some(k) = e.action.installation_or_copy() {
+                let place = h.shared.references.get(&id);
+                let mut required = if let Some(r) = place {
+                    h.shared.obligations(r.origin)
+                } else if h.shared.results.contains_key(&k) {
+                    // A scalar access through the Index result.
+                    h.shared.obligations(Origin::Result(k))
+                } else {
+                    continue;
+                };
+                for input in h.shared.contributors(k) {
+                    if let Read { source, .. } | Borrow { source, .. } = h.events[input].action {
+                        if let Some(others) = supply.get(&source.slot) {
+                            required.extend(others);
                         }
                     }
-                    for i in required {
-                        let by = match place {
-                            Some(r) => keeper(h, r.slot, Some(id), i),
-                            None => Holder::Element { call: k },
-                        };
-                        self.intervals.entry(i).or_default().push(Stretch {
-                            start: Self::from(h, k),
-                            until: Requirement::Use(id),
-                            by,
-                        });
-                    }
                 }
+                for i in required {
+                    let by = match place {
+                        Some(r) => keeper(h, r.slot, Some(id), i),
+                        None => Holder::Element { call: k },
+                    };
+                    self.intervals.entry(i).or_default().push(Stretch {
+                        start: Self::from(h, k),
+                        until: Requirement::Use(id),
+                        by,
+                    });
+                }
+            }
+            match e.action {
                 Complete { call } => {
                     let Call { ref args, .. } = h.events[call].action else {
                         return Err(Error::Carrier);

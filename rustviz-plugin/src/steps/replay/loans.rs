@@ -2031,12 +2031,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                         let by = Self::argument_holder(&h.shared, &h.events, operand, call, issue)?;
                         return Some(LoanEnd::used(issue, after, by));
                     }
-                    Write {
-                        input: Input::From(call),
-                        ..
-                    } if !h.shared.references.contains_key(&after)
-                        && h.shared.results.contains_key(&call) =>
+                    ref action
+                        if !h.shared.references.contains_key(&after)
+                            && action
+                                .installation_or_copy()
+                                .is_some_and(|k| h.shared.results.contains_key(&k)) =>
                     {
+                        let call = action.installation_or_copy()?;
                         let loc = self.path[i];
                         let s = self.facts.body[loc.block]
                             .statements

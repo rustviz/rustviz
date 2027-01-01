@@ -14,6 +14,7 @@ enum At {
     Drop(usize),
     Write(usize),
     Return(usize),
+    Element(usize),
     Mention(usize),
     Retire(Slot),
 }
@@ -34,6 +35,11 @@ impl At {
             Inspect { slot, .. } => Self::Inspect(slot),
             Mention { source, .. } => Self::Mention(source.token.start),
             Retire { slot } => Self::Retire(slot),
+            Compute {
+                operator: history::Operator::CopyElement,
+                site,
+                ..
+            } => Self::Element(site.end),
             Complete { call } => {
                 let Call { path, .. } = h.events[call].action else {
                     unreachable!()

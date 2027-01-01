@@ -191,3 +191,64 @@ fn the_end_of_pop_and_its_result_need_separate_arrows() {
         assert!(publish(tcx, &file, &records, wrong).is_err());
     });
 }
+
+#[test]
+fn each_copy_needs_its_own_brackets_loan_and_last_use() {
+    with_compiler("84/reading_a_score", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (old, wrong) in [
+            (
+                "points[1] copies an element out of points.",
+                "points[0] copies an element out of points.",
+            ),
+            ("immutably for points[2].", "immutably for points[1]."),
+            (
+                "once the element is copied.",
+                "before the element is copied.",
+            ),
+        ] {
+            let mut p = draw();
+            let text = &mut p.timeline_panel;
+            assert!(text.matches(old).count() >= 2);
+            *text = text.replace(old, wrong);
+            Document::parse(text).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{wrong}");
+        }
+        let mut p = draw();
+        let text = &mut p.timeline_panel;
+        let doc = Document::parse(text).unwrap();
+        let last = doc
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("dot")
+                    && n.attribute("data-tooltip-text")
+                        .is_some_and(|s| s.starts_with("The element has been copied"))
+            })
+            .unwrap()
+            .range();
+        text.replace_range(last, "");
+        Document::parse(text).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+
+        let r = records.iter_mut().find(|r| r.name == "add_three").unwrap();
+        let raw = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .loans
+            .instructions;
+        let mut found = raw.elements.values_mut();
+        let first = found.next().unwrap();
+        let second = found.next().unwrap();
+        // Same type, same line. Even interchanging both spans and
+        // both dates cannot explain the actual uses of the pointers.
+        std::mem::swap(first, second);
+        assert!(Member::derive(tcx, &file, &Grid::new(&file), r).is_err());
+    });
+}

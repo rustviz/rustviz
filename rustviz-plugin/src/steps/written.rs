@@ -1456,7 +1456,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Form::Read(place)
             }
-            E::Index(..) if usage == Use::Element => self.subscript(e)?,
+            E::Index(..) => self.subscript(e)?,
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if index => {
                 self.positions.require(place, Entry::Address)?;
                 self.subscript(place)?
@@ -1543,7 +1543,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             | E::Let(_)
             | E::Closure(_)
             | E::Field(..)
-            | E::Index(..)
             | E::AddrOf(..)
             | E::Become(_)
             | E::InlineAsm(_)
@@ -1603,7 +1602,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
             }
         }
-        if usage == Use::Element {
+        if matches!(e.kind, E::Index(..)) {
             let Kind::Value(ground) = &ty else {
                 return Err((Projection, e.span));
             };
@@ -1620,7 +1619,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 site,
                 ungrouped,
                 ty,
-                form: Form::Element(Box::new(call)),
+                form: if usage == Use::Element {
+                    Form::Element(Box::new(call))
+                } else {
+                    Form::Calculate {
+                        op: Operator::CopyElement,
+                        args: vec![call],
+                    }
+                },
             });
         }
         let value = Expr {

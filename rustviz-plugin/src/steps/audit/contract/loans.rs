@@ -658,6 +658,14 @@ impl Loans<'_> {
                             .enclosed
                             .values()
                             .any(|p| p.by == d.by && p.issues.contains(&d.issue));
+                        let waiting_for = |index| {
+                            let (name, path) = &c.calls[&index];
+                            if c.subscripts.contains(&index) {
+                                format!("the brackets on L{}", path.first)
+                            } else {
+                                name.clone()
+                            }
+                        };
                         let mut label = match d.by {
                             Holder::Storage { .. } | Holder::Replaced { .. } => {
                                 bail!("end cannot keep a loan alive")
@@ -711,12 +719,12 @@ impl Loans<'_> {
                                         source.slot == s && arg < gap.cut && gap.cut < call,
                                         "unavailable argument"
                                     );
-                                    let (name, path) = &c.calls[&call];
+                                    let (_, path) = &c.calls[&call];
                                     links.extend([source.token, *path]);
                                     if !waiting.insert(call) {
                                         continue;
                                     }
-                                    name.clone()
+                                    waiting_for(call)
                                 } else {
                                     let j = gap
                                         .active
@@ -841,12 +849,12 @@ impl Loans<'_> {
                                 {
                                     restriction.indirect = true;
                                 }
-                                let (name, path) = &c.calls[&call];
+                                let (_, path) = &c.calls[&call];
                                 links.push(*path);
                                 if !waiting.insert(call) {
                                     continue;
                                 }
-                                name.clone()
+                                waiting_for(call)
                             }
                         };
                         let current = match d.by {
@@ -1187,8 +1195,8 @@ impl Loans<'_> {
                                 call + 1 == l.after
                                     && h.shared.results.get(&call).is_some_and(|v| v.contains(&k))
                                     && access.direct_shared()
-                                    && matches!(h.events[l.after].action,
-                                        Action::Write { input: Input::From(j), .. } if call == j),
+                                    && elements::copy(f, h.events, l.after)?
+                                        .is_some_and(|(k, _)| k == call),
                                 "wrong end after element copy"
                             );
                             let claim = Claim::AfterCopy {

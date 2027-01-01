@@ -10,6 +10,14 @@ impl Contract {
     pub(super) fn references(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let mut uses = BTreeMap::new();
         for (i, e) in h.events.iter().enumerate() {
+            if let Some((call, target)) = elements::copy(f, h.events, i)? {
+                ensure!(
+                    uses.insert(call, elements::receipt(file, f, h.events, call, target)?)
+                        .is_none(),
+                    "address used twice"
+                );
+                continue;
+            }
             match &e.action {
                 Action::Write {
                     target,
@@ -18,11 +26,7 @@ impl Contract {
                     uses.insert(
                         *k,
                         (
-                            if scalar(&f.bindings[target.slot].ty) {
-                                Receipt::Element(f.bindings[target.slot].label.clone())
-                            } else {
-                                Receipt::Binding(f.bindings[target.slot].label.clone())
-                            },
+                            Receipt::Binding(f.bindings[target.slot].label.clone()),
                             Some(target.token),
                         ),
                     );
@@ -76,20 +80,8 @@ impl Contract {
             let call = &self.calls[&i].0;
             let (to, target) = uses.remove(&i).unwrap_or((Receipt::Unused, None));
             if let Receipt::Element(_) = to {
-                let Some(Action::Write {
-                    target,
-                    input: Input::From(k),
-                }) = h.events.get(i + 1).map(|e| &e.action)
-                else {
-                    bail!("missing element copy");
-                };
                 ensure!(
-                    self.subscripts.contains(&i)
-                        && *k == i
-                        && target.token == f.bindings[target.slot].token
-                        && matches!((result, &f.bindings[target.slot].ty),
-                            (Kind::Shared(x), Kind::Value(y)) if x == y)
-                        && !shared.slices.contains(&i),
+                    self.subscripts.contains(&i) && !shared.slices.contains(&i),
                     "wrong element copy"
                 );
             }
@@ -461,6 +453,13 @@ impl Contract {
             Action::Borrow { source, .. } => source.token,
             Action::Call { path, .. } => path,
             Action::Lend { site, .. } => site,
+            ref a @ Action::Compute { .. } => {
+                let call = elements::operand(a).context("not an element read")?;
+                let Action::Call { path, .. } = h.events[call].action else {
+                    bail!("missing subscript")
+                };
+                path
+            }
             Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
             Action::Read { source, .. }
             | Action::Load { source, .. }

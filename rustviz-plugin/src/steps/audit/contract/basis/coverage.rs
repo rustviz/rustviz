@@ -159,24 +159,11 @@ impl Reasons {
         all: &family::Ancestors,
     ) -> Result<()> {
         for (call, e) in b.events.iter().enumerate() {
-            if let Write {
-                target,
-                input: Input::From(k),
-            } = e.action
-            {
-                let binding = &b.f.bindings[target.slot];
-                if !reference(&binding.ty) && s.results.contains_key(&k) {
-                    ensure!(
-                        k + 1 == call
-                            && target.token == binding.token
-                            && matches!((&b.events[k].action, &binding.ty),
-                            (Call{result:Kind::Shared(t),..},Kind::Value(value)) if t == value),
-                        "wrong element delivery"
-                    );
-                    let (start, required) = Self::pending(b, s, all, k)?;
-                    for issue in required.into_keys() {
-                        self.charge(issue, Holder::Element { call: k }, start, operation(call));
-                    }
+            if let Some((k, _)) = elements::copy(b.f, b.events, call)? {
+                ensure!(s.results.contains_key(&k), "unproved element result");
+                let (start, required) = Self::pending(b, s, all, k)?;
+                for issue in required.into_keys() {
+                    self.charge(issue, Holder::Element { call: k }, start, operation(call));
                 }
             }
             let Call {

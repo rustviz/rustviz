@@ -691,6 +691,22 @@ fn visit<'tcx>(
         };
         ensure!(at == claimed, "expression rows");
         let Action::Build { fields, .. } = action else {
+            if let Action::Compute {
+                operator: Operator::CopyElement,
+                ..
+            } = action
+            {
+                let E::Index(_, _, brackets) = e.kind else {
+                    bail!("element without brackets")
+                };
+                let call = elements::operand(action).context("missing copied address")?;
+                ensure!(
+                    matches!(events.get(call).map(|e| &e.action),
+                    Some(Action::Call {path,..}) if Some(*path)==locate(brackets)),
+                    "copy from another subscript"
+                );
+                continue;
+            }
             ensure!(
                 matches!(
                     e.kind,

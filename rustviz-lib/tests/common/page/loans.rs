@@ -525,6 +525,18 @@ impl<'a> Loans<'a> {
                 if piece.len() == 1 || self.returns.calls.contains_key(&piece[0]) {
                     return Some(piece[0]);
                 }
+                // A pending selection can span the whole block computing
+                // its key. Match all linked rows to one actual subscript
+                // sign in this function before using its opening token.
+                if source.token(piece[0]).starts_with('[')
+                    && source.token(*piece.last().unwrap()).ends_with(']')
+                    && mark.parent_element().unwrap().children().any(|m| {
+                        m.attribute("data-rv-kind") == Some("fn")
+                            && caption(m, source).pieces.first() == Some(piece)
+                    })
+                {
+                    return Some(piece[0]);
+                }
                 // At an entrance the link can span the right side.
                 // It has to identify a whole leg. Do not use a
                 // fragment of it as a name or a conflict witness.

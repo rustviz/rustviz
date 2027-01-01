@@ -548,13 +548,22 @@ pub enum Delivery {
     Unused,
 }
 
+/// The bracket expression can be omitted for a key containing a block
+/// or another test. Its exact tokens remain linked on the page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CopiedElement {
+    pub owner: String,
+    pub expression: Option<String>,
+    pub name: Option<String>,
+}
+
 /// Where a successful reference result goes. This is independent
 /// of the input lifetimes required by the result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
     Binding(String),
     Part,
-    Element(String),
+    Element(CopiedElement),
     Argument(String),
     Caller,
     Unused,
@@ -1015,6 +1024,8 @@ pub enum Claim {
     Move(String, To),
     Copy(String, To),
     IndexThrough(String),
+    IndexKey(String),
+    IndexRead(String),
     Bound {
         name: String,
         end: bool,
@@ -1654,10 +1665,10 @@ impl Claim {
                 }) = result
                 {
                     let sent = match to {
-                    Receipt::Element(name) => {
-                        let BorrowDate::End(line) = until else { unreachable!("element copy across a choice") };
-                        return format!("{call} borrows {owner} immutably until Rust copies the element into {name} on L{line}.");
-                    }
+                        Receipt::Element(copy) => {
+                            let expr = copy.expression.as_deref().unwrap_or("this access");
+                            return format!("{owner} is borrowed immutably for {expr}. This borrow ends once the element is copied.");
+                        }
                         Receipt::Part=> "becomes part of the new value".into(),
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
@@ -1734,7 +1745,7 @@ impl Claim {
                 text
             }
             AfterCopy { owner, still } => format!(
-                "Rust has copied the element, so {}",
+                "The element has been copied, so {}",
                 end_of_borrow(owner, Borrowing::SHARED, *still)
             ),
             Returned {
@@ -1792,7 +1803,11 @@ impl Claim {
                 } else {
                     match to {
                     Receipt::Part=>unreachable!("a contribution has its own words"),
-                    Receipt::Element(name) => format!("{call} returns an immutable reference. Rust copies the value it points to into {name}."),
+                        Receipt::Element(copy) => {
+                            let who = copy.expression.as_deref().unwrap_or("Rust");
+                            let dest = copy.name.as_ref().map_or(String::new(), |x| format!(" into {x}"));
+                            format!("{who} copies an element out of {}{dest}.", copy.owner)
+                        }
                         Receipt::Binding(name) => {
                             format!(
                                 "{name} is assigned the immutable reference that {call} returns."
@@ -1978,6 +1993,8 @@ impl Claim {
                 to.phrase()
             ),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
+            IndexKey(name) => format!("Rust copies {name} to use as the index."),
+            IndexRead(name) => format!("Rust borrows through {name} immutably to read the element."),
             IndexThrough(name) => format!("Rust borrows through {name} immutably to call Index::index."),
             Bound { name, end } => {
                 let part = if *end { "end" } else { "start" };
