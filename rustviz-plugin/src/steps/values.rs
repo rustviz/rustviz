@@ -153,7 +153,7 @@ impl Frame<'_> {
                 element,
             });
         }
-        let row = e.site.last;
+        let row = e.ungrouped.last;
         if let Some(slot) = replacing {
             self.destroy(slot, row, Cause::Replace(slot));
         }
@@ -178,8 +178,8 @@ impl Frame<'_> {
         if let Form::Build { shape, fields } = &e.form {
             if shape.constructor == Constructor::Tuple {
                 let value = self.build(e, shape, fields, Some(target.slot))?;
-                self.write(target, e.site.last, value.input);
-                return Ok(e.site.last);
+                self.write(target, e.ungrouped.last, value.input);
+                return Ok(e.ungrouped.last);
             }
         }
         let rhs = self.eval(e)?;
@@ -329,7 +329,7 @@ impl Frame<'_> {
                 args,
                 format,
             } => {
-                let finish = e.site.last;
+                let finish = e.ungrouped.last;
                 let mut inputs = vec![];
                 for &source in args {
                     let State::Full(receipt) = self.slots[source.slot] else {
@@ -389,8 +389,8 @@ impl Frame<'_> {
                 }
                 if args.iter().any(|a| a.ty.is_reference()) {
                     let call = self.events.len() + 1;
-                    self.emit(e.site.last, Complete { call });
-                    row = row.max(e.site.last);
+                    self.emit(e.ungrouped.last, Complete { call });
+                    row = row.max(e.ungrouped.last);
                 }
                 let id = self.emit(
                     row,
@@ -482,7 +482,7 @@ impl Frame<'_> {
             last = s.site.last;
         }
         let end = body.block.last;
-        let after = *ty == Kind::UNIT && !body.ends_in_return();
+        let after = *ty == Kind::UNIT && body.return_end().is_none();
         if let Some(extent) = body.tail_extent() {
             self.gap(last, extent.first);
             last = extent.last;

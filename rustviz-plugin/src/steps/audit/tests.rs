@@ -1250,3 +1250,48 @@ fn ink(name: &'static str) {
         publish(tcx, &file, &records, good).unwrap();
     });
 }
+
+#[test]
+fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
+    use crate::steps::written::Enclosure;
+    // Move the entire group of actions, including delivery. Neither
+    // agreement between histories nor order within a group can help.
+    for (example, name, row, reason) in [
+        ("11/returns", "grouped", 40, "wrong call completion"),
+        ("15/parentheses", "pack", 34, "wrong completion"),
+        ("15/parentheses", "leaving", 13, "wrong end of return"),
+    ] {
+        with_compiler(example, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|r| r.drawn));
+            publish(tcx, &file, &records, good).unwrap();
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            if name == "leaving" {
+                let body = &mut r.written.as_mut().ok().unwrap().body;
+                let Some(Enclosure::Terminal { end, .. }) = &mut body.enclosure else {
+                    panic!("expected an explicit return")
+                };
+                assert_eq!(*end, row);
+                *end += 1;
+            } else {
+                let values = r.values.as_mut().unwrap().as_mut().unwrap();
+                let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+                for h in [values.single_mut(), &mut proof.single_mut().observed] {
+                    let mut found = false;
+                    for e in &mut h.events {
+                        if e.row == row {
+                            e.row += 1;
+                            found = true;
+                        }
+                    }
+                    assert!(found);
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{name}: {err:#}");
+        });
+    }
+}

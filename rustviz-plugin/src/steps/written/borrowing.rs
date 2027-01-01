@@ -65,6 +65,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.charge(source.token);
         Ok(Expr {
             site,
+            ungrouped: self.file.ungrouped(e)?,
             ty,
             form: Form::Borrow {
                 source,

@@ -31,3 +31,20 @@ fn last(mut x: String) {
 fn between(x: String, y: String) {
     take(pass(&x, y));
 }
+
+fn grouped(mut book: String, title: String) {
+    let first = (
+        ((pass))(
+            &book,
+            title, // A ) here is only a comment.
+        )
+    );
+    let pages = (
+        (book).len()
+    );
+    let delivered = {
+        (inspect(&book)
+        )
+    };
+    let done = book;
+}

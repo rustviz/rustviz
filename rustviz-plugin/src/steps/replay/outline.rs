@@ -92,6 +92,31 @@ pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
     file.token(span, path).map_err(|_| Error::Source)
 }
 
+// A free call's HIR span can include grouping. Begin after
+// the entire callee expression, including any grouping around it.
+// Read one argument list in the compiler's original source.
+fn free_call_end(file: &File, call: Span, callee: Span) -> Check<usize> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let suffix = call.with_lo(callee.hi());
+    let text = file
+        .original_text(site(file, suffix)?)
+        .ok_or(Error::Source)?;
+    let mut depth = 0usize;
+    let mut at = suffix.lo();
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        at = at + BytePos(t.len);
+        match t.kind {
+            K::OpenParen => depth += 1,
+            K::CloseParen if depth == 1 => return Ok(site(file, suffix.with_hi(at))?.last),
+            K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
+            _ if depth == 0 => return Err(Error::Source),
+            K::CloseParen => depth -= 1,
+            _ => (),
+        }
+    }
+    Err(Error::Source)
+}
+
 #[derive(Default)]
 struct Syntax<'tcx> {
     blocks: Vec<&'tcx hir::Block<'tcx>>,
@@ -562,7 +587,7 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args) = match e.kind {
+            let (callee, args, finish) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -570,8 +595,10 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args),
-                E::MethodCall(s, _, args, _) => (s.ident.span, args),
+                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?),
+                // Rustc retains a separate span from the name of the
+                // method through the closing ')' of its arguments.
+                E::MethodCall(s, _, args, inputs) => (s.ident.span, args, site(file, inputs)?.last),
                 _ => return Err(Error::Operand),
             };
             let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
@@ -585,7 +612,7 @@ impl Outline {
             }
             let path = token(file, callee, true)?;
             let outer = site(file, e.span)?;
-            let (point, finish) = (outer.end, outer.last);
+            let point = outer.end;
             if calls
                 .insert(
                     path.start,

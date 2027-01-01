@@ -29,8 +29,9 @@ could still run code. The unchanged `()` expression is the unit
 literal.
 
 Keep the earlier bounds. Charge an input at the first row of its
-expression and a completion at the last row of the construction, in
-addition to earlier charges for the subexpressions. A pure input
+expression and a completion at the last row of the entire written
+construction, including grouping, in addition to earlier charges for
+the subexpressions. A pure input
 still costs one. These are charges on the writing, independent of
 the layout chosen. Keep the earlier rule on changing the source of
 an unmarked calculation. Its visible delivery to a field ends the
@@ -166,18 +167,28 @@ boundaries, with all earlier cases unchanged.
   siblings are disjoint and evaluation is left to right. The direct
   assignment target is a place. Neither its evaluation nor a cleanup
   inserts a sibling on the ordinary path.
-* The head of a tuple is the opening parenthesis still enclosing
-  the **first separator**. In `((format!("{x}")), x)` the call site
-  can lose the first element's grouping. The first reader takes the
-  opening tokens before the argument, then cancels one for each
-  closing token between the argument and its comma. The second
-  counts actual balanced parentheses from the start of the whole
-  expression, stopping at the first comma past the argument's end.
-  Both ignore punctuation inside comments and strings. In either
-  case all inner pairs are gone at that comma. The innermost
-  remaining open therefore belongs to the tuple, even for one
-  element. Enclosing parentheses and the [boundary of a block
-  tail](2-values.md) have separate roles.
+* Match the full MIR span, including grouping, before dating the
+  construction. In [pack](15/parentheses.rs) the name moves on line
+  28, Ticket is assembled on line 32 and Some on line 34. Grouping
+  on lines 29, 33 and 35 changes none of those dates.
+  The [first walk](2-values.md) uses matching pairs. Independently
+  take the compiler's tokens, ignoring comments and whitespace.
+  Omit the initial run of opens and final run of closes from
+  consideration. The minimum parenthesis depth reached between
+  these runs counts precisely the enclosing pairs. Indeed each
+  surviving initial open has its mate in the final run. Every other
+  initial open has already met its close at the minimum, so cannot
+  enclose the whole. This also works with nothing between the runs.
+  For a tuple leave one of these pairs. Its opening token identifies
+  the tuple even in `((format!("{x}")), x)`, where rustc can omit
+  grouping around a macro operand. For a record, variant or named
+  constructor remove them all. Use the same rule to date a block
+  or assignment supplying a constant position.
+* Keep the complete span on every assembly event. The page reader
+  still [identifies the expression](../src/steps/audit/listing/fields.rs)
+  and each field by its full extent in HIR. [From the head](delivery-proof.md)
+  it checks the completion row separately. Shortening the span to
+  get the date right would lose the check on identity.
 * In `rustc_mir_build/src/builder/expr`, `as_operand.rs` and
   `into.rs` evaluate explicit inputs in written order. `into.rs`
   collects a record by field index. `as_rvalue.rs` collects a tuple

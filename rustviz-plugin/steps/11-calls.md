@@ -72,11 +72,29 @@ needs two loans. Both can end on one return.
 
 **Each loan ends after its last obligation and before any effect
 that requires the owner to be free.** A call with reference inputs
-has a completion at the end of the expression, followed by delivery.
+completes at the closing `)` of its argument list, followed by delivery.
 In [tail](11/returns.rs) the borrow ends on line 9. The unit value
 arrives in delivered on line 10. A mutable borrow of x is already
 possible at the break. In `s = s.clone()` the borrowing dot states
 the end. It precedes the destruction and receipt on the same line.
+
+**Grouping around a call cannot prolong its demand for a borrow.** In
+`grouped` the first borrow persists while `title` is evaluated and ends
+on line 40.
+Adding `, { let _ = &mut book; }` before the outer `)` works. The same
+edit works after the method and after `inspect`, even though the latter's
+unit result reaches `delivered` only at the brace. Parentheses outside
+the argument list perform no operation and cannot keep an input alive.
+
+The [source rule](2-values.md) removes exactly the pairs enclosing
+the whole call. The last token left is the end of its arguments.
+The [instruction reader](../src/steps/replay/outline.rs)
+uses the method's own compiler span. For a free call it starts just
+past the entire callee expression and consumes exactly one balanced
+list in rustc's source. Comments and quoted text supply no delimiters
+in either walk. The whole expression still bounds the statement.
+At publication [start at the name](delivery-proof.md) and check
+the return row again before requiring the corresponding marks.
 
 Reference records are keyed by the operation supplying the value.
 A named holder identifies both declaration and receipt. Each end
