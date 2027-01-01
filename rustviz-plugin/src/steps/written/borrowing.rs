@@ -16,6 +16,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.plain(field)?;
         source(self.cx, base.hir_id, base.span)?;
         let place = self.local(base)?;
+        self.positions.require(base, Entry::Path)?;
         let bad = (Projection, field.span);
         let ty::Ref(_, owner, hir::Mutability::Not) = *self.types.expr_ty(base).kind() else {
             return Err(bad);
@@ -200,6 +201,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     (self.dereference(target, m.is_mut())?, true)
                 } else {
                     let base = self.place(target)?;
+                    self.positions.require(target, Entry::Address)?;
                     if self.bindings[base.slot].ty.is_reference() {
                         return Err((Type, e.span));
                     }
@@ -241,10 +243,10 @@ impl<'tcx> Reader<'_, 'tcx> {
     // supplies the temporary and the date of that temporary's loan.
     pub(super) fn borrowed_argument(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
         let E::AddrOf(hir::BorrowKind::Ref, m, x) = e.kind else {
-            return self.expr(e, Use::Argument);
+            return self.expr(e);
         };
         if !self.produced(x) || !self.types.expr_adjustments(x).is_empty() {
-            return self.expr(e, Use::Argument);
+            return self.expr(e);
         }
         source(self.cx, e.hir_id, e.span)?;
         let ty = kind(
@@ -263,6 +265,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Adjustment, e.span));
             }
         }
+        self.positions.require(x, Entry::Address)?;
         // The call receives the entire address expression. The
         // producer nested inside it keeps its own scope and date.
         Ok(Expr {
@@ -279,7 +282,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         mode: BorrowKind,
         forward: Option<Forwarding>,
     ) -> Check<Expr> {
-        let value = self.expr(e, Use::Receiver)?;
+        let value = self.expr_in(e, Some(Use::Receiver))?;
         if !value.ty.marked_result()
             || !matches!(
                 value.form,
@@ -352,7 +355,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // A shared pointer is an argument like any other. For
             // an owner require one implicit loan of the named place.
             args.push(if self.types.expr_ty(r).is_ref() {
-                self.expr(r, Use::Argument)?
+                self.expr(r)?
             } else {
                 let place = self.local(r)?;
                 if self.autoref(r)? != (owner, BorrowKind::Shared) {
@@ -388,7 +391,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if result != Kind::STR {
             return Err((Call, receiver.span));
         }
-        let arg = self.expr(receiver, Use::Argument)?;
+        let arg = self.expr(receiver)?;
         if arg.ty != Kind::Shared(Ground::String) {
             return Err((Type, receiver.span));
         }
@@ -418,10 +421,10 @@ impl<'tcx> Reader<'_, 'tcx> {
     // of push_str. Its String is dropped at this statement.
     fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
         let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) = e.kind else {
-            return self.expr(e, Use::Argument);
+            return self.expr(e);
         };
         if !matches!(place.kind, E::MethodCall(..)) || !self.string_slice(e) {
-            return self.expr(e, Use::Argument);
+            return self.expr(e);
         }
         source(self.cx, e.hir_id, e.span)?;
         let site = self.file.written(e.span)?;
@@ -434,7 +437,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Expression, e.span));
         }
-        let value = self.expr(place, Use::Argument)?;
+        let value = self.expr(place)?;
+        self.positions.require(place, Entry::Address)?;
         if value.ty != Kind::STRING || !matches!(value.form, Form::Call { .. }) {
             return Err((Type, place.span));
         }
@@ -525,7 +529,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             .cx
             .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
         let arg = if self.types.expr_ty(receiver).is_ref() {
-            self.expr(receiver, Use::Argument)?
+            self.expr(receiver)?
         } else {
             self.string_receiver(receiver)?
         };
@@ -557,6 +561,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if !receiver.span.from_expansion() {
             source(self.cx, receiver.hir_id, receiver.span)?;
         }
+        self.positions.require(receiver, Entry::Receiver)?;
         let id = self
             .types
             .type_dependent_def_id(e.hir_id)

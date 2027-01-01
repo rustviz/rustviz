@@ -187,3 +187,42 @@ temporary's production to the ordinary expression reader
 with the receiver adjustment already accounted for. This
 applies both to a written address and to a dot receiver.
 No extra field is introduced by the compiler's autoref.
+
+## Bringing lists into the same rule
+
+For all 8,645 heading decisions in the comparison above the
+50-row table gave the same answer as the first join. Swapping
+either logical operand for its sibling, confusing it with
+a calculation, or interchanging the two kinds of negation in
+[turned](80/ways.rs) failed the independent check.
+
+For a list take the positions of [20](20-joined.md) on
+each visit. Each element and each argument is a separate
+written occurrence. At one position keep the set of input
+loans required by its signature. At a use of a named pointer
+take that set from the definition reaching this use on this
+visit. At a later use after a choice join the possible sets
+only after closing the lifetime requirements across visits.
+A particular issue of a local has both an issuing occurrence
+and a visit. Two instances of a saved operand can have
+different event numbers for their consumer. A borrow of a
+private producer has no named source to add to a sentence.
+It still owes its issue, requirements, last use and storage end.
+
+A comparison may borrow both operands and make a Boolean.
+The test of that Boolean is later than the operation. It does
+not acquire the operands. This gives the same proof as a
+Boolean-returning call followed by a decision. In particular
+a temporary String inside either operand of the comparison
+may need its destruction *after* the comparison. Require the
+drop prefix of the selected edge using the scope of the
+expression that incurred the obligation. A skip has no
+such prefix for the right operand. At a saved argument of an
+enclosing operation there is no such early discharge.
+
+The reader must check separately the source order, lifetime
+incidence per input and destruction order. Preserve the
+distinctive evidence for each list, conversion and comparison
+on just the visits reaching it. Use the existing position
+table to choose their readers. No second set of positions
+is needed for short-circuit expressions in those inputs.

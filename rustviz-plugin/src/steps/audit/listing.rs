@@ -149,6 +149,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
             "wrong definition or source interval"
         );
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
+        roles::inspect(tcx, r)?;
         choices::inspect(tcx, file, r, &locate)?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {

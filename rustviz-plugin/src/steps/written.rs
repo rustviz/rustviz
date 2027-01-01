@@ -13,6 +13,7 @@ use interface::signature;
 mod vector;
 
 use super::expansion::Invocation;
+use super::roles::Entry;
 use rustc_hir::def_id::DefId;
 
 use super::history::{Access, BorrowKind, Constant, Field, Shape, SliceRange};
@@ -577,6 +578,7 @@ pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> b
 }
 
 struct Reader<'a, 'tcx> {
+    positions: &'a super::roles::Positions,
     parameters: usize,
     suppliers: Vec<Supplier>,
     interfaces: Interfaces,
@@ -708,6 +710,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Projection, e.span));
         };
         let base = self.place(ptr)?;
+        self.positions.require(ptr, Entry::Path)?;
         let ty::Ref(_, inner, m) = *self.types.expr_ty(ptr).kind() else {
             return Err((Projection, e.span));
         };
@@ -725,6 +728,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
             self.plain(e)?;
             let place = self.dereference(e, true)?;
+            self.positions.require(e, Entry::Destination)?;
             self.charge(place.token);
             Ok(Target {
                 place,
@@ -732,6 +736,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             })
         } else {
             let place = self.place(e)?;
+            self.positions.require(e, Entry::Destination)?;
             self.changes[place.slot] += 1;
             Ok(Target::direct(place))
         }
@@ -824,6 +829,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         ungrouped: Site,
     ) -> Check<Form> {
         self.plain(f)?;
+        self.positions.require(f, Entry::Path)?;
         let E::Path(ref q) = f.kind else {
             return Err((Call, f.span));
         };
@@ -1003,19 +1009,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                             reference_type(ty)?;
                         }
                     }
-                    let value = l
-                        .init
-                        .map(|e| {
-                            self.expr(
-                                e,
-                                if matches!(e.kind, E::Index(..)) {
-                                    Use::Element
-                                } else {
-                                    Use::Finish
-                                },
-                            )
-                        })
-                        .transpose()?;
+                    let value = l.init.map(|e| self.expr(e)).transpose()?;
                     if let Some(Expr {
                         ty,
                         form: Form::Block(block),
@@ -1055,13 +1049,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 S::Semi(e) | S::Expr(e) => {
                     // A temporary in this one position dies at the
                     // semicolon. Never pass that date to a nested call.
-                    let usage =
-                        if matches!(stmt.kind, S::Semi(_)) && matches!(e.kind, E::MethodCall(..)) {
-                            Use::MethodStatement(statement)
-                        } else {
-                            Use::Finish
-                        };
-                    let value = self.expr(e, usage)?;
+                    let value = self.expr_in(e, Some(Use::MethodStatement(statement)))?;
                     if value.ty.is_reference() {
                         let mut leaf = &value;
                         while let Form::Block(frame) = &leaf.form {
@@ -1117,6 +1105,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (tail, enclosure) = if let Some((e, extent)) = last {
             let (operand, enclosure) = match e.kind {
                 E::Ret(Some(arg)) if outer => {
+                    self.positions.require(e, Entry::Terminal)?;
                     source(self.cx, e.hir_id, e.span)?;
                     (
                         arg,
@@ -1128,7 +1117,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => (e, Enclosure::TailStatement(extent)),
             };
-            (Some(self.expr(operand, usage)?), Some(enclosure))
+            (Some(self.expr_in(operand, Some(usage))?), Some(enclosure))
         } else {
             (None, None)
         };
@@ -1187,7 +1176,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (op, left, right, compound) = match e.kind {
             E::Unary(hir::UnOp::Neg, arg) => {
-                let arg = self.expr(arg, Use::Arithmetic)?;
+                let arg = self.expr(arg)?;
                 if arg.ty != ty
                     || !matches!(
                         ty,
@@ -1254,7 +1243,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if compound {
             self.exclude_block(right, BlockAssignment)?;
             let base = self.pending.len();
-            let value = Box::new(self.expr(right, Use::Arithmetic)?);
+            let value = Box::new(self.expr(right)?);
             // The implicit target read is here, after the RHS.
             // Only inputs of this update finish before its own write.
             self.finish(base)?;
@@ -1263,10 +1252,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             Ok(Form::Calculate {
                 op,
-                args: vec![
-                    self.expr(left, Use::Arithmetic)?,
-                    self.expr(right, Use::Arithmetic)?,
-                ],
+                args: vec![self.expr(left)?, self.expr(right)?],
             })
         }
     }
@@ -1284,7 +1270,34 @@ impl<'tcx> Reader<'_, 'tcx> {
             .ok_or((Expression, at))
     }
 
-    fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
+    fn expr(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        self.expr_in(e, None)
+    }
+
+    // The caller supplies only information which is not on the
+    // edge itself: the enclosing consumer of a tail, a semicolon's
+    // extent, or resolution as a constructor.
+    fn expr_in(&mut self, e: &hir::Expr<'tcx>, enclosing: Option<Use>) -> Check<Expr> {
+        use super::roles::Input as I;
+        let usage = match self.positions.entry(e)? {
+            Entry::Value(I::Finish) | Entry::Condition => Use::Finish,
+            Entry::Value(I::Argument) => Use::Argument,
+            Entry::Value(I::Call) => enclosing.unwrap_or(Use::Argument),
+            Entry::Value(I::Statement | I::Tail) => enclosing.ok_or((MissingSource, e.span))?,
+            Entry::Value(I::Field) => Use::Field,
+            Entry::Value(I::Return) => Use::Return,
+            Entry::Value(I::Calculation) => Use::Arithmetic,
+            Entry::Value(I::Element) => Use::Element,
+            // A freshly produced temporary is evaluated before
+            // lending it. Its adjustments belong to the loan.
+            Entry::Receiver | Entry::Address => enclosing.unwrap_or(Use::Argument),
+            // The block reader has already taken any terminal return.
+            Entry::Terminal => enclosing.unwrap_or(Use::Finish),
+            Entry::Exclude(why) => return Err((why, e.span)),
+            Entry::Path | Entry::Destination | Entry::Body | Entry::Range => {
+                return Err((MissingSource, e.span));
+            }
+        };
         if e.span.from_expansion() {
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
@@ -1366,9 +1379,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             E::Index(..) if usage == Use::Element => self.subscript(e)?,
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if index => {
+                self.positions.require(place, Entry::Address)?;
                 self.subscript(place)?
             }
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if field => {
+                self.positions.require(place, Entry::Address)?;
                 self.field_address(place)?
             }
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if slice => {
@@ -1414,7 +1429,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if !right.span.from_expansion() {
                     self.exclude_block(right, BlockAssignment)?;
                 }
-                let value = Box::new(self.expr(right, Use::Finish)?);
+                let value = Box::new(self.expr(right)?);
                 let target = self.destination(left)?;
                 if !target.through {
                     self.suppliers[target.place.slot] = self.supplier(&value);
@@ -1432,13 +1447,33 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }
-            _ => match operation {
+            E::Call(..) | E::MethodCall(..) => match operation {
                 Some(Application::Function(f, args)) => {
                     self.call(e, f, args, ty.clone(), ungrouped)?
                 }
                 Some(Application::Method(..)) => self.method(e, ty.clone(), usage)?,
                 Some(Application::Index { .. }) | None => return Err((Expression, e.span)),
             },
+            E::ConstBlock(_)
+            | E::Array(_)
+            | E::Use(..)
+            | E::Unary(..)
+            | E::Cast(..)
+            | E::Type(..)
+            | E::DropTemps(_)
+            | E::Let(_)
+            | E::Closure(_)
+            | E::Field(..)
+            | E::Index(..)
+            | E::AddrOf(..)
+            | E::Become(_)
+            | E::InlineAsm(_)
+            | E::OffsetOf(..)
+            | E::Struct(..)
+            | E::Repeat(..)
+            | E::Yield(..)
+            | E::UnsafeBinderCast(..)
+            | E::Err(_) => return Err((Expression, e.span)),
         };
         match &mut form {
             Form::Block(block) if enclosing => {
@@ -1544,7 +1579,18 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 }
 
+#[cfg(test)]
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
+    let positions = super::roles::Positions::read(tcx.hir_body_owned_by(def));
+    at_positions(tcx, file, def, &positions)
+}
+
+pub(super) fn at_positions(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    positions: &super::roles::Positions,
+) -> Check<Function> {
     let mut bangs = BTreeSet::new();
     let (result, interface) = signature(tcx, file, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
@@ -1552,6 +1598,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, at));
     }
     let mut r = Reader {
+        positions,
         parameters: body.params.len(),
         interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
         bangs,
@@ -1572,6 +1619,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     };
     let e = body.value;
     source(tcx, e.hir_id, e.span)?;
+    positions.require(e, Entry::Body)?;
     let E::Block(block, None) = e.kind else {
         return Err((Block, e.span));
     };

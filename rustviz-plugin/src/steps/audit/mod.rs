@@ -26,6 +26,7 @@ mod contract;
 mod listing;
 pub(super) use listing::DropHint;
 mod marks;
+mod roles;
 mod speech;
 #[cfg(test)]
 mod tests;

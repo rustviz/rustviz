@@ -554,6 +554,10 @@ What changes when the reference comes from a call? In
 always returns its first argument. Why must a use of `title`
 [keep the second argument borrowed](rustviz-plugin/steps/75-choices.md)?
 
+Why can `items[0]` work as an initializer and as the object of `&`,
+yet still need another rule on the left of `=`? See the
+[positions of expressions](rustviz-plugin/steps/75-roles.md).
+
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its

@@ -27,7 +27,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         input: &hir::Expr<'tcx>,
         bad: (crate::steps::Reason, Span),
     ) -> Check<(Box<Expr>, Option<usize>)> {
-        let test = Box::new(self.expr(input, Use::Finish)?);
+        let test = Box::new(self.expr(input)?);
         let count = match *self.types.expr_ty(input).kind() {
             ty::Bool => Some(2),
             ty::Int(..) | ty::Uint(..) | ty::Char => None,
@@ -124,7 +124,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Ok(Form::Mention {
                 source,
                 pattern,
-                body: Box::new(self.expr(a.body, Use::Finish)?),
+                body: Box::new(self.expr(a.body)?),
             });
         }
         if alternatives.is_empty() {
@@ -143,7 +143,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.expr(a.body, Use::Finish)?),
+                body: Some(self.expr(a.body)?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -211,6 +211,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut reversed = false;
         let (test, first) = if let E::Let(l) = test.kind {
             self.plain(test)?;
+            self.positions.require(test, Entry::Condition)?;
             let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
             if l.ty.is_some() || selector == Selector::Rest {
                 return Err((If, at));
@@ -229,14 +230,15 @@ impl<'tcx> Reader<'_, 'tcx> {
             // place. A ! in another position is a different case.
             let mut operand = test;
             while let E::Unary(hir::UnOp::Not, arg) = operand.kind {
+                self.positions.require(operand, Entry::Condition)?;
                 self.bang(operand, arg)?;
                 reversed = !reversed;
                 operand = arg;
             }
-            (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
+            (Box::new(self.expr(operand)?), Label::Then)
         };
-        let yes = self.expr(yes, Use::Finish)?;
-        let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
+        let yes = self.expr(yes)?;
+        let no = no.map(|e| self.expr(e)).transpose()?;
         self.choice(
             ungrouped,
             if first == Label::Then {

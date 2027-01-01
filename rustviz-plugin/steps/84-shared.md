@@ -106,3 +106,14 @@ In rustviz-lib/tests, common/page, common/page/loans and
 common/page/loans/edits read the combined public links and
 isolate competing issues of the same owner in compiler edits. delivery/short_circuit supplies
 the new lessons to the public edit check.
+
+## Joining 75-roles
+
+In src/steps the two logical positions and the initial
+negations of a condition are identified in roles and checked
+in audit/roles. roles/rules and steps/75-roles.md route them
+to the value reader and send an address to its own reader,
+including when it borrows a produced value. written,
+written/boolean, written/branches and written/borrowing use
+this table. audit/tests/positions changes each such role
+without changing the page.

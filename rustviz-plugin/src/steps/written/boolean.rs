@@ -42,7 +42,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.bang(e, arg)?;
         Ok(Form::Calculate {
             op: Operator::Not,
-            args: vec![self.expr(arg, Use::Arithmetic)?],
+            args: vec![self.expr(arg)?],
         })
     }
 
@@ -68,8 +68,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Expression, op.span));
         }
         let outer = std::mem::replace(&mut self.logical_input, true);
-        let test = Box::new(self.expr(left, Use::Finish)?);
-        let body = self.expr(right, Use::Finish)?;
+        let test = Box::new(self.expr(left)?);
+        let body = self.expr(right)?;
         self.logical_input = outer;
         if test.site.end > at.start || body.site.start < at.end {
             return Err((Expression, op.span));
