@@ -4,9 +4,9 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground,
-    Hidden, Join, Line, NextValue, Pointee, Product, ReadFor, Referent, Remaining, Restriction,
-    Supply, To, WriteFrom,
+    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, EndCause, Exit,
+    Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor, Referent,
+    Remaining, Restriction, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -226,23 +226,76 @@ impl Reader<'_> {
         }
     }
 
-    fn end(&mut self, owner: &str, access: Borrowing, still: Option<Remaining>) -> Result<()> {
-        self.take("this ")?;
-        self.borrow_end(owner, access, still)
-    }
-
-    fn borrow_end(
+    fn release(
         &mut self,
         owner: &str,
         access: Borrowing,
+        why: &EndCause,
+        issued: &[usize],
         still: Option<Remaining>,
     ) -> Result<()> {
+        if access.kind == BorrowKind::Reserved {
+            ensure!(
+                still.is_none() && issued.is_empty(),
+                "outstanding activation"
+            );
+            let EndCause::Call(name) = why else {
+                bail!("reservation without call")
+            };
+            self.take(name)?;
+            self.take(" borrows ")?;
+            self.target(owner, access.through)?;
+            self.take(" mutably for the call. That borrow ends when ")?;
+            self.take(name)?;
+            return self.take(" returns");
+        }
+        match why {
+            EndCause::Call(call) => {
+                self.take(call)?;
+                self.take(" has returned, so ")?;
+            }
+            EndCause::Last {
+                names,
+                here,
+                line,
+                next,
+            } => self.last_use(names, *here, *next, *line)?,
+            EndCause::Reassigned(by) => {
+                ensure!(access.through && still.is_none(), "unrelated reassignment");
+                self.take(owner)?;
+                self.take(" is reassigned, so the ")?;
+                self.take(if access.kind == BorrowKind::Mutable {
+                    "mutable"
+                } else {
+                    "immutable"
+                })?;
+                self.take(" borrow")?;
+                if let Some(name) = by {
+                    self.take(" made for ")?;
+                    self.take(name)?;
+                } else {
+                    self.dates(issued)?;
+                }
+                self.take(" no longer restricts ")?;
+                return self.take(owner);
+            }
+            EndCause::Lifetime => {}
+        }
+        self.take(if matches!(why, EndCause::Lifetime) {
+            "Th"
+        } else {
+            "th"
+        })?;
+        self.take(if issued.is_empty() { "is " } else { "e " })?;
         self.take(match access.kind {
             BorrowKind::Shared => "immutable",
             BorrowKind::Mutable | BorrowKind::Reserved => "mutable",
         })?;
         self.take(" borrow of ")?;
         self.target(owner, access.through)?;
+        if !issued.is_empty() {
+            self.dates(issued)?;
+        }
         self.take(" ends here")?;
         if let Some(place) = still {
             self.take(", but ")?;
@@ -310,63 +363,60 @@ impl Reader<'_> {
         }
     }
 
-    fn demands(
-        &mut self,
-        x: &str,
-        limit: &Restriction,
-        readers: &[String],
-        hidden: bool,
-    ) -> Result<()> {
-        if !readers.is_empty() {
-            if limit.lifetime {
-                self.take("Rust still needs the immutable borrow of ")?;
-                self.target(x, limit.through)?;
-                self.take(" for ")?;
-            } else {
-                self.subject(x, limit.through)?;
-                self.take(" is borrowed immutably by ")?;
-            }
-            self.list(readers)?;
+    fn restriction(&mut self, x: &str, r: &Restriction) -> Result<()> {
+        let kinds = r.holders.iter().map(|k| k.need);
+        let lifetime = kinds
+            .clone()
+            .any(|n| matches!(n, Need::Lifetime | Need::Input));
+        let derived = kinds.clone().any(|n| n == Need::Derived);
+        let immutable = r.access.kind == BorrowKind::Shared;
+        if r.access.kind == BorrowKind::Reserved {
+            ensure!(
+                !r.possible && !lifetime && !derived,
+                "uncertain reservation"
+            );
+            let [call] = r.holders.as_slice() else {
+                bail!("reservation without a unique call")
+            };
+            ensure!(
+                matches!(call.by, KeptBy::Call(_)),
+                "reservation without a call"
+            );
+            self.take(&call.name)?;
+            self.take(" has reserved a mutable borrow of ")?;
+            return self.target(x, r.access.through);
         }
-        if let Some((y, mode)) = &limit.mutable {
-            if !readers.is_empty() {
-                ensure!(
-                    *mode == BorrowKind::Reserved,
-                    "simultaneous exclusive and shared"
-                );
-                self.take(". ")?;
-            }
-            match mode {
-                BorrowKind::Shared => bail!("mutable restriction without a mutable loan"),
-                BorrowKind::Reserved => {
-                    ensure!(y.len() == 1, "reservation without a unique call");
-                    self.list(y)?;
-                    self.take(" has reserved a mutable borrow of ")?;
-                    self.target(x, limit.through)?;
-                }
-                BorrowKind::Mutable => {
-                    if limit.lifetime {
-                        self.take("Rust still needs the mutable borrow of ")?;
-                        self.target(x, limit.through)?;
-                        self.take(" for ")?;
-                    } else {
-                        self.subject(x, limit.through)?;
-                        self.take(if y.len() == 1 && !limit.indirect {
-                            " is borrowed mutably by "
-                        } else {
-                            " is still borrowed mutably through "
-                        })?;
-                    }
-                    self.list(y)?;
-                    if !limit.through && !hidden {
-                        self.take(format!(", so you can’t use {x} here"))?;
-                    }
-                }
-            }
+        ensure!(!immutable || !derived, "wrong kind of reborrow");
+        self.subject(x, r.access.through)?;
+        let chain = !immutable && (derived || r.holders.len() > 1);
+        match (r.possible, lifetime || chain) {
+            (false, false) => self.take(" is borrowed ")?,
+            (true, false) => self.take(" may be borrowed ")?,
+            (false, true) => self.take(" is still borrowed ")?,
+            (true, true) => self.take(" may still be borrowed ")?,
+        }
+        self.take(if immutable { "immutably" } else { "mutably" })?;
+        self.take(if lifetime {
+            " for "
+        } else if chain {
+            " through "
         } else {
-            ensure!(!readers.is_empty(), "missing restriction");
+            " by "
+        })?;
+        let mut names = vec![];
+        for k in &r.holders {
+            let mut name = String::new();
+            if matches!(k.need, Need::Input) {
+                ensure!(
+                    matches!(k.by, KeptBy::Name(_)),
+                    "call has no input lifetime here"
+                );
+                name.push_str("the lifetime of ");
+            }
+            name.push_str(&k.name);
+            names.push(name);
         }
-        Ok(())
+        self.list(&names)
     }
 
     // Recognize an offer only at this production in the grammar.
@@ -383,22 +433,32 @@ impl Reader<'_> {
         Ok(present)
     }
 
-    fn permission(&mut self, x: &str, limit: &Restriction, allowed: Permissions) -> Result<()> {
-        let exclusive = matches!(limit.mutable, Some((_, BorrowKind::Mutable)));
-        if !limit.through {
-            if let Some((call, BorrowKind::Reserved)) = &limit.mutable {
-                self.take(". Until ")?;
-                self.list(call)?;
-                self.take(format!(
-                    " begins, you can only read {x} or borrow it immutably"
-                ))?;
-            } else if limit.mutable.is_none() {
-                self.take(format!(
-                    ". While it’s borrowed, you can only read {x} or borrow it immutably"
-                ))?;
-            }
-        } else {
+    fn permission(&mut self, x: &str, limits: &[Restriction], allowed: Permissions) -> Result<()> {
+        let through = limits
+            .first()
+            .context("missing restriction")?
+            .access
+            .through;
+        ensure!(
+            limits.iter().all(|r| r.access.through == through),
+            "different places"
+        );
+        let exclusive = limits.iter().any(|r| r.access.kind == BorrowKind::Mutable);
+        if through {
             self.through_permission(x, exclusive, allowed)?;
+        } else if let Some(r) = limits
+            .iter()
+            .find(|r| r.access.kind == BorrowKind::Reserved)
+        {
+            self.take(". Until ")?;
+            self.take(&r.holders[0].name)?;
+            self.take(format!(
+                " begins, you can only read {x} or borrow it immutably"
+            ))?;
+        } else if !exclusive {
+            self.take(format!(
+                ". While it’s borrowed, you can only read {x} or borrow it immutably"
+            ))?;
         }
         Ok(())
     }
@@ -820,9 +880,8 @@ impl Reader<'_> {
                 }
             }
             Borrowed {
-                restriction,
+                restrictions,
                 owner,
-                holders,
                 several,
                 until,
                 hidden,
@@ -832,7 +891,24 @@ impl Reader<'_> {
                         "{owner} has a value, but here {spelling} means {by}. "
                     ))?;
                 }
-                self.demands(owner, restriction, holders, hidden.is_some())?;
+                ensure!(!restrictions.is_empty(), "missing restriction");
+                for (i, r) in restrictions.iter().enumerate() {
+                    ensure!(!r.possible, "alternative at a uniform gap");
+                    if i > 0 {
+                        ensure!(
+                            i == 1
+                                && restrictions[0].access.kind == BorrowKind::Shared
+                                && r.access.kind == BorrowKind::Reserved,
+                            "simultaneous exclusive and shared"
+                        );
+                        self.take(". ")?;
+                    }
+                    self.restriction(owner, r)?;
+                    if r.access.kind == BorrowKind::Mutable && !r.access.through && hidden.is_none()
+                    {
+                        self.take(format!(", so you can’t use {owner} here"))?;
+                    }
+                }
                 self.take(if *several {
                     ". The last of these borrows"
                 } else {
@@ -841,7 +917,7 @@ impl Reader<'_> {
                 self.take(" ends")?;
                 self.dates(until)?;
                 if hidden.is_none() {
-                    self.permission(owner, restriction, allowed)?;
+                    self.permission(owner, restrictions, allowed)?;
                 }
             }
             Invalid {
@@ -1297,65 +1373,18 @@ impl Reader<'_> {
                     }
                 }
             }
-            Returned {
-                call,
+            Release {
                 owner,
                 access,
+                why,
+                issued,
                 still,
-            } => match access.kind {
-                BorrowKind::Reserved => {
-                    ensure!(still.is_none(), "outstanding activation");
-                    self.take(call)?;
-                    self.take(" borrows ")?;
-                    self.target(owner, access.through)?;
-                    self.take(" mutably for the call. That borrow ends when ")?;
-                    self.take(call)?;
-                    self.take(" returns")?;
-                }
-                BorrowKind::Shared | BorrowKind::Mutable => {
-                    self.take(call)?;
-                    self.take(" has returned, so ")?;
-                    self.end(owner, *access, *still)?;
-                }
-            },
+            } => self.release(owner, *access, why, issued, *still)?,
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,
             SelectedEnd(owner) => {
                 self.take(format!("This immutable borrow of {owner} ends here"))?
-            }
-            Ends {
-                reset,
-                access,
-                owner,
-                still,
-            } => {
-                if *reset {
-                    ensure!(access.through && still.is_none(), "unrelated reassignment");
-                    self.take(owner)?;
-                    self.take(" is reassigned. This ")?;
-                    self.take(match access.kind {
-                        BorrowKind::Mutable => "mutable",
-                        BorrowKind::Shared => "immutable",
-                        BorrowKind::Reserved => bail!("reservation at replacement"),
-                    })?;
-                    self.take(" borrow no longer restricts ")?;
-                    self.take(owner)?;
-                } else {
-                    self.take("This ")?;
-                    self.borrow_end(owner, *access, *still)?;
-                }
-            }
-            Away {
-                next,
-                here,
-                access,
-                names,
-                owner,
-                still,
-            } => {
-                self.last_use(names, *here, *next, None)?;
-                self.end(owner, *access, *still)?;
             }
             Survives {
                 possible,
@@ -1404,18 +1433,6 @@ impl Reader<'_> {
                 }
             }
             Read(x) => self.take(format!("{x} is read here"))?,
-            Release {
-                next,
-                last,
-                line,
-                owner,
-                still,
-                here,
-                access,
-            } => {
-                self.last_use(std::slice::from_ref(last), *here, *next, Some(*line))?;
-                self.end(owner, *access, *still)?;
-            }
             Contribute {
                 from,
                 position,
@@ -1617,14 +1634,14 @@ mod tests {
             ),
             (
                 replaceable(Line::Borrowed {
-                    restriction: Restriction {
-                        through: true,
-                        mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
-                        indirect: false,
-                        lifetime: false,
-                    },
+                    restrictions: vec![Restriction::by(
+                        Borrowing {
+                            through: true,
+                            kind: BorrowKind::Mutable,
+                        },
+                        vec!["q".into()],
+                    )],
                     owner: "pen".into(),
-                    holders: vec![],
                     several: false,
                     until: vec![8],
                     hidden: None,
@@ -1634,9 +1651,11 @@ mod tests {
             ),
             (
                 readable(Line::Borrowed {
-                    restriction: Restriction::default(),
+                    restrictions: vec![Restriction::by(
+                        Borrowing::SHARED,
+                        vec!["r".into(), "r2".into(), "r3".into()],
+                    )],
                     owner: "x".into(),
-                    holders: vec!["r".into(), "r2".into(), "r3".into()],
                     several: true,
                     until: vec![4],
                     hidden: None,

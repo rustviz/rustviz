@@ -443,12 +443,14 @@ fn a_possible_loan_has_one_actual_date() {
                 Line::Joined(
                     Join::Across(Box::new(crate::steps::words::Across {
                         name: "a".into(),
-                        keepers: vec![crate::steps::words::Keeper {
-                            name: "r".into(),
+                        restrictions: vec![crate::steps::words::Restriction {
                             access: history::Access::SHARED,
                             possible: true,
-                            indirect: false,
-                            lifetime: false,
+                            holders: vec![crate::steps::words::Keeper {
+                                by: crate::steps::words::KeptBy::Name(3),
+                                name: "r".into(),
+                                need: crate::steps::words::Need::Address,
+                            }],
                         }],
                         until: vec![until],
                         ..Default::default()
@@ -926,4 +928,195 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
             "wrong permissions at break",
         );
     }
+}
+
+#[test]
+fn every_release_incidence_keeps_its_own_evidence_and_cause() {
+    // Swap the order without removing a single highlight, even
+    // consistently on both dots and their arrow.
+    refuse_phrases(
+        "68/teams",
+        &[
+            ("[1,2,1,3]", "[1,3,1,2]"),
+            ("[1,2,1,3]", "[1,2,3]"),
+            ("[1,2,1,3]", "[1,2,1,3,1,2]"),
+            ("[102,168,1]", "[102,168,4]"),
+            ("[102,168,1]", "[127,168,1]"),
+        ],
+    );
+    refuse_phrases(
+        "68/several_ends",
+        &[
+            (
+                "what p points to on L7 ends here.",
+                "what p points to on L12 ends here.",
+            ),
+            ("of a on L34 or L37 ends here.", "of a on L34 ends here."),
+            (
+                "of a on L34 or L37 ends here.",
+                "of a on L34 and L37 ends here.",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/changed_base",
+        &[
+            (
+                "p is reassigned, so the mutable borrow made for q",
+                "p is reassigned, so the mutable borrow made for p",
+            ),
+            ("[1,2,3,1,2]", "[1,2,1,2,3]"),
+        ],
+    );
+}
+
+#[test]
+fn an_owners_support_does_not_authorize_a_return_on_every_visit() {
+    with_compiler("68/same_end", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (kind, label, line, old, new) in [
+            ("dot", "a", "10", "3", "1"),
+            ("arrow", "read", "10", "2", "3"),
+            ("fn", "read", "10", "2", "3"),
+            ("dot", "x", "21", "2", "a"),
+            ("arrow", "x", "21", "2", "8"),
+            ("dot", "a", "21", "a", "8"),
+        ] {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let node = Document::parse(text)
+                .unwrap()
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some(kind)
+                        && n.attribute("data-rv-line") == Some(line)
+                        && n.attribute("data-rv-label") == Some(label)
+                        && n.attribute("data-rv-ways") == Some(old)
+                        && (kind == "fn"
+                            || n.attribute("data-rv-details")
+                                .unwrap()
+                                .contains("ReleaseOn"))
+                })
+                .unwrap()
+                .range();
+            let change = |m| format!("data-rv-ways=\"{m}\"");
+            let replaced = text[node.clone()].replace(&change(old), &change(new));
+            assert_ne!(&text[node.clone()], replaced);
+            text.replace_range(node, &replaced);
+            Document::parse(text).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "{kind} {label} on {line}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_reservation_and_a_named_reader_have_separate_reasons() {
+    refuse_phrases(
+        "68/caller_lifetime",
+        &[
+            ("for the lifetime of p.", "for p."),
+            ("for the lifetime of p and r", "for the lifetime of r and p"),
+        ],
+    );
+    refuse_phrases(
+        "68/separate_needs",
+        &[
+            (
+                "a may still be borrowed immutably for p and q",
+                "a may still be borrowed immutably by p and q",
+            ),
+            ("push has reserved", "push may have reserved"),
+            ("Until push begins", "Until q ends"),
+            (
+                "Any such borrow ends on L17",
+                "The last of these borrows ends on L17",
+            ),
+            (
+                "The last of these borrows ends on L23",
+                "This borrow ends on L23",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/changed_base",
+        &[
+            (
+                "a is still borrowed mutably through p and q",
+                "a is still borrowed mutably for p and q",
+            ),
+            (
+                "b may still be borrowed mutably for p and q",
+                "b may still be borrowed mutably through p and q",
+            ),
+            (
+                "b may still be borrowed mutably for p and q",
+                "b is still borrowed mutably for p and q",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn conjunction_uses_the_witnesses_of_each_name() {
+    use crate::steps::words::{Across, Join, Keeper, KeptBy, Line, Need, Restriction};
+    with_compiler("68/separate_needs", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (name, line, joined, several) in [
+            ("one", 4, true, false),
+            ("both_arms", 17, false, false),
+            ("varying", 23, false, true),
+        ] {
+            let record = records.iter().find(|r| r.name == name).unwrap();
+            let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+            let slot = |name: &str| m.f.bindings.iter().position(|v| v.label == name).unwrap();
+            let facts = premises(&m, slot("a"), line);
+            let Claim::AtBreak(_, rights) = *facts[0] else {
+                panic!()
+            };
+            let keeper = |name: &str| Keeper {
+                by: KeptBy::Name(slot(name)),
+                name: name.into(),
+                need: Need::Address,
+            };
+            let part = |holders| Restriction {
+                access: history::Access::SHARED,
+                possible: true,
+                holders,
+            };
+            for together in [true, false] {
+                let (p, q) = (keeper("p"), keeper("q"));
+                let clauses = if together {
+                    vec![part(vec![p, q])]
+                } else {
+                    vec![part(vec![p]), part(vec![q])]
+                };
+                let say = Claim::AtBreak(
+                    Line::Joined(
+                        Join::Across(Box::new(Across {
+                            name: "a".into(),
+                            restrictions: clauses,
+                            until: vec![line],
+                            several,
+                            ..Default::default()
+                        })),
+                        None,
+                    ),
+                    rights,
+                );
+                speech::check(&say, &say.say()).unwrap();
+                assert_eq!(
+                    conclusion(&m.f.bindings[slot("a")], &say, &facts).is_ok(),
+                    joined == together,
+                    "{name} {together}"
+                );
+            }
+        }
+    });
 }

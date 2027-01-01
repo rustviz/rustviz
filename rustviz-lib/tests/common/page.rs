@@ -385,6 +385,7 @@ impl Source<'_> {
 }
 
 mod loans;
+mod releases;
 
 // A tested temporary has either a split with two private drops
 // or no rings and a common drop. In both cases the subject starts
@@ -439,6 +440,7 @@ impl Tested {
 }
 
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
+    releases::check(group, source);
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();

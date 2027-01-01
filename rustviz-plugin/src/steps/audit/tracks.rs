@@ -3,6 +3,7 @@
 //! endpoints, and there must be room for its whole path.
 use super::captions::Fact;
 use super::*;
+use crate::steps::words::EndCause;
 
 mod calls;
 
@@ -31,7 +32,18 @@ fn cut(p: Subject) -> Px {
 
 fn arm(port: Subject, word: &Claim) -> Px {
     match port {
-        Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Call(_)
+            if matches!(
+                word,
+                Claim::CallBorrow { .. }
+                    | Claim::Release {
+                        why: EndCause::Call(_),
+                        ..
+                    }
+            ) =>
+        {
+            50
+        }
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
     }
@@ -531,7 +543,7 @@ impl Geometry {
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
-            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..} | Claim::Away{access,..}
+            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
             if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
@@ -543,8 +555,6 @@ impl Geometry {
             Claim::Borrow { .. }
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }
-                | Claim::Away { .. }
-                | Claim::Returned { .. }
                 | Claim::SelectedEnd(_)
         ) {
             attrs.push(("stroke-dasharray", "5 3"));
@@ -564,7 +574,11 @@ impl Geometry {
             .collect::<Result<Vec<Point>>>()?;
         if matches!(
             t.word.claim,
-            Claim::CallBorrow { .. } | Claim::Returned { .. }
+            Claim::CallBorrow { .. }
+                | Claim::Release {
+                    why: EndCause::Call(_),
+                    ..
+                }
         ) {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),

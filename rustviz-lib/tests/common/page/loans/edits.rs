@@ -3,6 +3,8 @@
 //! ends of an actual compiler diagnostic.
 use super::*;
 
+mod alternatives;
+
 fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
     let n = |k: &str| span[k].as_u64().unwrap() as usize;
     n("byte_start") <= at.start && n("byte_end") >= at.end
@@ -127,7 +129,8 @@ impl Question<'_> {
         let mut loan = false;
         let mut moved = BTreeSet::new();
         let mut collision = false;
-        for err in &errors {
+        let mut additional = BTreeMap::<usize, BTreeSet<usize>>::new();
+        for (index, err) in errors.iter().enumerate() {
             let code = err["code"]["code"].as_str().unwrap_or("");
             let spans = err["spans"].as_array().unwrap();
             let at = |site: &Bytes, primary: bool| {
@@ -155,11 +158,7 @@ impl Question<'_> {
                 let end = code == "E0597";
                 let matches_issue =
                     |site: &Bytes| if end { primary(site) } else { secondary(site) };
-                let issued = self
-                    .path
-                    .iter()
-                    .find(|site| matches_issue(site))
-                    .unwrap_or_else(|| panic!("{}", context()));
+                let original = self.path.iter().find(|site| matches_issue(site));
                 let mut linked = false;
                 for (anchor, c) in self
                     .invalid
@@ -170,6 +169,11 @@ impl Question<'_> {
                     for (i, (issue, site)) in c.pairs.iter().enumerate() {
                         if matches_issue(issue) && if end { secondary(site) } else { primary(site) }
                         {
+                            assert!(
+                                original.is_some() && self.path.contains(issue),
+                                "{}",
+                                context()
+                            );
                             expired.insert((anchor, i));
                             reasons.insert((anchor, code));
                             linked = true;
@@ -192,8 +196,27 @@ impl Question<'_> {
                     assert!(later, "{}", context());
                 }
                 if !linked {
-                    // A further diagnostic must still name an issue
-                    // on this path and a specific intervening action.
+                    // The edited use can need a lifetime beyond
+                    // the actual chain. Such an error must be extra,
+                    // uniquely identified and separately reproducible.
+                    let issued = if let Some(site) = original {
+                        site
+                    } else {
+                        assert!(!self.extension && annotation.is_none(), "{}", context());
+                        let mut found = self
+                            .other_inputs
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, s)| matches_issue(s));
+                        let (j, issue) = found.next().unwrap_or_else(|| panic!("{}", context()));
+                        assert!(
+                            found.next().is_none() && issue.end <= offset,
+                            "{}",
+                            context()
+                        );
+                        additional.entry(j).or_default().insert(index);
+                        issue
+                    };
                     assert!(
                         spans.iter().any(|s| {
                             let start = s["byte_start"].as_u64().unwrap() as usize;
@@ -277,6 +300,19 @@ impl Question<'_> {
             assert_eq!(empty, self.may_be_empty, "{}", context());
         }
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
+        let original = alternatives::Original {
+            source: source.text,
+            offset,
+            stmt: &stmt,
+            inserted: &inserted,
+            errors: &errors,
+        };
+        if annotation.is_none() && !self.invalid.is_empty() {
+            original.check(self, &mut expired);
+        }
+        for (i, reported) in additional {
+            original.additional(&self.other_inputs[i], &reported);
+        }
         assert_eq!(
             expired.len(),
             self.invalid.iter().map(|c| c.pairs.len()).sum::<usize>(),

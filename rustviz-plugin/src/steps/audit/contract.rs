@@ -12,7 +12,7 @@ mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
-pub(super) use loans::extension;
+pub(super) use loans::{corresponding, extension};
 mod statements;
 pub(super) use excerpt::excerpt;
 mod results;
@@ -206,6 +206,8 @@ pub(super) struct Contract {
     pub transfers: BTreeMap<Id, Transfer>,
     // Position of each release among the releases on this page.
     pub release_rank: Vec<usize>,
+    // Equivalent payments on different visits share a class and ordinal.
+    pub release_class: Vec<(usize, usize, usize)>,
     pub free: BTreeMap<Id, FreeSign>,
     // These call signs describe the particular test or argument
     // supplied here, in addition to identifying the callee.

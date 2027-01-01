@@ -63,10 +63,16 @@ fn a_temporary_restriction_can_lift_without_any_further_assignment() {
         .find(|&n| {
             at(n, "13", "p")
                 && n.attribute("data-tooltip-text")
-                    == Some("p is reassigned. This mutable borrow no longer restricts p.")
+                    == Some(
+                        "p is reassigned, so the mutable borrow made for q no longer restricts p.",
+                    )
         })
         .unwrap();
     assert_eq!(reset.attribute("data-rv-ways"), Some("1"));
+    assert_eq!(
+        details(reset)["pieces"],
+        json!([[[13, 8, 9]], [[11, 18, 19]], [[10, 12, 13]], [[11, 8, 9]]])
+    );
     let page = draw("68/renewed");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let loss = marks(&d, "line").find(|&n| at(n, "20", "p")).unwrap();
@@ -108,5 +114,37 @@ fn the_extension_refers_to_the_conflicting_use_even_on_a_straight_line() {
                 .iter()
                 .any(|site| site[0][0] == position));
         }
+    }
+}
+
+#[test]
+fn conjuncts_need_the_same_visits_and_the_number_of_names_is_not_a_loan_count() {
+    let page = draw("68/separate_needs");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, ways, expected) in [
+        ("3", "3", "a may be borrowed immutably by p and q. This borrow ends on L4. While it’s borrowed, you can only read a or borrow it immutably."),
+        ("16", "3", "a may be borrowed immutably by p. a may be borrowed immutably by q. Any such borrow ends on L17. While it’s borrowed, you can only read a or borrow it immutably."),
+        ("22", "f", "a may be borrowed immutably by p. a may be borrowed immutably by q. The last of these borrows ends on L23. While it’s borrowed, you can only read a or borrow it immutably."),
+        ("30", "3", "a may still be borrowed mutably through p and q, so you can’t use a here. This borrow ends on L32."),
+        ("39", "3", "a may still be borrowed immutably for p and q. push has reserved a mutable borrow of a. The last of these borrows ends on L42. Until push begins, you can only read a or borrow it immutably."),
+    ] {
+        let m=marks(&d,"line").find(|&n| at(n,row,"a")).unwrap();
+        assert_eq!(m.attribute("data-rv-ways"), Some(ways));
+        assert_eq!(m.attribute("data-tooltip-text"),Some(expected),"{row}");
+    }
+}
+
+#[test]
+fn distinguish_the_reference_from_the_borrow_required_by_its_type() {
+    let page = draw("68/changed_base");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, name, aux, prep) in [
+        ("11", "a", "is still", "through"),
+        ("13", "a", "is still", "for"),
+        ("14", "a", "is still", "for"),
+        ("14", "b", "may still be", "for"),
+    ] {
+        let m = marks(&d, "line").find(|&n| at(n, row, name)).unwrap();
+        assert_eq!(m.attribute("data-tooltip-text").unwrap(),format!("{name} {aux} borrowed mutably {prep} p and q, so you can’t use {name} here. This borrow ends on L16."));
     }
 }

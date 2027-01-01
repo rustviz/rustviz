@@ -125,7 +125,7 @@ pub(super) fn offer<'a>(
                                     r.owner,
                                     r.heading,
                                     f,
-                                    path,
+                                    (path, 0),
                                     &branch::Plan::new(file, f, h),
                                     products.pop().unwrap(),
                                 );

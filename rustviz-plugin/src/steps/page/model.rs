@@ -25,6 +25,9 @@ pub(super) enum Fact {
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
     ReleaseAt(usize, usize),
+    /// The first paying issue, common anchor and first paying bit.
+    /// One original list of links per paying visit, in bit order.
+    ReleaseOn(usize, usize, u64),
     /// One returning call, followed by its two possible issue sites.
     OneEnd(usize, usize, usize),
     Prior(usize),
@@ -149,6 +152,9 @@ pub(super) struct Dot {
     // The receipt can share the supplier's caption. Its own event
     // still dates the installation and prevents a merge backwards.
     pub install: Option<Id>,
+    // The release on its owner can also be due for a lifetime
+    // on visits which owe no returning arrow.
+    pub paid: Option<u64>,
     // This dot is an access to the contents, not a transfer of
     // the pointer kept in this column.
     pub through: bool,
@@ -208,9 +214,7 @@ impl Arrow {
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
             Claim::CallBorrow { access, .. }
-            | Claim::Returned { access, .. }
             | Claim::Borrow { access, .. }
-            | Claim::Away { access, .. }
             | Claim::Release { access, .. } => Some(access),
             Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
             _ => None,
@@ -218,6 +222,7 @@ impl Arrow {
     }
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Sign {
     pub port: Port,
     pub words: Vec<Word>,

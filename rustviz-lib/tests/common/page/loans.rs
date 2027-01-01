@@ -165,6 +165,10 @@ pub(super) struct Question<'a> {
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
+    // Excluded from the evidence for a past loss. Only an
+    // additional diagnostic on the edited program may use one.
+    other_inputs: Vec<Bytes>,
+    actual: BTreeMap<usize, u64>,
     extension: bool,
     self_conflict: Option<Bytes>,
     annotation: Option<(Bytes, &'a str)>,
@@ -173,6 +177,7 @@ pub(super) struct Question<'a> {
 #[derive(Default)]
 struct Origins<'a> {
     path: Vec<Bytes>,
+    actual: BTreeMap<usize, u64>,
     heads: BTreeSet<Token>,
     owners: BTreeSet<&'a str>,
 }
@@ -229,6 +234,7 @@ impl<'a> Loans<'a> {
                 if let Some(at) = origin {
                     head.get_or_insert(at);
                     let site = source.bytes(at);
+                    *result.actual.entry(site.start).or_default() |= 1u64 << visit;
                     if !result.path.contains(&site) {
                         result.path.push(site);
                     }
@@ -243,7 +249,14 @@ impl<'a> Loans<'a> {
         result
     }
 
-    fn predecessors(&self, source: &Source<'_>, slot: &'a str) -> Vec<Bytes> {
+    // Lifetime inclusion relates declarations, even across two
+    // assignments with a move in between. Stop at ground types.
+    fn predecessors(
+        &self,
+        source: &Source<'_>,
+        slot: &'a str,
+        headers: &Headers<'_>,
+    ) -> Vec<Bytes> {
         let mut result = Vec::new();
         let mut seen = BTreeSet::new();
         let mut stack = vec![slot];
@@ -254,7 +267,9 @@ impl<'a> Loans<'a> {
                         continue;
                     }
                     for &Supply { from, issue, .. } in supplies.values() {
-                        stack.push(from);
+                        if headers.get(from).is_some_and(|h| h.3) {
+                            stack.push(from);
+                        }
                         if let Some(at) = issue {
                             let bytes = source.bytes(at);
                             if !result.contains(&bytes) {
@@ -296,17 +311,15 @@ impl<'a> Loans<'a> {
         };
         let active_mut = sentence.contains(" borrowed mutably by ")
             || sentence.contains(" borrowed mutably through ")
-            || sentence.contains("Rust still needs the mutable borrow of ")
-            || sentence.contains("Rust may still need the mutable borrow of ");
+            || sentence.contains(" borrowed mutably for ");
         let active_shared = sentence.contains(" borrowed immutably by ")
-            || sentence.contains("Rust still needs the immutable borrow of ")
-            || sentence.contains("Rust may still need the immutable borrow of ");
+            || sentence.contains(" borrowed immutably for ");
         let reserved = sentence.contains(" has reserved a mutable borrow of ");
         let mut active = Vec::new();
         if active_shared || reserved || active_mut {
             assert!(details.pieces.len() >= 2);
             let conditional = sentence.contains(" may be borrowed ")
-                || sentence.contains("Rust may still need ")
+                || sentence.contains(" may still be borrowed ")
                 || sentence.contains(". Otherwise, ");
             if conditional {
                 assert!(visits.len() >= 2);
@@ -376,13 +389,13 @@ impl<'a> Loans<'a> {
             assert!(
                 sentence.contains(&format!("{place} on L{}", site[0]))
                     || sentence.contains(&format!("what {place} points to on L{}", site[0]))
-                    || sentence.contains(&format!("what {place} points to from L{}", site[0]))
             );
-            path = self.predecessors(source, slot);
+            path = self.predecessors(source, slot, headers);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
-            if sentence.contains(" alive during that very use") {
+            if sentence.contains(&format!("Using {name} would conflict with the ")) {
                 assert!(mutable && *owner == token);
+                assert!(sentence.contains(&format!("Using {name} would conflict with the mutable borrow of what {name} points to on L{}",site[0])));
                 self_conflict = Some(issued);
             } else {
                 let c = invalid.entry(*owner).or_default();
@@ -503,6 +516,14 @@ impl<'a> Loans<'a> {
             .get(slot)
             .filter(|_| !read && source.text[declaration.end..].trim_start().starts_with(';'))
             .map(|ty| (declaration, ty.as_str()));
+        let other_inputs = if !extension && (!invalid.is_empty() || moved_pointer) {
+            let mut all = self.predecessors(source, slot, headers);
+            assert!(path.iter().all(|p| all.contains(p)));
+            all.retain(|p| !path.contains(p));
+            all
+        } else {
+            vec![]
+        };
         Question {
             spelling,
             read,
@@ -517,6 +538,8 @@ impl<'a> Loans<'a> {
             moved_pointer,
             may_be_empty,
             path,
+            other_inputs,
+            actual: origins.actual,
             extension,
             self_conflict,
             annotation,

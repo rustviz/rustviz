@@ -393,6 +393,7 @@ impl Track {
                     w.fact,
                     Fact::Release(_)
                         | Fact::ReleaseAt(..)
+                        | Fact::ReleaseOn(..)
                         | Fact::Storage(..)
                         | Fact::StorageAt(..)
                         | Fact::StorageOn(..)
@@ -640,8 +641,8 @@ impl Plan {
                         x,
                         y,
                         row,
+                        ways: item.paid.unwrap_or(t.ways),
                         item,
-                        ways: t.ways,
                     });
                 }
                 for (x, item) in t.signs {
