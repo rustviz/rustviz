@@ -140,6 +140,7 @@ impl Deliveries {
                     Write {
                         target,
                         input: Input::From(k),
+                        ..
                     }
                     | Store {
                         target,
@@ -219,6 +220,7 @@ impl Deliveries {
                         let Write {
                             target,
                             input: Input::From(k),
+                            ..
                         } = h.events.get(i + 1)?.action
                         else {
                             return None;

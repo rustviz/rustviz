@@ -57,6 +57,7 @@ pub(super) struct Receipt {
 }
 
 pub(super) struct Store {
+    pub rhs: Site,
     pub target: Target,
     pub receipt: Receipt,
     /// From the final store back to the address selected in the arm.
@@ -513,6 +514,8 @@ fn address<'tcx>(
     mut rhs: &'tcx hir::Expr<'tcx>,
     assignment: Option<Site>,
 ) -> Check<Store> {
+    // Following an address into one arm must preserve the outer operand.
+    let operand = site(file, rhs.span.source_callsite())?;
     let mut receipt = receipt(file, route, rhs, false, None)?;
     let mut transfers = Vec::new();
     let mut delay = None;
@@ -545,6 +548,7 @@ fn address<'tcx>(
     }
     Ok(Store {
         target,
+        rhs: operand,
         receipt,
         transfers,
     })
@@ -842,6 +846,7 @@ impl Outline {
                 } else {
                     Store {
                         target,
+                        rhs: site(file, rhs.span.source_callsite())?,
                         transfers: vec![],
                         receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
                     }
@@ -920,8 +925,8 @@ impl Outline {
         let mut direct = HashMap::new();
         let mut choices = vec![];
         for e in syntax.assignments {
-            let left = match e.kind {
-                E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
+            let (left, rhs) = match e.kind {
+                E::Assign(left, rhs, _) | E::AssignOp(_, left, rhs) => (left, rhs),
                 _ => return Err(Error::Destination),
             };
             places.insert(left.hir_id);
@@ -981,6 +986,7 @@ impl Outline {
             }
             stores.push(Store {
                 target,
+                rhs: site(file, rhs.span.source_callsite())?,
                 transfers: vec![],
                 receipt: Receipt {
                     point: site(file, e.span)?.end,

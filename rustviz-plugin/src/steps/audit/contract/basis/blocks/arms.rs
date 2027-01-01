@@ -96,7 +96,7 @@ impl Scan<'_> {
             ensure!(
                 body.site.start <= leaf.start
                     && leaf.end <= body.site.end
-                    && matches!(event.action, Action::Write { target, ref input }
+                    && matches!(event.action, Action::Write { target, ref input, .. }
                     if reference(&self.basis.f.bindings[target.slot].ty)
                     && *input == supplied.map_or(Input::Constant,Input::From)),
                 "wrong receiver of chosen reference"

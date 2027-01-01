@@ -236,7 +236,7 @@ impl<'a> Inside<'a> {
                 word(
                     id,
                     Stretch::Moved {
-                        lines: vec![e.row],
+                        lines: vec![source.token.first],
                         call: call.map(|(name, _)| name.clone()),
                     },
                     token,

@@ -65,6 +65,7 @@ fn reason(h: &History, e: &history::LoanEnd) -> Reason {
                         Action::Write {
                             target,
                             input: Input::From(i),
+                            ..
                         } if i == e.issue && target.slot != owner => Some(target.slot),
                         _ => None,
                     }

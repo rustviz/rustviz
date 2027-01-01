@@ -1,6 +1,8 @@
 //! Read the installed plugin's public result, including empty pages.
 //! These tests use only the two SVGs, public inventory and source.
 //! The stricter history-to-geometry comparison runs in the plugin.
+mod dates;
+
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, Function, Notice, Rustviz};
@@ -206,6 +208,11 @@ fn hidden_rows(
     hidden
 }
 
+fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
+    let n = |k: &str| span[k].as_u64().unwrap() as usize;
+    n("byte_start") <= at.start && n("byte_end") >= at.end
+}
+
 // Check every row, including blank rows and functions without a
 // drawing. A compiler edit keeps the original directive comment.
 struct Source<'a> {
@@ -213,6 +220,7 @@ struct Source<'a> {
     physical: Vec<usize>,
     visible: Vec<String>,
     baselines: BTreeMap<usize, usize>,
+    ends: std::cell::OnceCell<(usize, dates::Ends)>,
 }
 
 impl<'a> Source<'a> {
@@ -257,6 +265,7 @@ impl<'a> Source<'a> {
             physical,
             visible,
             baselines,
+            ends: Default::default(),
         }
     }
 
@@ -814,6 +823,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
         let details = caption(mark, source);
+        let transfer = dates::inspect(mark, source, &details);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
         assert!(a <= b && source.baselines.contains_key(&a) && source.baselines.contains_key(&b));
@@ -1136,6 +1146,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     &spelling,
                     other,
                     &details,
+                    transfer,
                     visits(mark),
                 );
                 let (read, exclusive) = (question.read, question.exclusive);

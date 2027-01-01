@@ -171,8 +171,7 @@ impl<'a> Facts<'a> {
     // A cut alone cannot select the right one of two empty arms.
     pub(super) fn date(&self, when: family::When) -> Result<(usize, Option<&history::Turn>)> {
         if when.1 == usize::MAX {
-            let event = self.events.get(when.0).context("missing final use")?;
-            return Ok((event.row, None));
+            return Ok((self.end(when.0)?, None));
         }
         let t = self
             .turns
@@ -185,6 +184,38 @@ impl<'a> Facts<'a> {
                 .map_or(t.fork.test.last, |b| b.first),
             Some(t),
         ))
+    }
+
+    pub fn moved(&self, id: Id) -> Result<usize> {
+        let Action::Read {
+            source,
+            mode: history::Mode::Move,
+            ..
+        } = self.events[id].action
+        else {
+            bail!("missing move")
+        };
+        Ok(source.token.first)
+    }
+
+    // The positions of calls and explicit copies already denote
+    // completion. For a receipt, look up the checked right operand.
+    pub fn end(&self, id: Id) -> Result<usize> {
+        let event = self.events.get(id).context("missing final use")?;
+        match event.action {
+            Action::Read { source, .. } | Action::Mention { source, .. } => Ok(source.token.first),
+            Action::Inspect { receipt, .. } => match self.events[receipt].action {
+                Action::Write { rhs, .. } => Ok(rhs.last),
+                _ => bail!("missing initializer"),
+            },
+            Action::Store { rhs, .. } | Action::Write { rhs, .. } => Ok(rhs.last),
+            Action::Load {
+                implicit: false, ..
+            }
+            | Action::Retire { .. }
+            | Action::Complete { .. } => Ok(event.row),
+            _ => bail!("not a final demand"),
+        }
     }
 
     // The initializer inspection precedes every use by name. If it

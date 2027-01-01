@@ -30,6 +30,7 @@ pub(in crate::steps::audit) fn results(
             let Action::Write {
                 target,
                 input: Input::From(k),
+                ..
             } = e.action
             else {
                 continue;
@@ -202,6 +203,7 @@ impl ResultPlace {
         let Action::Write {
             target,
             input: Input::From(k),
+            ..
         } = h.events[i].action
         else {
             bail!("missing assignment")

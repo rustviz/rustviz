@@ -63,20 +63,42 @@ fn argument(h: &History, operand: Id) -> Site {
     }
 }
 
-fn last_use(f: &Function, h: &History, end: Id) -> Site {
-    match h.events[end].action {
-        Read { source, .. } | Mention { source, .. } | Load { source, .. } => source.token,
-        Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => target.token,
-        Inspect { slot, .. } => f.bindings[slot].token,
-        Retire { slot } => last_byte(f.bindings[slot].scope),
+// Underline the operation at its name. "Ends" and "after" cite
+// completion. These can all differ from the placement of its dot.
+struct Demand {
+    site: Site,
+    end: usize,
+}
+
+fn demand(f: &Function, h: &History, id: Id) -> Demand {
+    let e = &h.events[id];
+    let (site, end) = match e.action {
+        Read { source, .. } | Mention { source, .. } => (source.token, source.token.first),
+        Load {
+            source,
+            implicit: false,
+            ..
+        } => (source.token, e.row),
+        Write { target, rhs, .. } | Store { target, rhs, .. } => (target.token, rhs.last),
+        Inspect { slot, receipt } => {
+            let Write { rhs, .. } = h.events[receipt].action else {
+                unreachable!("only a new binding is inspected")
+            };
+            (f.bindings[slot].token, rhs.last)
+        }
+        Retire { slot } => {
+            let close = last_byte(f.bindings[slot].scope);
+            (close, close.first)
+        }
         Complete { call } => {
             let Call { path, .. } = h.events[call].action else {
                 unreachable!()
             };
-            path
+            (path, e.row)
         }
         _ => unreachable!("last demand for a local reference"),
-    }
+    };
+    Demand { site, end }
 }
 
 impl Book<'_> {
@@ -130,6 +152,7 @@ impl Book<'_> {
             let Write {
                 target,
                 input: Input::From(i),
+                ..
             } = events[id].action
             else {
                 unreachable!()
@@ -181,7 +204,7 @@ impl Book<'_> {
             if h.turns.is_empty() {
                 links.push(self.f.bindings[r.slot].token);
             } else {
-                links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+                links.extend([reads[&receipt], demand(self.f, h, last.after).site]);
             }
         }
         self.suppliers(earlier, links);
@@ -245,7 +268,10 @@ impl Book<'_> {
             }
             let last = &h.shared.ends[end];
             let (site, date) = match last.requirement() {
-                history::Requirement::Use(k) => (last_use(f, h, k), h.events[k].row),
+                history::Requirement::Use(k) => {
+                    let last = demand(f, h, k);
+                    (last.site, last.end)
+                }
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
                     (
@@ -269,7 +295,7 @@ impl Book<'_> {
             let value = match answer.state {
                 State::Full(_) => Hidden::Full,
                 State::Empty => Hidden::Empty,
-                State::Moved(id) => Hidden::Moved(h.events[id].row),
+                State::Moved(id) => Hidden::Moved(argument(h, id).first),
             };
             Line::Shadow {
                 name,
@@ -298,7 +324,7 @@ impl Book<'_> {
                 State::Empty => Line::Empty(name),
                 State::Moved(id) => Line::Lost {
                     name,
-                    line: h.events[id].row,
+                    line: argument(h, id).first,
                 },
             }
         };
@@ -983,6 +1009,7 @@ impl Book<'_> {
             _ => (crate::steps::words::NextValue::None, None),
         };
         let end = end.last().unwrap();
+        let witness = demand(self.f, self.h, end.after);
         let last = |s: Slot| EndCause::Last {
             next,
             here: self
@@ -993,7 +1020,7 @@ impl Book<'_> {
                 .find(|t| (t.start..t.end).contains(&end.after))
                 .and_then(|t| self.qualifier(t, self.h.events[end.after].row, std::iter::once(s))),
             names: vec![self.body.columns[s].label.clone()],
-            line: Some(self.h.events[end.after].row),
+            line: Some(witness.end),
         };
         let (from, claim) = match end.by {
             Holder::Storage { .. } => unreachable!("paid at the close"),
@@ -1010,6 +1037,7 @@ impl Book<'_> {
                                 Write {
                                     target,
                                     input: Input::From(k),
+                                    ..
                                 } if k == issue && target.slot != owner => Some(target),
                                 _ => None,
                             });
@@ -1017,13 +1045,9 @@ impl Book<'_> {
                 } else {
                     EndCause::Lifetime
                 };
-                let mut word = Word::new(
-                    Fact::Release(id),
-                    release(why),
-                    last_use(self.f, self.h, end.after),
-                )
-                .also(source.token)
-                .also(self.f.bindings[slot].token);
+                let mut word = Word::new(Fact::Release(id), release(why), witness.site)
+                    .also(source.token)
+                    .also(self.f.bindings[slot].token);
                 if let Some(target) = receiver {
                     word = word.also(target.token);
                 }
@@ -1042,13 +1066,9 @@ impl Book<'_> {
                     || last(slot),
                     |(_, call)| EndCause::Call(self.body.calls[&call].0.clone()),
                 );
-                let mut word = Word::new(
-                    Fact::Release(id),
-                    release(why),
-                    last_use(self.f, self.h, end.after),
-                )
-                .also(source.token)
-                .also(self.f.bindings[slot].token);
+                let mut word = Word::new(Fact::Release(id), release(why), witness.site)
+                    .also(source.token)
+                    .also(self.f.bindings[slot].token);
                 if let Some((operand, _)) = input {
                     word = word.also(argument(self.h, operand));
                 } else if let Some(next) = write {
@@ -1066,12 +1086,7 @@ impl Book<'_> {
                 release(EndCause::Call(self.body.calls[&call].0.clone())),
             ),
         };
-        let mut word = Word::new(
-            Fact::Release(id),
-            claim,
-            last_use(self.f, self.h, end.after),
-        )
-        .also(source.token);
+        let mut word = Word::new(Fact::Release(id), claim, witness.site).also(source.token);
         if let Some(token) = write {
             word = word.also(token);
         }
@@ -1277,6 +1292,7 @@ impl Book<'_> {
                 Write {
                     target,
                     input: Input::From(k),
+                    ..
                 },
             ) => (*k, id, *target),
             _ => return None,
@@ -1310,7 +1326,7 @@ impl Book<'_> {
         } else {
             Claim::FromBlock {
                 name,
-                line: h.events[k].row,
+                line: source.token.first,
             }
         };
         let word = Word::new(Fact::Event(id), claim, source.token)
@@ -1347,7 +1363,7 @@ impl Book<'_> {
                     let mut dots = vec![];
                     for &slot in &end.slots {
                         let reason = match h.exit[slot] {
-                            State::Moved(k) => Exit::Moved(h.events[k].row),
+                            State::Moved(k) => Exit::Moved(argument(h, k).first),
                             _ if self.view.exit(slot).is_some() => Exit::Dropped,
                             _ => Exit::Plain,
                         };
@@ -1512,7 +1528,7 @@ impl Book<'_> {
                         continue;
                     }
                 }
-                Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if self.view.separate(*k)) => {
+                Store { target, input, .. } | Write { target, input, .. } if matches!(input, Input::From(k) if self.view.separate(*k)) => {
                     self.receive_copy(id, *target, input)
                 }
                 Store {
@@ -1573,6 +1589,7 @@ impl Book<'_> {
                 Write {
                     target,
                     input: Input::From(k),
+                    ..
                 } => {
                     let Save {
                         choice, ref result, ..
@@ -1621,6 +1638,7 @@ impl Book<'_> {
                 Write {
                     target,
                     input: Input::Constant | Input::Computed(_),
+                    ..
                 } => {
                     let var = &f.bindings[target.slot];
                     let word = Word::new(

@@ -179,7 +179,7 @@ impl Marks {
                 }
                 return Ok((!matches!(input, Input::From(_))).then(|| At(saved((*choice).into()))));
             }
-            Write { target, input } | Store { target, input, .. } => {
+            Write { target, input, .. } | Store { target, input, .. } => {
                 if let Input::From(k) = *input {
                     if let Save {
                         choice, ref result, ..

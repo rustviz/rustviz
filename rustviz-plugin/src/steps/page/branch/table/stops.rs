@@ -46,7 +46,9 @@ impl Stops {
         for (i, e) in h.events.iter().enumerate().skip(a.first).rev() {
             let at = date(i)?;
             let now = match e.action {
-                Write { target, ref input }
+                Write {
+                    target, ref input, ..
+                }
                 | Store {
                     target, ref input, ..
                 } => {

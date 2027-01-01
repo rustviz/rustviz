@@ -27,6 +27,7 @@ pub(super) struct Syntax {
 }
 
 struct Scan<'a> {
+    file: &'a File,
     basis: &'a Basis<'a>,
     margins: Vec<(usize, usize)>,
     operations: std::iter::Enumerate<std::slice::Iter<'a, Event>>,
@@ -41,6 +42,7 @@ impl Basis<'_> {
             "missing or unordered positions"
         );
         let mut scan = Scan {
+            file,
             basis: self,
             margins: vec![],
             operations: self.events.iter().enumerate(),
@@ -144,10 +146,13 @@ impl Scan<'_> {
                     slots.push(*slot);
                     if let Some(e) = value {
                         self.expression(e)?;
-                        self.need(At::Write(written::Place {
-                            slot: *slot,
-                            token: b.token,
-                        }))?;
+                        self.need(At::Write(
+                            written::Place {
+                                slot: *slot,
+                                token: b.token,
+                            },
+                            e.site,
+                        ))?;
                         if reference(&b.ty) {
                             self.need(At::Inspect(*slot))?;
                         }
@@ -289,7 +294,7 @@ impl Scan<'_> {
                     At::Read(target.place)
                 })?;
                 self.need(At::Compute(e.site))?;
-                self.store(*target)?;
+                self.store(*target, value.site)?;
                 return Ok(None);
             }
             Form::Assign { target, value } => {
@@ -298,7 +303,7 @@ impl Scan<'_> {
                 } else {
                     self.operand(value)?;
                 }
-                self.store(*target)?;
+                self.store(*target, value.site)?;
                 return Ok(None);
             }
             Form::Format { path, args, .. } => {

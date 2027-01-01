@@ -270,7 +270,7 @@ impl Geometry {
                 };
                 ensure!(
                     matches!(h.events[write].action,
-                        Action::Write{target, input: Input::From(i)} if target.slot==s && i==k)
+                        Action::Write {target, input: Input::From(i), .. } if target.slot==s && i==k)
                         && self.events.get(&(s, k)).is_some_and(|&(_, v)| v == at),
                     "receipt without the interfering transfer"
                 );

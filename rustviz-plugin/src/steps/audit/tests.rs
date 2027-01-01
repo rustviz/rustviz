@@ -2958,6 +2958,7 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
         ("11/returns", "grouped", 40, "wrong call completion"),
         ("15/parentheses", "pack", 34, "wrong completion"),
         ("15/parentheses", "leaving", 13, "wrong end of return"),
+        ("18/last_write", "replace", 11, "wrong occurrence"),
         (
             "18/last_write",
             "read_later",
@@ -2983,6 +2984,24 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
                 let values = r.values.as_mut().unwrap().as_mut().unwrap();
                 let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
                 for h in [values.single_mut(), &mut proof.single_mut().observed] {
+                    if name == "replace" {
+                        // Substitute a genuine earlier token for the
+                        // extent of the entire right operand.
+                        let mut call = None;
+                        for e in &mut h.events {
+                            match e.action {
+                                history::Action::Call { path, .. } => call = Some(path),
+                                history::Action::Store { ref mut rhs, .. } => {
+                                    assert_eq!(rhs.last, row);
+                                    *rhs = call.take().unwrap();
+                                    assert_eq!(rhs.last, e.row);
+                                }
+                                _ => {}
+                            }
+                        }
+                        assert!(call.is_none());
+                        continue;
+                    }
                     let mut found = false;
                     for e in &mut h.events {
                         if e.row == row {

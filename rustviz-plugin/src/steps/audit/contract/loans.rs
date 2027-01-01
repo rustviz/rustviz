@@ -197,6 +197,7 @@ impl Loans<'_> {
             let Action::Write {
                 target,
                 input: Input::From(i),
+                ..
             } = h.events[id].action
             else {
                 bail!("no supplying write")
@@ -337,7 +338,7 @@ impl Loans<'_> {
             let slot = h.shared.loans[&i].owner;
             ensure!(slot == source.slot, "wrong owner of a loan");
             let (token, row) = match end.requirement() {
-                history::Requirement::Use(last) => (self.last_token(last)?, h.events[last].row),
+                history::Requirement::Use(last) => (self.last_token(last)?, h.end(last)?),
                 history::Requirement::Entrance { turn } => {
                     let step = &h.turns[turn];
                     let (_, site) = arm_label(self.file, self.grid, &step.fork, step.arm)?;
@@ -670,7 +671,7 @@ impl Loans<'_> {
                     }
                 } else if let Some(current) = other {
                     let value = match answer.state {
-                        State::Moved(i) => Hidden::Moved(h.events[i].row),
+                        State::Moved(i) => Hidden::Moved(h.moved(i)?),
                         State::Full(_) => Hidden::Full,
                         State::Empty => Hidden::Empty,
                     };
@@ -685,7 +686,7 @@ impl Loans<'_> {
                         State::Empty => Line::Empty(name),
                         State::Moved(id) => Line::Lost {
                             name,
-                            line: h.events[id].row,
+                            line: h.moved(id)?,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
                             self.reference(slot, receipt, &mut links)?
@@ -920,7 +921,7 @@ impl Loans<'_> {
                                 next,
                                 here,
                                 names: vec![f.bindings[s].label.clone()],
-                                line: Some(row),
+                                line: Some(h.end(l.after)?),
                             },
                             write,
                         ))
@@ -967,6 +968,7 @@ impl Loans<'_> {
                                             Action::Write {
                                                 target,
                                                 input: Input::From(i),
+                                                ..
                                             } if i == k => Some(target),
                                             _ => None,
                                         }

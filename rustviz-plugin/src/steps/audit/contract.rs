@@ -479,7 +479,7 @@ impl Contract {
             })
             .max_by_key(|c| c.block.end)
             .context("missing intervening close")?;
-        let at = h.events[k].row;
+        let at = p.token.first;
         ensure!(
             k < write
                 && close.block.last == h.events[write].row
@@ -1210,7 +1210,7 @@ impl Contract {
                                             pos == 0
                                                 && k + 1 == i
                                                 && matches!(h.events.get(i+1).map(|e|&e.action),
-                                            Some(Write{target,input:Input::Computed(id)}) if *id==i && *target==source),
+                                            Some(Write {target,input:Input::Computed(id), .. }) if *id==i && *target==source),
                                             "compound target changed"
                                         );
                                         f.bindings[source.slot].ty.clone()
@@ -1291,7 +1291,7 @@ impl Contract {
                         place.receive(&mut c, h, i, &mut seen)?;
                     }
                 }
-                Write { target, input } | Store { target, input, .. } => {
+                Write { target, input, .. } | Store { target, input, .. } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
                         let tuple = j + 2 == i
@@ -1650,7 +1650,7 @@ impl Contract {
                 let b = &f.bindings[s];
                 let destruction = h.destruction[s];
                 let why = match h.exit[s] {
-                    State::Moved(id) => Exit::Moved(h.events[id].row),
+                    State::Moved(id) => Exit::Moved(h.moved(id)?),
                     State::Full(_) if destruction.is_some() => Exit::Dropped,
                     State::Full(_) | State::Empty => Exit::Plain,
                 };

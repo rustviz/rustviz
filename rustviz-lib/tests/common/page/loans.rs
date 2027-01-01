@@ -31,6 +31,7 @@ pub(super) struct Loans<'a> {
 struct Conflict {
     codes: BTreeSet<&'static str>,
     pairs: Vec<(Bytes, Bytes)>,
+    line: Option<usize>,
 }
 
 impl Conflict {
@@ -159,6 +160,7 @@ pub(super) struct Question<'a> {
     // A move on another leg can accompany either a loan or
     // a missing installation. Check both causes separately.
     spent: Vec<Bytes>,
+    transfer: Option<Bytes>,
     invalid: Vec<Conflict>,
     moved_pointer: bool,
     pub may_be_empty: bool,
@@ -292,6 +294,7 @@ impl<'a> Loans<'a> {
         spelling: &'b str,
         other: Option<Token>,
         details: &Details,
+        transfer: Option<Bytes>,
         visits: impl Iterator<Item = u32>,
     ) -> Question<'b> {
         let &(_, name, token, reference, pointer, fixed) = &headers[slot];
@@ -400,6 +403,10 @@ impl<'a> Loans<'a> {
             } else {
                 let c = invalid.entry(*owner).or_default();
                 c.future(sentence, mutable);
+                if !branching {
+                    let (_, conflict) = sentence.split_once(" conflict with the ").unwrap();
+                    c.line = super::dates::number_in(conflict);
+                }
                 c.pairs.push((issued, source.bytes(rest[0])));
             }
         } else if reference && !read {
@@ -422,6 +429,9 @@ impl<'a> Loans<'a> {
                 c.codes.extend(claims.codes);
                 let pair = (issued, source.bytes(*obstruction));
                 assert!(!c.pairs.contains(&pair));
+                if !branching {
+                    c.line = super::dates::number_in(sentence);
+                }
                 c.pairs.push(pair);
             }
             if !branching {
@@ -534,6 +544,7 @@ impl<'a> Loans<'a> {
             active_mut,
             active_shared,
             spent,
+            transfer,
             invalid: invalid.into_values().collect(),
             moved_pointer,
             may_be_empty,

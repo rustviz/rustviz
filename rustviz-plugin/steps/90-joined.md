@@ -198,3 +198,21 @@ and place agree. Qualify the loan itself only for partial coverage.
 The same rule of coverage applies to a first conflict. In
 `two_obstacles` both visits prevent use of `first` on L15,
 though one moves the book and the other replaces it.
+
+## Which end on a visit?
+
+Use the [citation rule](19-lines.md) **before** combining
+visits. In [count_pages](91/last_write_in_each_arm.rs) the
+two writes finish on L11 and L18. Both dates belong above the
+fork, one on each leg. In the next function the choice itself
+is the initializer. Its extent ends on L28 on either visit. Following the receipt
+back to a particular arm must retain that extent. The reader
+compares a pair, the written place and the entire operand, in
+the sequence of occurrences on that visit. A cut at entry into
+an arm remains an entry, even for an empty arm.
+
+For instance in [through](36/which_write.rs) the assignment
+is on L18, the call ends on L19, and the last operation
+requiring the pointer finishes on L20. An underline on the
+pointer is evidence for the operation. Its position alone
+cannot settle when the loan ends.
