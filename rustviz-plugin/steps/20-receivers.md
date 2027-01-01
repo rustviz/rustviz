@@ -128,3 +128,43 @@ For siblings both endpoints come before either endpoint of
 the next child. This is induction on evaluation within one
 scope. A nested block or print package consumes its own
 obligations before the parent resumes.
+
+## A written address in the argument list
+
+In `show(&vec![a, b]);` the list is complete before show
+can borrow it. It must still be alive when show returns.
+The return and the destruction are different facts, even
+when there is no student line between them. An address of
+a temporary in a later argument has the same rule. A borrow
+of a temporary may already be in force on entering a block
+in the next argument.
+
+Read the initial access from the written ampersand.
+Use the adjusted type to check what the callee receives.
+On this pin the pointer goes through a second Ref. For a
+shared base there is a lifetime edge and no new loan. For
+a mutable base prove every additional loan, including its
+activation at this use or a weakening to shared access.
+A mutable reservation through the pointer leaves the first
+mutable loan of the list immediate. A named list supplied
+to append and the temporary in its next argument can have
+two activations on the same instruction.
+
+As for the converted arguments, match every occurrence of
+the first pointer, the actual dereference and all uses of
+the final pointer on both ordinary and cleanup paths.
+Require a single operand of a call. A named reference
+initialized with an address needs a longer storage scope
+and a different account of which later uses keep the loan.
+That is a separate delivery. The argument rule cannot be
+used to dispose of such an owner at the semicolon.
+
+For each borrowed temporary, the page check starts at
+the corresponding HIR argument, including the receiver.
+It checks the actual adjustment, including which permission
+the caller gives and which the callee uses, and requires a
+producer of that type for that operand. It separately
+recovers the original loan, all forwarded steps and the
+destruction in reverse order. This example adds no new
+English phrase. The ordinary call description for an
+immediate loan, including any weakening, applies.
