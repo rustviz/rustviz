@@ -2,6 +2,7 @@
 //! that relation once from the actual suppliers. Then read the
 //! releases and the intervals between them as separate obligations.
 use super::*;
+use permissions::Questions;
 
 struct Loans<'a> {
     h: &'a History,
@@ -61,8 +62,9 @@ impl Contract {
         let loans = Loans { h, f, file, paths };
         loans.arguments(self)?;
         loans.releases(self)?;
-        loans.gaps(self)?;
-        loans.storage()
+        let mut questions = Questions::new(f, h);
+        loans.gaps(self, &mut questions)?;
+        loans.storage(&questions)
     }
 }
 
@@ -189,7 +191,7 @@ impl Loans<'_> {
     // Storage kills do not restore a permission on a later line.
     // Charge a whole run to the one close at this brace. Derive
     // surviving names from actual uses of the installed receipts.
-    fn storage(&self) -> Result<BTreeMap<Slot, Sentence>> {
+    fn storage(&self, questions: &Questions<'_>) -> Result<BTreeMap<Slot, Sentence>> {
         let (h, f) = (self.h, self.f);
         let mut runs = BTreeMap::<Slot, Vec<Id>>::new();
         for (id, end) in h.shared.ends.iter().enumerate() {
@@ -200,12 +202,6 @@ impl Loans<'_> {
         let mut out = BTreeMap::new();
         if runs.is_empty() {
             return Ok(out);
-        }
-        let mut last = BTreeMap::new();
-        for (at, event) in h.events.iter().enumerate() {
-            if let Action::Read { receipt, .. } | Action::Borrow { receipt, .. } = event.action {
-                last.insert(receipt, at);
-            }
         }
         for (s, ids) in runs {
             let first = ids[0];
@@ -227,9 +223,7 @@ impl Loans<'_> {
                 roots.insert(h.shared.loans[&root].owner);
                 for (&receipt, r) in h.shared.references.range(..at) {
                     if let Origin::Issue(head) = r.origin {
-                        if last.get(&receipt).is_some_and(|&k| k > at)
-                            && self.keeps(head, end.issue)
-                        {
+                        if questions.named_after(receipt, at) && self.keeps(head, end.issue) {
                             names.insert(r.slot);
                         }
                     }
@@ -256,7 +250,7 @@ impl Loans<'_> {
         Ok(out)
     }
 
-    fn gaps(&self, c: &mut Contract) -> Result<()> {
+    fn gaps(&self, c: &mut Contract, questions: &mut Questions<'_>) -> Result<()> {
         let (h, f, file) = (self.h, self.f, self.file);
         let mut until = BTreeMap::new();
         for e in &h.shared.ends {
@@ -270,6 +264,7 @@ impl Loans<'_> {
             "wrong set of releases"
         );
         for (i, gap) in h.gaps.iter().enumerate() {
+            questions.advance(gap)?;
             // Derive the number of loans from the transitions. Two
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
@@ -286,6 +281,7 @@ impl Loans<'_> {
                     due == answer.demands.iter().map(|d| d.issue).collect(),
                     "incomplete loan set"
                 );
+                let permission = questions.check(gap, slot, answer, &due)?;
                 let mut blocked = false;
                 let other = answer.hidden_by.map(|s| &f.bindings[s]);
                 let hidden = other.map(|v| (b.spelling.clone(), v.label.clone()));
@@ -314,7 +310,7 @@ impl Loans<'_> {
                         bail!("invalid issue")
                     };
                     links.extend([owner.token, source.token]);
-                    let (cause, date) = match lost {
+                    let (cause, date, through) = match lost {
                         Loss::Move(k) => {
                             let Action::Read {
                                 source,
@@ -326,7 +322,7 @@ impl Loans<'_> {
                             };
                             ensure!(source.slot == x, "wrong move");
                             links.push(source.token);
-                            (Why::Move, h.events[k].row)
+                            (Why::Move, h.events[k].row, false)
                         }
                         Loss::Replace(k) => {
                             let (row, target) = c.assignment(h, k)?;
@@ -345,7 +341,7 @@ impl Loans<'_> {
                                 _ => bail!("wrong replaced value"),
                             }
                             links.push(target.token);
-                            (Why::Assignment, row)
+                            (Why::Assignment, row, false)
                         }
                         Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
                             let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -370,7 +366,7 @@ impl Loans<'_> {
                                 _ => bail!("compatible loans"),
                             };
                             links.push(source.token);
-                            (why, h.events[k].row)
+                            (why, h.events[k].row, access.through)
                         }
                         Loss::Read(k) => {
                             let Action::Read {
@@ -389,7 +385,7 @@ impl Loans<'_> {
                                 "compatible read"
                             );
                             links.push(source.token);
-                            (Why::Read, h.events[k].row)
+                            (Why::Read, h.events[k].row, false)
                         }
                         Loss::Update(k) => {
                             let Action::Write {
@@ -409,29 +405,39 @@ impl Loans<'_> {
                                 "different compound store"
                             );
                             links.push(target.token);
-                            (Why::Update, h.events[k].row)
+                            (Why::Update, h.events[k].row, false)
                         }
                         Loss::Activation(call) => {
                             let mut ends=h.shared.ends.iter().filter(|e|matches!(e.by,Holder::Argument {call:c,..} if c==call) &&
                                 matches!(h.events[e.issue].action,Action::Borrow {source,access,..} if source.slot==x && access.kind==BorrowKind::Reserved));
-                            let after = ends.next().context("missing activation")?.after;
+                            let reserved = ends.next().context("missing activation")?;
+                            let after = reserved.after;
                             ensure!(
                                 ends.next().is_none()
                                     && after < gap.cut
                                     && matches!(h.events[after].action,Action::Complete { call:c } if c==call),
                                 "wrong activation"
                             );
-                            links.push(self.last_token(after)?);
-                            (Why::Activation, h.events[after].row)
+                            let path = self.last_token(after)?;
+                            links.push(path);
+                            let Action::Borrow { source, access, .. } =
+                                h.events[reserved.issue].action
+                            else {
+                                bail!("missing receiver");
+                            };
+                            let date = h.events[after].row;
+                            let call = (path.first < date || source.token.first < date)
+                                .then(|| c.calls[&call].0.clone());
+                            (Why::Activation(call), date, access.through)
                         }
                         Loss::Close(s) => {
                             ensure!(s == x, "wrong end of storage");
                             links.push(end_token(file, owner.scope, "}")?);
-                            (Why::End, owner.scope.last)
+                            (Why::End, owner.scope.last, false)
                         }
                     };
                     Claim::Invalid {
-                        through: initial.through,
+                        through,
                         name,
                         owner: owner.label.clone(),
                         cause,
@@ -441,7 +447,7 @@ impl Loans<'_> {
                 } else if !answer.demands.is_empty() {
                     let mut holders = vec![];
                     let mut restriction = Restriction {
-                        replace: answer.assign,
+                        replace: permission.replace,
                         ..Default::default()
                     };
                     let mut waiting = BTreeSet::new();
@@ -571,19 +577,6 @@ impl Loans<'_> {
                         State::Full(_) => Claim::Full(name, b.ty.clone()),
                     }
                 };
-                let state = match (answer.read, answer.exclusive) {
-                    (false, false)
-                        if other.is_some()
-                            && matches!(answer.state, State::Full(_))
-                            && answer.invalid.is_none()
-                            && !blocked =>
-                    {
-                        Access::Hidden
-                    }
-                    (true, true) => Access::ReadWrite,
-                    (true, false) => Access::Read,
-                    _ => Access::None,
-                };
                 let mut word =
                     Sentence::at(Fact::Gap(i, slot), claim, b.token).to(other.map(|v| v.token));
                 for site in links {
@@ -592,7 +585,7 @@ impl Loans<'_> {
                 c.columns[slot].intervals.push(Interval {
                     first: gap.first,
                     last: gap.last,
-                    state,
+                    state: permission.line,
                     word,
                 });
             }

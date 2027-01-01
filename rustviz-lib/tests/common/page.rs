@@ -716,16 +716,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     } else if sentence.contains(" was read on L") {
                         assert!(was_mutable);
                         "E0503"
-                    } else if sentence.contains(" was borrowed mutably on L")
-                        || sentence.contains(" was reserved for a mutable borrow on L")
-                    {
+                    } else if sentence.contains(" was borrowed mutably on L") {
                         if was_mutable {
                             "E0499"
                         } else {
                             "E0502"
                         }
-                    } else if sentence.contains(" was borrowed exclusively on L")
-                        || sentence.contains(" was borrowed immutably on L")
+                    } else if sentence.contains(" was borrowed immutably on L")
+                        || sentence.contains(" was borrowed mutably once ")
+                            && sentence.contains("’s arguments were ready, on L")
                     {
                         "E0502"
                     } else {

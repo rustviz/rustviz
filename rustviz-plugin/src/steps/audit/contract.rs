@@ -6,6 +6,7 @@ mod construction;
 mod excerpt;
 mod literals;
 mod loans;
+mod permissions;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
