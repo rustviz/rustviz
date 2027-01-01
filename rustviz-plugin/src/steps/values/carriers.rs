@@ -195,6 +195,24 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     pending[slot].access(&mut losses, id, Loss::Replace(id));
                 }
                 if !f.bindings[slot].ty.is_reference() {
+                    if let Write {
+                        input: Input::From(call),
+                        target,
+                    } = e.action
+                    {
+                        if let Some(issues) = shared.results.get(&call) {
+                            if call + 1 != id
+                                || target.token != f.bindings[slot].token
+                                || !matches!((&events[call].action,&f.bindings[slot].ty),
+                                (Call { result: Kind::Shared(t), .. }, Kind::Value(v)) if t == v)
+                            {
+                                return Err(Error::Carrier);
+                            }
+                            for &issue in issues {
+                                final_use.insert(issue, (id, Holder::Element { call }));
+                            }
+                        }
+                    }
                     continue;
                 }
                 let origin = match e.action {

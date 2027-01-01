@@ -1032,8 +1032,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     };
                     let via = v.as_usize();
                     if !reborrow_edges.contains(&(source.region, via, point))
-                        || (matches!(*b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Mut))
-                            && !reborrow_edges.contains(&(via, region, point)))
+                        || !reborrow_edges.contains(&(via, region, point))
                     {
                         return Err(bad(i, "reborrow constraints"));
                     }
@@ -1551,6 +1550,28 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .at(call, self.evidence.issues[&issue].index)?;
                         return Some(LoanEnd::used(issue, after, by));
                     }
+                    Write {
+                        input: Input::From(call),
+                        ..
+                    } if !h.shared.references.contains_key(&after)
+                        && h.shared.results.contains_key(&call) =>
+                    {
+                        let loc = self.path[i];
+                        let s = self.facts.body[loc.block]
+                            .statements
+                            .get(loc.statement_index)?;
+                        let mir::StatementKind::Assign(a) = &s.kind else {
+                            return None;
+                        };
+                        let Rvalue::Use(Operand::Copy(p)) = a.1 else {
+                            return None;
+                        };
+                        let c = self.carriers.get(&p.local)?;
+                        return (c.last == Some(i)
+                            && c.origin == Origin::Result(call)
+                            && c.trail.contains(&self.evidence.issues[&issue].index))
+                        .then_some(LoanEnd::used(issue, after, Holder::Element { call }));
+                    }
                     Write { target, .. } => (target.slot, after),
                     Read {
                         source, receipt, ..
@@ -1920,11 +1941,22 @@ fn a_borrowed_clone_needs_the_right_call_issue_and_retained_drop() {
 
 #[test]
 fn each_mutable_result_edge_must_arrive_at_its_own_instruction() {
+    require_reborrows("54/replace_label", "label", true);
+}
+
+#[test]
+fn index_reborrows_need_both_edges_at_the_right_instruction() {
+    require_reborrows("55/first_item", "first", false);
+    require_reborrows("55/text_range", "part", false);
+}
+
+#[cfg(test)]
+fn require_reborrows(case: &str, name: &str, mutable: bool) {
     use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
-    with_compiler("54/replace_label", |tcx, file| {
+    with_compiler(case, |tcx, file| {
         let def = tcx
             .hir_body_owners()
-            .find(|&d| tcx.def_path_str(d).rsplit("::").next() == Some("label"))
+            .find(|&d| tcx.def_path_str(d).rsplit("::").next() == Some(name))
             .unwrap();
         let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
@@ -1933,38 +1965,45 @@ fn each_mutable_result_edge_must_arrive_at_its_own_instruction() {
         let mut h = m.trace().unwrap();
         let original = m.facts.input_facts.as_deref().unwrap();
         let mut proof = prove(&m, original, &mut h).unwrap();
-        let loan = h.shared.returned.unwrap();
-        assert!(proof.returned_parameter(0, loan));
+        let loan = h.shared.returned;
+        assert_eq!(loan.is_some(), mutable);
+        if let Some(loan) = loan {
+            assert!(proof.returned_parameter(0, loan));
+        }
         assert_eq!(proof.reborrows.len(), 3);
         for &local in proof.reborrows.keys() {
-            let [_, from, to] = proof.flows[&local][..] else {
+            let [source, from, to] = proof.flows[&local][..] else {
                 panic!()
             };
-            let mut raw = original.clone();
-            let edge = raw
-                .subset_base
-                .iter_mut()
-                .find(|(a, b, _)| (a.as_usize(), b.as_usize()) == (from, to))
-                .unwrap();
-            let wrong = m
-                .facts
-                .location_table
-                .as_ref()
-                .unwrap()
-                .mid_index(m.path[0]);
-            assert_ne!(edge.2, wrong);
-            edge.2 = wrong;
-            h.shared = Shared::default();
-            assert!(matches!(
-                prove(&m, &raw, &mut h),
-                Err(Error::Loan {
-                    reason: "reborrow constraints",
-                    ..
-                })
-            ));
+            for (from, to) in [(source, from), (from, to)] {
+                let mut raw = original.clone();
+                let edge = raw
+                    .subset_base
+                    .iter_mut()
+                    .find(|(a, b, _)| (a.as_usize(), b.as_usize()) == (from, to))
+                    .unwrap();
+                let wrong = m
+                    .facts
+                    .location_table
+                    .as_ref()
+                    .unwrap()
+                    .mid_index(m.path[0]);
+                assert_ne!(edge.2, wrong);
+                edge.2 = wrong;
+                h.shared = Shared::default();
+                assert!(matches!(
+                    prove(&m, &raw, &mut h),
+                    Err(Error::Loan {
+                        reason: "reborrow constraints",
+                        ..
+                    })
+                ));
+            }
         }
-        proof.promise = None;
-        assert!(!proof.returned_parameter(0, loan));
+        if let Some(loan) = loan {
+            proof.promise = None;
+            assert!(!proof.returned_parameter(0, loan));
+        }
     });
 }
 

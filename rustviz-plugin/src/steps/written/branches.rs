@@ -473,6 +473,7 @@ fn expression(
         | Form::Share(_)
         | Form::FieldAddress { .. }
         | Form::Slice(_)
+        | Form::Element(_)
         | Form::BorrowTemporary(_) => Err((Branch, e.site)),
         Form::Assign { target, .. } | Form::Update { target, .. } if target.through => {
             Err((Branch, e.site))

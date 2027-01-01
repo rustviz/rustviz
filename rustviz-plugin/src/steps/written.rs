@@ -4,6 +4,7 @@ mod borrowing;
 mod branches;
 mod construction;
 mod format;
+mod indexing;
 mod interface;
 use interface::signature;
 mod vector;
@@ -134,7 +135,8 @@ pub(super) enum Action {
 #[derive(Serialize)]
 pub(super) struct Expr {
     pub site: Site,
-    /// The expression itself, without any surrounding grouping.
+    /// The operation itself, without surrounding grouping. An
+    /// implicit Index call ends inside the enclosing reborrow.
     #[serde(skip)]
     pub ungrouped: Site,
     pub ty: Kind,
@@ -219,6 +221,8 @@ pub(super) enum Form {
     },
     Share(Place),
     Load(Place),
+    /// A direct let copies through the reference returned by Index.
+    Element(Box<Expr>),
     Borrow {
         #[serde(flatten)]
         source: Place,
@@ -492,6 +496,7 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 // their result along. A store, return or discard finishes the chain.
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
+    Element,
     Return,
     Finish,
     MethodStatement(Site),
@@ -971,7 +976,19 @@ impl<'tcx> Reader<'_, 'tcx> {
                             self.installation(slot, l.pat.span)?;
                         }
                     }
-                    let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
+                    let value = l
+                        .init
+                        .map(|e| {
+                            self.expr(
+                                e,
+                                if matches!(e.kind, E::Index(..)) {
+                                    Use::Element
+                                } else {
+                                    Use::Finish
+                                },
+                            )
+                        })
+                        .transpose()?;
                     if let Some(Expr {
                         ty,
                         form: Form::Block(block),
@@ -1266,6 +1283,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             e.span,
         )?;
         let slice = self.string_slice(e);
+        let index = matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p)
+            if matches!(p.kind, E::Index(..)));
         let field = usage == Use::Return
             && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
                        if matches!(place.kind, E::Field(..)));
@@ -1273,7 +1292,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         // In either case check the call itself without an adjustment.
         let result_here = usage == Use::Finish && matches!(e.kind, E::Call(..));
         if (ty.is_mutable_reference() && !result_here)
-            || (!slice && !field && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
+            || (!slice && !field && !index && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
         {
             return self.reference(e, ty, usage);
         }
@@ -1283,7 +1302,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             self.plain(e)?
         };
-        let ungrouped = self.file.ungrouped(e)?;
+        let ungrouped = match e.kind {
+            E::AddrOf(_, _, place) if index => self.file.ungrouped(place)?,
+            _ => self.file.ungrouped(e)?,
+        };
         let form = match e.kind {
             // A bare unit Self can disappear into an operand.
             // Require a materialized value for this spelling.
@@ -1313,6 +1335,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.charge(place.token);
                 }
                 Form::Read(place)
+            }
+            E::Index(..) if usage == Use::Element => self.subscript(e)?,
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if index => {
+                self.subscript(place)?
             }
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if field => {
                 self.field_address(place)?
@@ -1411,11 +1437,31 @@ impl<'tcx> Reader<'_, 'tcx> {
         // call. A scalar result may have no intervening sign at all.
         if matches!(
             usage,
-            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_)
+            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_) | Use::Element
         ) || ty.marked_result()
             || (ty.is_reference() && matches!(form, Form::Call { .. }))
         {
             self.finish(base)?;
+        }
+        if usage == Use::Element {
+            let Kind::Value(ground) = &ty else {
+                return Err((Projection, e.span));
+            };
+            if ty.marked_result() || ty == Kind::UNIT {
+                return Err((Projection, e.span));
+            }
+            let call = Expr {
+                site,
+                ungrouped,
+                ty: Kind::Shared(ground.clone()),
+                form,
+            };
+            return Ok(Expr {
+                site,
+                ungrouped,
+                ty,
+                form: Form::Element(Box::new(call)),
+            });
         }
         let value = Expr {
             site,

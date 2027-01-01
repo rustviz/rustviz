@@ -405,6 +405,7 @@ pub enum Delivery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Receipt {
     Binding(String),
+    Element(String),
     Argument(String),
     Caller,
     Unused,
@@ -533,6 +534,10 @@ pub enum Claim {
         weakened: bool,
         joined: bool,
         call: String,
+        owner: String,
+        still: Option<BorrowedPlace>,
+    },
+    AfterCopy {
         owner: String,
         still: Option<BorrowedPlace>,
     },
@@ -667,6 +672,11 @@ pub enum Claim {
     },
     Move(String, To),
     Copy(String, To),
+    IndexThrough(String),
+    Bound {
+        name: String,
+        end: bool,
+    },
     SliceRead(String, To),
     ReturnBorrow(String),
     FieldBorrow {
@@ -928,6 +938,7 @@ impl Claim {
                 }) = result
                 {
                     let sent = match to {
+                        Receipt::Element(name) => return format!("{call} borrows {owner} immutably until Rust copies the element into {name} on L{until}."),
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
                         Receipt::Unused if *joined => {
@@ -984,6 +995,10 @@ impl Claim {
                 }
                 text
             }
+            AfterCopy { owner, still } => format!(
+                "Rust has copied the element, so {}",
+                end_of_borrow(owner, Borrowing::SHARED, *still)
+            ),
             Returned {
                 call,
                 owner,
@@ -1025,7 +1040,7 @@ impl Claim {
                             format!("A slice of that String is passed to {outer}.")
                         }
                         Receipt::Caller => "The caller receives a slice of that String.".to_owned(),
-                        Receipt::Unused => unreachable!("unused conversion"),
+                    Receipt::Unused | Receipt::Element(_) => unreachable!("unexpected conversion"),
                     };
                     format!("{call} returns an immutable reference to a String. {destination}")
                 } else if matches!(form, ResultForm::Mutable) {
@@ -1036,6 +1051,7 @@ impl Claim {
                     }
                 } else {
                     match to {
+                    Receipt::Element(name) => format!("{call} returns an immutable reference. Rust copies the value it points to into {name}."),
                         Receipt::Binding(name) => {
                             format!(
                                 "{name} is assigned the immutable reference that {call} returns."
@@ -1065,7 +1081,7 @@ impl Claim {
                         Receipt::Argument(_) => {
                             text.push_str(&format!(" Using it keeps {} borrowed.", conjunction(owners)))
                         }
-                        Receipt::Caller | Receipt::Unused => {}
+                    Receipt::Caller | Receipt::Unused | Receipt::Element(_) => {}
                     }
                 }
                 text
@@ -1421,6 +1437,11 @@ impl Claim {
                 to.phrase()
             ),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
+            IndexThrough(name) => format!("Rust borrows through {name} immutably to call Index::index."),
+            Bound { name, end } => {
+                let part = if *end { "end" } else { "start" };
+                format!("Rust copies {name} as the {part} of the range passed to Index::index.")
+            }
             SameValue(q, r) => format!("{q} and {r} point to the same value."),
             OutOfBlock { source, name, loan } => match loan {
                 None => format!("{source} moves out of the block."),

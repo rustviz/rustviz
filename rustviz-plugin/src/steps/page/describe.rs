@@ -16,6 +16,9 @@ use history::{Action::*, Cause, End, Holder, Input, Loss, Mode, Origin, State};
 pub(super) fn path(file: &File, site: Site, f: &Function) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
+    if text.starts_with('[') && text.ends_with(']') {
+        return "Index::index".into();
+    }
     let mut name = String::new();
     let mut at = 0;
     for t in tokenize(text, FrontmatterAllowed::No) {
@@ -95,7 +98,9 @@ impl Book<'_> {
                 continue;
             }
             let mut receipt = match d.by {
-                Holder::Storage { .. } => unreachable!("storage cannot carry a demand"),
+                Holder::Storage { .. } | Holder::Element { .. } => {
+                    unreachable!("no named holder at gap")
+                }
                 Holder::Named { receipt, .. } => receipt,
                 Holder::Argument { operand, .. } if operand == d.issue => continue,
                 Holder::Argument { operand, .. } => match events[operand].action {
@@ -260,7 +265,9 @@ impl Book<'_> {
                 };
                 restriction.through = access.through;
                 let label = match d.by {
-                    Holder::Storage { .. } => unreachable!("storage ends are not keepers"),
+                    Holder::Storage { .. } | Holder::Element { .. } => {
+                        unreachable!("no named holder at gap")
+                    }
                     Holder::Named { slot: s, receipt } => {
                         if access.kind == BorrowKind::Mutable
                             && (!f.bindings[s].ty.is_mutable_reference()
@@ -1248,6 +1255,13 @@ impl Book<'_> {
         let end = end.last().unwrap();
         let (from, claim) = match end.by {
             Holder::Storage { .. } => return, // paid on the pointer's closing dot
+            Holder::Element { call } => (
+                Port::Function(call),
+                Claim::AfterCopy {
+                    owner: label,
+                    still,
+                },
+            ),
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
                 Claim::Release {
@@ -1308,6 +1322,10 @@ impl Book<'_> {
             // already states the duration. A separate mutable end
             // shows which call had the exclusive access.
             Holder::Argument { .. } if direct && access.kind == BorrowKind::Shared => {
+                self.body.moments.push(Moment::dots(row, dots));
+                return;
+            }
+            Holder::Element { .. } => {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }
@@ -1448,8 +1466,36 @@ impl Book<'_> {
                         }
                         _ => to,
                     };
+                    let index = match dest {
+                        Port::Function(i) => match &self.h.events[i].action {
+                            Call { args, path, .. }
+                                if self.file.snippet(*path).starts_with('[') =>
+                            {
+                                Some(args)
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    };
                     if moved {
                         Claim::Move(name, to)
+                    } else if let Some(args) = index {
+                        if matches!(
+                            self.h.events[id].action,
+                            Read {
+                                mode: Mode::Share,
+                                ..
+                            }
+                        ) {
+                            Claim::IndexThrough(name)
+                        } else if let [_, _, end] = &args[..] {
+                            Claim::Bound {
+                                name,
+                                end: *end == Input::From(id),
+                            }
+                        } else {
+                            Claim::Copy(name, to)
+                        }
                     } else if self.h.shared.slices.contains(&id) {
                         Claim::SliceRead(name, to)
                     } else if let (

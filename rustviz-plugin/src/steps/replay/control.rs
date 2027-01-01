@@ -696,7 +696,7 @@ impl Witnesses {
                 return Err(Error::Operand);
             };
             let by = match d.by {
-                Holder::Storage { .. } => return Err(Error::Ownership),
+                Holder::Storage { .. } | Holder::Element { .. } => return Err(Error::Ownership),
                 Holder::Named { slot, receipt } => {
                     if !matches!(h.shared.references.get(&receipt),
                         Some(r) if r.slot==slot && r.origin == Origin::Issue(d.issue))

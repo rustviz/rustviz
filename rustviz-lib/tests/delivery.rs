@@ -960,6 +960,20 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
+        "first_item" => {
+            assert!(gap(r, "name", 11) && !gap(r, "name", 12));
+            assert!(gap(r, "words", 12));
+        }
+        "copied_number" => {
+            assert!(gap(r, "number", 8) && gap(r, "values", 8) && gap(r, "i", 8));
+        }
+        "text_range" => {
+            assert!(gap(r, "word", 12) && !gap(r, "word", 13));
+            assert!(gap(r, "start", 13) && gap(r, "end", 13));
+        }
+        "all_the_text" => {
+            assert!(gap(r, "word", 10) && !gap(r, "word", 11));
+        }
         "update_count" => {
             assert!(!gap(r, "count", 9) && gap(r, "count", 10));
             assert!(gap(r, "c", 10) && !gap(r, "c", 11));
@@ -3067,6 +3081,26 @@ fn moves_and_omissions_reach_the_library() {
             "returned_bound",
             include_str!("../../rustviz-plugin/steps/53/returned_bound.rs"),
             (2, 0, 1),
+        ),
+        (
+            "first_item",
+            include_str!("../../rustviz-plugin/steps/55/first_item.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "text_range",
+            include_str!("../../rustviz-plugin/steps/55/text_range.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "copied_number",
+            include_str!("../../rustviz-plugin/steps/55/copied_number.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "all_the_text",
+            include_str!("../../rustviz-plugin/steps/55/all_the_text.rs"),
+            (2, 0, 0),
         ),
         (
             "update_count",

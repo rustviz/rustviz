@@ -207,6 +207,18 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.stars.push(e);
             }
             E::Assign(..) => self.assignments.push(e),
+            E::AddrOf(_, _, p) if matches!(p.kind, E::Index(..)) => {}
+            E::Index(base, key, _) => {
+                self.addresses.push(base);
+                self.calls.push(e);
+                if let E::Struct(_, fields, _) = key.kind {
+                    self.visit_expr(base);
+                    for field in fields {
+                        self.visit_expr(field.expr);
+                    }
+                    return;
+                }
+            }
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
                 self.assignments.push(e);
@@ -1054,6 +1066,19 @@ impl Outline {
                         )
                         .is_some()
                 {
+                    return Err(Error::Operand);
+                }
+                continue;
+            }
+            if let E::Index(receiver, _, brackets) = e.kind {
+                let path = site(file, brackets)?;
+                let call = Call {
+                    sites: vec![site(file, receiver.span)?],
+                    point: path.end,
+                    finish: path.last,
+                    wait: 0,
+                };
+                if calls.insert(path.start, call).is_some() {
                     return Err(Error::Operand);
                 }
                 continue;

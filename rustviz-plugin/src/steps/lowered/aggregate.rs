@@ -47,7 +47,10 @@ pub(super) fn check<'tcx>(
             if id == d.did()
                 && actual == params
                 && (d.is_struct() || d.is_enum())
-                && (id.is_local() || Some(id) == tcx.lang_items().option_type()) =>
+                && (id.is_local()
+                    || Some(id) == tcx.lang_items().option_type()
+                    || indexing::generated(at)
+                        && indexing::bounds(tcx, result) == Some(args.len())) =>
         {
             let variant = d.variants().get(index).ok_or(bad)?;
             if variant.fields.len() != args.len() {

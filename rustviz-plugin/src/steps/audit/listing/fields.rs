@@ -2,7 +2,7 @@
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
 use super::*;
-use crate::steps::history::{Action, Constructor, Field};
+use crate::steps::history::{Action, Constructor, Field, Input, Mode};
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -28,6 +28,8 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
                 | E::Struct(..)
                 | E::Call(..)
                 | E::MethodCall(..)
+                | E::Index(..)
+                | E::AddrOf(..)
                 | E::Tup(..)
                 | E::Path(..)
                 | E::Binary(..)
@@ -204,6 +206,107 @@ fn parameter(
     Ok(())
 }
 
+// A subscript has one receiver and either an index or a range.
+// Identify even two occurrences of the same bound by their source spans.
+fn subscript<'tcx>(
+    types: &ty::TypeckResults<'tcx>,
+    syntax: &Expressions<'tcx>,
+    proof: &crate::steps::replay::Proof,
+    e: &hir::Expr<'tcx>,
+    call: usize,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let E::Index(base, key, _) = e.kind else {
+        bail!("missing subscript")
+    };
+    let h = &proof.observed;
+    let Action::Call {
+        args,
+        path,
+        requires,
+        ..
+    } = &h.events[call].action
+    else {
+        bail!("index without call")
+    };
+    let [Input::From(receiver), inputs @ ..] = args.as_slice() else {
+        bail!("missing indexed value")
+    };
+    let source = match h.events.get(*receiver).map(|e| &e.action) {
+        Some(Action::Read {
+            source,
+            mode: Mode::Share,
+            ..
+        }) if types.expr_ty(base).is_ref() => source,
+        Some(Action::Borrow { source, access, .. })
+            if access.direct_shared() && !types.expr_ty(base).is_ref() =>
+        {
+            source
+        }
+        _ => bail!("wrong index receiver"),
+    };
+    let object = locate(base.span).context("indexed expression")?;
+    ensure!(
+        matches!(requires.as_slice(), [r] if r.position == 0 && r.site == object)
+            && object.start <= source.token.start
+            && source.token.end <= object.end,
+        "wrong index operand"
+    );
+    let check = |expr: &hir::Expr<'_>, input: &Input| -> Result<()> {
+        let scope = locate(expr.span).context("missing key")?;
+        let origin = match *input {
+            Input::Constant => {
+                ensure!(matches!(expr.kind, E::Lit(_)), "expected literal index");
+                return Ok(());
+            }
+            Input::Computed(i) | Input::From(i) if i > *receiver && i < call => {
+                match &h.events[i].action {
+                    Action::Read {
+                        source,
+                        mode: Mode::Copy,
+                        ..
+                    }
+                    | Action::Load { source, .. } => source.token,
+                    Action::Compute { site, .. } => *site,
+                    Action::Call { path, .. } => *path,
+                    _ => bail!("invalid index source"),
+                }
+            }
+            _ => bail!("unordered index input"),
+        };
+        ensure!(
+            scope.start <= origin.start && origin.end <= scope.end,
+            "wrong index source"
+        );
+        Ok(())
+    };
+    match (key.kind, inputs) {
+        (E::Struct(_, fields, hir::StructTailExpr::None), parts) if key.span.from_expansion() => {
+            ensure!(
+                matches!(fields.len(), 0 | 2) && fields.len() == parts.len(),
+                "wrong number of endpoints"
+            );
+            for (field, input) in fields.iter().zip(parts) {
+                check(field.expr, input)?;
+            }
+        }
+        (_, [position]) => check(key, position)?,
+        _ => bail!("wrong index arguments"),
+    }
+    let borrowed = syntax.0.iter().any(|p| {
+        matches!(p.kind,
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x)
+            if x.hir_id == e.hir_id)
+    });
+    let raw = &proof.loans.instructions;
+    let copied = raw.elements.values().any(|(date, _, span)| {
+        raw.points.get(call + 1) == Some(date)
+            && locate(*span).is_some_and(|a| a.start <= object.start && a.end >= path.end)
+    });
+    ensure!(borrowed != copied, "wrong handling of index result");
+    Ok(())
+}
+
 fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
@@ -250,12 +353,14 @@ fn visit<'tcx>(
                 continue;
             }
             Action::Complete { call } => {
-                let call = h.events.get(*call).context("missing call")?;
-                let Action::Call { path, .. } = call.action else {
+                let event_call = h.events.get(*call).context("missing call")?;
+                let Action::Call { path, .. } = event_call.action else {
                     bail!("completion without a call")
                 };
                 ensure!(
-                    returns.insert(path.start, (path, event.row)).is_none(),
+                    returns
+                        .insert(path.start, (path, event.row, *call))
+                        .is_none(),
                     "two returns from one call"
                 );
                 continue;
@@ -293,6 +398,21 @@ fn visit<'tcx>(
                 }
             }
         }
+        // Rust gives the subscript its own span, from the
+        // opening bracket through the closing bracket.
+        if let E::Index(_, _, brackets) = e.kind {
+            let site = locate(brackets).context("subscript without brackets")?;
+            if let Some((path, row, call)) = returns.remove(&site.start) {
+                ensure!(
+                    path == site
+                        && row == site.last
+                        && proof.index.is_some()
+                        && types.type_dependent_def_id(e.hir_id) == proof.index,
+                    "wrong subscript or completion"
+                );
+                subscript(types, syntax, proof, e, call, locate)?;
+            }
+        }
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
@@ -302,7 +422,7 @@ fn visit<'tcx>(
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row))) = returns.range(head.start..head.end).next() {
+            if let Some((_, &(path, row, _))) = returns.range(head.start..head.end).next() {
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"

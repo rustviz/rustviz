@@ -430,6 +430,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         let mir::TerminatorKind::Call {
             func: Operand::Constant(func),
             args,
+            call_source,
             destination,
             ..
         } = &b[loc.block].terminator().kind
@@ -460,7 +461,19 @@ impl<'tcx> Walk<'_, 'tcx> {
         if !def.is_local() && end.is_none() && !result.is_reference() {
             return Ok(None); // includes String::from with a direct literal
         }
-        if end.is_some_and(|k| k + 1 != call) || inputs.len() != args.len() {
+        // The page lists a range's zero or two endpoints separately.
+        // Only the first actual can carry a reference in that case.
+        let expected = match &args[..] {
+            [_, key]
+                if matches!(call_source, mir::CallSource::OverloadedOperator)
+                    && tcx.trait_of_assoc(def) == tcx.lang_items().index_trait() =>
+            {
+                1 + crate::steps::lowered::indexing::bounds(tcx, key.node.ty(&b.local_decls, tcx))
+                    .unwrap_or(1)
+            }
+            _ => args.len(),
+        };
+        if end.is_some_and(|k| k + 1 != call) || inputs.len() != expected {
             return Err(bad(i, "return edge"));
         }
         let sig = tcx
@@ -471,17 +484,20 @@ impl<'tcx> Walk<'_, 'tcx> {
         if end.is_some() != sig.inputs().iter().any(|t| t.is_ref()) {
             return Err(bad(i, "reference arguments"));
         }
-        if inputs.len() != sig.inputs().len() {
+        if args.len() != sig.inputs().len() {
             return Err(bad(i, "argument count"));
         }
         let mut instance = super::instance::Instance::new(tcx, def, params, i)?;
         let mut required = edges.requirements(tcx, b, func, &mut instance, i)?;
         let mut actuals = vec![];
-        for (argument, (arg, input)) in args.iter().zip(inputs).enumerate() {
+        for (argument, arg) in args.iter().enumerate() {
             let formal = sig.inputs()[argument];
             if !formal.is_ref() {
                 continue;
             }
+            let input = inputs
+                .get(argument)
+                .ok_or(bad(i, "missing reference argument"))?;
             // A literal can occupy the operand directly. It has its
             // own region, but no variable access and no owner.
             let (actual, origin, from, carrier) = match &arg.node {

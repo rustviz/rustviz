@@ -2152,6 +2152,7 @@ mod construction;
 mod dereference;
 mod exclusive;
 mod fields;
+mod indexing;
 mod joined;
 mod mutable_results;
 mod pointers;

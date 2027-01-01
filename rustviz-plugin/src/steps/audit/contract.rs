@@ -180,6 +180,7 @@ pub(super) struct Contract {
     pub transfers: BTreeMap<Id, Transfer>,
     pub free: BTreeMap<Id, FreeSign>,
     pub calls: BTreeMap<Id, (String, Site)>,
+    subscripts: BTreeSet<Id>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
@@ -240,6 +241,9 @@ fn supply<'a>(f: &'a Function, h: &'a History, id: Id) -> Result<&'a Kind> {
 }
 
 fn spelling(raw: &str, f: &Function) -> String {
+    if raw.starts_with('[') && raw.ends_with(']') {
+        return "Index::index".into();
+    }
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
     let mut name = String::new();
@@ -689,8 +693,28 @@ impl Contract {
                                 ensure!(self.columns[q].kind == *shared, "changed shared target");
                                 Claim::SameValue(self.name(dest).into(), who)
                             }
+                            Call(i) if self.subscripts.contains(&i) => Claim::IndexThrough(who),
                             Call(_) | Caller => Claim::Copy(who, target),
                             _ => bail!("missing shared destination"),
+                        }
+                    }
+                    (Slot(_), false) if matches!(dest, Call(k) if self.subscripts.contains(&k)) => {
+                        let Call(k) = dest else { unreachable!() };
+                        let Action::Call { args, .. } = &h.events[k].action else {
+                            bail!("missing subscript")
+                        };
+                        if args.len() == 3 {
+                            let position = args
+                                .iter()
+                                .position(|a| *a == Input::From(id))
+                                .context("missing bound")?;
+                            ensure!(position != 0, "bound used as receiver");
+                            Claim::Bound {
+                                name: who,
+                                end: position == 2,
+                            }
+                        } else {
+                            Claim::Copy(who, target)
                         }
                     }
                     (Slot(_), false) => Claim::Copy(who, target),

@@ -432,6 +432,8 @@ impl Frame<'_> {
                 self.read(*place, mode)
             }
             Form::Share(place) => self.read(*place, Mode::Share),
+            // The following Write is the copy through this result.
+            Form::Element(call) => self.expression(call, due),
             Form::Load(place) => {
                 // In *(r) the base is still being supplied until ')'.
                 // A surrounding pair in (*r) encloses a finished copy.

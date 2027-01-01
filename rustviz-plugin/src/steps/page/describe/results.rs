@@ -35,6 +35,10 @@ pub(super) fn unused(h: &History, to: &[Destination]) -> BTreeMap<Id, Fact> {
 impl Book<'_> {
     fn receipt_of(&self, call: Id) -> (Receipt, Option<Site>) {
         match self.to[call] {
+            Destination::Store(_, p) if !self.f.bindings[p.slot].ty.is_reference() => (
+                Receipt::Element(self.body.columns[p.slot].label.clone()),
+                Some(p.token),
+            ),
             Destination::Store(_, p) => (
                 Receipt::Binding(self.body.columns[p.slot].label.clone()),
                 Some(p.token),

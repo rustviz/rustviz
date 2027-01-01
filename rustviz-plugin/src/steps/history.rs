@@ -345,6 +345,8 @@ pub(super) enum Action {
         input: Input,
         result: Kind,
     },
+    /// For an Index call followed by a scalar initialization, the
+    /// input is the reference and the write copies its pointee.
     Write {
         target: Place,
         input: Input,
@@ -751,6 +753,10 @@ pub(super) enum Holder {
     },
     Argument {
         operand: Id,
+        call: Id,
+    },
+    /// The unnamed result is needed until the copy into a binding.
+    Element {
         call: Id,
     },
     /// Death of the base can end the *restriction* on it before

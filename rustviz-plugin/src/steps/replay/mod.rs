@@ -83,6 +83,8 @@ pub(super) struct Proof {
     pub(super) string_view: Option<rustc_hir::def_id::DefId>,
     #[serde(skip)]
     pub(super) str_trim: Option<rustc_hir::def_id::DefId>,
+    #[serde(skip)]
+    pub(super) index: Option<rustc_hir::def_id::DefId>,
     /// Retain the compiler history as the independent source of
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
@@ -163,6 +165,8 @@ struct Machine<'a, 'tcx> {
     discarded: usize,
     /// A scratch carries its producer through to the consuming operand.
     scratch: Vec<Option<Value>>,
+    /// A generated string range lasts until the Index call in this block.
+    range: Option<(Local, Vec<Value>)>,
     /// Whole enum places inspected by their tag, still awaiting
     /// Drop or storage end. The index identifies the exact test.
     tested: BTreeMap<Local, usize>,
@@ -837,8 +841,50 @@ impl<'tcx> Machine<'_, 'tcx> {
                     Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
                         self.unit_constructor(a.0.local, c)?
                     }
+                    Rvalue::Use(Operand::Copy(p))
+                        if !p.projection.is_empty() && self.outline.named(p.local).is_none() =>
+                    {
+                        let value = self.scratch[p.local.index()].take().ok_or(Error::Operand)?;
+                        let Input::From(k) = value.input else {
+                            return Err(Error::Operand);
+                        };
+                        let Call {
+                            path,
+                            result: Kind::Shared(_),
+                            ..
+                        } = self.events[k].action
+                        else {
+                            return Err(Error::Operand);
+                        };
+                        let expr = site(self.file, span)?;
+                        if k + 1 != self.events.len()
+                            || !self.file.snippet(path).starts_with('[')
+                            || expr.start >= path.start
+                            || expr.end < path.end
+                            || self.outline.named(a.0.local).is_none()
+                        {
+                            return Err(Error::Operand);
+                        }
+                        value
+                    }
                     Rvalue::Use(arg) => self.operand(arg, span)?,
                     Rvalue::Ref(_, kind, p) => self.borrow(*kind, *p, span)?,
+                    Rvalue::Aggregate(_, args)
+                        if lowered::indexing::bounds(
+                            self.tcx,
+                            self.body.local_decls[a.0.local].ty,
+                        )
+                        .is_some() =>
+                    {
+                        let values = args
+                            .iter()
+                            .map(|o| self.operand(o, span))
+                            .collect::<Check<Vec<_>>>()?;
+                        if self.range.replace((a.0.local, values)).is_some() {
+                            return Err(Error::Operand);
+                        }
+                        return Ok(());
+                    }
                     Rvalue::Aggregate(k, args) => self.assemble(a.0, k, &args.raw, span)?,
                     _ => return Err(Error::Operand),
                 };
@@ -1215,7 +1261,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     destination,
                     target: Some(target),
                     ..
-                } => {
+                } if args.len() == 1 => {
                     let [arg] = &args[..] else {
                         return Err(Error::Operand);
                     };
@@ -1229,6 +1275,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 }
                 T::Call {
                     func,
+                    call_source,
                     args,
                     destination,
                     target: Some(target),
@@ -1248,9 +1295,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                         && args
                             .iter()
                             .any(|arg| arg.node.ty(&self.body.local_decls, self.tcx).is_ref());
-                    // fn_span can cover the arguments too. The function
-                    // operand carries the path itself, possibly grouped.
-                    let path = token(self.file, c.span, true)?;
+                    // The overloaded Index operation is written with
+                    // brackets. A named callee has its own path token.
+                    let index = matches!(call_source, mir::CallSource::OverloadedOperator);
+                    let path = if index {
+                        site(self.file, t.source_info.span)?
+                    } else {
+                        token(self.file, c.span, true)?
+                    };
                     let call = self
                         .outline
                         .calls
@@ -1259,14 +1311,28 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let part = call.point;
                     let mut inputs = Vec::new();
                     let mut row = path.first.max(call.wait);
-                    for (index, arg) in args.iter().enumerate() {
+                    for (position, arg) in args.iter().enumerate() {
+                        if index && position == 1 {
+                            if let Some((key, values)) = self.range.take() {
+                                if !matches!(arg.node, Operand::Move(p) if p.as_local() == Some(key))
+                                    || self.dead.contains_key(&key)
+                                {
+                                    return Err(Error::Operand);
+                                }
+                                for value in values {
+                                    row = row.max(value.row.unwrap_or(0));
+                                    inputs.push(value.input);
+                                }
+                                continue;
+                            }
+                        }
                         let v = self.operand(&arg.node, arg.span)?;
                         if let Input::From(k) = v.input {
                             if matches!(self.events[k].action, Save { .. }) {
                                 let a = self.arguments.remove(&k).ok_or(Error::Operand)?;
                                 if self.open.contains(&a.turn)
                                     || a.call != path
-                                    || a.index != index
+                                    || a.index != position
                                     || self.path.last() != Some(&a.point)
                                 {
                                     return Err(Error::Operand);
@@ -1317,7 +1383,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                     };
                     let mut requires = vec![];
                     if result.is_reference() {
-                        let selected = if slice_of.is_some()
+                        let selected = if index
+                            || slice_of.is_some()
                             || (!id.is_local()
                                 && self
                                     .tcx
@@ -1362,9 +1429,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     )?;
                     *target
                 }
-                T::Return => break,
+                T::Return if self.range.is_none() => break,
                 _ => return Err(Error::Order),
             };
+            if self.range.is_some() {
+                return Err(Error::Operand);
+            }
         }
         if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
@@ -1542,6 +1612,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             slices: Default::default(),
             named: vec![None; outline.vars.len()],
             discarded: 0,
+            range: None,
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
             program,
@@ -1589,6 +1660,13 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),
             drops,
             loans,
+            index: self.tcx.lang_items().index_trait().and_then(|trait_id| {
+                self.tcx
+                    .associated_items(trait_id)
+                    .in_definition_order()
+                    .map(|item| item.def_id)
+                    .find(|&id| self.tcx.item_name(id).as_str() == "index")
+            }),
             str_trim: self
                 .tcx
                 .get_diagnostic_item(rustc_span::Symbol::intern("str_trim")),

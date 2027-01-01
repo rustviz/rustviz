@@ -62,7 +62,7 @@ impl Rows {
             Form::FieldAddress { source: p, .. } | Form::Load(p) | Form::Share(p) => {
                 self.add(p.token.first, 1)
             }
-            Form::Slice(inner) => self.term(inner, arithmetic),
+            Form::Slice(inner) | Form::Element(inner) => self.term(inner, arithmetic),
             Form::BorrowTemporary(inner) => {
                 self.add(e.site.first, 1);
                 self.term(inner, false);

@@ -275,6 +275,7 @@ impl Loans<'_> {
                 continue;
             }
             let id = match d.by {
+                Holder::Element { .. } => bail!("gap at an element copy"),
                 Holder::Storage { .. } => bail!("no carrier at storage end"),
                 Holder::Named { receipt, .. } => receipt,
                 Holder::Argument { operand, .. } => match h.events[operand].action {
@@ -685,6 +686,7 @@ impl Loans<'_> {
                             blocked = access.kind == BorrowKind::Mutable;
                         }
                         let label = match d.by {
+                            Holder::Element { .. } => bail!("gap at an element copy"),
                             Holder::Storage { .. } => bail!("storage cannot keep a loan alive"),
                             Holder::Named { slot: s, receipt } => {
                                 let index = gap
@@ -936,6 +938,24 @@ impl Loans<'_> {
                     let last = self.last_token(l.after)?;
                     let row = h.events[l.after].row;
                     let (word, from) = match l.by {
+                        Holder::Element { call } => {
+                            ensure!(
+                                call + 1 == l.after
+                                    && h.shared.results.get(&call).is_some_and(|v| v.contains(&k))
+                                    && access.direct_shared()
+                                    && matches!(h.events[l.after].action,
+                                        Action::Write { input: Input::From(j), .. } if call == j),
+                                "wrong end after element copy"
+                            );
+                            let claim = Claim::AfterCopy {
+                                owner: label,
+                                still,
+                            };
+                            (
+                                Sentence::at(Fact::Release(id), claim, last).to(Some(source.token)),
+                                None,
+                            )
+                        }
                         Holder::Storage { slot } => {
                             ensure!(
                                 slot == owner

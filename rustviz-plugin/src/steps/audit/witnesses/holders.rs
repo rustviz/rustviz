@@ -682,6 +682,58 @@ pub(super) fn verify(
     }
     let mut held = vec![];
     let locals = names(proof, future, &mut held)?;
+    // A copied element has no named pointer. Date the end on the
+    // instruction that reads it after the method returns.
+    let mut copies = BTreeSet::new();
+    for (&local, &(date, slot, span)) in &dates.elements {
+        let ptr = dates
+            .pointers
+            .iter()
+            .find(|p| p.local == local)
+            .context("missing element pointer")?;
+        let Origin::Result(call) = locals[&local].origin else {
+            bail!("element supplier")
+        };
+        let write = event(proof, date, |a| {
+            matches!(a, Write { target, input: Input::From(k) }
+                if target.slot == slot && *k == call)
+        })?;
+        let Call { path, .. } = h.events[call].action else {
+            bail!("missing index")
+        };
+        let expression = file.original_site(span).context("element source")?;
+        ensure!(
+            matches!(ptr.from, Source::Call)
+                && ptr.slot.is_none()
+                && ptr.used == Some(date)
+                && ptr.defined < date
+                && call + 1 == write
+                && expression.start < path.start
+                && path.end <= expression.end
+                && file.snippet(path).starts_with('[')
+                && !f.bindings[slot].ty.is_reference()
+                && copies.insert(call),
+            "wrong element consumer"
+        );
+        held.push(Holding {
+            start: call,
+            end: write,
+            by: Holder::Element { call },
+            issues: chain(h, issues(h, &Origin::Result(call))?)?,
+            departure: None,
+        });
+    }
+    for e in &h.events {
+        if let Write {
+            target,
+            input: Input::From(k),
+        } = e.action
+        {
+            if h.shared.results.contains_key(&k) && !f.bindings[target.slot].ty.is_reference() {
+                ensure!(copies.contains(&k), "missing element read");
+            }
+        }
+    }
     // The return local supplies one more possible holder. A
     // reborrow delivered to the caller must never get a local end.
     if matches!(f.result, Kind::Mutable(_)) {

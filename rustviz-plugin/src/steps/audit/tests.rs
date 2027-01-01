@@ -1458,6 +1458,74 @@ fn alter_both(source: &str, name: &str, reason: &str, alter: impl Fn(&mut Histor
 }
 
 #[test]
+fn index_needs_a_link_on_each_bracket() {
+    with_compiler("55/text_range", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for bracket in ["[", "]"] {
+            let mut p = page::render(&file, &records);
+            let code = &mut p.code_panel;
+            let tree = Document::parse(code).unwrap();
+            let token = tree
+                .descendants()
+                .find(|n| n.attribute("class") == Some("fn") && n.text() == Some(bracket))
+                .unwrap();
+            let attr = token.attribute_node("hash").unwrap().range();
+            code.replace_range(attr, "");
+            Document::parse(code).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn index_range_endpoints_cannot_exchange_places() {
+    alter_both("55/text_range", "part", "wrong index source", |h| {
+        let history::Action::Call { args, .. } = &mut h.events[7].action else {
+            panic!()
+        };
+        args.swap(1, 2);
+    });
+}
+
+#[test]
+fn index_result_keeps_its_loan_until_the_element_copy() {
+    with_compiler("55/copied_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "main").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(&file, &grid, r).unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let raw = &mut proof.loans.instructions;
+        let (date, ..) = raw.elements.values_mut().next().unwrap();
+        *date = raw.points[9]; // the call itself
+        let e = Member::derive(&file, &grid, r)
+            .err()
+            .expect("accepted an earlier copy");
+        assert!(
+            format!("{e:#}").contains("element")
+                || format!("{e:#}").contains("reference operation"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
+fn index_explanations_identify_the_endpoint_and_the_borrowed_place() {
+    reject_word_change(
+        "55/text_range",
+        "as the start of the range",
+        "as the end of the range",
+    );
+    reject_word_change(
+        "55/copied_number",
+        "until Rust copies the element",
+        "until the method returns the element",
+    );
+}
+
+#[test]
 fn the_page_needs_every_operand_even_when_their_origins_agree() {
     use history::Action::Call;
     alter_both(

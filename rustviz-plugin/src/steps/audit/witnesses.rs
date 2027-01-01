@@ -43,6 +43,7 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
         let event = h.events.get(a.call).context("missing applied function")?;
         let Call {
             result,
+            path,
             slice_of,
             requires,
             args,
@@ -88,8 +89,26 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
             // The callee's definition on the terminator, independently
             // of its display name or an inferred origin.
             let standard = !a.definition.is_local() && Some(a.definition) == proof.string_view;
+            let index = Some(a.definition) == proof.index;
+            let written = file.snippet(*path);
             ensure!(
-                a.definition.is_local() || standard || Some(a.definition) == proof.str_trim,
+                index == (written.starts_with('[') && written.ends_with(']')),
+                "wrong subscript"
+            );
+            if index {
+                ensure!(
+                    a.result.is_some()
+                        && matches!(result, Kind::Shared(_))
+                        && requires.len() == 1
+                        && requires[0].position == 0,
+                    "wrong Index signature"
+                );
+            }
+            ensure!(
+                a.definition.is_local()
+                    || index
+                    || standard
+                    || Some(a.definition) == proof.str_trim,
                 "unexpected reference operation"
             );
             let supplier = if standard {

@@ -600,6 +600,15 @@ impl Reader<'_> {
                 "wrong slice method"
             );
         }
+        if let Receipt::Element(name) = to {
+            ensure!(
+                call == "Index::index" && matches!(form, ResultForm::Original),
+                "unexpected element reference"
+            );
+            self.take(call)?;
+            self.take(" returns an immutable reference. Rust copies the value it points to into ")?;
+            return self.take(name);
+        }
         match (to, form) {
             (Receipt::Binding(x), ResultForm::Into(owner)) => {
                 ensure!(owners == std::slice::from_ref(owner), "wrong String owner");
@@ -625,7 +634,7 @@ impl Reader<'_> {
                         self.take(format!("A slice of that String is passed to {f}"))?
                     }
                     Receipt::Caller => self.take("The caller receives a slice of that String")?,
-                    Receipt::Unused => bail!("unused conversion"),
+                    Receipt::Unused | Receipt::Element(_) => bail!("unexpected conversion"),
                 }
             }
             (Receipt::Binding(x), ResultForm::Mutable) => {
@@ -654,13 +663,13 @@ impl Reader<'_> {
                     Receipt::Argument(f) => self.take(format!(" is passed to {f}"))?,
                     Receipt::Caller => self.take(" goes to the caller")?,
                     Receipt::Unused => self.take(" isn’t used")?,
-                    Receipt::Binding(_) => unreachable!(),
+                    Receipt::Binding(_) | Receipt::Element(_) => unreachable!(),
                 }
             }
         }
         if !owners.is_empty() {
             match to {
-                Receipt::Unused => return Ok(()),
+                Receipt::Unused | Receipt::Element(_) => return Ok(()),
                 Receipt::Caller => bail!("local owners on an escaping result"),
                 Receipt::Binding(x) => {
                     self.take(format!(". By {call}’s signature, using {x} keeps "))?
@@ -684,6 +693,22 @@ impl Reader<'_> {
         still: Option<BorrowedPlace>,
     ) -> Result<()> {
         match &c.to {
+            Receipt::Element(name) => {
+                ensure!(
+                    call == "Index::index"
+                        && !joined
+                        && !slice
+                        && !c.slice_result
+                        && access.direct_shared(),
+                    "unexpected borrow for element"
+                );
+                self.take(call)?;
+                self.take(format!(
+                    " borrows {owner} immutably until Rust copies the element into "
+                ))?;
+                self.take(name)?;
+                self.take(format!(" on L{}", c.until))
+            }
             Receipt::Binding(x) | Receipt::Argument(x) => {
                 ensure!(!joined && still.is_none(), "borrow still required");
                 self.take(owner)?;
@@ -1011,6 +1036,16 @@ impl Reader<'_> {
                 })?;
                 self.take(field)?;
             }
+            IndexThrough(name) => {
+                self.take("Rust borrows through ")?;
+                self.take(name)?;
+                self.take(" immutably to call Index::index")?;
+            }
+            Bound { name, end } => {
+                self.take(format!("Rust copies {name} as the "))?;
+                self.take(if *end { "end" } else { "start" })?;
+                self.take(" of the range passed to Index::index")?;
+            }
             Copy(x, to) => {
                 self.take(format!("{x} is copied"))?;
                 self.destination(to)?;
@@ -1172,6 +1207,10 @@ impl Reader<'_> {
                         self.take(" is still borrowed")?;
                     }
                 }
+            }
+            AfterCopy { owner, still } => {
+                self.take("Rust has copied the element, so ")?;
+                self.end(owner, Borrowing::SHARED, *still)?;
             }
             Returned {
                 call,

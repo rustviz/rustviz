@@ -1,6 +1,7 @@
 //! A second recognizer on the MIR that borrow checking used. The
 //! ordinary walks are ordered by successors, never by block number.
 mod aggregate;
+pub(super) mod indexing;
 mod interface;
 pub(super) use borrowing::access;
 mod borrowing;
@@ -389,7 +390,27 @@ fn statement<'tcx>(
 ) -> Check<()> {
     let at = s.source_info.span;
     if at.from_expansion() {
-        return Err((Expansion, at));
+        let local = match &s.kind {
+            // rustc ends a saved bound just after building the range.
+            S::StorageDead(l)
+                if !cleanup
+                    && indexing::generated(at)
+                    && l.index() > b.arg_count
+                    && !b.local_decls[*l].is_user_variable()
+                    && b.local_decls[*l].ty == tcx.types.usize =>
+            {
+                return Ok(())
+            }
+            S::StorageLive(l) | S::StorageDead(l) => Some(*l),
+            S::Assign(a) if matches!(a.1, Rvalue::Aggregate(..)) => a.0.as_local(),
+            _ => None,
+        };
+        if cleanup
+            || !indexing::generated(at)
+            || !local.is_some_and(|l| indexing::bounds(tcx, b.local_decls[l].ty).is_some())
+        {
+            return Err((Expansion, at));
+        }
     }
     match &s.kind {
         S::StorageLive(_) | S::StorageDead(_) | S::Nop => Ok(()),
@@ -415,6 +436,22 @@ fn statement<'tcx>(
                 // operation and every field projection on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
+                Rvalue::Use(Operand::Copy(p))
+                    if !cleanup
+                        && matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
+                        && p.local.index() > b.arg_count
+                        && !b.local_decls[p.local].is_user_variable()
+                        && matches!(*b.local_decls[p.local].ty.kind(),
+                            ty::Ref(_, t, mir::Mutability::Not) if t == result)
+                        && scalar(tcx, result).is_some()
+                        && !result.is_unit()
+                        && pair.0.projection.is_empty()
+                        && b.local_decls[pair.0.local].is_user_variable() =>
+                {
+                    // Replay must identify this pointer as the result
+                    // of the immediately preceding Index call.
+                    Ok(())
+                }
                 Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
                     let ty = c.const_.ty();
                     let owner = b.source.def_id();
@@ -700,6 +737,11 @@ fn instructions<'tcx>(
             }
             let result = b.local_decls[destination.local].ty;
             if matches!(call_source, mir::CallSource::OverloadedOperator) {
+                if let [receiver, key] = &args[..] {
+                    indexing::check(tcx, b, id, params, &receiver.node, &key.node, result, at)?;
+                    operand(tcx, file, b, &key.node, key.span)?;
+                    continue;
+                }
                 let [arg] = &args[..] else {
                     return Err((Call, at));
                 };
@@ -835,6 +877,14 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             continue;
         }
         let at = d.source_info.span;
+        if l.index() > b.arg_count
+            && !d.is_user_variable()
+            && !slots.contains(&l)
+            && indexing::generated(at)
+            && indexing::bounds(tcx, d.ty).is_some()
+        {
+            continue;
+        }
         if at.from_expansion() && !formats.results.contains(&l) && !vectors.scratch.contains(&l) {
             return Err((Expansion, at));
         }

@@ -279,12 +279,16 @@ impl Links {
                             grid.call_colors
                                 .entry(path.start)
                                 .or_insert(Subject::Call(id).color());
+                            let raw = fragment(file, path).context("call name")?;
+                            if raw.starts_with('[') {
+                                ensure!(raw.ends_with(']'), "unclosed subscript");
+                                add(path.start, Subject::Call(id));
+                                add(path.end - 1, Subject::Call(id));
+                                continue;
+                            }
                             let mut at = path.start;
                             let mut count = 0;
-                            for token in tokenize(
-                                fragment(file, path).context("call name")?,
-                                FrontmatterAllowed::No,
-                            ) {
+                            for token in tokenize(raw, FrontmatterAllowed::No) {
                                 if matches!(token.kind, K::Ident | K::RawIdent) {
                                     add(at, Subject::Call(id));
                                     count += 1;
@@ -314,6 +318,13 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
         }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
+            K::OpenBracket | K::CloseBracket if subjects.is_some() => {
+                ensure!(
+                    matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)),
+                    "bracket without call"
+                );
+                "fn"
+            }
             K::Ident | K::RawIdent if subjects.is_some() => {
                 if matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)) {
                     "fn"

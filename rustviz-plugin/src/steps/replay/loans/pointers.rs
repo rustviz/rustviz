@@ -23,6 +23,8 @@ pub(in crate::steps) struct Instructions {
     /// Single definitions in execution order. Dates count instructions
     /// including the defining or using instruction. Zero is entry.
     pub pointers: Vec<Pointer>,
+    /// For each copied element, the private pointer, date, target and expression.
+    pub elements: BTreeMap<usize, (usize, Slot, rustc_span::Span)>,
 }
 
 #[derive(Debug)]
@@ -85,6 +87,7 @@ impl Walk<'_, '_> {
         }
         let mut switches = vec![];
         let mut storage = BTreeMap::new();
+        let mut elements = BTreeMap::new();
         for (i, &loc) in self.path.iter().enumerate() {
             let block = &b[loc.block];
             let ordinary =
@@ -100,6 +103,24 @@ impl Walk<'_, '_> {
                     }
                 }
                 let S::Assign(a) = &s.kind else { continue };
+                if let Rvalue::Use(Operand::Copy(p)) = a.1 {
+                    if matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
+                        && ordinary(p.local)
+                        && self.outline.named(p.local).is_none()
+                        && !self.formats.private.contains_key(&a.0.local)
+                    {
+                        let slot =
+                            a.0.as_local()
+                                .and_then(|l| self.outline.named(l))
+                                .ok_or(bad(i, "element destination"))?;
+                        if elements
+                            .insert(p.local.index(), (i + 1, slot, s.source_info.span))
+                            .is_some()
+                        {
+                            return Err(bad(i, "repeated element copy"));
+                        }
+                    }
+                }
                 // A write to *p uses p. It never defines p.
                 if !a.0.projection.is_empty() || !ordinary(a.0.local) {
                     continue;
@@ -134,7 +155,9 @@ impl Walk<'_, '_> {
                 if !destination.projection.is_empty() || !ordinary(destination.local) {
                     continue;
                 }
-                let from = if matches!(call_source, mir::CallSource::OverloadedOperator) {
+                let from = if matches!(call_source, mir::CallSource::OverloadedOperator)
+                    && args.len() == 1
+                {
                     let [arg] = &args[..] else {
                         return Err(bad(i, "conversion operand"));
                     };
@@ -173,6 +196,7 @@ impl Walk<'_, '_> {
             path: self.path.iter().copied().map(position).collect(),
             points: self.points.to_vec(),
             pointers,
+            elements,
         })
     }
 }

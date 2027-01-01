@@ -14,10 +14,15 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
     let mut links: Links = BTreeMap::new();
     for fig in &scene.figures {
         for &(s, p) in &fig.body.tokens {
-            links
-                .entry((s.start, s.end))
-                .or_default()
-                .push((fig.body.owner, p));
+            let mut link = |a, b| links.entry((a, b)).or_default().push((fig.body.owner, p));
+            if matches!(p, Port::Function(_)) && file.snippet(s).starts_with('[') {
+                // The two brackets name one operation. Names in
+                // between still have their own independent colours.
+                link(s.start, s.start + 1);
+                link(s.end - 1, s.end);
+            } else {
+                link(s.start, s.end);
+            }
         }
     }
     let (source, first) = code::panel(file, scene, &css, &links);
@@ -236,7 +241,13 @@ impl Artist<'_> {
         let color = match p {
             Port::Function(i) => {
                 let site = self.fig.body.calls[&i].1;
-                ink(self.links[&(site.start, site.end)][0].1)
+                // For a subscript the first token is the opening bracket.
+                let (_, names) = self
+                    .links
+                    .range((site.start, 0)..=(site.start, site.end))
+                    .next()
+                    .unwrap();
+                ink(names[0].1)
             }
             _ => ink(p),
         };

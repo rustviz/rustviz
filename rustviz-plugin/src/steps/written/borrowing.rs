@@ -90,7 +90,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((base, mode))
     }
 
-    fn lent(
+    pub(super) fn lent(
         &mut self,
         e: &hir::Expr<'tcx>,
         source: Place,

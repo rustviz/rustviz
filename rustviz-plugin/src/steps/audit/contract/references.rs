@@ -17,13 +17,21 @@ impl Contract {
                     uses.insert(
                         *k,
                         (
-                            Receipt::Binding(f.bindings[target.slot].label.clone()),
+                            if scalar(&f.bindings[target.slot].ty) {
+                                Receipt::Element(f.bindings[target.slot].label.clone())
+                            } else {
+                                Receipt::Binding(f.bindings[target.slot].label.clone())
+                            },
                             Some(target.token),
                         ),
                     );
                 }
                 Action::Call { path, args, .. } => {
-                    let name = spelling(fragment(file, *path).context("call path")?, f);
+                    let text = fragment(file, *path).context("call path")?;
+                    if text.starts_with('[') && text.ends_with(']') {
+                        self.subscripts.insert(i);
+                    }
+                    let name = spelling(text, f);
                     self.calls.insert(i, (name.clone(), *path));
                     for input in args {
                         if let Input::From(k) = input {
@@ -59,6 +67,24 @@ impl Contract {
             }
             let call = &self.calls[&i].0;
             let (to, target) = uses.remove(&i).unwrap_or((Receipt::Unused, None));
+            if let Receipt::Element(_) = to {
+                let Some(Action::Write {
+                    target,
+                    input: Input::From(k),
+                }) = h.events.get(i + 1).map(|e| &e.action)
+                else {
+                    bail!("missing element copy");
+                };
+                ensure!(
+                    self.subscripts.contains(&i)
+                        && *k == i
+                        && target.token == f.bindings[target.slot].token
+                        && matches!((result, &f.bindings[target.slot].ty),
+                            (Kind::Shared(x), Kind::Value(y)) if x == y)
+                        && !shared.slices.contains(&i),
+                    "wrong element copy"
+                );
+            }
             if mutable {
                 ensure!(
                     matches!(to, Receipt::Binding(_) | Receipt::Unused)
