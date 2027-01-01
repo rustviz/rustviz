@@ -389,12 +389,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.lend_temporary(e, ty, mode, None);
         }
         source(self.cx, e.hir_id, e.span)?;
-        if base.is_str()
-            && mode == BorrowKind::Shared
-            && matches!(self.types.expr_ty(e).kind(), ty::Ref(_,text,hir::Mutability::Not) if text.is_str())
-        {
-            // An existing &str supplies its shared pointer, including
-            // at a literal. The private Ref introduces no new loan.
+        if base.is_str() && mode == BorrowKind::Shared && matches!(e.kind, E::Lit(_)) {
+            // A literal also has no named lender.
             return self.expr(e, Use::Argument);
         }
         // A written address gets the same inner borrow and outer
@@ -791,6 +787,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut views = Views::new();
         let first = match self.view(receiver, Some(self_ty), 0, &mut views)? {
             Some(value) => value,
+            // An inherent str method accepts an existing slice just
+            // like len. Keep the normal reborrow for a trait receiver.
+            None if self_ty.is_str()
+                && tcx.inherent_impl_of_assoc(id).is_some()
+                && matches!(self.types.expr_ty(receiver).kind(), ty::Ref(_,text, hir::Mutability::Not) if text.is_str()) =>
+            {
+                self.expr(receiver, Use::Argument)?
+            }
             None => self.receiver(receiver, self_ty)?,
         };
         let mut args = vec![first];

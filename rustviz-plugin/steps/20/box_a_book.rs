@@ -18,3 +18,7 @@ fn has_no_title(title: &str) -> bool {
 fn plain_title(title: &str) -> bool {
     title.is_ascii()
 }
+
+fn written_title(title: &str) -> String {
+    title.to_string()
+}

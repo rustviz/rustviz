@@ -1146,6 +1146,7 @@ fn a_box_can_take_a_mutable_pointer_by_move() {
         ("store_book", 1, "Move"),
         ("has_no_title", 1, "Copy"),
         ("plain_title", 1, "Copy"),
+        ("written_title", 1, "Share"),
     ] {
         let event = &history(&rows, name)["events"][index];
         assert_eq!(event["op"], "Read", "{name}");
