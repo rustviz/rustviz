@@ -10,12 +10,13 @@ impl Scan<'_> {
         &mut self,
         e: &Expr,
         test: &Expr,
+        subject_site: Site,
         arms: &[written::Alternative],
     ) -> Result<Option<Id>> {
         let n = self.result.turns.len();
         let edge = self.basis.via.get(n).context("missing choice in word")?;
         ensure!(
-            edge.test == test.site && edge.arity == arms.len(),
+            edge.test == subject_site && edge.arity == arms.len(),
             "wrong choice in word"
         );
         let arm = edge.arm;
@@ -23,7 +24,7 @@ impl Scan<'_> {
         let subject = self.expression(test)?;
         ensure!(self.result.turns.len() == n, "dispatch inside a test");
         let points = self.basis.positions;
-        let start = points.partition_point(|&p| p <= test.site.end);
+        let start = points.partition_point(|&p| p <= subject_site.end);
         let input = match subject {
             Some(k) if k >= start => bail!("late test result"),
             Some(k) if matches!(self.basis.events[k].action, Action::Compute { .. }) => {
@@ -36,7 +37,7 @@ impl Scan<'_> {
         let fork = Fork {
             extent: e.site,
             join: e.ungrouped.last,
-            test: test.site,
+            test: subject_site,
             arms: arms
                 .iter()
                 .map(|a| Arm {

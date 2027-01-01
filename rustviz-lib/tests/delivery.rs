@@ -295,7 +295,7 @@ fn accounting(
             assert_eq!(rv.notes().len(), 2);
         }
         "notices" => {
-            use rustviz_lib::Notice::{BlockAssignment, Outside, PatternBinding};
+            use rustviz_lib::Notice::{BlockAssignment, Destructure, Outside, PatternBinding};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
@@ -307,11 +307,11 @@ fn accounting(
                     &PatternBinding,
                     &BlockAssignment,
                     &BlockAssignment,
-                    &Outside,
+                    &Destructure,
                     &Outside
                 ]
             );
-            assert_eq!(rv.notes().len(), 3);
+            assert_eq!(rv.notes().len(), 4);
             assert!(rv.code_panel_string().contains("choose"));
         }
         "read_again" | "pair_of_names" => {
@@ -625,13 +625,18 @@ fn accounting(
         }
         "after_the_block" => {
             assert!(gap(r, "r₁", 9) && gap(r, "r₂", 5) && gap(r, "x₁", 20));
-            assert_eq!(rv.inventory()[2].notice, Some(rustviz_lib::Notice::Outside));
+            assert_eq!(
+                rv.inventory()[2].notice,
+                Some(rustviz_lib::Notice::ParameterShadow)
+            );
         }
         "two_places" => {
-            assert_eq!(rv.notes().len(), 1);
-            assert!(rv.inventory()[..3]
+            use rustviz_lib::Notice::{ChosenUse, SecondReference};
+            assert_eq!(rv.notes().len(), 2);
+            assert!(rv.inventory()[..2]
                 .iter()
-                .all(|d| d.notice == Some(rustviz_lib::Notice::SecondReference)));
+                .all(|d| d.notice == Some(ChosenUse)));
+            assert_eq!(rv.inventory()[2].notice, Some(SecondReference));
             assert!(gap(r, "r", 17));
         }
         "in_an_argument" => {
@@ -760,7 +765,7 @@ fn accounting(
             );
             assert_eq!(
                 rv.inventory()[2].notice,
-                Some(rustviz_lib::Notice::SecondReference)
+                Some(rustviz_lib::Notice::ExistingReference)
             );
         }
         "either_owner" | "other_owner" => {
@@ -895,13 +900,13 @@ fn accounting(
             assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
         }
         "if_boundaries" => {
-            use rustviz_lib::Notice::{If, PatternBinding};
+            use rustviz_lib::Notice::{And, IfWildcard, PatternBinding, PatternOr};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|v| v.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&PatternBinding, &If, &If, &If]);
+            assert_eq!(reasons, [&PatternBinding, &IfWildcard, &And, &PatternOr]);
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
             assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
         }
@@ -1271,7 +1276,7 @@ fn accounting(
                     .iter()
                     .filter_map(|x| x.notice.as_ref())
                     .collect::<Vec<_>>(),
-                [&Match, &If, &Match]
+                [&WildSubject, &IfWildcard, &WildValue]
             );
             assert!(!gap(r, "s", 19));
         }
@@ -1746,6 +1751,91 @@ fn moves_and_omissions_reach_the_library() {
             "print_on_arrival",
             include_str!("../../rustviz-plugin/steps/42/print_on_arrival.rs"),
             (4, 0, 0),
+        ),
+        (
+            "whole_test",
+            include_str!("../../rustviz-plugin/steps/53/whole_test.rs"),
+            (2, 0, 5),
+        ),
+        (
+            "zero_times",
+            include_str!("../../rustviz-plugin/steps/50/zero_times.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "conditions",
+            include_str!("../../rustviz-plugin/steps/50/conditions.rs"),
+            (2, 0, 5),
+        ),
+        (
+            "print_length",
+            include_str!("../../rustviz-plugin/steps/50/print_length.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "one_call",
+            include_str!("../../rustviz-plugin/steps/49/one_call.rs"),
+            (3, 0, 3),
+        ),
+        (
+            "call_positions",
+            include_str!("../../rustviz-plugin/steps/49/call_positions.rs"),
+            (3, 0, 5),
+        ),
+        (
+            "used_by",
+            include_str!("../../rustviz-plugin/steps/49/used_by.rs"),
+            (2, 0, 3),
+        ),
+        (
+            "early",
+            include_str!("../../rustviz-plugin/steps/48/early.rs"),
+            (3, 0, 3),
+        ),
+        (
+            "arm",
+            include_str!("../../rustviz-plugin/steps/48/arm.rs"),
+            (2, 0, 6),
+        ),
+        (
+            "which_line",
+            include_str!("../../rustviz-plugin/steps/47/which_line.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "one_item",
+            include_str!("../../rustviz-plugin/steps/46/one_item.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "which_bag",
+            include_str!("../../rustviz-plugin/steps/46/which_bag.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "nothing",
+            include_str!("../../rustviz-plugin/steps/46/nothing.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "unkept",
+            include_str!("../../rustviz-plugin/steps/45/unkept.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "the_semicolon",
+            include_str!("../../rustviz-plugin/steps/45/the_semicolon.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "turned_around",
+            include_str!("../../rustviz-plugin/steps/44/turned_around.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "which_test",
+            include_str!("../../rustviz-plugin/steps/44/which_test.rs"),
+            (6, 0, 0),
         ),
         (
             "one_visit",

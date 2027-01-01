@@ -228,6 +228,19 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 None
             }
         };
+        let expected_obstacle =
+            if boundary.is_none() && matches!(r.decision, Decision::Outside | Decision::Inside) {
+                barriers::find(tcx, file, def, &locate)
+            } else {
+                None
+            };
+        ensure!(
+            r.obstacle == expected_obstacle
+                && (r.obstacle.is_none() || r.decision == Decision::Outside),
+            "wrong obstacle for {} (expected {:?})",
+            r.name,
+            expected_obstacle
+        );
         if let Some(why) = boundary {
             ensure!(
                 r.decision == Decision::Outside
@@ -278,17 +291,13 @@ pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> 
 
 pub(super) fn notice(r: &Record) -> Result<Notice> {
     let excluded = r.written.as_ref().err().context("outside with no reason")?;
+    if let Some(obstacle) = r.obstacle {
+        return Ok(obstacle.kind);
+    }
     Ok(match excluded.reason {
         Reason::Repeated => Notice::Repeated,
         Reason::Substitution => Notice::Substitution,
         Reason::DropHint => Notice::DropHint,
-        Reason::If => Notice::If,
-        Reason::Match => Notice::Match,
-        Reason::IfArgument => Notice::IfArgument,
-        Reason::MatchArgument => Notice::MatchArgument,
-        Reason::IfWithReference => Notice::IfWithReference,
-        Reason::MatchWithReference => Notice::MatchWithReference,
-        Reason::SecondReference => Notice::SecondReference,
         Reason::PatternBinding => Notice::PatternBinding,
         Reason::PatternFields => Notice::PatternFields,
         Reason::BlockAssignment => Notice::BlockAssignment,

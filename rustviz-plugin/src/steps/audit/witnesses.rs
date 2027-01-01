@@ -417,7 +417,7 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     let h = &proof.observed;
     let mut loans = proof.loans.temporaries();
     let mut slot = f.bindings.len();
-    let mut statements = f.discards.iter().peekable();
+    let mut statements = f.discards.iter().map(|(s, _)| s).peekable();
     for (k, e) in h.events.iter().enumerate() {
         match e.action {
             Drop {

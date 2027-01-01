@@ -11,6 +11,7 @@ mod answer;
 mod arithmetic;
 mod audit;
 mod author;
+mod barriers;
 #[cfg(test)]
 mod compiler_test;
 mod expansion;
@@ -153,6 +154,14 @@ enum Decision {
     },
 }
 
+/// A sufficient reason to decline the body, with its own source
+/// occurrence. Independent of the order of the membership tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct Obstacle {
+    kind: words::Notice,
+    site: Site,
+}
+
 #[derive(Serialize)]
 struct Record {
     #[serde(skip)]
@@ -162,6 +171,8 @@ struct Record {
     heading: Site,
     #[serde(flatten)]
     decision: Decision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    obstacle: Option<Obstacle>,
     written: Result<written::Function, Exclusion>,
     lowered: Result<lowered::Program, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,21 +182,17 @@ struct Record {
 }
 
 impl Record {
-    // Report the construct that actually stopped the source reader.
-    // Another such construct in the same function may be supported.
+    // Prefer an independently locatable obstruction. Otherwise
+    // retain only specific source refusals.
     fn outside_notice(&self) -> words::Notice {
         use words::Notice;
+        if let Some(o) = self.obstacle {
+            return o.kind;
+        }
         match self.written.as_ref().err().map(|e| e.reason) {
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
-            Some(Reason::If) => Notice::If,
-            Some(Reason::Match) => Notice::Match,
-            Some(Reason::IfArgument) => Notice::IfArgument,
-            Some(Reason::MatchArgument) => Notice::MatchArgument,
-            Some(Reason::IfWithReference) => Notice::IfWithReference,
-            Some(Reason::MatchWithReference) => Notice::MatchWithReference,
-            Some(Reason::SecondReference) => Notice::SecondReference,
             Some(Reason::PatternBinding) => Notice::PatternBinding,
             Some(Reason::PatternFields) => Notice::PatternFields,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
@@ -355,6 +362,11 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 owner,
                 heading,
                 decision,
+                obstacle: if boundary.is_none() && decision == Decision::Outside {
+                    barriers::first(tcx, file, d)
+                } else {
+                    None
+                },
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
                 values: None,

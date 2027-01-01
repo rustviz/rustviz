@@ -275,10 +275,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // A generated operation belongs to its written
                 // invocation, already identified at the sink. A
                 // library span alone cannot witness an arm.
-                let at = if let Some(&(id, _)) = self.program.formats.steps.get(&loc) {
-                    self.program.formats.calls[id].site
-                } else {
-                    site(self.file, span)?
+                let at = match self.program.invocation(loc) {
+                    Some(invocation) => invocation,
+                    None => site(self.file, span)?,
                 };
                 if let Some(region) = arm.body {
                     witnessed |= region.start <= at.start && at.end <= region.end;

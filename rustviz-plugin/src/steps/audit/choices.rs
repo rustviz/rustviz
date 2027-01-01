@@ -13,6 +13,75 @@ use rustc_middle::ty::{TyCtxt, TypeckResults};
 use rustc_span::Span;
 use std::collections::HashSet;
 
+pub(super) fn drop_call(
+    tcx: TyCtxt<'_>,
+    types: &TypeckResults<'_>,
+    file: &File,
+    locate: &dyn Fn(Span) -> Option<Site>,
+    f: &hir::Expr<'_>,
+) -> bool {
+    let E::Path(hir::QPath::Resolved(_, path)) = f.kind else {
+        return false;
+    };
+    let Some(name) = path.segments.last().map(|s| s.ident) else {
+        return false;
+    };
+    let rustc_middle::ty::FnDef(id, _) = *types.expr_ty(f).kind() else {
+        return false;
+    };
+    !id.is_local()
+        && tcx.crate_name(id.krate).as_str() == "core"
+        && tcx.get_diagnostic_item(rustc_span::sym::mem_drop) == Some(id)
+        && matches!(
+            locate(name.span).and_then(|s| fragment(file, s)),
+            Some("drop" | "r#drop")
+        )
+}
+
+// Only the list arm of the standard macro uses the private
+// constructor, even when the repetition count happens to be zero.
+pub(super) fn vector(
+    tcx: TyCtxt<'_>,
+    types: &TypeckResults<'_>,
+    file: &File,
+    locate: &dyn Fn(Span) -> Option<Site>,
+    e: &hir::Expr<'_>,
+) -> Option<(Notice, Span)> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let E::Call(func, args) = e.kind else {
+        return None;
+    };
+    let inv = crate::steps::lowered::invocation::vector(tcx, e.span).ok()??;
+    let rustc_middle::ty::FnDef(call, _) = *types.expr_ty(func).kind() else {
+        return None;
+    };
+    let id = inv.id.expn_data().macro_def_id?;
+    if id.krate != call.krate {
+        return None;
+    }
+    let (item, notice) = match args {
+        [_] => ("box_assume_init_into_vec_unsafe", Notice::VectorElements),
+        [_, _] => ("vec_from_elem", Notice::VectorRepeat),
+        _ => return None,
+    };
+    if tcx.get_diagnostic_item(rustc_span::Symbol::intern(item)) != Some(call) {
+        return None;
+    }
+    let text = fragment(file, locate(inv.span)?)?;
+    let mut i = 0;
+    let mut previous = "";
+    for token in tokenize(text, FrontmatterAllowed::No) {
+        let start = i;
+        i += token.len as usize;
+        match token.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => {}
+            K::Bang => return matches!(previous, "vec" | "r#vec").then_some((notice, inv.span)),
+            _ => previous = &text[start..i],
+        }
+    }
+    None
+}
+
 struct Scan<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     file: &'a File,
@@ -29,82 +98,6 @@ struct Scan<'a, 'tcx> {
 impl Scan<'_, '_> {
     fn at(&self, span: Span) -> bool {
         !span.from_expansion() && (self.locate)(span) == Some(self.site)
-    }
-
-    fn drop_call(&self, f: &hir::Expr<'_>) -> bool {
-        use rustc_middle::ty;
-        let E::Path(hir::QPath::Resolved(_, path)) = f.kind else {
-            return false;
-        };
-        if !self.at(f.span) {
-            return false;
-        }
-        let Some(name) = path.segments.last().map(|s| s.ident) else {
-            return false;
-        };
-        let ty::FnDef(id, _) = *self.types.expr_ty(f).kind() else {
-            return false;
-        };
-        !id.is_local()
-            && self.tcx.crate_name(id.krate).as_str() == "core"
-            && self.tcx.get_diagnostic_item(rustc_span::sym::mem_drop) == Some(id)
-            && matches!(
-                (self.locate)(name.span).and_then(|s| fragment(self.file, s)),
-                Some("drop" | "r#drop")
-            )
-    }
-
-    // On the pin only the list arm of the standard macro calls
-    // this function. Its identity distinguishes both an empty
-    // invocation and repetition, even with a zero count.
-    fn vector_elements(&self, e: &hir::Expr<'_>) -> bool {
-        use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-        let E::Call(func, [_]) = e.kind else {
-            return false;
-        };
-        let data = e.span.ctxt().outer_expn_data();
-        let Some(id) = data.macro_def_id else {
-            return false;
-        };
-        if id.is_local()
-            || data.parent != rustc_span::ExpnId::root()
-            || data.call_site.from_expansion()
-            || (self.locate)(data.call_site) != Some(self.site)
-            || self.tcx.crate_name(id.krate).as_str() != "alloc"
-            || self
-                .tcx
-                .get_diagnostic_item(rustc_span::Symbol::intern("vec_macro"))
-                != Some(id)
-        {
-            return false;
-        }
-        let rustc_middle::ty::FnDef(call, _) = *self.types.expr_ty(func).kind() else {
-            return false;
-        };
-        let list = rustc_span::Symbol::intern("box_assume_init_into_vec_unsafe");
-        if call.krate != id.krate || self.tcx.get_diagnostic_item(list) != Some(call) {
-            return false;
-        }
-        let Some(text) = fragment(self.file, self.site) else {
-            return false;
-        };
-        let mut i = 0;
-        let mut previous = "";
-        let tokens = tokenize(text, FrontmatterAllowed::No).filter_map(|t| {
-            let start = i;
-            i += t.len as usize;
-            match t.kind {
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => None,
-                _ => Some((t.kind, &text[start..i])),
-            }
-        });
-        for (kind, text) in tokens {
-            if kind == K::Bang {
-                return matches!(previous, "vec" | "r#vec");
-            }
-            previous = text;
-        }
-        false
     }
 
     fn braces(&self, e: &hir::Expr<'_>) -> bool {
@@ -151,6 +144,43 @@ impl Scan<'_, '_> {
         }
     }
 
+    // A whole argument loses its result position when the call
+    // is already an operand. Check that enclosing role, including
+    // the difference between x = f(...); and let t = x = f(...);.
+    fn operand(&self, e: &hir::Expr<'_>) -> bool {
+        let mut child = e.hir_id;
+        let mut assignment = false;
+        for (id, node) in self.tcx.hir_parent_iter(e.hir_id) {
+            match node {
+                hir::Node::Expr(x) => match x.kind {
+                    E::Binary(..) | E::Unary(..) | E::AssignOp(..) => return true,
+                    E::If(test, ..) | E::Match(test, ..) if child == test.hir_id => return true,
+                    E::Assign(_, rhs, _) if child == rhs.hir_id => {
+                        let ty = self.types.expr_ty(rhs);
+                        if ty.is_ref()
+                            || ty.is_unit()
+                            || !matches!(
+                                rhs.kind,
+                                E::Call(..) | E::MethodCall(..) | E::If(..) | E::Match(..)
+                            )
+                        {
+                            return true;
+                        }
+                        assignment = true;
+                    }
+                    E::Ret(..) if assignment => return true,
+                    _ => {}
+                },
+                hir::Node::LetStmt(_) if assignment => return true,
+                hir::Node::Stmt(_) => assignment = false,
+                hir::Node::Item(_) => break,
+                _ => {}
+            }
+            child = id;
+        }
+        false
+    }
+
     fn choice(&mut self, e: &hir::Expr<'_>, keyword: &str, several: bool) {
         use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         use Reason::*;
@@ -174,7 +204,12 @@ impl Scan<'_, '_> {
         self.found |= match (keyword, self.reason) {
             ("if", If) | ("match", Match) => true,
             ("if", IfWithReference) | ("match", MatchWithReference) => immediate,
-            ("if", IfArgument) | ("match", MatchArgument) => self.argument && !immediate,
+            ("if", IfArgument) | ("match", MatchArgument) => {
+                !immediate
+                    && (self.argument
+                        || (self.direct == Some((e.hir_id, false))
+                            && (self.types.expr_ty(e).is_unit() || self.operand(e))))
+            }
             (_, SecondReference) => several && self.types.expr_ty(e).is_ref(),
             _ => false,
         };
@@ -196,7 +231,8 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
         // Only the list notice uses a generated callee as evidence.
         // Its expansion must lead back to the exact written invocation.
         if self.reason == Reason::VectorElements {
-            self.found = self.vector_elements(e);
+            self.found = vector(self.tcx, self.types, self.file, self.locate, e)
+                .is_some_and(|(why, span)| why == Notice::VectorElements && self.at(span));
             if !self.found {
                 intravisit::walk_expr(self, e);
             }
@@ -207,7 +243,8 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
         }
         match e.kind {
             E::Call(f, _) if self.reason == Reason::DropCall => {
-                self.found = self.drop_call(f);
+                self.found =
+                    self.at(f.span) && drop_call(self.tcx, self.types, self.file, self.locate, f);
             }
             E::Block(..) if self.reason == Reason::MutableBlock => {
                 self.found = self.braces(e)
@@ -227,8 +264,17 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
                     .any(|arg| self.types.expr_ty_adjusted(arg).is_ref())
                     || matches!(e.kind,E::MethodCall(_,base,..)if self.types.expr_ty_adjusted(base).is_ref());
                 let saved = (self.argument, self.direct);
-                self.argument = true;
                 for arg in args {
+                    self.argument = saved.0
+                        || !matches!(
+                            arg.kind,
+                            E::If(..)
+                                | E::Match(
+                                    _,
+                                    _,
+                                    hir::MatchSource::Normal | hir::MatchSource::Postfix
+                                )
+                        );
                     self.direct = Some((arg.hir_id, takes_reference));
                     self.visit_expr(arg);
                 }

@@ -46,8 +46,12 @@ impl Rows {
                 self.add(source.token.first, 1);
                 self.term(body, false);
             }
-            Form::Choose { test, arms } => {
-                self.add(test.site.first, 1);
+            Form::Choose {
+                test,
+                negated,
+                arms,
+            } => {
+                self.add(negated.unwrap_or(test.site).first, 1);
                 self.term(test, false);
                 for a in arms {
                     if let Some(b) = &a.body {

@@ -300,3 +300,171 @@ fn a_close_owes_the_order_as_well_as_every_receipt() {
         "wrong operation or order at close",
     );
 }
+
+#[test]
+fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
+    refused(
+        "45/the_semicolon",
+        "labels",
+        |v, h| {
+            if v == 0 {
+                let drops: Vec<_> = h
+                    .events
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, e)| {
+                        matches!(
+                            e.action,
+                            Action::Drop {
+                                cause: history::Cause::Discard,
+                                ..
+                            }
+                        )
+                        .then_some(i)
+                    })
+                    .collect();
+                let [one, two, _] = drops[..] else { panic!() };
+                assert_eq!(h.events[one].row, h.events[two].row);
+                h.events.swap(one, two);
+            }
+            None
+        },
+        "wrong occurrence on selected way",
+    );
+}
+
+#[test]
+fn a_bypass_cannot_answer_on_the_closing_brace() {
+    with_compiler("47/which_line", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        let range = Document::parse(&page.timeline_panel)
+            .unwrap()
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("rail")
+                    && m.attribute("data-rv-label") == Some("parcel")
+                    && m.attribute("data-rv-ways") == Some("2")
+            })
+            .unwrap()
+            .range();
+        let ink = &page.timeline_panel[range.clone()];
+        let changed = ink.replacen(
+            r#"opacity="0.32""#,
+            r#"data-rv-state="partial_privilege""#,
+            1,
+        );
+        assert_ne!(changed, ink);
+        page.timeline_panel.replace_range(range, &changed);
+        assert!(publish(tcx, &file, &records, page).is_err());
+    });
+}
+
+fn premises<'a>(m: &'a Member<'_>, slot: usize, row: usize) -> Vec<&'a Claim> {
+    m.contracts
+        .iter()
+        .map(|c| {
+            &c.columns[slot]
+                .intervals
+                .iter()
+                .find(|i| i.first <= row && row <= i.last)
+                .expect("one answer on every visit")
+                .word
+                .claim
+        })
+        .collect()
+}
+
+#[test]
+fn no_visit_can_lend_its_occupant_to_the_join() {
+    use crate::steps::words::{Join, Line};
+    with_compiler("29/may_have_one", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "maybe").unwrap();
+        let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
+        let slot = 5;
+        let b = &m.f.bindings[slot];
+        let facts = premises(&m, slot, 9);
+        assert_eq!(facts.len(), 4);
+        assert_eq!(b.label, "s");
+        for &one in &facts {
+            speech::check(one, &one.say()).unwrap();
+            // Both an unconditional empty and an unconditional full
+            // sentence contradict the complete set of visits.
+            assert!(conclusion(b, one, &facts).is_err());
+        }
+        let Claim::AtBreak(_, allowed) = *facts[0] else {
+            panic!()
+        };
+        let mut summary = Claim::AtBreak(Line::Joined(Join::MaybeEmpty(b.label.clone())), allowed);
+        assert!(allowed.offers_assignment() && !allowed.read());
+        conclusion(b, &summary, &facts).unwrap();
+        assert!(speech::check(&summary, "s may have no value yet, so you can’t use s.").is_err());
+        // x has moved but is fixed. Transferring that answer would
+        // remove the useful offer from s while leaving the ink intact.
+        let Claim::AtBreak(_, denied) = *premises(&m, 2, 9)[0] else {
+            panic!()
+        };
+        assert!(denied.refuses_assignment() && !denied.read());
+        let Claim::AtBreak(_, rights) = &mut summary else {
+            panic!()
+        };
+        *rights = denied;
+        speech::check(&summary, &summary.say()).unwrap();
+        assert!(conclusion(b, &summary, &facts).is_err());
+    });
+}
+
+#[test]
+fn a_possible_loan_has_one_actual_date() {
+    use crate::steps::words::{Join, Line};
+    with_compiler("28/either_owner", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "either").unwrap();
+        let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
+        let facts = premises(&m, 1, 10);
+        let Claim::AtBreak(_, rights) = *facts[0] else {
+            panic!()
+        };
+        let claim = |until| {
+            Claim::AtBreak(
+                Line::Joined(Join::MaybeBorrowed {
+                    owner: "a".into(),
+                    holder: "r".into(),
+                    until,
+                    moved: None,
+                }),
+                rights,
+            )
+        };
+        for date in [6, 8, 10, 11] {
+            let statement = claim(date);
+            speech::check(&statement, &statement.say()).unwrap();
+            assert_eq!(
+                conclusion(&m.f.bindings[1], &statement, &facts).is_ok(),
+                date == 10
+            );
+        }
+    });
+}
+
+#[test]
+fn a_qualified_activation_does_not_qualify_the_next_conflict() {
+    with_compiler("35/a_reserved_borrow", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let text = &mut p.timeline_panel;
+        let phrase = "once push’s arguments were ready, on L9, or moved on L11";
+        assert!(text.contains(phrase));
+        *text = text.replace(
+            phrase,
+            "once push’s arguments were ready, on L9 or moved on L11",
+        );
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+    });
+}

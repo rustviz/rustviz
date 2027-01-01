@@ -308,7 +308,7 @@ impl Artist<'_> {
 
     fn leg(&mut self, kind: &str, ways: branch::Ways) -> String {
         let b = self.fig.body.branches.as_ref().unwrap();
-        let word = &b.legs[&ways];
+        let word = &b.legs[&ways].word;
         let token = word.pieces[0];
         let Fact::Way(at, _) = word.fact else {
             unreachable!()

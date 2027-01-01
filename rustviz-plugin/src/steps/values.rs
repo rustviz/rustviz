@@ -710,7 +710,12 @@ impl Frame<'_> {
     }
 
     fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
-        let Form::Choose { test, arms } = &e.form else {
+        let Form::Choose {
+            test,
+            negated,
+            arms,
+        } = &e.form
+        else {
             return Err(Error::Choices);
         };
         let input = match (&test.form, test.ty.marked_result()) {
@@ -724,7 +729,7 @@ impl Frame<'_> {
         let fork = Fork {
             extent: e.site,
             join: e.ungrouped.last,
-            test: test.site,
+            test: negated.unwrap_or(test.site),
             arms: arms
                 .iter()
                 .map(|a| Arm {

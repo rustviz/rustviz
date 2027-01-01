@@ -255,15 +255,15 @@ pub enum Referent {
     Literal,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Change {
     Move,
     Assignment,
     End,
-    /// For a reservation on a previous line, say which call has now begun.
-    Activation(Option<String>),
     Borrow,
     Reservation,
+    /// For a reservation on a previous line, say which call has now begun.
+    Activation(Option<String>),
     Read,
     Update,
     SharedBorrow,
@@ -495,31 +495,7 @@ pub struct Readers {
 /// permissions determine which edits the explanation can offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Line {
-    EitherOwner {
-        name: String,
-        first: String,
-        second: String,
-    },
-    MaybeBorrowed {
-        owner: String,
-        holder: String,
-        moved: Option<usize>,
-        mutable: bool,
-    },
-    InvalidOnWays {
-        name: String,
-        owner: String,
-        causes: Vec<(Change, Vec<usize>)>,
-        possible: bool,
-    },
-    MaybeEmpty(String),
-    Unavailable {
-        name: String,
-        lines: Vec<usize>,
-        possible: bool,
-        empty: bool,
-    },
-
+    Joined(Join),
     Empty(String),
     Reference(String, Referent),
     MutableReference(String, Referent),
@@ -550,6 +526,35 @@ pub enum Line {
     Lost {
         name: String,
         line: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Join {
+    /// The same installed name with a different referent.
+    EitherOwner {
+        name: String,
+        first: String,
+        second: String,
+    },
+    MaybeBorrowed {
+        owner: String,
+        holder: String,
+        until: usize,
+        moved: Option<usize>,
+    },
+    InvalidOnWays {
+        name: String,
+        owner: String,
+        causes: Vec<(Change, Vec<usize>)>,
+        possible: bool,
+    },
+    MaybeEmpty(String),
+    Unavailable {
+        name: String,
+        lines: Vec<usize>,
+        possible: bool,
+        empty: bool,
     },
 }
 
@@ -779,6 +784,17 @@ fn dates(lines: &[usize]) -> String {
 }
 
 impl Change {
+    /// The visible clause for an activation without a named call
+    /// is identical to that for a direct mutable borrow. Keep the
+    /// distinct causes until the final grouping by phrase.
+    pub fn phrase_key(&self) -> &Self {
+        if matches!(self, Self::Activation(None)) {
+            &Self::Borrow
+        } else {
+            self
+        }
+    }
+
     fn phrase(&self, possible: bool, lines: &[usize]) -> String {
         let verb = match (self, possible) {
             (Self::Move, _) => "moved",
@@ -789,13 +805,11 @@ impl Change {
             (Self::Borrow | Self::Activation(_) | Self::Reservation, false) => {
                 "was borrowed mutably"
             }
-            (Self::Borrow | Self::Activation(_) | Self::Reservation, true) => {
-                "been borrowed mutably"
-            }
+            (Self::Borrow | Self::Activation(_), true) => "been borrowed mutably",
             (Self::Read, false) => "was read",
             (Self::SharedBorrow, false) => "was borrowed immutably",
             (Self::Update, false) => "was updated",
-            (Self::Read | Self::SharedBorrow | Self::Update, true) => {
+            (Self::Read | Self::SharedBorrow | Self::Update | Self::Reservation, true) => {
                 unreachable!("choices have no such reference holders")
             }
         };
@@ -805,6 +819,87 @@ impl Change {
                 format!("{verb} once {call}’s arguments were ready, {when}")
             }
             _ => format!("{verb} {when}"),
+        }
+    }
+}
+
+fn while_borrowed(owner: &str) -> String {
+    format!("While it’s borrowed, you can only read {owner} or borrow it immutably.")
+}
+
+impl Join {
+    fn say(&self, allowed: Permissions) -> String {
+        use Join::*;
+        match self {
+            EitherOwner {
+                name,
+                first,
+                second,
+            } => format!("{name} is an immutable reference to {first} or {second}."),
+            MaybeBorrowed {
+                owner,
+                holder,
+                until,
+                moved,
+            } => {
+                let mut text = match moved {
+                    None => format!("{owner} may be borrowed immutably by {holder}"),
+                    Some(line) => format!("{owner} may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is borrowed immutably by {holder}"),
+                };
+                if moved.is_some() && allowed.refuses_assignment() {
+                    text.push_str(&format!(", so you can’t assign to {owner} either"));
+                }
+                text.push_str(&format!(". This borrow ends on L{until}."));
+                if allowed.read() {
+                    text.push(' ');
+                    text.push_str(&while_borrowed(owner));
+                }
+                text
+            }
+            InvalidOnWays {
+                name,
+                owner,
+                causes,
+                possible,
+            } => {
+                let may = if *possible { "may have " } else { "" };
+                let mut text = format!("{owner} {may}");
+                for (i, (cause, lines)) in causes.iter().enumerate() {
+                    if i != 0 {
+                        if matches!(causes[i - 1].0, Change::Activation(Some(_))) {
+                            text.push(',');
+                        }
+                        text.push_str(" or ");
+                    }
+                    text.push_str(&cause.phrase(*possible, lines));
+                }
+                let here = if allowed.offers_assignment() {
+                    ""
+                } else {
+                    " here"
+                };
+                format!("{text}, {}{here}.", unavailable(name, allowed))
+            }
+            MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),
+            Unavailable {
+                name,
+                lines,
+                possible,
+                empty,
+            } => {
+                let start = if *empty {
+                    "may have no value yet or may have moved"
+                } else if *possible {
+                    "may have moved"
+                } else {
+                    "moved"
+                };
+                format!(
+                    "{name} {start} {}, {}.",
+                    dates(lines),
+                    unavailable(name, allowed)
+                )
+            }
         }
     }
 }
@@ -819,73 +914,7 @@ impl Line {
             text
         };
         match self {
-            EitherOwner {
-                name,
-                first,
-                second,
-            } => format!("{name} is an immutable reference to {first} or {second}."),
-            MaybeBorrowed {
-                owner,
-                holder,
-                moved,
-                mutable,
-            } => match moved {
-                None => {
-                    let limit = if *mutable {
-                        ", so you can’t borrow it mutably here"
-                    } else {
-                        ""
-                    };
-                    format!("{owner} may be borrowed immutably by {holder}{limit}.")
-                }
-                Some(line) => {
-                    let limit = if *mutable {
-                        format!(", so you can’t assign to {owner} either")
-                    } else {
-                        String::new()
-                    };
-                    format!("{owner} may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is borrowed immutably by {holder}{limit}.")
-                }
-            },
-            InvalidOnWays {
-                name,
-                owner,
-                causes,
-                possible,
-            } => {
-                let changes = causes
-                    .iter()
-                    .map(|(cause, lines)| cause.phrase(*possible, lines))
-                    .collect::<Vec<_>>()
-                    .join(" or ");
-                let may = if *possible { "may have " } else { "" };
-                format!("{owner} {may}{changes}, so you can’t use {name} here.")
-            }
-            MaybeEmpty(x) => format!("{x} may be uninitialized, so you can’t use {x}."),
-            Unavailable {
-                name,
-                lines,
-                possible,
-                empty,
-            } => {
-                let start = if *empty {
-                    "may be uninitialized or may have moved"
-                } else if *possible {
-                    "may have moved"
-                } else {
-                    "moved"
-                };
-                let end = if allowed.offers_assignment() {
-                    " until you assign it a new value"
-                } else {
-                    ""
-                };
-                format!(
-                    "{name} {start} {}, so you can’t use {name}{end}.",
-                    dates(lines)
-                )
-            }
-
+            Joined(join) => join.say(allowed),
             Empty(x) => format!("{x} has no value yet."),
             MutableReference(name, Referent::Reborrow(call)) => mutable(
                 name,
@@ -997,9 +1026,7 @@ impl Line {
                         "Until {call} begins, you can only read {owner} or borrow it immutably."
                     ));
                 } else if allowed.read() {
-                    loan.push(format!(
-                        "While it’s borrowed, you can only read {owner} or borrow it immutably."
-                    ));
+                    loan.push(while_borrowed(owner));
                 }
                 loan.join(" ")
             }
@@ -1571,12 +1598,43 @@ pub fn number(n: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Notice {
     Outside,
-    If,
-    Match,
+    EarlyReturn,
+    Loop,
+    Generic,
+    Destructure,
+    And,
+    Or,
+    IfWildcard,
+    Guard,
+    PatternOr,
+    PatternRange,
+    PatternConstant,
+    CoveredArm,
+    WildSubject,
+    WildValue,
+    SingleCase,
+    ChosenUse,
+    ChosenLocal,
+    ExistingReference,
+    MissingElse,
+    ReferenceBlock,
+    MutableLocal,
+    Dereference,
+    ParameterShadow,
+    UnitArgument,
+    FormatArgument,
+    VectorRepeat,
+    Unreachable,
+    EmptyTest,
+    StringComparison,
+    NotPosition,
     IfArgument,
     MatchArgument,
     IfWithReference,
     MatchWithReference,
+    TestChoice,
+    CalculationChoice,
+    AssignmentValue,
     SecondReference,
     PatternBinding,
     PatternFields,
@@ -1603,10 +1661,43 @@ impl Notice {
         let one = names.len() == 1;
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
-            Self::If if one => "it has an `if`",
-            Self::If => "each has an `if`",
-            Self::Match if one => "it has a `match`",
-            Self::Match => "each has a `match`",
+            Self::EarlyReturn => "this version shows `return` only at the end of the function",
+            Self::Loop => "this version doesn’t show loops",
+            Self::Generic => "this version doesn’t show functions with type or const parameters",
+            Self::Destructure => "a `let` statement uses a destructuring pattern",
+            Self::And => "this version doesn’t show `&&`",
+            Self::Or => "this version doesn’t show `||`",
+            Self::IfWildcard => "this version doesn’t show `if let _`",
+            Self::Guard => "a `match` arm has a guard",
+            Self::PatternOr => "a pattern uses `|`",
+            Self::PatternRange => "a pattern uses a range",
+            Self::PatternConstant => "a pattern names a constant",
+            Self::CoveredArm => "earlier patterns already cover a `match` arm",
+            Self::WildSubject => "this version shows a lone `_` arm only when matching a variable",
+            Self::WildValue => {
+                "this version shows a lone `_` arm only when the `match` has type `()`"
+            }
+            Self::SingleCase => {
+                "this version doesn’t show a single `match` arm with a pattern other than `_`"
+            }
+            Self::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
+            Self::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
+            Self::ExistingReference => "an arm passes on an existing reference",
+            Self::MissingElse => "an `if` without an `else` assigns a reference",
+            Self::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
+            Self::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
+            Self::Dereference => "a function with `if` or `match` uses `*` on a mutable reference",
+            Self::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
+            Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
+            Self::FormatArgument => "this version needs a variable name for each formatting argument",
+            Self::VectorRepeat => "this version doesn’t show `vec![value; count]`",
+            Self::Unreachable => "this version doesn’t show `unreachable!`",
+            Self::EmptyTest => "the `is_empty` method comes from another crate",
+            Self::StringComparison => "this version doesn’t show comparisons of strings",
+            Self::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
+            Self::TestChoice => "an `if` or `match` occurs inside another test",
+            Self::CalculationChoice => "an `if` or `match` is part of a calculation",
+            Self::AssignmentValue => "a `let` uses an assignment containing an `if` or `match` as its value",
             Self::IfArgument => "an `if` stands inside an argument",
             Self::MatchArgument => "a `match` stands inside an argument",
             Self::IfWithReference => {
@@ -1615,7 +1706,7 @@ impl Notice {
             Self::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Self::SecondReference => "a reference can get its value from two places",
+            Self::SecondReference => "a variable initialized with a reference gets another assignment",
             Self::PatternBinding => "this version doesn’t show patterns that bind a name",
             Self::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
@@ -2269,14 +2360,14 @@ mod tests {
                 "Not drawn, because RustViz doesn't cover everything used here yet: `a`, `m::b`.",
             ),
             (
-                Notice::If,
-                "Not drawn, because it has an `if`: `a`.",
-                "Not drawn, because each has an `if`: `a`, `m::b`.",
+                Notice::Guard,
+                "Not drawn, because a `match` arm has a guard: `a`.",
+                "Not drawn, because a `match` arm has a guard: `a`, `m::b`.",
             ),
             (
-                Notice::Match,
-                "Not drawn, because it has a `match`: `a`.",
-                "Not drawn, because each has a `match`: `a`, `m::b`.",
+                Notice::And,
+                "Not drawn, because this version doesn’t show `&&`: `a`.",
+                "Not drawn, because this version doesn’t show `&&`: `a`, `m::b`.",
             ),
             (
                 Notice::IfArgument,
@@ -2300,8 +2391,8 @@ mod tests {
             ),
             (
                 Notice::SecondReference,
-                "Not drawn, because a reference can get its value from two places: `a`.",
-                "Not drawn, because a reference can get its value from two places: `a`, `m::b`.",
+                "Not drawn, because a variable initialized with a reference gets another assignment: `a`.",
+                "Not drawn, because a variable initialized with a reference gets another assignment: `a`, `m::b`.",
             ),
             (
                 Notice::PatternBinding,

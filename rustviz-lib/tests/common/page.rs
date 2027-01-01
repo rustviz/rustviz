@@ -1827,6 +1827,19 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
         assert!(prev.is_none_or(|p| p < order));
         prev = Some(order);
         r.bodies += 1;
+        if let Some(s) = &f.notice_site {
+            assert!(matches!(f.decision, Decision::Outside));
+            assert!(s.start >= f.heading.start && s.start < s.end);
+            assert!(normalized.get(s.start..s.end).is_some());
+            let line = |i| {
+                normalized.as_bytes()[..i]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count()
+                    + 1
+            };
+            assert_eq!((s.first, s.last), (line(s.start), line(s.end - 1)));
+        }
         let expected = match &f.decision {
             Decision::Inside => {
                 let group = groups.next().expect("missing drawn function");
@@ -1858,13 +1871,43 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 })
             }
             Decision::Outside => match f.notice {
-                Some(Notice::If) => {
-                    assert!(normalized[f.heading.end..].contains("if"));
-                    Some(Notice::If)
-                }
-                Some(Notice::Match) => {
-                    assert!(normalized[f.heading.end..].contains("match"));
-                    Some(Notice::Match)
+                Some(
+                    kind @ (Notice::EarlyReturn
+                    | Notice::Loop
+                    | Notice::Generic
+                    | Notice::Destructure
+                    | Notice::And
+                    | Notice::Or
+                    | Notice::IfWildcard
+                    | Notice::Guard
+                    | Notice::PatternOr
+                    | Notice::PatternRange
+                    | Notice::PatternConstant
+                    | Notice::CoveredArm
+                    | Notice::WildSubject
+                    | Notice::WildValue
+                    | Notice::SingleCase
+                    | Notice::ChosenUse
+                    | Notice::ChosenLocal
+                    | Notice::ExistingReference
+                    | Notice::MissingElse
+                    | Notice::ReferenceBlock
+                    | Notice::MutableLocal
+                    | Notice::Dereference
+                    | Notice::ParameterShadow
+                    | Notice::UnitArgument
+                    | Notice::FormatArgument
+                    | Notice::VectorRepeat
+                    | Notice::Unreachable
+                    | Notice::EmptyTest
+                    | Notice::StringComparison
+                    | Notice::NotPosition
+                    | Notice::TestChoice
+                    | Notice::CalculationChoice
+                    | Notice::AssignmentValue),
+                ) => {
+                    assert!(f.notice_site.is_some());
+                    Some(kind)
                 }
                 Some(Notice::IfArgument) => {
                     let tail = &normalized[f.heading.end..];
@@ -1964,10 +2007,45 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
             Notice::Outside => "RustViz doesn't cover everything used here yet",
-            Notice::If if names.len() == 1 => "it has an `if`",
-            Notice::If => "each has an `if`",
-            Notice::Match if names.len() == 1 => "it has a `match`",
-            Notice::Match => "each has a `match`",
+            Notice::EarlyReturn => "this version shows `return` only at the end of the function",
+            Notice::Loop => "this version doesn’t show loops",
+            Notice::Generic => "this version doesn’t show functions with type or const parameters",
+            Notice::Destructure => "a `let` statement uses a destructuring pattern",
+            Notice::And => "this version doesn’t show `&&`",
+            Notice::Or => "this version doesn’t show `||`",
+            Notice::IfWildcard => "this version doesn’t show `if let _`",
+            Notice::Guard => "a `match` arm has a guard",
+            Notice::PatternOr => "a pattern uses `|`",
+            Notice::PatternRange => "a pattern uses a range",
+            Notice::PatternConstant => "a pattern names a constant",
+            Notice::CoveredArm => "earlier patterns already cover a `match` arm",
+            Notice::WildSubject => {
+                "this version shows a lone `_` arm only when matching a variable"
+            }
+            Notice::WildValue => {
+                "this version shows a lone `_` arm only when the `match` has type `()`"
+            }
+            Notice::SingleCase => {
+                "this version doesn’t show a single `match` arm with a pattern other than `_`"
+            }
+            Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
+            Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
+            Notice::ExistingReference => "an arm passes on an existing reference",
+            Notice::MissingElse => "an `if` without an `else` assigns a reference",
+            Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
+            Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
+            Notice::Dereference => "a function with `if` or `match` uses `*` on a mutable reference",
+            Notice::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
+            Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
+            Notice::FormatArgument => "this version needs a variable name for each formatting argument",
+            Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
+            Notice::Unreachable => "this version doesn’t show `unreachable!`",
+            Notice::EmptyTest => "the `is_empty` method comes from another crate",
+            Notice::StringComparison => "this version doesn’t show comparisons of strings",
+            Notice::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
+            Notice::TestChoice => "an `if` or `match` occurs inside another test",
+            Notice::CalculationChoice => "an `if` or `match` is part of a calculation",
+            Notice::AssignmentValue => "a `let` uses an assignment containing an `if` or `match` as its value",
             Notice::IfArgument => "an `if` stands inside an argument",
             Notice::MatchArgument => "a `match` stands inside an argument",
             Notice::IfWithReference => {
@@ -1976,7 +2054,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Notice::SecondReference => "a reference can get its value from two places",
+            Notice::SecondReference => "a variable initialized with a reference gets another assignment",
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"

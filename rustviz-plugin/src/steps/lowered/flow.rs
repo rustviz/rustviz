@@ -2,6 +2,7 @@
 //! A node reached from two arms is charged once here and visited once
 //! on each incoming word below. Block numbers need not be in order.
 mod cases;
+pub(super) mod conditions;
 use super::*;
 use crate::steps::paths::{Choice, Path, MAX_WAYS};
 use mir::{BasicBlock, SwitchTargets, UnwindAction};
@@ -135,6 +136,16 @@ pub(in crate::steps) struct Switch {
 }
 
 impl Switch {
+    /// On an ordinary Boolean test, which value of the compiler
+    /// operand leads into the first written arm?
+    pub fn then_value(&self) -> Option<bool> {
+        match self.cases.as_slice() {
+            [None, Some(0)] => Some(true),
+            [Some(0), None] => Some(false),
+            _ => None,
+        }
+    }
+
     pub fn target(&self, targets: &SwitchTargets, edge: Choice) -> Option<BasicBlock> {
         if edge.test != self.test || edge.arity != self.cases.len() {
             return None;
@@ -167,6 +178,7 @@ pub(super) fn walks<'tcx>(
     normal: &[usize],
     size: &mut Size,
     counts: &[usize],
+    mut prefixes: BTreeMap<rustc_span::BytePos, conditions::Prefix>,
 ) -> Check<Routes> {
     // Count suffixes per *edge*. In particular, a repeated successor
     // cannot erase the second choice. Do no unfolding above the bound.
@@ -190,7 +202,10 @@ pub(super) fn walks<'tcx>(
                 suffix[real_target.index()]
             }
             T::SwitchInt { targets, .. } => {
-                let switch = markers.switch(tcx, file, b, bb, counts)?;
+                let mut switch = markers.switch(tcx, file, b, bb, counts)?;
+                if let Some(prefix) = prefixes.remove(&at.lo()) {
+                    prefix.apply(file, at, &mut switch)?;
+                }
                 let mut ways = 0usize;
                 for c in switch.edges() {
                     let target = switch.target(targets, c).ok_or((Branch, at))?;
@@ -211,7 +226,7 @@ pub(super) fn walks<'tcx>(
         };
     }
     let ways = suffix[mir::START_BLOCK.index()];
-    if ways == 0 || !markers.pending.is_empty() {
+    if ways == 0 || !markers.pending.is_empty() || !prefixes.is_empty() {
         return Err((Branch, b.span));
     }
     let controls = markers.statements;

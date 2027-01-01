@@ -9,6 +9,7 @@ mod choices;
 mod grouping;
 mod inside;
 mod key;
+mod notices;
 mod stops;
 
 fn draw(example: &str) -> Value {
@@ -2891,7 +2892,7 @@ fn whole_values_keep_their_borrows_and_raw_names() {
 }
 
 #[test]
-fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
+fn a_specific_reason_needs_a_source_obstruction() {
     let page = draw("15/notices");
     let inventory = page["inventory"].as_array().unwrap();
     assert_eq!(
@@ -2905,7 +2906,8 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because RustViz doesn't cover everything used here yet: `pattern`, `repeat`.",
+            "Not drawn, because RustViz doesn't cover everything used here yet: `repeat`.",
+            "Not drawn, because a `let` statement uses a destructuring pattern: `pattern`.",
             "Not drawn, because this version doesn’t show patterns that bind a name: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
@@ -3244,7 +3246,7 @@ fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
     let line = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
     assert_eq!(
         line("8").attribute("data-tooltip-text"),
-        Some("s may be uninitialized, so you can’t use s.")
+        Some("s may have no value yet, so you can’t use s.")
     );
     assert_eq!(
         line("18").attribute("data-tooltip-text"),
@@ -3300,7 +3302,7 @@ fn certainty_and_dates_are_for_the_receipts_still_missing_here() {
     }
     assert_eq!(
         at_s("20").attribute("data-tooltip-text"),
-        Some("s may be uninitialized or may have moved on L19, so you can’t use s.")
+        Some("s may have no value yet or may have moved on L19, so you can’t use s.")
     );
     assert_eq!(
         at_s("29").attribute("data-tooltip-text"),
@@ -3726,7 +3728,7 @@ fn two_alternative_ends_share_one_stem_and_keep_their_own_issues() {
         let first = answer("9", name);
         assert_eq!(
             first.attribute("data-tooltip-text").unwrap(),
-            format!("{name} may be borrowed immutably by r, so you can’t borrow it mutably here.")
+            format!("{name} may be borrowed immutably by r. This borrow ends on L10. While it’s borrowed, you can only read {name} or borrow it immutably.")
         );
         assert_eq!(rows(first), [3, 4, 10, issue]);
         assert!(!answer("10", name)
@@ -3772,7 +3774,7 @@ fn partly_missing_and_partly_borrowed_has_both_reasons() {
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for (name, moved, borrow) in [("a", 9, 6), ("b", 7, 10)] {
         let possible = marks(&doc, "line").find(|&n| at(n, "11", name)).unwrap();
-        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name} here. On the other way {name} is borrowed immutably by r, so you can’t assign to {name} either."));
+        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name} here. On the other way {name} is borrowed immutably by r, so you can’t assign to {name} either. This borrow ends on L12."));
         let d = details(possible);
         assert_eq!(d["pieces"][3][0][0], borrow);
         assert_eq!(d["pieces"][4][0][0], moved);
@@ -3855,6 +3857,11 @@ fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
 fn the_assignment_line_remembers_whether_the_place_ever_held_a_value() {
     let page = draw("29/may_have_one");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = marks(&d, "line").find(|&n| at(n, "8", "s")).unwrap();
+    assert_eq!(
+        line.attribute("data-tooltip-text"),
+        Some("s may have no value yet, so you can’t use s until you assign it a new value.")
+    );
     let write = marks(&d, "dot").find(|&n| at(n, "9", "s")).unwrap();
     assert_eq!(write.attribute("data-rv-ways"), Some("f"));
     assert_eq!(write.attribute("data-rv-drop-ways"), Some("3"));
@@ -4043,7 +4050,8 @@ fn omitted_choices_name_the_missing_form_and_only_its_functions() {
     );
     let p = draw("29/two_places");
     assert_eq!(p["notes"],json!([
-        "Not drawn, because a reference can get its value from two places: `choose`, `later`, `change`."
+        "Not drawn, because this version needs just one function call after the choice, taking only the chosen reference: `choose`, `later`.",
+        "Not drawn, because a variable initialized with a reference gets another assignment: `change`."
     ]));
 }
 
@@ -5740,6 +5748,41 @@ fn simultaneous_releases_show_children_before_parents_and_keep_sibling_order() {
     assert_eq!(returns("14"), [(1, "r"), (3, "r"), (0, "x"), (2, "y")]);
     // The intermediate pointer is already gone.
     assert_eq!(returns("24"), [(2, "p"), (1, "x")]);
+}
+
+#[test]
+fn temporary_numbers_belong_to_statements_even_on_ways_that_skip_them() {
+    let page = draw("45/unkept");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "temporary").count(), 5);
+    let mut ends: Vec<_> = marks(&doc, "dot")
+        .filter(|e| {
+            e.attribute("data-rv-label")
+                .is_some_and(|s| s.starts_with("the temporary "))
+                && e.attribute("data-rv-drop") == Some("true")
+        })
+        .map(|e| {
+            (
+                e.attribute("data-rv-line")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap(),
+                e.attribute("data-rv-label").unwrap(),
+                e.attribute("data-rv-ways").unwrap(),
+            )
+        })
+        .collect();
+    ends.sort_unstable();
+    assert_eq!(
+        ends,
+        [
+            (3, "the temporary String", "1"),
+            (5, "the temporary String₂", "2"),
+            (8, "the temporary String₃", "3"),
+            (13, "the temporary String", "1"),
+            (14, "the temporary String₂", "2"),
+        ]
+    );
 }
 
 #[test]

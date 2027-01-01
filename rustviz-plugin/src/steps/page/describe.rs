@@ -249,21 +249,11 @@ impl Book<'_> {
                 hidden,
             }
         } else if !answer.demands.is_empty() {
-            let mut last = None;
             let mut holders = Vec::new();
             let mut restriction = Restriction::default();
             let mut calls = std::collections::BTreeSet::new();
             let mut named = std::collections::BTreeSet::new();
             for d in &answer.demands {
-                let id = self.until[&d.issue];
-                let end = &h.shared.ends[id];
-                // The end of a restriction can precede the last
-                // demand on the object reached through the pointer.
-                let when = match end.last().map(|u| u.by) {
-                    Some(Holder::Storage { last, .. }) => (last, usize::MAX),
-                    _ => end.at(&h.turns),
-                };
-                last = last.max(Some((when, id)));
                 let Borrow { access, .. } = h.events[d.issue].action else {
                     unreachable!()
                 };
@@ -323,25 +313,25 @@ impl Book<'_> {
                         .push(label);
                 }
             }
-            let end = &h.shared.ends[last.unwrap().1];
-            let date = match end.last().map(|u| u.by) {
-                Some(Holder::Storage { last, .. }) => h.events[last].row,
-                _ => end.row(h),
-            };
-            links.push(match end.point {
-                End::Use(u) => last_use(
-                    f,
-                    h,
-                    match u.by {
-                        Holder::Storage { last, .. } => last,
-                        _ => u.after,
-                    },
-                ),
+            // A date on a line concerns the borrowed object. A
+            // pointer can leave scope before that object's final use.
+            let last = answer
+                .demands
+                .iter()
+                .map(|d| &h.shared.ends[self.until[&d.issue]])
+                .max_by_key(|e| e.demand(&h.turns))
+                .unwrap();
+            let (site, date) = match last.point {
+                End::Use(_) => {
+                    let k = last.demand(&h.turns).0;
+                    (last_use(f, h, k), h.events[k].row)
+                }
                 End::Entry { turn, .. } => {
                     let t = &h.turns[turn];
-                    branch::entrance(self.file, &t.fork, t.arm).1
+                    (branch::entrance(self.file, &t.fork, t.arm).1, last.row(h))
                 }
-            });
+            };
+            links.push(site);
             self.suppliers(&answer.demands, &mut links);
             Line::Borrowed {
                 restriction,
@@ -437,7 +427,7 @@ enum Destination {
     Field(Id, usize),
     Calculation,
     Caller,
-    Temporary(Slot),
+    Temporary { slot: Slot, statement: Site },
     Saving(branch::ResultSlot),
     Testing(branch::TestSlot),
     Unused,
@@ -669,6 +659,36 @@ pub(super) fn body(
         });
         b.intervals.push(vec![]);
     }
+    // Number every discarded temporary in written order. Take the
+    // subsequence in entered blocks only when connecting producers.
+    let statements: std::collections::BTreeSet<_> = h
+        .closes
+        .iter()
+        .flat_map(|c| c.statements.iter().map(|s| s.end))
+        .collect();
+    let mut here = vec![];
+    for (i, (statement, kind)) in f
+        .discards
+        .iter()
+        .filter(|(_, t)| t.needs_drop())
+        .enumerate()
+    {
+        let slot = b.columns.len();
+        b.columns.push(Column {
+            label: temporary(kind, i + 1),
+            heading: vec![],
+            scope: None,
+            invalid: None,
+            hidden: vec![],
+            // No program can name it.
+            unsettled: vec![(0, usize::MAX)],
+        });
+        b.intervals.push(vec![]);
+        if statements.contains(&statement.end) {
+            here.push((slot, *statement));
+        }
+    }
+    let mut dropped_here = here.into_iter();
     // A consumer occurs after the operation that supplies it, sometimes
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
@@ -767,22 +787,8 @@ pub(super) fn body(
                 value,
                 cause: Cause::Discard,
             } => {
-                let slot = b.columns.len();
-                let label = temporary(
-                    h.supplied(f, *value).expect("discarded operand"),
-                    slot - f.bindings.len() + 1,
-                );
-                to[*value] = Destination::Temporary(slot);
-                b.columns.push(Column {
-                    label,
-                    heading: vec![],
-                    scope: None,
-                    invalid: None,
-                    hidden: vec![],
-                    // No program can name it.
-                    unsettled: vec![(0, usize::MAX)],
-                });
-                b.intervals.push(vec![]);
+                let (slot, statement) = dropped_here.next().expect("discard statement");
+                to[*value] = Destination::Temporary { slot, statement };
             }
             _ => {}
         }
@@ -795,6 +801,7 @@ pub(super) fn body(
         .map(|(k, end)| (end.issue, k))
         .collect();
     let releases = release_order(h);
+    debug_assert!(dropped_here.next().is_none());
     let mut book = Book {
         file,
         releases: &releases,
@@ -854,7 +861,7 @@ impl Book<'_> {
                 To::Named(self.body.columns[p.slot].label.clone()),
                 Some(p.token),
             ),
-            Destination::Temporary(slot) => (
+            Destination::Temporary { slot, .. } => (
                 Port::Column(slot),
                 To::Named(self.body.columns[slot].label.clone()),
                 None,
@@ -1165,7 +1172,7 @@ impl Book<'_> {
         let h = self.h;
         let (first, end) = h.shared.ends.iter().enumerate().find(|(_, e)| {
             e.last()
-                .is_some_and(|u| matches!(u.by,Holder::Storage{ slot:s,.. } if slot==s))
+                .is_some_and(|u| matches!(u.by, Holder::Storage {slot: s,..} if s == slot))
         })?;
         let issue = end.issue;
         let end = end.last()?;
@@ -1626,7 +1633,9 @@ impl Book<'_> {
         }
         match receiver {
             Destination::Store(write, p) => dots.push(self.receipt(write, p, word.clone())),
-            Destination::Temporary(s) => dots.push(self.named(s, word.clone(), Brush::Double)),
+            Destination::Temporary { slot, .. } => {
+                dots.push(self.named(slot, word.clone(), Brush::Double))
+            }
             Destination::Saving(r) => dots.push(self.named(r.slot, word.clone(), Brush::Waiting)),
             _ => {}
         }
@@ -1704,7 +1713,6 @@ impl Book<'_> {
     fn events(&mut self, dropped: &[Option<Id>]) {
         let f = self.f;
         let h = self.h;
-        let mut discarded = f.discards.iter().map(|&s| last_byte(s));
         let mut closes = h.departures().peekable();
         let mut constants = construction::constants(h).into_iter().peekable();
         let mut ends = self.releases.iter().copied().enumerate().peekable();
@@ -2001,12 +2009,7 @@ impl Book<'_> {
                     .also(target.token);
                     self.receipt(id, *target, word)
                 }
-                Unused { .. } => {
-                    discarded
-                        .next()
-                        .expect("each unused whole ends at a statement");
-                    continue;
-                }
+                Unused { .. } => continue,
                 Drop {
                     value,
                     cause: Cause::Test { turn, completed },
@@ -2038,16 +2041,14 @@ impl Book<'_> {
                     value,
                     cause: Cause::Discard,
                 } => {
-                    let Destination::Temporary(slot) = self.to[*value] else {
+                    let Destination::Temporary { slot, statement } = self.to[*value] else {
                         unreachable!("discard has a column")
                     };
                     let end = Claim::TemporaryEnd(
                         h.supplied(f, *value).unwrap().clone(),
-                        slot - f.bindings.len() + 1,
+                        slot - f.bindings.len() - self.plan.columns.len() + 1,
                     );
-                    let token = discarded
-                        .next()
-                        .expect("each discarded value ends at a statement");
+                    let token = last_byte(statement);
                     Dot {
                         slot,
                         install: None,

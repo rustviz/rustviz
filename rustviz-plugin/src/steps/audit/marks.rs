@@ -72,6 +72,33 @@ impl<'a> Mark<'a> {
         Ok(())
     }
 
+    fn header(
+        mut self,
+        grid: &mut Grid,
+        owner: u32,
+        c: &Contract,
+        slot: Slot,
+        top: usize,
+    ) -> Result<Px> {
+        let column = &c.columns[slot];
+        self.subject(grid, owner, c, Subject::Slot(slot))?;
+        if column.title.is_empty() {
+            ensure!(self.kind == "temporary", "wrong temporary header");
+        } else {
+            ensure!(self.kind == "header", "wrong column title");
+            self.caption()?.verify(grid, &column.title)?;
+            self.dates(top, top)?;
+        }
+        self.tag.finish()?;
+        let [label] = children(self.el)?;
+        let title = if column.result() {
+            Title::Expression
+        } else {
+            Title::Name
+        };
+        heading(label, grid.first(top) - 31, &column.label, title)
+    }
+
     fn index(&self, prefix: char, owner: u32) -> Result<usize> {
         Ok(self
             .el
@@ -705,28 +732,17 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     let mut contents = group.children();
     let mut geo = Geometry::new(width, h, contract)?;
     let mut serial = 0;
-    let y = grid.first(member.top) - 36 + 5;
     let mut columns = BTreeMap::new();
     for (s, col) in contract.columns.iter().enumerate() {
         if contract.omitted.contains(&s) {
             continue;
         }
-        let mut m = Mark::read(
+        let m = Mark::read(
             contents.next().context("missing column")?,
             owner,
             &mut serial,
         )?;
-        m.subject(grid, owner, contract, Subject::Slot(s))?;
-        if col.title.is_empty() {
-            ensure!(m.kind == "temporary", "wrong temporary header");
-        } else {
-            ensure!(m.kind == "header", "wrong binding header");
-            m.caption()?.verify(grid, &col.title)?;
-            m.dates(member.top, member.top)?;
-        }
-        m.tag.finish()?;
-        let [label] = children(m.el)?;
-        let x = heading(label, y, &col.label, Title::Name)?;
+        let x = m.header(grid, owner, contract, s, member.top)?;
         let room = (8 * col.label.width() as Px + 4).max(52);
         ensure!(x - room >= geo.bounds.right, "overlapping labels");
         geo.bounds.include(x - room, x + room);

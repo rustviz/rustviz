@@ -186,9 +186,9 @@ fn wrong_words(
         let r = records.iter().find(|r| r.name == function).unwrap();
         let f = r.written.as_ref().ok().unwrap();
         let mut member = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
-        assert_eq!(member.visits.len(), 1);
         let h = member.visits.pop().unwrap();
         let mut c = member.contracts.pop().unwrap();
+        assert!(member.visits.is_empty() && member.contracts.is_empty());
         change(&mut c);
         let claim = c
             .columns
@@ -264,7 +264,7 @@ fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
             let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut word.claim else {
                 panic!()
             };
-            assert_eq!(until, &[9]);
+            assert_eq!(*until, [9]);
             until[0] = 8;
         },
         "What r points to is borrowed mutably by q. This borrow ends on L8.",

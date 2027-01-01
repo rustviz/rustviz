@@ -40,8 +40,97 @@ fn thin(group: Node<'_, '_>) -> [usize; 4] {
     points(line).try_into().unwrap()
 }
 
-// Show both rings on the unlabelled fork. On the variable, keep enough
-// of the incident lines to identify the ring even without the full fork.
+// The named sample includes one move. The first leg goes
+// through its dot and continues dashed. The other leg skips it.
+// Keep both the pale connectors and the ink of the change.
+fn named(
+    svg: &str,
+    sample: Node<'_, '_>,
+    mark: Node<'_, '_>,
+    legs: &[Node<'_, '_>],
+    y: usize,
+    z: usize,
+) -> String {
+    let choice = coord(mark, "data-rv-choice");
+    let [dot_mark] = same_subject(mark, "dot")
+        .filter(|&m| {
+            let row = coord(m.first_element_child().unwrap(), "cy");
+            y < row && row < z
+        })
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected exactly one change in the sample")
+    };
+    assert_eq!(dot(dot_mark), "dot");
+    assert_eq!(
+        dot_mark.attribute("data-tooltip-text"),
+        Some("s moves into take.")
+    );
+    assert_eq!(ways(dot_mark), ways(legs[0]));
+    check_crop(sample, dot_mark);
+    let circle = dot_mark.first_element_child().unwrap();
+    let at = coord(circle, "cy");
+    let mut crop = String::new();
+    let [left, top, width, height] = view_box(sample);
+    for (i, &leg) in legs.iter().enumerate() {
+        let rails = same_subject(mark, "rail")
+            .filter(|&n| coord(n, "data-rv-choice") == choice && ways(n) == ways(leg))
+            .collect::<Vec<_>>();
+        assert_eq!(rails.len(), if i == 0 { 2 } else { 1 });
+        let first = leg
+            .first_element_child()
+            .unwrap()
+            .last_element_child()
+            .unwrap();
+        let [x, upper, lane, mut row] = points(first)[..] else {
+            panic!("missing upper slope")
+        };
+        assert!(upper == y && y < row && row < at && if i == 0 { lane < x } else { lane > x });
+        if i == 0 {
+            assert_eq!(coord(circle, "cx"), lane);
+        }
+        let shoulder = row - y;
+        for (j, &r) in rails.iter().enumerate() {
+            assert_eq!(fact(r), fact(leg));
+            assert_eq!(r.attribute("opacity"), Some("0.32"));
+            let bottom = if i == 0 && j == 0 { at } else { z - shoulder };
+            let paths = r
+                .children()
+                .filter(|m| m.has_tag_name("polyline") && m.attribute("class") != Some("hit"))
+                .collect::<Vec<_>>();
+            if j == 0 {
+                assert_eq!(paths.len(), 1);
+                assert_eq!(paths[0].attribute("stroke-width"), Some("5"));
+                assert_eq!(points(paths[0]), [lane, row, lane, bottom]);
+            } else {
+                assert_eq!(paths.len(), 2);
+                for (&line, x) in paths.iter().zip([lane - 2, lane + 2]) {
+                    assert_eq!(line.attribute("stroke-dasharray"), Some("4 3"));
+                    assert_eq!(points(line), [x, row, x, bottom]);
+                }
+            }
+            row = bottom;
+            crop.push_str(&ink(svg, r));
+        }
+        for path in leg
+            .descendants()
+            .filter(|n| n.has_tag_name("polyline") && n.attribute("class") != Some("hit"))
+        {
+            let p = points(path);
+            assert!(p.chunks_exact(2).all(|pt| {
+                left + 3 <= pt[0]
+                    && pt[0] + 3 <= left + width
+                    && top + 3 <= pt[1]
+                    && pt[1] + 3 <= top + height
+            }));
+        }
+    }
+    crop.push_str(&ink(svg, dot_mark));
+    crop
+}
+
+// Keep both rings in each complete fork. The close view of a ring
+// keeps enough of the incident lines to identify it on its own.
 pub(super) fn column(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     let choice = coord(mark, "data-rv-choice");
     let here = |n: &Node<'_, '_>| coord(*n, "data-rv-choice") == choice;
@@ -59,8 +148,11 @@ pub(super) fn column(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> Str
     let [left, top, width, height] = view_box(sample);
     let mut crop = String::from("<g>");
     let bare = mark.has_attribute("data-rv-control");
-    if bare {
+    if sample.attribute("data-sample") != Some("ring") {
         assert!(left + 6 < x && x + 6 < left + width && top + 6 < y && z + 6 < top + height);
+        if !bare {
+            crop.push_str(&named(svg, sample, mark, &legs, y, z));
+        }
     } else {
         assert_eq!((left + width / 2, top + height / 2), (x, y));
         assert!(width >= 40 && height >= 24 && top + height < z - 6);

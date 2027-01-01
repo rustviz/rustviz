@@ -83,16 +83,14 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
         // Where its state is settled a join looks like an answer. The
         // page check decides where. Only an answer promises a hover.
         "connector" | "rail" if !mark.has_attribute("opacity") => {
-            match mark.attribute("data-rv-state").unwrap() {
-                "control" => "split",
-                state => state,
-            }
+            mark.attribute("data-rv-state").unwrap()
         }
         "scope" | "connector" | "rail" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
             assert!(!mark.has_attribute("data-rv-state"));
             "faded"
         }
+        "leg" if mark.has_attribute("data-rv-control") => "control",
         "leg" => "split",
         "fork" => "ring",
         "stem" => forks::end(mark),
@@ -250,7 +248,7 @@ fn borrowed_dot<'a>(mark: Node<'a, 'a>, slot: &str, y: usize) -> Node<'a, 'a> {
 
 fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     match sample.attribute("data-sample").unwrap() {
-        "split" | "ring" => return forks::column(svg, sample, mark),
+        "split" | "ring" | "control" => return forks::column(svg, sample, mark),
         "result" => return forks::result(svg, sample, mark),
         _ => check_crop(sample, mark),
     }
@@ -355,9 +353,9 @@ fn key_samples_match_rendered_marks() {
                 m.has_attribute("data-rv-kind")
                     && kind(*m) == name
                     && match name {
-                        "split" => {
+                        "split" | "control" => {
                             m.attribute("data-rv-kind") == Some("leg")
-                                && m.has_attribute("data-rv-control")
+                                && m.has_attribute("data-rv-control") == (name == "control")
                         }
                         "result" => m.attribute("data-rv-kind") == Some("connector"),
                         "faded" => true,
@@ -474,7 +472,7 @@ fn each_kind_has_its_own_visible_explanation() {
     }
     assert_eq!(
         text(section("p")),
-        "Each variable that's drawn has a column. Where you can add a statement, follow the variable's unfaded line in that block to see what that one statement can do. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
+        "Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what that one statement can do with the variable. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
     );
     assert!(section("p")
         .children()
@@ -515,6 +513,7 @@ fn each_kind_has_its_own_visible_explanation() {
             "Faded short dashes",
             "Fork with two legs",
             "Ring on a column",
+            "Grey fork with no name",
             "Thin grey line from a dot",
             "Dot",
             "Thick arrow",
@@ -551,6 +550,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
         ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
         ("ring", "The ways part or meet here."),
+        ("control", "A grey fork with no name shows the ways through the code. It carries no value."),
         ("result", "A thin grey line from a dot carries the result of an expression."),
         ("dot", "Something happens here."),
         ("move", "A value moves, for example a String."),
@@ -766,17 +766,26 @@ fn the_result_can_wait_in_an_ordinary_column() {
         .filter(|n| n.attribute("data-rv-var") == Some(slot))
         .map(|n| (kind(n), forks::ways(n)))
         .collect::<Vec<_>>();
-    // The right leg passes the code of the first block before the
-    // second block starts. Its dashes precede the grey result.
+    // The right leg passes the first block before its own body.
+    // These dashes are pale even at the closing brace. Only the
+    // right leg carries a question above the next line.
+    let faded = super::marks(&doc, "rail")
+        .find(|n| n.attribute("data-rv-var") == Some(slot) && kind(*n) == "faded")
+        .unwrap();
     assert_eq!(
-        rails,
-        [
-            ("faded", 2),
-            ("full_privilege_uninit", 2),
-            ("result", 1),
-            ("result", 2)
-        ]
+        faded
+            .descendants()
+            .filter(|n| n.attribute("stroke-dasharray") == Some("4 3"))
+            .count(),
+        2
     );
+    assert!(super::marks(&doc, "line").any(|n| {
+        n.attribute("data-rv-var") == Some(slot)
+            && n.attribute("data-rv-line-end") == Some("17")
+            && kind(n) == "full_privilege_uninit"
+            && forks::ways(n) == 2
+    }));
+    assert_eq!(rails, [("faded", 2), ("result", 1), ("result", 2)]);
     assert!(super::marks(&doc, "connector").any(|n| {
         n.attribute("data-rv-var") == Some(slot) && kind(n) == "result" && forks::ways(n) == 3
     }));

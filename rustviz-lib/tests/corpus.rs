@@ -454,10 +454,37 @@ fn embedded_variants() {
     let cases = variants();
     assert_eq!(cases.len(), 16);
     common::run("embedded", &cases, "RV_JOBS", |name, _, rv, report| {
+        // An earlier reason can pre-empt a pattern refusal. Check
+        // the actual occurrence in each variant, including both
+        // functions with the same declaration in same_holder.
+        let (_, source, _) = cases.iter().find(|(id, ..)| id == name).unwrap();
+        let inventory = rv.inventory();
+        let witness = |index: usize, first, last, fragment: &str| {
+            let at = inventory[index].notice_site.as_ref().unwrap();
+            assert_eq!((at.first, at.last), (first, last));
+            assert_eq!(&source[at.start..at.end], fragment);
+        };
         let reason = match name {
-            "if_let_guard" => Notice::PatternBinding,
+            "loop_guard" | "if_let_in_loop" => {
+                let start = source.find("for n in 0..2").unwrap();
+                let end = source.rfind("\n}").unwrap();
+                let last = if name == "loop_guard" { 10 } else { 11 };
+                witness(0, 5, last, &source[start..end]);
+                Notice::Loop
+            }
+            "or_reference" => {
+                witness(0, 4, 4, "(r1, r2)");
+                Notice::Destructure
+            }
+            "or_mutable" => {
+                witness(0, 6, 6, "(Some(x), _) | (_, Some(x))");
+                Notice::PatternBinding
+            }
+            "if_let_guard" => {
+                witness(0, 7, 7, "&&");
+                Notice::And
+            }
             "same_holder" => {
-                let inventory = rv.inventory();
                 assert_eq!((report.bodies, report.drawn), (4, 2));
                 assert_eq!(
                     inventory
@@ -466,16 +493,19 @@ fn embedded_variants() {
                         .collect::<Vec<_>>(),
                     [
                         ("take", None),
-                        ("no_else", Some(&Notice::PatternBinding)),
-                        ("with_else", Some(&Notice::PatternBinding)),
+                        ("no_else", Some(&Notice::MutableLocal)),
+                        ("with_else", Some(&Notice::MutableLocal)),
                         ("main", None)
                     ]
                 );
-                Notice::PatternBinding
+                witness(1, 11, 11, "r");
+                witness(2, 18, 18, "r");
+                Notice::MutableLocal
             }
             "repointed" => {
                 assert_eq!((report.bodies, report.drawn), (1, 0));
-                Notice::PatternBinding
+                witness(0, 3, 3, "mut r");
+                Notice::MutableLocal
             }
             _ => Notice::Outside,
         };

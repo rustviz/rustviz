@@ -361,7 +361,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, place.span));
         }
         self.charge(site);
-        self.discards.push(statement);
+        self.discards.push((statement, Kind::STRING));
         let ungrouped = self.file.ungrouped(e)?;
         let address = Expr {
             site,

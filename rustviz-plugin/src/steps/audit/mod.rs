@@ -15,6 +15,7 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod barriers;
 mod capacity;
 pub(super) use capacity::{deliver, DoesNotFit};
 mod captions;
@@ -239,7 +240,11 @@ fn members<'a>(
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
         };
         ensure!(
-            (entry.drawn, entry.notice) == (drawn, why),
+            (entry.drawn, entry.notice) == (drawn, why)
+                && entry.notice_site
+                    == r.obstacle
+                        .filter(|_| decision == Decision::Outside)
+                        .map(|o| o.site),
             "wrong disposition for {}",
             r.name
         );

@@ -569,31 +569,22 @@ impl Loans<'_> {
                             names.push(label);
                         }
                     }
-                    // Check every open loan against the keepers at this break,
-                    // even if another loan supplies the date in the sentence.
+                    // Each issue has to agree on its own, even where
+                    // the sentence gives only the last of several ends.
                     for (issue, &date) in &dates {
                         let end = until[issue];
                         let usage = match end.last().map(|u| u.by) {
                             Some(Holder::Storage { last, .. }) => (last, usize::MAX),
-                            _ => end.at(&h.turns),
+                            _ => completion(h, end),
                         };
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
                     }
-                    let (&issue, &when) = dates
-                        .iter()
-                        .max_by_key(|(_, d)| **d)
-                        .context("missing last demand")?;
-                    let site = if when.1 == usize::MAX {
-                        self.last_token(when.0)?
-                    } else {
-                        let history::End::Entry { turn, .. } = until[&issue].point else {
-                            bail!("missing entrance");
-                        };
-                        let t = &h.turns[turn];
-                        arm_label(file, self.grid, &t.fork, t.arm)?.1
-                    };
-                    let date = h.demand_row(when)?;
-                    links.push(site);
+                    let last = *dates.values().max().context("missing last demand")?;
+                    let (date, turn) = h.date(last)?;
+                    links.push(match turn {
+                        Some(t) => arm_label(file, self.grid, &t.fork, t.arm)?.1,
+                        None => self.last_token(last.0)?,
+                    });
                     self.suppliers(&answer.demands, &mut links)?;
                     ensure!(!blocked || holders.is_empty(), "incompatible loans");
                     Line::Borrowed {

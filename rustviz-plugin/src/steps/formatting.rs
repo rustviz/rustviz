@@ -215,22 +215,29 @@ impl Tokens {
         else {
             return Err(error);
         };
-        let mut args = args;
         parsed.template = Some(file.written(*lit)?);
+        parsed.explicit = Self::names(file, args).ok_or(error)?;
+        Ok(parsed)
+    }
+
+    // After the literal each written value is one name. An
+    // optional label and a final trailing comma are harmless.
+    pub(super) fn names(file: &File, mut args: &[(K, Span)]) -> Option<Vec<Site>> {
+        let mut explicit = vec![];
         while !args.is_empty() {
             args = match args {
                 [(K::Comma, _)] => break,
                 [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _), more @ ..] => more,
                 [(K::Comma, _), more @ ..] => more,
-                _ => return Err(error),
+                _ => return None,
             };
             let [(K::Ident | K::RawIdent, name), more @ ..] = args else {
-                return Err(error);
+                return None;
             };
-            parsed.explicit.push(file.written(*name)?);
+            explicit.push(file.written(*name).ok()?);
             args = more;
         }
-        Ok(parsed)
+        Some(explicit)
     }
 
     pub fn accepts(&self, args: impl Iterator<Item = Site>) -> bool {

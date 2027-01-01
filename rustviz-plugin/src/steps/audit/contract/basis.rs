@@ -40,11 +40,8 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub turns: Vec<history::Turn>,
     pub shared: Shared,
     pub gaps: Vec<Gap>,
-    // A particular arrival can have a value even though a use
-    // inserted at this break fails on another arrival.
-    pub at_visit: BTreeSet<(usize, Slot)>,
     pub closes: Vec<Close>,
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     pub exit: Vec<State>,
     pub destruction: Vec<Option<Id>>,
     // Root first. The last issue is the one that supplied the operand.
@@ -72,22 +69,6 @@ impl<'a> Facts<'a> {
                 .get(call)
                 .context("missing result issues")?,
         })
-    }
-
-    // An operation and entry into a leg can share a cut. Compare
-    // their positions in evaluation order before choosing a row.
-    pub(super) fn demand_row(&self, at: family::When) -> Result<usize> {
-        if at.1 == usize::MAX {
-            return Ok(self.events[at.0].row);
-        }
-        let t = self
-            .turns
-            .iter()
-            .find(|t| (t.start, t.fork.test.end) == at)
-            .context("missing leg for last demand")?;
-        Ok(t.fork.arms[t.arm]
-            .body
-            .map_or(t.fork.test.last, |b| b.first))
     }
 
     pub fn check(
@@ -125,6 +106,7 @@ impl<'a> Facts<'a> {
             .map(|w| w.derive(file, &walks, &program))
             .collect::<Result<Vec<_>>>()?;
         family::intersect(&mut visits)?;
+        let mut discarded = BTreeMap::new();
         for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
             if facts.turns != *turns {
                 for (t, claimed) in facts.turns.iter().zip(turns) {
@@ -136,7 +118,11 @@ impl<'a> Facts<'a> {
                 }
                 bail!("wrong dispatch, selected body or control cut");
             }
-            ensure!(facts.discards == f.discards, "wrong discard statements");
+            for pair in &facts.discards {
+                if let Some(previous) = discarded.insert(pair.0.end, pair) {
+                    ensure!(previous == pair, "different results at one semicolon");
+                }
+            }
             ensure!(facts.closes == *closes, "wrong block close");
             ensure!(facts.exit == *exit, "wrong exit state");
             if facts.shared != *shared {
@@ -186,7 +172,31 @@ impl<'a> Facts<'a> {
                 }
             }
         }
+        ensure!(
+            discarded.values().copied().eq(&f.discards),
+            "wrong discard statements"
+        );
         Ok(visits)
+    }
+
+    // A keeper's last requirement can fall between operations.
+    // A cut alone cannot select the right one of two empty arms.
+    pub(super) fn date(&self, when: family::When) -> Result<(usize, Option<&history::Turn>)> {
+        if when.1 == usize::MAX {
+            let event = self.events.get(when.0).context("missing final use")?;
+            return Ok((event.row, None));
+        }
+        let t = self
+            .turns
+            .iter()
+            .find(|t| (t.start, t.fork.test.end) == when)
+            .context("missing arm at end of demand")?;
+        Ok((
+            t.fork.arms[t.arm]
+                .body
+                .map_or(t.fork.test.last, |b| b.first),
+            Some(t),
+        ))
     }
 
     // The initializer inspection precedes every use by name. If it
@@ -247,16 +257,6 @@ impl<'a> Basis<'a> {
             events: self.events,
             turns,
             literal: self.literal,
-            at_visit: gaps
-                .iter()
-                .flat_map(|g| {
-                    g.active
-                        .iter()
-                        .zip(&g.slots)
-                        .filter(|(_, a)| a.read)
-                        .map(|(&s, _)| (g.first, s))
-                })
-                .collect(),
             gaps,
             discards,
             closes,

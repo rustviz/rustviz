@@ -1911,16 +1911,15 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
-        // pattern really has an if. The reader stopped at its binding.
+        // The if is real. Its condition contains no &&.
         let e = p
             .inventory
             .iter_mut()
             .find(|e| e.name == "pattern")
             .unwrap();
-        assert_eq!(e.notice, Some(Notice::Outside));
-        e.notice = Some(Notice::If);
-        p.notes[0] = Notice::Outside.say(&["repeat".into()]);
-        p.notes.insert(1, Notice::If.say(&["pattern".into()]));
+        assert_eq!(e.notice, Some(Notice::Destructure));
+        e.notice = Some(Notice::And);
+        p.notes[1] = Notice::And.say(&["pattern".into()]);
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
@@ -3170,8 +3169,8 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
             let refusal = records[row].written.as_mut().err().unwrap();
             assert_ne!(refusal.reason, changed);
             refusal.reason = changed;
-            // The inventory and sentence now agree with the new
-            // category, but the source of that body cannot justify it.
+            // The first refusal keeps its own evidence, even when
+            // the visible sentence has a separate proof.
             let p = page::render(&file, &records);
             assert!(
                 publish(tcx, &file, &records, p).is_err(),
@@ -3183,9 +3182,10 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
 
 #[test]
 fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
-    for (source, kind, ways, usable) in [
-        ("29/flip", "connector", "3", true),
-        ("29/ticket_back", "rail", "2", false),
+    for (source, kind, ways, usable, pale) in [
+        ("29/flip", "connector", "3", true, false),
+        ("29/ticket_back", "rail", "2", false, true),
+        ("47/which_line", "rail", "2", false, false),
     ] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -3201,13 +3201,18 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
                     e.attribute("data-rv-kind") == Some(kind)
                         && e.attribute("data-rv-label") == Some("r")
                         && e.attribute("data-rv-ways") == Some(ways)
-                        && e.attribute("data-rv-state") == Some(if usable { full } else { lost })
+                        && e.attribute("data-rv-state")
+                            == (!pale).then_some(if usable { full } else { lost })
+                        && e.attribute("opacity") == pale.then_some("0.32")
+                        && (!pale || p.timeline_panel[e.range()].contains("stroke-dasharray"))
                 })
                 .last()
                 .unwrap();
-            // Start the dashes at the literal on the last leg, or keep
-            // the double line after the move on the middle leg. These
-            // are legal SVG strokes. Every answer at a break survives.
+            // Start the dashes at the literal on the last leg, or
+            // continue the solid line after a move. In ticket_back
+            // the same dashes are now pale, even beside the brace.
+            // In held the row of the ')' is inside the arm.
+            // These are legal SVG strokes. Every answer survives.
             let double = r#"stroke-width="1.6""#;
             let dashes = r#"stroke-width="1.6" stroke-dasharray="4 3""#;
             let range = part.range();
@@ -3223,7 +3228,11 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
             Document::parse(&p.timeline_panel).unwrap();
             let err = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
-                format!("{err:#}").contains("wrong data-rv-state"),
+                format!("{err:#}").contains(if pale {
+                    "missing stroke-dasharray"
+                } else {
+                    "wrong data-rv-state"
+                }),
                 "{err:#}"
             );
         });
@@ -5014,3 +5023,163 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
 }
 
 mod paths;
+
+#[test]
+fn a_true_obstacle_belongs_to_one_occurrence() {
+    use crate::steps::{Obstacle, Reason};
+    with_compiler("48/early", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let i = records.iter().position(|r| r.name == "twice").unwrap();
+        let actual = records[i].obstacle.unwrap();
+        let [here, there]: [Site; 2] = file
+            .text
+            .match_indices("&&")
+            .map(|(j, s)| file.range(j, j + s.len()).unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            actual,
+            Obstacle {
+                kind: Notice::And,
+                site: here
+            }
+        );
+        let mut p = page::render(&file, &records);
+        p.inventory[i].notice_site = Some(there);
+        assert!(publish(tcx, &file, &records, p).is_err());
+        // Even agreeing inventory, note and checked record, with a
+        // deliberately uninformative first membership failure.
+        records[i].written.as_mut().err().unwrap().reason = Reason::Expression;
+        for bad in [
+            None,
+            Some(Obstacle {
+                site: there,
+                ..actual
+            }),
+            Some(Obstacle {
+                kind: Notice::Or,
+                ..actual
+            }),
+            records[i - 1].obstacle,
+            Some(Obstacle {
+                site: records[i].heading,
+                ..actual
+            }),
+        ] {
+            records[i].obstacle = bad;
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong obstacle"),
+                "{bad:?} {err:#}"
+            );
+        }
+        records[i].obstacle = Some(actual);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+    });
+}
+
+#[test]
+fn two_arms_are_no_proof_of_a_missing_call() {
+    use crate::steps::Obstacle;
+    with_compiler("49/one_call", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        publish(tcx, &file, &records, good).unwrap();
+        let valid = records[1].heading.end;
+        let other = records[2].obstacle.unwrap();
+        let start = file.text[valid..].find("if c").unwrap() + valid;
+        let site = file
+            .range(start, start + other.site.end - other.site.start)
+            .unwrap();
+        assert_eq!(file.snippet(site), file.snippet(other.site));
+        for bad in [
+            Obstacle { site, ..other },
+            Obstacle {
+                kind: Notice::SecondReference,
+                ..other
+            },
+            Obstacle {
+                kind: Notice::ChosenLocal,
+                ..other
+            },
+            Obstacle {
+                kind: Notice::ExistingReference,
+                ..other
+            },
+        ] {
+            records[2].obstacle = Some(bad);
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong obstacle"),
+                "{bad:?} {err:#}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_direct_argument_can_preserve_or_lose_result_position() {
+    with_compiler("49/used_by", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        assert!(p
+            .inventory
+            .iter()
+            .map(|e| e.drawn)
+            .eq([true, false, true, false, false]));
+        publish(tcx, &file, &records, p).unwrap();
+        let r = records.last_mut().unwrap();
+        let arg = "if c { true } else { false }";
+        let earlier = r.heading.end + file.text[r.heading.end..].find(arg).unwrap();
+        let why = r.written.as_mut().err().unwrap();
+        assert_eq!(why.reason, crate::steps::Reason::IfArgument);
+        assert!(earlier < why.site.unwrap().start);
+        why.site = file.range(earlier, earlier + arg.len());
+        let p = page::render(&file, &records);
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("no source witness for IfArgument"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
+    use crate::steps::Obstacle;
+    with_compiler("50/print_length", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        publish(tcx, &file, &records, p).unwrap();
+        let r = &mut records[2];
+        let good = r.obstacle.unwrap();
+        let text = r#"println!("{}", n)"#;
+        let start = r.heading.end + file.text[r.heading.end..].find(text).unwrap();
+        assert!(start < good.site.start);
+        let earlier = file.range(start, start + text.len()).unwrap();
+        for bad in [
+            None,
+            Some(Obstacle {
+                site: earlier,
+                ..good
+            }),
+            Some(Obstacle {
+                kind: Notice::VectorElements,
+                ..good
+            }),
+        ] {
+            records[2].obstacle = bad;
+            let p = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong obstacle"),
+                "{bad:?} {err:#}"
+            );
+        }
+    });
+}

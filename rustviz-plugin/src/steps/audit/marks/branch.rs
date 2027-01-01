@@ -583,7 +583,6 @@ pub(super) fn read(
     group.expect("data-rv-owner", m.owner.to_string())?;
     group.finish()?;
     let mut nodes = el.children();
-    let baseline = grid.first(m.top) - 31;
     let mut area = Bounds {
         left: width,
         right: 0,
@@ -591,28 +590,17 @@ pub(super) fn read(
     let mut serial = 0;
     let mut centers = vec![];
     let common = &family.visits[0].c;
-    for (s, c) in common.columns.iter().enumerate() {
+    for s in 0..common.columns.len() {
         if common.omitted.contains(&s) {
             centers.push(0);
             continue;
         }
-        let mut mark = Mark::read(
+        let mark = Mark::read(
             nodes.next().context("missing header")?,
             m.owner,
             &mut serial,
         )?;
-        mark.subject(grid, m.owner, common, Subject::Slot(s))?;
-        ensure!(mark.kind == "header", "wrong column title");
-        mark.dates(m.top, m.top)?;
-        mark.caption()?.verify(grid, &c.title)?;
-        mark.tag.finish()?;
-        let [label] = children(mark.el)?;
-        let title = if c.result() {
-            Title::Expression
-        } else {
-            Title::Name
-        };
-        centers.push(heading(label, baseline, &c.label, title)?);
+        centers.push(mark.header(grid, m.owner, common, s, m.top)?);
     }
     let mut ink = Ink::default();
     let mut layer = 0;
@@ -691,7 +679,7 @@ pub(super) fn read(
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;
         lines.leg(grid, &family, s, mark, ways, ring, x)?;
     }
-    lines.verify(grid, m.f, &family, ink.stems, &ink.signs)?;
+    lines.verify(grid, &family, ink.stems, &ink.signs)?;
     for visit in family.visits {
         let bounds = visit.geo.finish(width)?;
         area.include(bounds.left, bounds.right);

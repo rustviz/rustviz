@@ -124,14 +124,17 @@ struct Rows<'a, 'h> {
     grid: &'a Grid,
     family: &'a Family<'h>,
     code: BTreeMap<usize, BTreeSet<Ways>>,
+    bodies: BTreeMap<Ways, Option<Site>>,
     declarations: Vec<Option<Declaration<'a>>>,
 }
 
 impl<'a, 'h> Rows<'a, 'h> {
     fn new(grid: &'a Grid, family: &'a Family<'h>, lines: &BTreeMap<Edge, Paint>) -> Self {
         let mut code = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut bodies = BTreeMap::new();
         for fork in family.forks.values() {
             for (arm, &mask) in fork.syntax.arms.iter().zip(&fork.choices) {
+                bodies.insert(mask, arm.body);
                 let mut collect = |site| {
                     for row in grid.words(site) {
                         code.entry(row).or_default().insert(mask);
@@ -161,11 +164,19 @@ impl<'a, 'h> Rows<'a, 'h> {
             grid,
             family,
             code,
+            bodies,
             declarations,
         }
     }
 
     fn settled(&self, s: Slot, ways: Ways, row: usize) -> bool {
+        if let Some(body) = self.bodies.get(&ways) {
+            // Test the row start against the independently checked
+            // extent of this expression. A bypass has no expression.
+            if !body.is_some_and(|b| b.first < row && row <= b.last) {
+                return false;
+            }
+        }
         if self
             .code
             .get(&row)
@@ -416,7 +427,6 @@ impl Lines {
     pub fn verify<'a>(
         self,
         grid: &Grid,
-        f: &Function,
         family: &'a Family<'_>,
         strokes: Vec<(Slot, Ways, Mark<'_>)>,
         signs: &BTreeMap<Px, Vec<Px>>,
@@ -481,7 +491,7 @@ impl Lines {
                 Role::Answer(g) => {
                     ensure!(m.kind == "line", "missing edit hover");
                     m.dates(g.first - 1, g.last)?;
-                    m.caption()?.verify(grid, [&g.word(f, slot)?])?;
+                    m.caption()?.verify(grid, [&g.word])?;
                     true
                 }
                 Role::Scope(decl, word) => {

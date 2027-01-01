@@ -5,11 +5,14 @@
 mod arms;
 mod basis;
 pub(super) use basis::Facts;
+mod conclusion;
+pub(super) use conclusion::conclusion;
 mod construction;
 mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
+mod statements;
 pub(super) use excerpt::excerpt;
 mod references;
 mod results;
@@ -17,7 +20,6 @@ mod subjects;
 pub(super) use arms::arm_label;
 pub(super) use results::{results, ResultPlace};
 pub(super) use subjects::{subjects, Tested};
-mod statements;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
@@ -1094,31 +1096,6 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
-    fn temporary(
-        &mut self,
-        f: &Function,
-        h: &Facts<'_>,
-        value: Id,
-        seen: &mut BTreeSet<Id>,
-    ) -> Result<Slot> {
-        let s = self.columns.len();
-        let kind = supply(f, h.events, value)?;
-        ensure!(drops(kind), "drop without glue");
-        self.columns.push(Column {
-            kind: kind.clone(),
-            label: speech::temporary(kind, s + 1 - f.bindings.len()),
-            title: vec![],
-            scope: None,
-            unsettled: vec![(0, usize::MAX)],
-            shadows: vec![],
-            changes: vec![],
-            intervals: vec![],
-            full: Access::Read,
-        });
-        self.use_input(h, value, Destination::Discard(s), seen)?;
-        Ok(s)
-    }
-
     pub fn derive(
         file: &File,
         member: &Member<'_>,
@@ -1149,7 +1126,29 @@ impl Contract {
         let mut dropped_tests = BTreeSet::new();
         c.references(file, f, h)?;
         c.constructions(file, f, h)?;
-        let mut discards = h.discards.iter();
+        // Basis has verified the ordered union. A visit with no
+        // operation at a particular semicolon has the same column
+        // as all other visits, with no changes.
+        let mut temporary = BTreeMap::new();
+        for (at, kind) in &f.discards {
+            if !drops(kind) {
+                continue;
+            }
+            let n = temporary.len() + 1;
+            temporary.insert(at.end, (n, c.columns.len()));
+            c.columns.push(Column {
+                kind: kind.clone(),
+                label: speech::temporary(kind, n),
+                title: vec![],
+                scope: None,
+                shadows: vec![],
+                unsettled: vec![(0, usize::MAX)],
+                changes: vec![],
+                intervals: vec![],
+                full: Access::Read,
+            });
+        }
+        let mut discards = h.discards.iter().peekable();
         let mut seen = BTreeSet::new();
         let mut borrowed = None;
         let mut replacement: Option<(Slot, Id)> = None;
@@ -1290,7 +1289,13 @@ impl Contract {
                     receipt,
                     access,
                 } if source.slot >= f.bindings.len() => {
-                    let s = c.temporary(f, h, *receipt, &mut seen)?;
+                    let (stmt, ty) = discards.peek().context("missing temporary statement")?;
+                    let &(_, s) = temporary.get(&stmt.end).context("missing temporary")?;
+                    ensure!(
+                        *ty == Kind::STRING && supply(f, h.events, *receipt)? == ty,
+                        "wrong temporary type"
+                    );
+                    c.use_input(h, *receipt, Destination::Discard(s), &mut seen)?;
                     ensure!(
                         s == source.slot
                             && access.direct_shared()
@@ -1429,8 +1434,8 @@ impl Contract {
                         (whole(kind) || matches!(kind, Kind::Mutable(_))) && !drops(kind),
                         "unaccounted drop"
                     );
-                    let at = discards.next().context("missing statement")?;
-                    ensure!(row == at.last, "wrong end of unused value");
+                    let (at, ty) = discards.next().context("missing statement")?;
+                    ensure!(kind == ty && row == at.last, "wrong discarded value");
                     let e = &h.events[id];
                     match &e.action {
                         Read { source, mode, .. } => {
@@ -1494,16 +1499,15 @@ impl Contract {
                         ensure!(dropped_tests.insert(turn), "duplicate temporary drop")
                     }
                     Cause::Discard => {
-                        let s = if let Some((supplier, slot)) = borrowed.take() {
-                            ensure!(supplier == *value, "wrong temporary dropped");
-                            slot
+                        let (stmt, ty) = discards.next().context("missing statement")?;
+                        let &(n, s) = temporary.get(&stmt.end).context("missing temporary")?;
+                        let kind = supply(f, h.events, *value)?;
+                        ensure!(kind == ty && drops(kind), "wrong temporary type");
+                        if let Some(prior) = borrowed.take() {
+                            ensure!(prior == (*value, s), "wrong temporary dropped");
                         } else {
-                            c.temporary(f, h, *value, &mut seen)?
-                        };
-                        let n = s + 1 - f.bindings.len();
-                        let kind = &c.columns[s].kind;
-                        let stmt = discards.next().context("missing statement")?;
-                        ensure!(row == stmt.last, "wrong drop date");
+                            c.use_input(h, *value, Destination::Discard(s), &mut seen)?;
+                        }
                         let token = end_token(file, *stmt, ";")?;
                         let word = Sentence::event(i, Claim::TemporaryEnd(kind.clone(), n), token);
                         c.columns[s].close(i, row, vec![word], Some(i));

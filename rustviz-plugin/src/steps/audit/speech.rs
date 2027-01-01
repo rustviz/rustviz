@@ -5,8 +5,8 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Continuation, Delivery, Exit, Ground,
-    Hidden, Line, Pointee, Product, ReadFor, Receipt, Referent, Restriction, ResultForm, Supply,
-    To, WriteFrom,
+    Hidden, Join, Line, Pointee, Product, ReadFor, Receipt, Referent, Restriction, ResultForm,
+    Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -513,7 +513,9 @@ impl Reader<'_> {
             } else {
                 " went out of scope"
             })?,
-            Change::Borrow | Change::Activation(_) | Change::Reservation => {
+            Change::Borrow | Change::Activation(_) | Change::Reservation
+                if !possible || !matches!(cause, Change::Reservation) =>
+            {
                 self.take(if possible {
                     " been borrowed mutably"
                 } else {
@@ -700,6 +702,91 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn joined(&mut self, join: &Join, allowed: Permissions) -> Result<()> {
+        match join {
+            Join::EitherOwner {
+                name,
+                first,
+                second,
+            } => {
+                self.take(format!(
+                    "{name} is an immutable reference to {first} or {second}"
+                ))?;
+            }
+            Join::MaybeBorrowed {
+                owner,
+                holder,
+                until,
+                moved,
+            } => {
+                self.take(owner)?;
+                if let Some(line) = moved {
+                    self.take(format!(" may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is"))?;
+                } else {
+                    self.take(" may be")?;
+                }
+                self.take(format!(" borrowed immutably by {holder}"))?;
+                if moved.is_some() {
+                    ensure!(allowed.refuses_assignment(), "unsupported refusal");
+                    self.take(format!(", so you can’t assign to {owner} either"))?;
+                }
+                self.take(format!(". This borrow ends on L{until}"))?;
+                if moved.is_none() {
+                    self.permission(owner, &Restriction::default(), allowed)?;
+                }
+            }
+            Join::InvalidOnWays {
+                name,
+                owner,
+                causes,
+                possible,
+            } => {
+                ensure!(!causes.is_empty(), "missing cause of loss");
+                self.take(owner)?;
+                if *possible {
+                    self.take(" may have")?;
+                }
+                let mut comma = false;
+                for (index, (cause, lines)) in causes.iter().enumerate() {
+                    if index > 0 {
+                        self.take(if comma { ", or" } else { " or" })?;
+                    }
+                    self.change(cause, *possible, lines)?;
+                    comma = matches!(cause, Change::Activation(Some(_)));
+                }
+                self.take(format!(", so you can’t use {name}"))?;
+                if !self.offer(" until you assign it a new value", allowed)? {
+                    self.take(" here")?;
+                }
+            }
+            Join::MaybeEmpty(name) => {
+                self.take(format!(
+                    "{name} may have no value yet, so you can’t use {name}"
+                ))?;
+                self.offer(" until you assign it a new value", allowed)?;
+            }
+            Join::Unavailable {
+                name,
+                lines,
+                possible,
+                empty,
+            } => {
+                self.take(name)?;
+                if *empty {
+                    self.take(" may have no value yet or")?;
+                }
+                if *possible || *empty {
+                    self.take(" may have")?;
+                }
+                self.take(" moved")?;
+                self.dates(lines)?;
+                self.take(format!(", so you can’t use {name}"))?;
+                self.offer(" until you assign it a new value", allowed)?;
+            }
+        }
+        Ok(())
+    }
+
     fn continuing(
         &mut self,
         c: &Continuation,
@@ -786,76 +873,7 @@ impl Reader<'_> {
     fn line(&mut self, claim: &Line, allowed: Permissions) -> Result<()> {
         use Line::*;
         match claim {
-            EitherOwner {
-                name,
-                first,
-                second,
-            } => self.take(format!(
-                "{name} is an immutable reference to {first} or {second}"
-            ))?,
-            MaybeBorrowed {
-                owner,
-                holder,
-                moved,
-                mutable,
-            } => {
-                self.take(owner)?;
-                if let Some(line) = moved {
-                    self.take(format!(" may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is"))?;
-                } else {
-                    self.take(" may be")?;
-                }
-                self.take(format!(" borrowed immutably by {holder}"))?;
-                if *mutable {
-                    self.take(", so you can’t ")?;
-                    if moved.is_some() {
-                        self.take(format!("assign to {owner} either"))?;
-                    } else {
-                        self.take("borrow it mutably here")?;
-                    }
-                }
-            }
-            InvalidOnWays {
-                name,
-                owner,
-                causes,
-                possible,
-            } => {
-                ensure!(!causes.is_empty(), "missing cause of loss");
-                self.take(owner)?;
-                if *possible {
-                    self.take(" may have")?;
-                }
-                for (index, (cause, lines)) in causes.iter().enumerate() {
-                    if index > 0 {
-                        self.take(" or")?;
-                    }
-                    self.change(cause, *possible, lines)?;
-                }
-                self.take(format!(", so you can’t use {name} here"))?;
-            }
-            MaybeEmpty(name) => self.take(format!(
-                "{name} may be uninitialized, so you can’t use {name}"
-            ))?,
-            Unavailable {
-                name,
-                lines,
-                possible,
-                empty,
-            } => {
-                self.take(name)?;
-                if *empty {
-                    self.take(" may be uninitialized or")?;
-                }
-                if *possible || *empty {
-                    self.take(" may have")?;
-                }
-                self.take(" moved")?;
-                self.dates(lines)?;
-                self.take(format!(", so you can’t use {name}"))?;
-                self.offer(" until you assign it a new value", allowed)?;
-            }
-
+            Joined(join) => self.joined(join, allowed)?,
             Empty(x) => self.take(format!("{x} has no value yet"))?,
             Full(x, t) => {
                 self.take(format!("{x} {} ", possession(t)))?;
@@ -1548,17 +1566,50 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::DropCall => "it calls `drop`",
         Notice::VectorElements if several => "each uses `vec!` with elements",
         Notice::VectorElements => "it uses `vec!` with elements",
-        Notice::If if several => "each has an `if`",
-        Notice::If => "it has an `if`",
-        Notice::Match if several => "each has a `match`",
-        Notice::Match => "it has a `match`",
+        Notice::EarlyReturn => "this version shows `return` only at the end of the function",
+        Notice::Loop => "this version doesn’t show loops",
+        Notice::Generic => "this version doesn’t show functions with type or const parameters",
+        Notice::Destructure => "a `let` statement uses a destructuring pattern",
+        Notice::And => "this version doesn’t show `&&`",
+        Notice::Or => "this version doesn’t show `||`",
+        Notice::IfWildcard => "this version doesn’t show `if let _`",
+        Notice::Guard => "a `match` arm has a guard",
+        Notice::PatternOr => "a pattern uses `|`",
+        Notice::PatternRange => "a pattern uses a range",
+        Notice::PatternConstant => "a pattern names a constant",
+        Notice::CoveredArm => "earlier patterns already cover a `match` arm",
+        Notice::WildSubject => "this version shows a lone `_` arm only when matching a variable",
+        Notice::WildValue => {
+            "this version shows a lone `_` arm only when the `match` has type `()`"
+        }
+        Notice::SingleCase => {
+            "this version doesn’t show a single `match` arm with a pattern other than `_`"
+        }
+        Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
+        Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
+        Notice::ExistingReference => "an arm passes on an existing reference",
+        Notice::MissingElse => "an `if` without an `else` assigns a reference",
+        Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
+        Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
+        Notice::Dereference => "a function with `if` or `match` uses `*` on a mutable reference",
+        Notice::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
+        Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
+        Notice::FormatArgument => "this version needs a variable name for each formatting argument",
+        Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
+        Notice::Unreachable => "this version doesn’t show `unreachable!`",
+        Notice::EmptyTest => "the `is_empty` method comes from another crate",
+        Notice::StringComparison => "this version doesn’t show comparisons of strings",
+        Notice::NotPosition => "this version shows `!` only when it reverses the whole `if` test",
+        Notice::TestChoice => "an `if` or `match` occurs inside another test",
+        Notice::CalculationChoice => "an `if` or `match` is part of a calculation",
+        Notice::AssignmentValue => "a `let` uses an assignment containing an `if` or `match` as its value",
         Notice::IfArgument => "an `if` stands inside an argument",
         Notice::MatchArgument => "a `match` stands inside an argument",
         Notice::IfWithReference => "an `if` supplies an argument to a call that takes a reference",
         Notice::MatchWithReference => {
             "a `match` supplies an argument to a call that takes a reference"
         }
-        Notice::SecondReference => "a reference can get its value from two places",
+        Notice::SecondReference => "a variable initialized with a reference gets another assignment",
         Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
         Notice::PatternFields => {
             "this version doesn’t show patterns with fields, such as `Some(_)`"

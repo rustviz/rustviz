@@ -6,7 +6,7 @@ use super::*;
 use crate::steps::{
     answer::Permissions,
     history::{Action, Mode, State},
-    words::{Exit, Line},
+    words::{Exit, Join, Line},
     written::Binding,
 };
 
@@ -116,6 +116,20 @@ impl Dot {
                         },
                     "wrong test result"
                 );
+            } else if matches!(word.claim, Claim::TemporaryEnd(..)) {
+                ensure!(
+                    word.claim == common.claim
+                        && change.after.is_none()
+                        && change.destruction == Some(change.order)
+                        && matches!(
+                            visit.history.events[change.order].action,
+                            Action::Drop {
+                                cause: history::Cause::Discard,
+                                ..
+                            }
+                        ),
+                    "wrong end of discarded result"
+                );
             } else if visit.c.columns[s].result() {
                 let installed = matches!(word.claim, Claim::Install { .. });
                 ensure!(
@@ -212,19 +226,98 @@ pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
     pub state: Access,
+    pub word: Sentence,
+}
+
+// Group all the proposed questions, even on omitted columns. Use
+// local reasons to assemble the ordered links. Keep every premise
+// for the separate check of what the joined sentence asserts.
+struct Arrivals<'a> {
+    ways: Ways,
+    first: usize,
+    last: usize,
+    state: Access,
     rights: Permissions,
     loss: Losses,
-    // The verdict is common, the evidence need not be.
-    reasons: Vec<(Ways, Sentence)>,
-    alternative: Option<Sentence>,
+    reasons: Vec<(Ways, &'a Sentence)>,
+    premises: Vec<&'a Claim>,
 }
 
 impl Gap {
-    fn line(word: &Sentence) -> Result<&Line> {
-        let Claim::AtBreak(line, _) = &word.claim else {
-            bail!("missing line")
-        };
-        Ok(line)
+    fn collect(f: &Function, family: &Family<'_>) -> Result<BTreeMap<(Slot, usize), Self>> {
+        let mut groups = BTreeMap::new();
+        for (v, visit) in family.visits.iter().enumerate() {
+            let bit = 1 << v;
+            let h = &visit.history;
+            for (s, col) in visit.c.columns.iter().enumerate() {
+                for g in &col.intervals {
+                    let (Fact::Gap(k, slot), Claim::AtBreak(_, rights)) =
+                        (g.word.fact, &g.word.claim)
+                    else {
+                        bail!("missing interval")
+                    };
+                    let cut = &h.gaps[k];
+                    let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
+                    let group = groups.entry((s, g.first)).or_insert_with(|| Arrivals {
+                        ways: 0,
+                        first: g.first,
+                        last: g.last,
+                        state: g.state,
+                        rights: *rights,
+                        loss: Losses::default(),
+                        reasons: vec![],
+                        premises: vec![],
+                    });
+                    ensure!(
+                        slot == s
+                            && group.ways & bit == 0
+                            && group.last == g.last
+                            && group.state == g.state
+                            && group.rights == *rights,
+                        "inconsistent edits"
+                    );
+                    if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
+                        group.reasons.push((bit, &g.word));
+                    }
+                    group.premises.push(&g.word.claim);
+                    group.ways |= bit;
+                    group.loss.observe(bit, h, s, cut.slots[index].state)?;
+                }
+            }
+        }
+        let mut gaps = BTreeMap::new();
+        for ((slot, row), group) in groups {
+            let word = group.word(f, slot, family.paired.as_ref())?;
+            ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
+            conclusion(&f.bindings[slot], &word.claim, &group.premises)
+                .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
+            if !family.visits[0].c.omitted.contains(&slot) {
+                gaps.insert(
+                    (slot, row),
+                    Self {
+                        ways: group.ways,
+                        first: row,
+                        last: group.last,
+                        state: group.state,
+                        word,
+                    },
+                );
+            }
+        }
+        Ok(gaps)
+    }
+}
+
+fn line(w: &Sentence) -> Result<&Line> {
+    let Claim::AtBreak(line, _) = &w.claim else {
+        bail!("not a question")
+    };
+    Ok(line)
+}
+
+impl Arrivals<'_> {
+    fn joined(&self, form: Join) -> Claim {
+        Claim::AtBreak(Line::Joined(form), self.rights)
     }
 
     fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
@@ -236,8 +329,8 @@ impl Gap {
         let mut causes: Vec<(Change, BTreeSet<usize>)> = vec![];
         let mut invalid: Option<Sentence> = None;
         let mut dates = BTreeSet::new();
-        for (bit, w) in &self.reasons {
-            match Self::line(w)? {
+        for &(bit, w) in &self.reasons {
+            match line(w)? {
                 Line::Invalid {
                     via: None,
                     name: r,
@@ -269,14 +362,8 @@ impl Gap {
                             && matches!(&loss.claim, Claim::AtBreak(Line::Invalid{owner:x,..},_) if x==owner),
                         "different invalidated references"
                     );
-                    lost |= *bit;
-                    // Keep the activation witness on each arrival.
-                    // Group equal phrases before collecting dates.
-                    let cause = if *cause == Change::Activation(None) {
-                        &Change::Borrow
-                    } else {
-                        cause
-                    };
+                    lost |= bit;
+                    let cause = cause.phrase_key();
                     if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
                         lines.insert(*line);
                     } else {
@@ -316,7 +403,7 @@ impl Gap {
             };
             for (_, w) in &self.reasons {
                 ensure!(
-                    match Self::line(w)? {
+                    match line(w)? {
                         Line::Invalid { .. } => true,
                         Line::Reference(a, crate::steps::words::Referent::Local(b)) =>
                             a == &r && b == &owner && w.sites == loss.sites[..2],
@@ -327,18 +414,15 @@ impl Gap {
             }
             causes.sort_by_key(|(_, dates)| dates.first().copied());
             loss.fact = fact;
-            loss.claim = Claim::AtBreak(
-                Line::InvalidOnWays {
-                    name: r,
-                    owner,
-                    causes: causes
-                        .into_iter()
-                        .map(|(k, d)| (k, d.into_iter().collect()))
-                        .collect(),
-                    possible: lost != self.ways,
-                },
-                self.rights,
-            );
+            loss.claim = self.joined(Join::InvalidOnWays {
+                name: r,
+                owner,
+                causes: causes
+                    .into_iter()
+                    .map(|(k, d)| (k, d.into_iter().collect()))
+                    .collect(),
+                possible: lost != self.ways,
+            });
             return Ok(loss);
         }
         if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut first.claim {
@@ -360,11 +444,13 @@ impl Gap {
         Ok(first)
     }
 
-    pub fn word(&self, f: &Function, slot: Slot) -> Result<Sentence> {
+    fn word(&self, f: &Function, slot: Slot, paired: Option<&fresh::Return>) -> Result<Sentence> {
         let b = &f.bindings[slot];
         let name = b.label.clone();
-        if let Some(w) = &self.alternative {
-            return Ok(w.clone());
+        if let Some(pair) = paired.filter(|_| self.ways == 3) {
+            if let Some(w) = pair.answer(f, self, slot)? {
+                return Ok(w);
+            }
         }
         if !self.reasons.is_empty() {
             ensure!(
@@ -375,21 +461,17 @@ impl Gap {
         }
         let loss = &self.loss;
         let claim = match (loss.moved, loss.empty) {
-            (0, 0) => Line::Full(name, b.ty.clone()),
-            (0, k) if k == self.ways => Line::Empty(name),
-            (0, _) => Line::MaybeEmpty(name),
-            (m, e) => Line::Unavailable {
+            (0, 0) => Claim::AtBreak(Line::Full(name, b.ty.clone()), self.rights),
+            (0, k) if k == self.ways => Claim::AtBreak(Line::Empty(name), self.rights),
+            (0, _) => self.joined(Join::MaybeEmpty(name)),
+            (m, e) => self.joined(Join::Unavailable {
                 name,
                 lines: loss.dates(),
                 possible: (m | e) != self.ways,
                 empty: e != 0,
-            },
+            }),
         };
-        Ok(loss.link(Sentence::at(
-            Fact::Gap(self.first, slot),
-            Claim::AtBreak(claim, self.rights),
-            b.token,
-        )))
+        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token)))
     }
 }
 
@@ -565,38 +647,6 @@ impl<'a> Family<'a> {
                     }
                     dot.changes.push((v, i));
                 }
-                for g in &col.intervals {
-                    let Fact::Gap(k, _) = g.word.fact else {
-                        bail!("missing interval")
-                    };
-                    let cut = &h.gaps[k];
-                    let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
-                    let Claim::AtBreak(_, rights) = g.word.claim else {
-                        bail!("not a line")
-                    };
-                    let group = family.gaps.entry((s, g.first)).or_insert_with(|| Gap {
-                        ways: 0,
-                        first: g.first,
-                        last: g.last,
-                        state: g.state,
-                        rights,
-                        loss: Losses::default(),
-                        reasons: vec![],
-                        alternative: None,
-                    });
-                    ensure!(
-                        group.ways & bit == 0
-                            && group.last == g.last
-                            && group.state == g.state
-                            && group.rights == rights,
-                        "inconsistent edits"
-                    );
-                    if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
-                        group.reasons.push((bit, g.word.clone()));
-                    }
-                    group.ways |= bit;
-                    group.loss.observe(bit, &h, s, cut.slots[index].state)?;
-                }
             }
             let stops = (0..=neutral).map(|_| vec![]).collect();
             family.visits.push(Visit {
@@ -636,6 +686,7 @@ impl<'a> Family<'a> {
             }
         }
         family.paired = fresh::derive(f, &mut family)?;
+        family.gaps = Gap::collect(f, &family)?;
         Ok(family)
     }
 }

@@ -19,7 +19,7 @@ pub(super) struct Break {
 pub(super) struct Syntax {
     pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     pub slices: BTreeSet<Id>,
     pub breaks: Vec<Break>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
@@ -159,24 +159,27 @@ impl Scan<'_> {
                     }
                 }
                 written::Action::Evaluate(e) => {
-                    let value = self.expression(e)?;
-                    if matches!(e.ty, Kind::Mutable(_)) {
-                        let id = value.context("missing mutable result")?;
-                        ensure!(
-                            self.basis.events[self.front..]
-                                .iter()
-                                .take_while(|e| At::of(&e.action).is_none())
-                                .any(|e| matches!(e.action,Action::Unused{value} if value==id)),
-                            "mutable result without a consumer"
-                        );
-                    }
-                    if self.temporary.take().is_some() {
+                    let result = self.expression(e)?;
+                    let discarded = if let Some(owner) = self.temporary.take() {
                         ensure!(e.ty == Kind::UNIT, "borrowed temporary outside statement");
-                        self.result.discards.push(s.site);
-                        self.next_temporary += 1;
+                        Some((owner, Kind::STRING))
                     } else if whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)) {
-                        self.result.discards.push(s.site);
-                        self.next_temporary += usize::from(drops(&e.ty));
+                        Some((result.context("missing statement result")?, e.ty.clone()))
+                    } else {
+                        None
+                    };
+                    if let Some((value, ty)) = discarded {
+                        let destroy = drops(&ty);
+                        let at = self
+                            .need(At::Discard { value, destroy })
+                            .context("result without a consumer")?;
+                        ensure!(
+                            self.basis.positions[at] == s.site.end
+                                && self.basis.events[at].row == s.site.last,
+                            "wrong end of discarded result"
+                        );
+                        self.next_temporary += usize::from(destroy);
+                        self.result.discards.push((s.site, ty));
                     }
                 }
             }
@@ -228,7 +231,11 @@ impl Scan<'_> {
     fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
         let value = match &e.form {
             Form::Block(b) => return self.scope(b, false),
-            Form::Choose { test, arms } => return self.select(e, test, arms),
+            Form::Choose {
+                test,
+                arms,
+                negated,
+            } => return self.select(e, test, negated.unwrap_or(test.site), arms),
             Form::Mention {
                 source,
                 pattern,

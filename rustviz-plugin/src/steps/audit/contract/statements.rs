@@ -26,11 +26,14 @@ impl Contract {
                         && (interval.first, interval.last) == (gap.first, gap.last),
                     "wrong statement or column"
                 );
+                let b = &f.bindings[s];
                 interval
                     .assertions(&Wording { file, f, h }, s, a)
-                    .with_context(|| {
-                        format!("words for {} on L{}", f.bindings[s].label, gap.first)
-                    })?;
+                    .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
+                if f.ways == 1 {
+                    let claim = &interval.word.claim;
+                    conclusion(b, claim, &[claim])?;
+                }
             }
         }
         ensure!(
@@ -52,7 +55,7 @@ impl Interval {
         // could have been borrowed from a different slot or break.
         let offer = a.assign && !(s < f.parameters && matches!(b.ty, Kind::Mutable(_)));
         ensure!(
-            rights.offers_assignment() == offer,
+            rights.offers_assignment() == offer && rights.refuses_assignment() == !a.assign,
             "wrong offer of reassignment"
         );
         ensure!(
@@ -63,8 +66,11 @@ impl Interval {
         // Silence leaves assignment open. Even a thick line promises
         // only reading, assignment and an exclusive borrow.
         let full = matches!(a.state, State::Full(_));
-        let here = h.at_visit.contains(&(self.first, s));
-        let available = here && full && a.hidden_by.is_none() && a.invalid.is_none();
+        // An occupant on this visit need not be readable at the
+        // written break. Another visit can lack a value or the
+        // required loan. Conclusion checks read against ALL premises.
+        let present = full && a.hidden_by.is_none() && a.invalid.is_none();
+        let available = a.read && present;
         let valid = match self.state {
             Access::ReadWrite => available && a.read && a.exclusive && a.assign,
             Access::Read => available && a.read && !a.exclusive,
@@ -84,20 +90,15 @@ impl Interval {
             && a.through.is_none_or(|t| !t.read && !t.write);
         let label = &b.label;
         let valid = match line {
-            // Combined reasons are checked only after grouping visits.
-            Line::EitherOwner { .. }
-            | Line::InvalidOnWays { .. }
-            | Line::MaybeBorrowed { .. }
-            | Line::MaybeEmpty(_)
-            | Line::Unavailable { .. } => false,
+            Line::Joined(_) => bail!("joined conclusion used as a premise"),
             Line::Empty(x) => {
                 x == label && free && hidden.is_none() && a.state == State::Empty && no_use
             }
-            Line::Full(x, t) => x == label && free && available && t == &b.ty && !reference(t),
+            Line::Full(x, t) => x == label && free && present && t == &b.ty && !reference(t),
             Line::Reference(x, target) => {
                 x == label
                     && free
-                    && available
+                    && present
                     && matches!(b.ty, Kind::Shared(_))
                     && words.points_to(a, target)?
             }
@@ -193,7 +194,7 @@ impl Interval {
                         })
                         && a.take == Some(false)
                 } else {
-                    !a.assign && if active { no_use } else { available }
+                    !a.assign && if active { no_use } else { present }
                 };
                 owner == label
                     && selected(hidden)
@@ -203,7 +204,7 @@ impl Interval {
                     && a.take != Some(true)
                     && a.invalid.is_none()
                     && *several == many
-                    && *until == [h.demand_row(last)?]
+                    && *until == [h.date(last)?.0]
             }
         };
         ensure!(valid, "sentence contradicts the answer");

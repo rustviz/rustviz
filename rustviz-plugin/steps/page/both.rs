@@ -208,7 +208,11 @@ fn two_shared_references_can_differ_on_assignment() {
         assert_eq!(line.attribute("data-rv-ways"), Some("3"));
         assert_eq!(
             line.attribute("data-tooltip-text").unwrap(),
-            format!("n may have been reassigned on L27, so you can’t use {name} here.")
+            if name == "old" {
+                "n may have been reassigned on L27, so you can’t use old until you assign it a new value."
+            } else {
+                "n may have been reassigned on L27, so you can’t use copy here."
+            }
         );
         for visit in paths {
             let answer = &gap(&visit["value"], 29)[slot];
@@ -308,4 +312,45 @@ fn the_drop_precedes_the_installation_even_through_a_pointer() {
         true,
         "The old value of s is dropped. Then the result of give moves into s through r.",
     );
+}
+
+#[test]
+fn an_offer_after_an_optional_first_write_is_for_this_spelling() {
+    let src = include_str!("../29/may_have_one.rs");
+    let rows = checked("29/may_have_one");
+    let visits = rows[1]["values"]["Ok"].as_array().unwrap();
+    assert_eq!(visits.len(), 4);
+    for path in visits {
+        let a = &gap(&path["value"], 9)[5];
+        assert_eq!(a["assign"], true);
+        assert_eq!(a["read"], false);
+    }
+    let h = &visits[0]["value"];
+    check_edit(src, h, 9, 5, "assign", "s = String::new();", &[]);
+    check_edit(src, h, 9, 5, "read", "let _ = &s;", &[("E0381", 9, 5)]);
+    // The argument declaration is cited in the help suggesting
+    // `mut`. The primary diagnostic points only to the assignment.
+    for path in visits {
+        assert_eq!(gap(&path["value"], 9)[2]["assign"], false);
+    }
+    let mut lines: Vec<_> = src.lines().collect();
+    lines.insert(8, "x = String::new();");
+    let errors = super::super::compiler_errors(&lines.join("\n"));
+    let [error] = &errors[..] else {
+        panic!("{errors:?}")
+    };
+    assert_eq!(error["code"]["code"], "E0384");
+    assert!(error["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|s| { s["is_primary"] == true && s["line_start"] == 9 && s["column_start"] == 1 }));
+    assert!(error["children"].as_array().unwrap().iter().any(|child| {
+        child["level"] == "help"
+            && child["spans"].as_array().unwrap().iter().any(|s| {
+                s["line_start"] == 4
+                    && s["column_start"] == 28
+                    && s["suggested_replacement"] == "mut "
+            })
+    }));
 }

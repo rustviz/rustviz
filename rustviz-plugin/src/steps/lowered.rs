@@ -26,6 +26,35 @@ use rustc_middle::ty::{self, Ty};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The checked topological sequence contains every ordinary walk
+/// as a subsequence. Every part of a macro expansion, even a private
+/// storage marker, must be reached exactly with its defining call.
+/// The public destination can also receive a value on another leg.
+pub(super) fn same_visits(
+    b: &Body<'_>,
+    paths: &Paths<Vec<usize>>,
+    parts: impl Iterator<Item = (mir::Location, mir::Location)>,
+) -> Check<()> {
+    let mut parts = parts.peekable();
+    if parts.peek().is_none() {
+        return Ok(());
+    }
+    let mut ways = vec![0u64; b.basic_blocks.len()];
+    for (i, path) in paths.iter().enumerate() {
+        for &n in &path.value {
+            ways[n] |= 1 << i;
+        }
+    }
+    let mut paid = BTreeSet::new();
+    for (at, call) in parts {
+        let mask = ways[at.block.index()];
+        if !paid.insert(at) || mask == 0 || mask != ways[call.block.index()] {
+            return Err((Call, b.source_info(at).span));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
 pub(super) struct Program {
     pub interfaces: Interfaces,
@@ -48,6 +77,19 @@ pub(super) struct Program {
     pub parameters: usize,
     pub result: Kind,
     pub size: Size,
+}
+
+impl Program {
+    // Source of a generated action or call. The two instruction
+    // readers own disjoint locations, checked by same_visits.
+    // Storage markers never serve as actions.
+    pub(super) fn invocation(&self, loc: mir::Location) -> Option<Site> {
+        if let Some(&(id, _)) = self.formats.steps.get(&loc) {
+            Some(self.formats.calls[id].site)
+        } else {
+            self.vectors.calls.get(&loc).map(|v| v.site)
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -682,7 +724,7 @@ fn instructions<'tcx>(
             };
             let support = forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
-                || vectors.storage.contains(&loc);
+                || vectors.storage.contains_key(&loc);
             if controls.contains(&loc) && support {
                 return Err((Branch, s.source_info.span));
             }
@@ -834,6 +876,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
@@ -929,8 +972,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         }
     }
     let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
-    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts)?;
-    formats.visits(b, &routes.paths)?;
+    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
     let (mut interfaces, second) = instructions(
         tcx,
         file,

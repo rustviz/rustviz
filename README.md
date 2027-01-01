@@ -443,6 +443,7 @@ the right leg skips the block. In a `match` follow the order of
 the patterns. Take the same leg in every column with those rings.
 If no column brings the legs together, look for a
 [bare fork](rustviz-plugin/steps/34-joins.md) at the right.
+[Which grey lines carry a value?](rustviz-plugin/steps/52-forks.md)
 Nothing changes hands on it. It can lead to another one inside a leg.
 In [choose](rustviz-plugin/steps/23/choose_one.rs), `z` starts at
 a dot on each leg and has just a lower ring. Below that ring, `z`
@@ -478,10 +479,26 @@ In [announce](rustviz-plugin/steps/42/read_aloud.rs) the first
 `println!` needs `name` only on one arm.
 [Printing beside a choice](rustviz-plugin/steps/42-print.md)
 explains why the title can change on the other arm.
+Compare [if !ready](rustviz-plugin/steps/44/turned_around.rs)
+with the ordinary `if`. The [first leg](rustviz-plugin/steps/44-not.md)
+still belongs to the first block.
+In [cover](rustviz-plugin/steps/45/unkept.rs), which `String`s
+does Rust [drop at a semicolon](rustviz-plugin/steps/45-temporary.md)?
+In [basket](rustviz-plugin/steps/46/one_item.rs), trace the
+[empty vector](rustviz-plugin/steps/46-empty.md) and the item.
+One line goes around the block in [perhaps](rustviz-plugin/steps/21/perhaps.rs).
+[Which line](rustviz-plugin/steps/47-beside.md) answers just above the closing brace?
+[Why skip one function](rustviz-plugin/steps/48-notices.md) beside another with the same `if`?
+[What does `!` apply to?](rustviz-plugin/steps/53-sites.md)
+[What can follow](rustviz-plugin/steps/49-holders.md) a choice of reference?
+[Why can a name help](rustviz-plugin/steps/50-expressions.md) when printing the length of a vector?
 In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare
 the borrow just above lines 7 and 8. See how the page reader
 [checks the answers](rustviz-plugin/steps/43-contract.md)
 even when a choice has no action on one arm.
+In [copies](rustviz-plugin/steps/36/which_write.rs) neither
+`old` nor `copy` is usable after the join.
+[Which one can receive a new value?](rustviz-plugin/steps/51-answers.md)
 In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
 compare the line of `price` under the lower ring. The two declarations
 [end on different rows](rustviz-plugin/steps/38-ink.md).

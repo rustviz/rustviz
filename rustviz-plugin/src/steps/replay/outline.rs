@@ -362,7 +362,26 @@ impl<'tcx> Route<'tcx> {
                             (label, l.init)
                         }
                         (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
-                        (_, None) => (Label::Then, cond),
+                        (_, None) => {
+                            // An ordinary if always takes its first arm
+                            // on true. Ask which value below the typed
+                            // negations would do that at the MIR switch.
+                            let mut operand = cond;
+                            let mut needed = true;
+                            while let E::Unary(hir::UnOp::Not, inner) = operand.kind {
+                                if types.type_dependent_def_id(operand.hir_id).is_some()
+                                    || !types.expr_ty(inner).is_bool()
+                                {
+                                    return Err(Error::Choices);
+                                }
+                                needed = !needed;
+                                operand = inner;
+                            }
+                            if switch.then_value() != Some(needed) {
+                                return Err(Error::Choices);
+                            }
+                            (Label::Then, cond)
+                        }
                     };
                     alternatives.push((label, Some(yes)));
                     alternatives.push((
@@ -1222,7 +1241,7 @@ impl Outline {
             projection,
             loads,
             stores: stores.into(),
-            stages: stages(file, b, formats, &slot, choices, arguments)?,
+            stages: stages(file, b, program, &slot, choices, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -1266,7 +1285,7 @@ struct Argument {
 fn stages(
     file: &File,
     b: &Body<'_>,
-    formats: &crate::steps::formatting::instructions::Program,
+    program: &lowered::Program,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
     arguments: Vec<Argument>,
@@ -1338,10 +1357,9 @@ fn stages(
 
         // The same call can receive several selected values. Require
         // the exact operand position as well as the call token.
-        // No package operation consumes an argument choice. Its
-        // callee has a generated span and its operands belong to
-        // the expansion checked by the instruction reader.
-        if !by_call.is_empty() && !formats.steps.contains_key(&b.terminator_loc(block)) {
+        // A generated call has only its expansion's own inputs.
+        // The ordinary consumer must use a written callee.
+        if !by_call.is_empty() && program.invocation(b.terminator_loc(block)).is_none() {
             let TerminatorKind::Call {
                 func: Operand::Constant(callee),
                 args,

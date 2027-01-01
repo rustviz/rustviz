@@ -613,32 +613,10 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Touches {
 }
 
 impl Program {
-    // The topological sequence below contains each ordinary walk
-    // as a subsequence. All operations of one expansion on that
-    // sequence, including private storage, need exactly its visits.
-    // Its public result place can also receive a different value
-    // on another leg.
-    pub(in crate::steps) fn visits(
-        &self,
-        b: &Body<'_>,
-        paths: &crate::steps::Paths<Vec<usize>>,
-    ) -> Check<()> {
-        if self.calls.is_empty() {
-            return Ok(());
-        }
-        let mut ways = vec![0u64; b.basic_blocks.len()];
-        for (i, path) in paths.iter().enumerate() {
-            for &n in &path.value {
-                ways[n] |= 1 << i;
-            }
-        }
-        for (&at, &(index, _)) in &self.steps {
-            let mask = ways[at.block.index()];
-            if mask == 0 || mask != ways[self.calls[index].sink.block.index()] {
-                return Err((Call, b.source_info(at).span));
-            }
-        }
-        Ok(())
+    pub(in crate::steps) fn parts(&self) -> impl Iterator<Item = (Location, Location)> + '_ {
+        self.steps
+            .iter()
+            .map(|(&at, &(index, _))| (at, self.calls[index].sink))
     }
 
     fn storage(&mut self, b: &Body<'_>, path: &[Location]) -> Check<()> {

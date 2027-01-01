@@ -1565,9 +1565,21 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
 
     fn bindings(self, f: &Function) -> Check<Self> {
         let outline = &self.outline;
+        // The instruction reader recovered just the entered
+        // statements. Check even two semicolons on the same line.
+        let statements: BTreeSet<_> = outline
+            .blocks
+            .iter()
+            .flat_map(|(_, body)| body.iter().map(|s| s.end))
+            .collect();
+        let here = f
+            .discards
+            .iter()
+            .map(|(s, _)| s)
+            .filter(|s| statements.contains(&s.end));
         if outline.vars.len() != f.bindings.len()
             || outline.block != f.body.block
-            || outline.discards != f.discards
+            || outline.discards.iter().ne(here)
             || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
                 v.name != b.name
                     || v.token != b.token

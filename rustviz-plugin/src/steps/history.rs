@@ -681,6 +681,15 @@ impl LoanEnd {
         }
     }
 
+    /// What the line links to. The object can be needed beyond
+    /// the point where a restriction on a pointer to it ceases.
+    pub fn demand(&self, turns: &[Turn]) -> (Id, usize) {
+        match self.last().map(|u| u.by) {
+            Some(Holder::Storage { last, .. }) => (last, usize::MAX),
+            _ => self.at(turns),
+        }
+    }
+
     pub fn row(&self, h: &History) -> usize {
         match self.point {
             End::Use(u) => h.events[u.after].row,

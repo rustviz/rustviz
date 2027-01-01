@@ -616,7 +616,12 @@ impl Basis<'_> {
         for (issue, (when, by)) in final_use {
             let slot = s.loans[&issue].owner;
             let end = if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
-                ensure!(when.1 == usize::MAX, "retired mutable base across dispatch");
+                // A retirement is a mutable local operation. Only named
+                // shared carriers cross a dispatch in the choice rule.
+                ensure!(
+                    when.1 == usize::MAX,
+                    "retired base with a dispatch endpoint"
+                );
                 LoanEnd::used(issue, at, Holder::Storage { slot, last: when.0 })
             } else if when.1 == usize::MAX {
                 LoanEnd::used(issue, when.0, by)

@@ -473,6 +473,9 @@ pub struct Function {
     pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
+    /// An independently recovered obstruction, when available.
+    /// Uses the same coordinates as `heading`.
+    pub notice_site: Option<Heading>,
 }
 
 /// Physical rows (one-based, inclusive) and UTF-8 byte range (zero-based,
@@ -501,18 +504,49 @@ pub enum Decision {
 }
 
 /// A reason printed on the page. Author omissions are silent.
-/// An outside function can have a specific reason when a written
-/// expression or the enclosing item stopped the source reader. Consult [`Decision::Outside`]
+/// A specific reason can name a proven obstacle even when an earlier
+/// membership test already failed. Consult [`Decision::Outside`]
 /// to group all such omissions, including the general [`Notice::Outside`].
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 pub enum Notice {
     Outside,
-    If,
-    Match,
+    EarlyReturn,
+    Loop,
+    Generic,
+    Destructure,
+    And,
+    Or,
+    IfWildcard,
+    Guard,
+    PatternOr,
+    PatternRange,
+    PatternConstant,
+    CoveredArm,
+    WildSubject,
+    WildValue,
+    SingleCase,
+    ChosenUse,
+    ChosenLocal,
+    ExistingReference,
+    MissingElse,
+    ReferenceBlock,
+    MutableLocal,
+    Dereference,
+    ParameterShadow,
+    UnitArgument,
+    FormatArgument,
+    VectorRepeat,
+    Unreachable,
+    EmptyTest,
+    StringComparison,
+    NotPosition,
     IfArgument,
     MatchArgument,
     IfWithReference,
     MatchWithReference,
+    TestChoice,
+    CalculationChoice,
+    AssignmentValue,
     SecondReference,
     PatternBinding,
     PatternFields,

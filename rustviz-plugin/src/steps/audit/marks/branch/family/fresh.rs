@@ -22,6 +22,8 @@ pub(in crate::steps::audit::marks::branch) struct Return {
     pub keys: [Fact; 2],
     pub call: Id,
     pub stem: Sentence,
+    holder: Slot,
+    arms: [Tip; 2],
     pub row: usize,
 }
 
@@ -145,16 +147,10 @@ pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Ret
         "different last uses or issue order"
     );
     let anchor = first.path.start;
-    let arms = [first, second];
-    for (&(s, _), g) in &mut family.gaps {
-        if g.ways == 3 {
-            g.alternative = answer(f, g, s, *r, &arms)?;
-        }
-    }
-    let [x, y] = arms;
+    let (x, y) = (&first, &second);
     let stem = Sentence::at(
         Fact::OneEnd(anchor, x.issue.start, y.issue.start),
-        Claim::OneReturn(x.name),
+        Claim::OneReturn(x.name.clone()),
         x.path,
     )
     .to(Some(x.operand))
@@ -169,120 +165,121 @@ pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Ret
         call: x.call,
         stem,
         row: x.row,
+        holder: *r,
+        arms: [first, second],
     }))
 }
 
-fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Option<Sentence>> {
-    let holder = &f.bindings[r];
-    let var = &f.bindings[s];
-    let key = Fact::Gap(g.first, s);
-    let [x, y] = arms;
-    if s == r {
-        let [(1, a), (2, b)] = g.reasons.as_slice() else {
-            bail!("missing arrival of r")
-        };
-        if matches!(a.claim, Claim::AtBreak(Line::Empty(_), _)) {
-            return Ok(None);
-        }
-        let left = &f.bindings[x.owner];
-        let right = &f.bindings[y.owner];
-        for (word, owner) in [(a, left), (b, right)] {
-            ensure!(
-                matches!(&word.claim, Claim::AtBreak(Line::Reference(n,Referent::Local(t)),_) if n==&holder.label && t==&owner.label)
-                    && word.sites == [holder.token, owner.token]
-                    && g.state == Access::Read,
-                "wrong holder or referent"
-            );
-        }
-        let claim = if x.owner == y.owner {
-            a.claim.clone()
-        } else {
-            Claim::AtBreak(
-                Line::EitherOwner {
+impl Return {
+    pub(super) fn answer(
+        &self,
+        f: &Function,
+        g: &Arrivals<'_>,
+        s: Slot,
+    ) -> Result<Option<Sentence>> {
+        let r = self.holder;
+        let arms = &self.arms;
+        let holder = &f.bindings[r];
+        let var = &f.bindings[s];
+        let key = Fact::Gap(g.first, s);
+        let [x, y] = arms;
+        if s == r {
+            let [(1, a), (2, b)] = g.reasons.as_slice() else {
+                bail!("missing arrival of r")
+            };
+            if matches!(line(a)?, Line::Empty(_)) {
+                return Ok(None);
+            }
+            let left = &f.bindings[x.owner];
+            let right = &f.bindings[y.owner];
+            for (word, owner) in [(a, left), (b, right)] {
+                ensure!(
+                    matches!(line(word)?, Line::Reference(n,Referent::Local(t)) if n==&holder.label && t==&owner.label)
+                        && word.sites == [holder.token, owner.token]
+                        && g.state == Access::Read,
+                    "wrong holder or referent"
+                );
+            }
+            let claim = if x.owner == y.owner {
+                a.claim.clone()
+            } else {
+                g.joined(Join::EitherOwner {
                     name: holder.label.clone(),
                     first: left.label.clone(),
                     second: right.label.clone(),
-                },
-                g.rights,
-            )
-        };
-        return Ok(Some(
-            Sentence::at(key, claim, holder.token)
-                .to(Some(left.token))
-                .to(Some(right.token))
-                .to(Some(x.issue))
-                .to(Some(y.issue)),
-        ));
-    }
-    if g.reasons.is_empty() {
-        return Ok(None);
-    }
-    let mut support = 0;
-    for (bit, w) in &g.reasons {
-        let t = &arms[bit.trailing_zeros() as usize];
-        let Claim::AtBreak(
-            Line::Borrowed {
+                })
+            };
+            return Ok(Some(
+                Sentence::at(key, claim, holder.token)
+                    .to(Some(left.token))
+                    .to(Some(right.token))
+                    .to(Some(x.issue))
+                    .to(Some(y.issue)),
+            ));
+        }
+        if g.reasons.is_empty() {
+            return Ok(None);
+        }
+        let mut support = 0;
+        for (bit, w) in &g.reasons {
+            let t = &arms[bit.trailing_zeros() as usize];
+            let Line::Borrowed {
                 owner,
                 holders,
                 several: false,
                 until,
                 hidden: None,
                 restriction,
-            },
-            rights,
-        ) = &w.claim
-        else {
-            bail!("expected one shared loan")
+            } = line(w)?
+            else {
+                bail!("expected one shared loan")
+            };
+            ensure!(
+                s == t.owner
+                    && owner == &var.label
+                    && holders == std::slice::from_ref(&holder.label)
+                    && until == &[t.row]
+                    && restriction.mutable.is_none()
+                    && !restriction.through
+                    && w.sites == [var.token, holder.token, t.path, t.issue],
+                "wrong alternative loan at break"
+            );
+            support |= *bit;
+        }
+        let eligible = (x.owner == s) as Ways | (((y.owner == s) as Ways) << 1);
+        ensure!(
+            support == eligible && g.loss.empty == 0 && (support & g.loss.moved) == 0,
+            "wrong alternatives"
+        );
+        let moved = if g.loss.moved == 0 {
+            ensure!(
+                g.state == Access::Read,
+                "read lost or exclusive access granted"
+            );
+            None
+        } else {
+            let dates = g.loss.dates();
+            ensure!(
+                support | g.loss.moved == 3 && dates.len() == 1 && g.state == Access::None,
+                "missing loss"
+            );
+            Some(dates[0])
         };
-        ensure!(
-            s == t.owner
-                && owner == &var.label
-                && holders == std::slice::from_ref(&holder.label)
-                && until == &[t.row]
-                && restriction.mutable.is_none()
-                && !restriction.through
-                && !rights.offers_assignment()
-                && w.sites == [var.token, holder.token, t.path, t.issue],
-            "wrong alternative loan at break"
-        );
-        support |= *bit;
-    }
-    let eligible = (x.owner == s) as Ways | (((y.owner == s) as Ways) << 1);
-    ensure!(
-        support == eligible && g.loss.empty == 0 && (support & g.loss.moved) == 0,
-        "wrong alternatives"
-    );
-    let moved = if g.loss.moved == 0 {
-        ensure!(
-            g.state == Access::Read,
-            "read lost or exclusive access granted"
-        );
-        None
-    } else {
-        let dates = g.loss.dates();
-        ensure!(
-            support | g.loss.moved == 3 && dates.len() == 1 && g.state == Access::None,
-            "missing loss"
-        );
-        Some(dates[0])
-    };
-    let mut answer = g.reasons[0].1.clone();
-    answer.fact = key;
-    if support != 3 {
-        answer.claim = Claim::AtBreak(
-            Line::MaybeBorrowed {
+        let mut answer = g.reasons[0].1.clone();
+        answer.fact = key;
+        if support != 3 {
+            answer.claim = g.joined(Join::MaybeBorrowed {
                 owner: var.label.clone(),
                 holder: holder.label.clone(),
+                until: x.row,
                 moved,
-                mutable: var.mutable,
-            },
-            g.rights,
-        );
-    }
-    for t in arms {
-        if t.owner == s {
-            answer = answer.to(Some(t.issue))
+            });
         }
+        for t in arms {
+            if t.owner == s {
+                answer = answer.to(Some(t.issue))
+            }
+        }
+        Ok(Some(g.loss.link(answer)))
     }
-    Ok(Some(g.loss.link(answer)))
 }

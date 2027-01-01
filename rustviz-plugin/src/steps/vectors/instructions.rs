@@ -27,11 +27,20 @@ pub(in crate::steps) struct Creation {
 #[derive(Default)]
 pub(in crate::steps) struct Program {
     pub calls: BTreeMap<Location, Creation>,
-    pub storage: BTreeSet<Location>,
+    // Each generated live marker to the one defining call and end.
+    pub storage: BTreeMap<Location, (Location, Location)>,
     pub scratch: BTreeSet<Local>,
 }
 
 impl Program {
+    pub(in crate::steps) fn parts(&self) -> impl Iterator<Item = (Location, Location)> + '_ {
+        self.calls.keys().map(|&call| (call, call)).chain(
+            self.storage
+                .iter()
+                .flat_map(|(&start, &(call, end))| [(start, call), (end, call)]),
+        )
+    }
+
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
@@ -44,11 +53,15 @@ impl Program {
             return Ok(program);
         }
         let mut waiting = BTreeMap::new();
-        let mut ready = BTreeSet::new();
+        let mut ready = BTreeMap::new();
         for &n in normal {
             let bb = mir::BasicBlock::from_usize(n);
             let block = &body[bb];
             for (statement_index, stmt) in block.statements.iter().enumerate() {
+                let loc = Location {
+                    block: bb,
+                    statement_index,
+                };
                 let at = stmt.source_info.span;
                 match stmt.kind {
                     S::StorageLive(l) if at.from_expansion() => {
@@ -60,17 +73,14 @@ impl Program {
                             || decl.is_user_variable()
                             || decl.source_info.span.ctxt().outer_expn() != inv.id
                             || !program.scratch.insert(l)
-                            || waiting.insert(l, inv.id).is_some()
+                            || waiting.insert(l, (inv.id, loc)).is_some()
                         {
                             return Err((Expansion, at));
                         }
-                        program.storage.insert(Location {
-                            block: bb,
-                            statement_index,
-                        });
                     }
                     S::StorageDead(l) if program.scratch.contains(&l) => {
-                        if !ready.remove(&l) {
+                        let (start, call) = ready.remove(&l).ok_or((UnsupportedStatement, at))?;
+                        if program.storage.insert(start, (call, loc)).is_some() {
                             return Err((UnsupportedStatement, at));
                         }
                     }
@@ -118,10 +128,11 @@ impl Program {
             {
                 return Err((Call, at));
             }
-            if decl.source_info.span.from_expansion()
-                && (waiting.remove(&to) != Some(inv.id) || !ready.insert(to))
-            {
-                return Err((Expansion, at));
+            if decl.source_info.span.from_expansion() {
+                let (id, start) = waiting.remove(&to).ok_or((Expansion, at))?;
+                if id != inv.id || ready.insert(to, (start, body.terminator_loc(bb))).is_some() {
+                    return Err((Expansion, at));
+                }
             }
             let tokens = invocation::Tokens::empty(file, inv.span)?;
             if !bangs.remove(&tokens.bang) {
@@ -176,6 +187,28 @@ fn each_zero_input_call_must_belong_to_its_own_invocation() {
         };
         assert!(accepts(original.clone()));
         assert_eq!(chain.vectors.calls.len(), 2);
+        assert_eq!(chain.vectors.storage.len(), 2);
+        // Keep all calls and both live markers but take away
+        // the block containing the private StorageDead markers.
+        // The topological list alone would still match.
+        let mut kept = chain.normal.single().unwrap().clone();
+        let end = chain
+            .vectors
+            .storage
+            .values()
+            .map(|&(_, end)| end)
+            .find(|p| chain.vectors.calls.keys().all(|c| c.block != p.block))
+            .unwrap();
+        kept.retain(|&block| block != end.block.index());
+        let short = crate::steps::Paths::straight(kept);
+        let (why, span) =
+            lowered::same_visits(original, &short, chain.vectors.parts()).unwrap_err();
+        assert_eq!(why, Call);
+        assert!(chain
+            .vectors
+            .storage
+            .values()
+            .any(|&(_, dead)| dead.block == end.block && original.source_info(dead).span == span));
         let locations: Vec<_> = chain.vectors.calls.keys().copied().collect();
         let (first, second) = (locations[0], locations[1]);
         let a = &chain.vectors.calls[&first];

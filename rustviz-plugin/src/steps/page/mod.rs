@@ -36,6 +36,8 @@ pub(super) struct Entry<'a> {
     pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_site: Option<Site>,
 }
 
 // Disjoint blocks can declare functions with the same printed
@@ -149,6 +151,11 @@ pub(super) fn offer<'a>(
             decision,
             drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
+            notice_site: if decision == Decision::Outside {
+                r.obstacle.map(|o| o.site)
+            } else {
+                None
+            },
         });
     }
     let notes = groups

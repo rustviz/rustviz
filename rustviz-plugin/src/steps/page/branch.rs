@@ -6,12 +6,17 @@
 use super::{model::*, *};
 use crate::steps::{
     paths::Paths,
-    words::{Claim, Exit, Line, Referent},
+    words::{Claim, Exit, Join, Line, Referent},
 };
 use history::{Action, Fork, Label, State};
 use std::collections::{BTreeSet, VecDeque};
 
 pub(super) type Ways = u64;
+
+pub(super) struct Arm {
+    pub word: Word,
+    pub body: Option<Site>,
+}
 
 pub(super) struct Branches {
     pub root: Trail,
@@ -22,7 +27,7 @@ pub(super) struct Branches {
     pub code: BTreeSet<(usize, Ways)>,
     pub gaps: BTreeMap<usize, Ways>,
     pub drops: BTreeMap<(Slot, Fact), Ways>,
-    pub legs: BTreeMap<Ways, Word>,
+    pub legs: BTreeMap<Ways, Arm>,
     pub lost: BTreeMap<Fact, BTreeSet<Slot>>,
 }
 
@@ -97,7 +102,6 @@ struct Visit<'a> {
 // scopes and choices can all share the same instruction cut.
 fn steps(
     h: &History,
-    f: &Function,
     moments: Vec<Moment>,
     columns: &[Column],
     lost: &mut BTreeMap<Fact, BTreeSet<Slot>>,
@@ -185,7 +189,6 @@ fn steps(
         sequence.push((index, Next::Mark(m)));
     }
     debug_assert!(closes.next().is_none() && cuts.is_empty());
-    debug_assert_eq!(f.discards.len(), 0);
     sequence.sort_by_key(|(at, _)| *at);
     sequence.into_iter().map(|(_, e)| e).collect()
 }
@@ -278,16 +281,13 @@ impl States {
         let (interval, rest) = intervals.split_first_mut().unwrap();
         let fact = Fact::Gap(interval.first, s);
         interval.word.fact = fact;
+        // The answers carry the intersection at this particular break.
+        // The reasons, including which value is absent, are per visit.
         let Claim::AtBreak(_, rights) = interval.word.claim else {
-            unreachable!()
+            unreachable!("statement interval")
         };
-        let line = |l| Claim::AtBreak(l, rights);
-        fn answer(w: &Word) -> &Line {
-            let Claim::AtBreak(l, _) = &w.claim else {
-                unreachable!()
-            };
-            l
-        }
+        let at = |line| Claim::AtBreak(line, rights);
+        let joined = |form| at(Line::Joined(form));
         if let [other] = &*rest {
             let a = &interval.word;
             let b = &other.word;
@@ -295,16 +295,16 @@ impl States {
             // can even name the same owner.
             if let (
                 2,
-                Line::Reference(name, Referent::Local(left)),
-                Line::Reference(_, Referent::Local(right)),
-            ) = (self.addresses.len(), answer(a), answer(b))
+                Claim::AtBreak(Line::Reference(name, Referent::Local(left)), _),
+                Claim::AtBreak(Line::Reference(_, Referent::Local(right)), _),
+            ) = (self.addresses.len(), &a.claim, &b.claim)
             {
                 let mut word = a.clone();
                 for &site in &b.pieces {
                     word = word.also(site)
                 }
                 if left != right {
-                    word.claim = line(Line::EitherOwner {
+                    word.claim = joined(Join::EitherOwner {
                         name: name.clone(),
                         first: left.clone(),
                         second: right.clone(),
@@ -314,23 +314,36 @@ impl States {
                 interval.word = word;
                 return;
             }
-            let possible = match (answer(a), answer(b)) {
-                (Line::Borrowed { .. }, Line::Full(..) | Line::Lost { .. }) => Some(a),
-                (Line::Full(..) | Line::Lost { .. }, Line::Borrowed { .. }) => Some(b),
-                _ => None,
+            let borrowed =
+                |word: &Word| matches!(word.claim, Claim::AtBreak(Line::Borrowed { .. }, _));
+            let plain = |word: &Word| {
+                matches!(
+                    word.claim,
+                    Claim::AtBreak(Line::Full(..) | Line::Lost { .. }, _)
+                )
             };
-            if let Some(w) = possible {
-                let Line::Borrowed { owner, holders, .. } = answer(w) else {
+            if borrowed(a) && plain(b) || plain(a) && borrowed(b) {
+                let w = if borrowed(a) { a } else { b };
+                let Claim::AtBreak(
+                    Line::Borrowed {
+                        owner,
+                        holders,
+                        until,
+                        ..
+                    },
+                    _,
+                ) = &w.claim
+                else {
                     unreachable!()
                 };
                 let mut word = Word {
                     fact,
                     pieces: w.pieces.clone(),
-                    claim: line(Line::MaybeBorrowed {
+                    claim: joined(Join::MaybeBorrowed {
                         owner: owner.clone(),
                         holder: holders[0].clone(),
+                        until: until[0],
                         moved: self.dates().first().copied(),
-                        mutable: f.bindings[s].mutable,
                     }),
                 };
                 self.addresses(&mut word);
@@ -340,7 +353,7 @@ impl States {
         }
         if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut interval.word.claim {
             for i in rest {
-                let Line::Borrowed { until: ends, .. } = answer(&i.word) else {
+                let Claim::AtBreak(Line::Borrowed { until: ends, .. }, _) = &i.word.claim else {
                     unreachable!("one supplier")
                 };
                 until.extend(ends);
@@ -363,9 +376,12 @@ impl States {
             let mut invalid = None;
             let mut available = false;
             for i in std::iter::once(&*interval).chain(rest.iter()) {
-                if let Line::Invalid {
-                    cause, line, owner, ..
-                } = answer(&i.word)
+                if let Claim::AtBreak(
+                    Line::Invalid {
+                        cause, line, owner, ..
+                    },
+                    _,
+                ) = &i.word.claim
                 {
                     let (_, pieces) = invalid.get_or_insert_with(|| (owner.clone(), vec![]));
                     for &site in &i.word.pieces {
@@ -373,12 +389,7 @@ impl States {
                             pieces.push(site);
                         }
                     }
-                    // An activation on the reservation's own row and
-                    // an explicit mutable borrow have the same verb.
-                    let cause = match cause {
-                        Change::Activation(None) => &Change::Borrow,
-                        other => other,
-                    };
+                    let cause = cause.phrase_key();
                     if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| k == cause) {
                         dates.push(*line);
                     } else {
@@ -394,7 +405,7 @@ impl States {
                     lines.dedup();
                 }
                 losses.sort_by_key(|(_, dates)| dates[0]);
-                let claim = line(Line::InvalidOnWays {
+                let claim = joined(Join::InvalidOnWays {
                     name: f.bindings[s].label.clone(),
                     owner,
                     causes: losses,
@@ -411,24 +422,20 @@ impl States {
         let b = &f.bindings[s];
         let name = b.label.clone();
         let claim = if !self.losses.is_empty() {
-            Line::Unavailable {
+            joined(Join::Unavailable {
                 name,
                 lines: self.dates(),
                 possible: self.full,
                 empty: self.empty,
-            }
+            })
         } else if self.full && self.empty {
-            Line::MaybeEmpty(name)
+            joined(Join::MaybeEmpty(name))
         } else if self.empty {
-            Line::Empty(name)
+            at(Line::Empty(name))
         } else {
-            Line::Full(name, b.ty.clone())
+            at(Line::Full(name, b.ty.clone()))
         };
-        interval.word = self.link(Word::new(
-            Fact::Gap(interval.first, s),
-            line(claim),
-            b.token,
-        ));
+        interval.word = self.link(Word::new(Fact::Gap(interval.first, s), claim, b.token));
     }
 }
 
@@ -653,7 +660,7 @@ struct Fold {
     gaps: BTreeMap<(Slot, usize), (Vec<Interval>, States)>,
     gap_paths: BTreeMap<usize, Ways>,
     drops: BTreeMap<(Slot, Fact), Ways>,
-    legs: BTreeMap<Ways, Word>,
+    legs: BTreeMap<Ways, Arm>,
     lost: BTreeMap<Fact, BTreeSet<Slot>>,
 }
 
@@ -691,8 +698,8 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
 }
 
 impl Fold {
-    // Punctuation alone leaves a settled connection alone, as
-    // does a closing brace followed only by "else" and a brace.
+    // A word of another arm may share the last row of this
+    // body. Count it even if this arm occupies the row start.
     fn body_rows(&mut self, file: &File, arm: &history::Arm, ways: Ways) {
         use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         let pattern = match arm.label {
@@ -954,14 +961,22 @@ impl Fold {
                         let (claim, token) = entrance(file, &fork, i);
                         self.legs.insert(
                             arm.ways,
-                            Word::new(Fact::Way(fork.test.start, i), claim, token),
+                            Arm {
+                                word: Word::new(Fact::Way(fork.test.start, i), claim, token),
+                                body: fork.arms[i].body,
+                            },
                         );
                         for (&s, &width) in &arm.widths {
                             let before = if let Some(b) = f.bindings.get(s) {
                                 b.token.start < fork.extent.start
                             } else {
-                                self.plan.columns[s - f.bindings.len()].choice.start
-                                    <= fork.extent.start
+                                // A discarded result is received after its
+                                // operands, and ends in the same statement.
+                                // Only saved or tested results can span a fork.
+                                self.plan
+                                    .columns
+                                    .get(s - f.bindings.len())
+                                    .is_some_and(|p| p.choice.start <= fork.extent.start)
                             };
                             if before {
                                 split.insert(s);
@@ -1007,14 +1022,19 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
-    let mut changing = vec![BTreeMap::new(); f.bindings.len()];
+    let mut changing = vec![];
     for (i, path) in paths.iter().enumerate() {
         let bit = 1 << i;
         let h = &path.value;
         let mut b = describe::body(file, owner, heading, f, h, &fold.plan);
         if common.is_none() {
             request = project::Request::new(file, f, &b);
+            // The whole list is shared, including empty columns
+            // for discarded results on a different visit. They
+            // have no editable name even on their own visit.
+            changing.resize_with(b.columns.len(), BTreeMap::new);
         }
+        debug_assert_eq!(changing.len(), b.columns.len());
         if let Some(q) = &mut request {
             q.observe(h, &b);
         }
@@ -1035,7 +1055,6 @@ pub(super) fn describe(
             h,
             steps: steps(
                 h,
-                f,
                 std::mem::take(&mut b.moments),
                 &b.columns,
                 &mut fold.lost,

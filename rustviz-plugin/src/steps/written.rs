@@ -38,8 +38,10 @@ pub(super) struct Function {
     pub interfaces: Interfaces,
     #[serde(flatten)]
     pub body: Scope,
+    /// All tracked statement results, in order of their semicolons.
+    /// A visit can skip any number of these statements.
     #[serde(skip)]
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     /// Row boundaries inside a token are not places for statements.
     #[serde(skip)]
     pub in_comment: BTreeSet<usize>,
@@ -196,6 +198,10 @@ pub(super) enum Form {
         body: Box<Expr>,
     },
     Choose {
+        /// The switch can test the inner operand of one or more
+        /// written ! operators. Retain the complete condition too.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        negated: Option<Site>,
         test: Box<Expr>,
         arms: Vec<Alternative>,
     },
@@ -347,8 +353,8 @@ fn syntax(tcx: TyCtxt<'_>, span: Span, bangs: &mut BTreeSet<BytePos>) -> Check<(
     for token in tokenize(&text, FrontmatterAllowed::No) {
         let end = start + rustc_span::BytePos(token.len);
         let reason = match token.kind {
-            // A joint != is an operator. Every other bang needs
-            // its own resolved standard invocation.
+            // Charge each bang except != to one resolved invocation
+            // or a built-in Boolean negation at an if dispatch.
             K::Bang if text.as_bytes().get((end - span.lo()).0 as usize) != Some(&b'=') => {
                 bangs.insert(start);
                 None
@@ -542,6 +548,13 @@ impl Reader<'_, '_> {
     }
 }
 
+pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> bool {
+    !id.is_local()
+        && tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
+        && matches!(q, hir::QPath::Resolved(_, p)
+                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop))
+}
+
 struct Reader<'a, 'tcx> {
     suppliers: Vec<Supplier>,
     interfaces: Interfaces,
@@ -551,7 +564,7 @@ struct Reader<'a, 'tcx> {
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
     visible: HashMap<String, Vec<Slot>>,
-    discards: Vec<Site>,
+    discards: Vec<(Site, Kind)>,
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
@@ -818,11 +831,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.charge(path);
         let definition = self.cx.def_path_str(id);
-        if role == DefKind::Fn
-            && segment.ident.name == rustc_span::sym::drop
-            && !id.is_local()
-            && self.cx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
-        {
+        if role == DefKind::Fn && standard_drop(self.cx, q, id) {
             return Err((DropCall, f.span));
         }
         let (args, text) = match role {
@@ -1053,7 +1062,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if !self.file.snippet(statement).ends_with(';') {
                             return Err((UnsupportedStatement, here));
                         }
-                        self.discards.push(statement);
+                        self.discards.push((statement, value.ty.clone()));
                     }
                     Action::Evaluate(value)
                 }
@@ -1590,7 +1599,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, &r.bindings, &r.discards, r.second, block)?
+        branches::check(&scope, &r.bindings, r.second, block)?
     } else if let Some(span) = r.second {
         return Err((SecondReference, span));
     } else {
