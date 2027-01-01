@@ -21,10 +21,7 @@ fn product(h: &History, id: Id) -> Result<Product> {
     Ok(match &shape.constructor {
         Constructor::Variant { name, .. } => Product::Variant(result.clone(), name.clone()),
         Constructor::EmptyVector => {
-            ensure!(
-                fields.is_empty() && result.needs_drop(),
-                "invalid empty vector"
-            );
+            ensure!(fields.is_empty() && drops(result), "invalid empty vector");
             Product::EmptyVector(result.clone())
         }
         Constructor::Tuple | Constructor::Struct => Product::Plain(result.clone()),
@@ -32,7 +29,7 @@ fn product(h: &History, id: Id) -> Result<Product> {
 }
 
 impl Contract {
-    pub(super) fn constructions(&mut self, f: &Function, h: &History) -> Result<()> {
+    pub(super) fn constructions(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
         let mut positions = BTreeMap::new();
         for (id, event) in h.events.iter().enumerate() {
             let Action::Build {
@@ -45,7 +42,7 @@ impl Contract {
                 continue;
             };
             ensure!(
-                event.row == site.last
+                event.row == end_row(file, *site, shape.head.start)?
                     && matches!(result, Kind::Value(Ground::Whole(_)))
                     && site.start <= shape.head.start
                     && shape.head.end <= site.end,
@@ -62,7 +59,7 @@ impl Contract {
             let mut direct = true;
             let mut assigned = BTreeSet::new();
             let mut previous = shape.head.end;
-            for a in fields {
+            for (n, a) in fields.iter().enumerate() {
                 let field = &a.field;
                 ensure!(
                     assigned.insert(field.index)
@@ -79,7 +76,10 @@ impl Contract {
                         direct &= cursor == k;
                         cursor = k + 1;
                     }
-                    Element::Constant { cut, .. } => {
+                    Element::Constant { cut, ref value, .. } => {
+                        if literals::direct(file, field.expression, value)? {
+                            self.direct_literals.insert((id, n));
+                        }
                         ensure!(cut >= cursor && cut <= id, "literal out of order");
                         direct &= cursor == cut;
                         cursor = cut;
@@ -91,10 +91,12 @@ impl Contract {
                 || h.closes
                     .iter()
                     .any(|c| (site.start..site.end).contains(&c.block.start))
-                || h.shared
-                    .ends
-                    .iter()
-                    .any(|end| (first..id).contains(&end.after));
+                || h.shared.ends.iter().any(|end| match end.point {
+                    history::End::Use(last) => (first..id).contains(&last.after),
+                    history::End::Entry { turn, .. } => {
+                        (first + 1..=id).contains(&h.turns[turn].start)
+                    }
+                });
             if direct && cursor == id && !interrupted {
                 if let Some(Action::Write {
                     target,
@@ -165,7 +167,7 @@ impl Contract {
             Some((_, p)) => (Subject::Slot(p.slot), Some(p.token)),
             None => (self.subject(id)?, None),
         };
-        let last = fields.iter().rposition(|a| !a.written_constant());
+        let last = (0..fields.len()).rfind(|&n| !self.direct_literals.contains(&(id, n)));
         for (n, a) in fields.iter().enumerate() {
             let field = &a.field;
             let position = match (&shape.constructor, &field.name) {
@@ -181,7 +183,7 @@ impl Contract {
                             && (field.expression.first..=field.expression.last).contains(row),
                         "literal outside field"
                     );
-                    if a.written_constant() {
+                    if self.direct_literals.contains(&(id, n)) {
                         continue;
                     }
                     let supply = if matches!(value.value, Literal::Scalar { .. }) {
@@ -203,12 +205,25 @@ impl Contract {
                     ensure!(*k < id && seen.insert(*k), "reused field input");
                     let e = &h.events[*k];
                     let (origin, supply, port, moves) = match &e.action {
+                        Action::Load {
+                            source,
+                            implicit: false,
+                            ..
+                        } => {
+                            let (p, _) = self.indirect.get(k).context("missing field access")?;
+                            (
+                                source.token,
+                                Supply::Through(p.clone()),
+                                Some(Subject::Slot(source.slot)),
+                                false,
+                            )
+                        }
                         Action::Read { source, mode, .. } => {
                             let b = &self.columns[source.slot];
-                            let by_move = b.kind.moves();
+                            let by_move = takes(&b.kind);
                             ensure!(
-                                !b.kind.is_reference()
-                                    && *mode != Mode::Update
+                                !reference(&b.kind)
+                                    && matches!(mode, Mode::Copy | Mode::Move)
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
                             );
@@ -231,7 +246,7 @@ impl Contract {
                                 *path,
                                 Supply::Call(self.name(port).to_owned(), result.clone()),
                                 Some(port),
-                                result.moves(),
+                                takes(result),
                             )
                         }
                         Action::Compute { site, .. } => (*site, Supply::Calculation, None, false),
@@ -242,7 +257,7 @@ impl Contract {
                                 shape.head,
                                 Supply::Built(number, result.clone()),
                                 Some(port),
-                                result.moves(),
+                                takes(result),
                             )
                         }
                         _ => bail!("wrong field producer"),
@@ -268,7 +283,11 @@ impl Contract {
             let word = Sentence::at(fact, claim, origin)
                 .to(field.label)
                 .to(Some(shape.head))
-                .to(binding);
+                .to(binding)
+                .to(match fact {
+                    Fact::Event(k) => self.indirect.get(&k).and_then(|p| p.1),
+                    _ => None,
+                });
             // Only the final visible delivery can share a height with
             // an uninterrupted fresh receipt. Literals have no track.
             let join = binding.is_some() && Some(n) == last && row == h.events[id].row;
@@ -333,7 +352,7 @@ impl Contract {
         Ok(())
     }
 
-    pub(super) fn deliver(&mut self, h: &History, id: Id, dest: Destination) -> Result<()> {
+    pub(super) fn deliver(&mut self, h: &History, id: Id, dest: Destination<'_>) -> Result<()> {
         let e = &h.events[id];
         let row = e.row;
         let Action::Build {
@@ -348,7 +367,9 @@ impl Contract {
         let product = product(h, id)?;
         if let Destination::Binding(write, p, drop) = dest {
             ensure!(
-                write > id && h.events[write].row == row && self.columns[p.slot].kind == *result,
+                write > id
+                    && h.events[write].row == row
+                    && self.receives(write, p.slot)? == *result,
                 "wrong result installation"
             );
             self.groups.insert(Fact::Event(write), Fact::Event(id));
@@ -372,7 +393,10 @@ impl Contract {
                 let claim = Claim::Fresh(col.label.clone(), product);
                 let word = Sentence::event(id, claim, shape.head).to(Some(p.token));
                 ensure!(
-                    col.changes.len() == fields.iter().filter(|a| !a.written_constant()).count(),
+                    col.changes.len()
+                        == (0..fields.len())
+                            .filter(|&n| !self.direct_literals.contains(&(id, n)))
+                            .count(),
                     "extra effect among contributions"
                 );
                 if let Some(last) = col.changes.last_mut().filter(|c| c.row == row) {
@@ -401,6 +425,12 @@ impl Contract {
                 Delivery::Named(self.columns[s].label.clone()),
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
+            Destination::Saving(..) => bail!("construction as choice result"),
+            Destination::Binding(write, p, _) if self.indirect.contains_key(&write) => (
+                Subject::Slot(p.slot),
+                Some(p.token),
+                Delivery::Through(self.indirect[&write].0.clone()),
+            ),
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {
@@ -415,7 +445,11 @@ impl Contract {
             ty: result.clone(),
             to: delivery,
         };
-        let word = Sentence::event(id, claim, shape.head).to(target);
+        let link = match dest {
+            Destination::Binding(write, ..) => self.indirect.get(&write).and_then(|p| p.1),
+            _ => None,
+        };
+        let word = Sentence::event(id, claim, shape.head).to(target).to(link);
         match dest {
             Destination::Binding(write, p, drop) => {
                 // The one public transfer says whether anything had
@@ -441,7 +475,7 @@ impl Contract {
                         row,
                         from,
                         to,
-                        moves: result.moves(),
+                        moves: takes(result),
                         word,
                         sign
                     }

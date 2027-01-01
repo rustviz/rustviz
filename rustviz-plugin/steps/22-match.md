@@ -21,8 +21,9 @@ values covered by each arm. Use these patterns in source order.
   at the subject type, including its width. Neither floating point
   equality nor matching a named constant enters this rule.
 * For a named place of a local enum type or `Option` from the
-  [whole type language](13-wholes.md), use unit variants. Give all
-  variants or end with `_`. An omitted variant may have fields.
+  [whole type language](13-wholes.md), use path patterns naming unit
+  variants. `None {}` and `None { .. }` use a different pattern form.
+  Give all variants or end with `_`. An omitted variant may have fields.
   Nothing in this match looks inside it. For example `None` and `_`
   cover `Option<String>`.
 
@@ -53,6 +54,18 @@ Every admitted integer or character match has at most seven explicit
 cases. Thus each remainder in a member is nonempty. The question
 here is whether a value of the type could select the arm. Constant
 scrutinees and repeated tests do not prune the list.
+
+A switch forgets some syntax. In [anchors](24/anchors.rs) the
+named constant and a literal of the same value would give the same
+key. To recover a correspondence, [replay](../src/steps/replay/outline.rs)
+checks that a scalar key had a literal pattern in HIR. A path
+requires a unit constructor, resolved to the recovered variant
+of the actual enum. Only a wildcard can denote the remainder. Take
+raw HIR span boundaries independently of the written reader's
+expression ranges. Check the linked tokens again against the
+[printed source](../src/steps/audit/marks/branch/family.rs),
+including the unlinked margin before a scalar. A minus there would
+make an otherwise complete digit token the wrong pattern.
 
 **Control lemma.** The compiler supplies a bijection from the written
 alternatives to *ordinary* cases of its switch. The extra edges in G
@@ -188,6 +201,56 @@ other dot or ring on them. The two ports for any one arm must still
 connect to the same lane. These conditions give the same unique
 reading as in 21, under its display assumptions. They do not prove
 that any particular student can follow a wide drawing.
+
+### Which leg does a pointer select?
+
+There are two different obligations. Every leg must have an
+accessible target, and a wide invisible target must never give
+another leg's painted line the wrong meaning. A hit at one sample
+point per slope can establish only the first. See the three rays in
+[reach](24/reach.rs) and the eight in [eight](22/eight.rs).
+
+Each painted polyline is itself a target in its leg. Where the
+paint merges near the ring, the foreground stroke wins. A transparent
+strip 13 pixels wide broadens the outer half of the slant. On the
+central ray with rise 16, broaden only the outer quarter. Keep the
+ring itself free of events. The ring marks a common boundary.
+The leg on either side of that boundary identifies a choice.
+
+Here is the clearance calculation. Use vectors from the ring, with
+positive vertical displacement towards the knees. Write `h` for
+the rise of a ray and `u,v` for the signed horizontal displacements
+of two knees. Let `D` be the distance from `(u,h)` to the ray through
+`(v,h)`. For a nonpositive dot product it is the distance to the
+origin. Otherwise it is `|u-v| h / sqrt(v²+h²)`. The distance from
+the point at fraction `t` of the first ray is `t D`. A sibling's
+vertical continuation and reflected lower ray cannot be nearer
+since reflecting or extending past the knee only increases the
+vertical distance from this half of the fan.
+
+* For two legs the horizontal displacements have opposite signs
+  and magnitude at least 33. The rise is 16. Thus `D` exceeds 36.
+* For three or more legs with total span 132 the knees are at
+  −66, 0 and 66 and the rise is 16. Only the central ray can have
+  `D` below 36. Even there `D` exceeds 15.
+* Otherwise write `h = 16 + 36k` with `k ≥ 1`. Then `|v| ≤ 66 + 33k`.
+  Since `|u-v| ≥ 66` the perpendicular bound exceeds 30, and the
+  distance to the origin is at least 52.
+
+Consequently `t D > 11` throughout the broadening. The
+[reader](../src/steps/audit/marks/branch/lane.rs) measures the
+actual tips and all the axes. It uses an integer lower bound for
+`D`, rounding length down in the origin case and rounding the
+divisor up before integer division otherwise. Even the short
+central ray gives 15. Half a pixel pays for horizontal rounding,
+6½ for the hit radius, and 4 for the other leg’s ink. For a double
+stroke the centre of either line is within `2√2` of the axis.
+Even the corner of a join adds at most `0.8√2` since it turns by
+at most a right angle. The sum is less than 4. Other columns and
+nested strips have their own disjoint envelopes. Thus pointing
+at visible ink cannot be intercepted by an unseen sibling strip.
+This statement concerns geometric hit testing. It does not promise
+finger accuracy, or a unique choice at the common painted junction.
 
 ## Boundary
 

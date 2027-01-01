@@ -82,15 +82,11 @@ following three questions are independent inputs to that argument.
 [Source](../src/steps/written.rs) uses rustc's
 `type_is_copy_modulo_regions` and `needs_drop` in the body's
 non-body-analysis environment. The [instruction reader](../src/steps/lowered.rs)
-asks the [same classifier](../src/steps/whole.rs) about the actual
-local types in the empty environment and checks whole locals in
-the post-analysis environment as well. The type graph, its closed
-and inhabited fragment, and the spelling of a definition are shared
-premises. Comparing two uses of this code cannot establish those
-premises. They rest on the argument above and the positive and
-negative examples below. For transfers and destruction there is
-further evidence in the actual operands and the retained drops,
-where those operations occur.
+[reconstructs the type](../src/steps/lowered/types.rs) from actual
+MIR types. The [comparison proof](15-checks.md) gives the second
+finite-value derivation, spelling check and disambiguation by
+source address. For transfers and destruction there is further
+evidence in the actual operands and retained drops.
 There are no free parameters, projections or region-dependent
 obligations left to change those answers. A declaration correspondence
 checks types including local definition indices, declaration tokens
@@ -154,12 +150,12 @@ A triangle denotes **one whole operation** conditional on reaching
 it. Glue is a separate body. In particular, dropping a value of type
 `Option<String>` can select None and do nothing inside. An empty Vec
 and a box of a zero-sized type need no allocation to free. The page
-promises no element order, payload destruction, deallocation or
+promises no element order, destruction of contents, deallocation or
 unwind-only action.
 
 An overflow scratch can have the very same type as `coordinates`.
 Only the [complete check sequence](../src/steps/arithmetic.rs) can
-consume its projected flag and payload. Its definition, uses, operand
+consume its projected flag and contents. Its definition, uses, operand
 copies, assertion and absence of other mentions still have to match.
 A public pair travels unprojected. Neither a new whole type nor a
 user-defined trait implementation enlarges the scalar operators or
@@ -194,7 +190,7 @@ necessity. These reasons can coincide. Taking `a` just above line 11
 of tickets conflicts both with `r` and with the later take on line 12.
 Conversely the fresh statement's borrow dies within it. A permitted
 take can remove a later drop but no required read. A permitted
-assignment creates a whole receipt and cannot smuggle in a loan.
+assignment creates a whole receipt and cannot introduce a loan.
 The same induction, restarted after this statement, supplies the suffix.
 
 A closed value cannot hold a local loan. The new operations therefore

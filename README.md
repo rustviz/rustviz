@@ -321,6 +321,11 @@ to see the field name. A [mutable receiver](rustviz-plugin/steps/43-headings.md)
 gets a notice. For a parameter like `p: &mut u8`, read the line at
 the point where you want to write through p.
 
+The signature tells us which borrows must last. It can leave open
+which place the result points to. RustViz leaves out a function
+that reads through such a result or supplies a reference result
+through a mutable reborrow. See [the combined rules](rustviz-plugin/steps/51-joined.md).
+
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
 a literal template and whole variables. For example, `println!("{x}")`
@@ -347,35 +352,134 @@ outside the lesson.
 include passing `&mut s` and calling `s.push_str("!")`. In
 [reservations](rustviz-plugin/steps/16/reservations.rs), look for
 the read of a vector between reserving it for `push` and writing
-through that borrow. In [`s.push_str(&s.clone());`](rustviz-plugin/steps/42-temporary.md)
+through that borrow. A thick dashed arrow shows a mutable borrow.
+You can also [lend through a reference](rustviz-plugin/steps/17-reborrows.md)
+and see how long the original borrow lasts.
+
+A star by a dot marks a [read or write through a reference](rustviz-plugin/steps/18-dereference.md).
+In `*r = y;` the dot is on r's column. The value goes into the
+place r points to. What if you pass r itself? Compare
+[passing r and passing {r}](rustviz-plugin/steps/19-pointers.md).
+Or try `let r = &v; v.push(r.len());` and hover over the
+[reservation](rustviz-plugin/steps/19/activation.rs).
+
+In [`s.push_str(&s.clone());`](rustviz-plugin/steps/42-temporary.md)
 the clone has its own column. Follow it to the triangle at the
-semicolon. The next statement can still use s.
+semicolon. The next statement can still use `s`.
 
 The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.
 [Matching](rustviz-plugin/steps/22-match.md) adds a choice between
 literal patterns or fieldless variants, with an optional final `_`.
+[Choosing a value](rustviz-plugin/steps/23-results.md) lets each
+arm supply a new binding or return a value to the caller.
+[A single `if let`](rustviz-plugin/steps/24-if-let.md) can use
+one such pattern. [A test for `None`](rustviz-plugin/steps/24/is_none.rs)
+leaves the Option in place.
+[Calls in a choice](rustviz-plugin/steps/25-calls.md) can borrow
+a variable for the call. In [waiting](rustviz-plugin/steps/25/wait_in_arm.rs),
+compare the two arms. Can you read `s` while the next argument
+is being evaluated? Both borrows end above the join.
+[One reference before an `if`](rustviz-plugin/steps/26-ends.md)
+can keep a String borrowed until different points on the two legs.
+In [lesson](rustviz-plugin/steps/26/on_skip.rs) find the dashed arrow
+on the skip. Can you copy `r` below the join? What about after
+`push_str`?
+[A reference with one supplier](rustviz-plugin/steps/27-suppliers.md)
+can have several copies. In [read_again](rustviz-plugin/steps/27/read_again.rs)
+compare `let q = &x;` with `let q = r;`. Does the same borrow
+end on the skip? In [where_q_came_from](rustviz-plugin/steps/29/where_q_came_from.rs)
+point at `x` just above each `if`. Follow the underlines back
+from `q` to the borrow. See [reading the links](rustviz-plugin/steps/29-reading.md)
+and [checking the first conflict](rustviz-plugin/steps/29-conflicts.md).
+[Two fresh borrows](rustviz-plugin/steps/28-fresh.md) can supply
+one reference. In [either](rustviz-plugin/steps/28/either_owner.rs)
+follow the two tips of the dashed arrow after `show`. Only one tip
+belongs to each way. Why can you read `a` just above that call?
+[Assigning a choice](rustviz-plugin/steps/29-stored.md) can
+drop a previous value. In [replace](rustviz-plugin/steps/29/replace_a_value.rs),
+trace the String in `s`. Which leg gives it back?
+A thin grey line holds the result of the expression until the
+assignment. In [assignment](rustviz-plugin/steps/29/first_receipt.rs)
+`s` stays empty, so the grey line fits in its column. In `binding`,
+does `s` get its String before or after `b` goes out of scope?
+In [flip](rustviz-plugin/steps/29/flip.rs) point at `r` before
+each literal and after the assignment. What changes on L12?
+See [when a name gets the new value](rustviz-plugin/steps/29-receipts.md).
+In [back, close and replace](rustviz-plugin/steps/29/a_column_for_the_result.rs)
+point at the grey heading in each function. Why does `back`
+need two columns even though it drops no String at the assignment?
+In [add_size](rustviz-plugin/steps/29/until_its_turn.rs) follow
+the first arrow on L7. Why can `push` reserve a mutable borrow
+even though `size` still needs `r`?
+
+[A choice can supply an argument](rustviz-plugin/steps/30-arguments.md).
+In [either](rustviz-plugin/steps/30/take_a_choice.rs) both arrows
+go to `take`. At the transfer the value leaves its name. The call
+waits for the arm to close and for any further arguments.
+In [refill](rustviz-plugin/steps/30/refill_argument.rs) can the old
+String in `s` still be there when `s` gets `u`?
+
+[A first address](rustviz-plugin/steps/31-addresses.md) can
+come from a separate assignment. In [one and two](rustviz-plugin/steps/31/one_or_two_writes.rs)
+point at each arrow into `r`. Which left token does it underline?
+In which function could you use `r` in a new line inside the arm?
+
+A [temporary tested by its variant](rustviz-plugin/steps/32-tested.md)
+has a grey line too when its type needs dropping. In [first](rustviz-plugin/steps/32/two_endings.rs)
+both legs end in triangles. Only one drop belongs to each way.
+In [second](rustviz-plugin/steps/32/one_ending.rs) both ways
+share a single drop. Which one can drop the result before `take`?
+
+A [single wildcard](rustviz-plugin/steps/33-mentions.md) can
+mention a name without reading it. In [after](rustviz-plugin/steps/33/already_gone.rs)
+the String has already moved. In [before](rustviz-plugin/steps/33/still_needed.rs)
+follow the reference instead. When could you borrow `s` mutably?
+
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).
 Read left to right between the rings, in source order. Without `else`,
 the right leg skips the block. In a `match` follow the order of
 the patterns. Take the same leg in every column with those rings.
-A bare fork on the right belongs to no variable. Follow it to see
-a choice that needs no split on a variable, possibly inside a leg.
+If no column brings the legs together, look for a
+[bare fork](rustviz-plugin/steps/34-joins.md) at the right.
+Nothing changes hands on it. It can lead to another one inside a leg.
+In [choose](rustviz-plugin/steps/23/choose_one.rs), `z` starts at
+a dot on each leg and has just a lower ring. Below that ring, `z`
+holds a String whichever way you came.
 The stroke below the join answers for all ways through it. A hollow
 triangle marks a drop on some ways, a filled triangle a drop on every
 way through that dot. Point to a leg to follow it across the columns.
 Tap to keep the choice, tap again to release it or press Escape to clear.
 A hollow triangle gets a ring if all the selected ways reach the dot
 and drop there. The permissions below the join stay the same.
+[Printing](rustviz-plugin/steps/39-paper.md) shows all ways again,
+even when you have pinned one on screen.
+A line on an arm answers for a new statement in that arm.
+Beside the other arm’s code the connection goes pale. At
+[the closing brace](rustviz-plugin/steps/35/ink_on_arms.rs)
+follow the side of the block where you want to add a statement.
+For a call and a choice ending on different lines, see
+[which parenthesis closes what](rustviz-plugin/steps/35-with-16.md).
 In [messages](rustviz-plugin/steps/22/messages.rs), follow the result
 of `start` into a variable borrowed by `exclaim` in the caller.
 
-Functions using projections, loops, guards, closures or unsupported
+The [combined rule](rustviz-plugin/steps/36-with-19.md) applies
+per function. For example, a call may take a mutable borrow inside
+a choice. A local mutable reference and a choice in the same
+function are still outside.
+In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
+compare the line of `price` under the lower ring. The two declarations
+[end on different rows](rustviz-plugin/steps/38-ink.md).
+
+Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
-file can still be drawn. A `// rustviz: skip` on a binding or a function
-silently omits that function's whole timeline.
+file can still be drawn. A `// rustviz: skip` on a function leaves out its
+drawing. On a `let` it requests omission of that variable. All
+variables needed for a surviving explanation stay. `// rustviz: hide`
+means the same thing as `// rustviz: skip`. Both keep all the code.
+See the [author rules](rustviz-plugin/steps/15-excerpts.md).
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)
@@ -389,9 +493,9 @@ with the snippet.
 
 ## Security
 
-The playground compiles untrusted Rust source. Snippets are compiled as a
-dependency-free library crate, so they can't run code at compile time
-without a rustc bug, but rustc is a large attack surface: every request runs
+The playground compiles untrusted Rust source. It checks a fresh
+dependency-free package, as a program for an entry point and otherwise
+as a library. It never runs the submitted program. Every request runs
 in a per-request sandbox (Cloud Run's `sandbox do` in production, a locked-
 down container locally). The full threat model and operator
 checklist are in [`playground/SECURITY.md`](playground/SECURITY.md). Report findings to

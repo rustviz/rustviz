@@ -6,11 +6,22 @@ use crate::steps::words::{Borrowing, Claim};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    ResultColumn(usize),
+    TestColumn(usize),
+    /// The same call can have two alternative ends at one brace.
+    TestEnd(usize, Option<usize>),
     Fixed(Slot),
+    Scope(Slot),
     Event(Id),
     /// A branching page identifies the marked occurrence in each
     /// participating visit, never a receipt taken from another visit.
     At(usize),
+    /// The borrow occurrence, with its return on the same mark.
+    DirectAt(usize),
+    /// The borrowing occurrence and the anchor of this return.
+    ReleaseAt(usize, usize),
+    /// One returning call, followed by its two possible issue sites.
+    OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
     Element(Id, usize),
@@ -19,6 +30,8 @@ pub(super) enum Fact {
     Direct(Id, Id),
     /// Index in Shared::ends.
     Release(Id),
+    /// Run of ends on an intermediate pointer’s closing dot.
+    Storage(Id, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -51,8 +64,20 @@ impl Word {
 pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
+    pub scope: Option<(Site, Word)>,
     pub invalid: Option<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
+    // Rows after the first and up to the last of each pair lie
+    // between a change's mark and the change itself.
+    pub unsettled: Vec<(usize, usize)>,
+}
+
+impl Column {
+    pub fn result(&self) -> bool {
+        self.heading
+            .first()
+            .is_some_and(|word| matches!(word.fact, Fact::ResultColumn(_) | Fact::TestColumn(_)))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,17 +86,56 @@ pub(super) enum Brush {
     Double,
     Hidden,
     Missing,
+    /// A result between supply and consumption, with no editable name.
+    Waiting,
     /// Only the ways, with no associated binding or permission.
     Control,
 }
 
+impl Brush {
+    /// A common stroke answers for all the visits it carries. This
+    /// also applies after a dot which leaves the place untouched.
+    pub fn meet(self, other: Self) -> Self {
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Self::Full, Self::Double) | (Self::Double, Self::Full) => Self::Double,
+            (Self::Missing, Self::Full | Self::Double)
+            | (Self::Full | Self::Double, Self::Missing) => Self::Missing,
+            _ => unreachable!("different kinds of column"),
+        }
+    }
+}
+
 pub(super) struct Dot {
     pub slot: Slot,
-    // A new value must not merge into the previous dot.
-    pub installs: bool,
+    // The receipt can share the supplier's caption. Its own event
+    // still dates the installation and prevents a merge backwards.
+    pub install: Option<Id>,
+    // This dot is an access to the contents, not a transfer of
+    // the pointer kept in this column.
+    pub through: bool,
     pub words: Vec<Word>,
     pub drop: Option<Id>,
     pub after: Option<Brush>,
+}
+
+impl Dot {
+    // All the dates paid by this dot, before merging visits or tracks.
+    // A single fact can cover several operations. Conversely the
+    // supplier of a saved value need not share its installation.
+    pub fn dates(&self) -> impl Iterator<Item = Fact> + '_ {
+        self.install
+            .into_iter()
+            .chain(self.drop)
+            .map(Fact::Event)
+            .chain(self.words.iter().flat_map(|w| {
+                let (issue, end) = match w.fact {
+                    Fact::Direct(i, r) => (Some(Fact::Event(i)), Some(Fact::Release(r))),
+                    _ => (None, None),
+                };
+                std::iter::once(w.fact).chain(issue).chain(end)
+            }))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,8 +159,11 @@ pub(super) struct Arrow {
 impl Arrow {
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
-            Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
-            Claim::FieldBorrow { .. } | Claim::Borrow { .. } | Claim::Release { .. } => {
+            Claim::CallBorrow { access, .. }
+            | Claim::Returned { access, .. }
+            | Claim::Borrow { access, .. }
+            | Claim::Release { access, .. } => Some(access),
+            Claim::FieldBorrow { .. } | Claim::Away { .. } | Claim::SelectedEnd(_) => {
                 Some(Borrowing::SHARED)
             }
             _ => None,
@@ -117,6 +184,14 @@ pub(super) struct Moment {
 }
 
 impl Moment {
+    pub fn column_input(&self, call: Id, row: usize) -> Option<&Arrow> {
+        self.arrow.as_ref().filter(|arrow| {
+            self.row == row
+                && arrow.to == Port::Function(call)
+                && matches!(arrow.from, Port::Column(_))
+        })
+    }
+
     // Each payment for a construction occupies its own track. A
     // direct last payment may already contain the final receipt.
     pub fn construction(&self) -> bool {
@@ -151,10 +226,11 @@ pub(super) struct Interval {
 
 pub(super) struct Body {
     pub owner: u32,
-    pub instance: Option<String>,
     pub top: usize,
     pub bottom: usize,
     pub columns: Vec<Column>,
+    // The remaining columns retain their original slot numbers.
+    pub omitted: std::collections::BTreeSet<Slot>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub tokens: Vec<(Site, Port)>,
     pub moments: Vec<Moment>,

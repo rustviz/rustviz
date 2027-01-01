@@ -9,8 +9,8 @@ import axios from 'axios';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 import ErrorCard from './ErrorCard';
 import { exampleGroups } from './examples';
-import { get as cacheGet, put as cachePut, isSvgPair } from './svgCache';
-import { normalizeCode } from './normalizeCode';
+import { get as cacheGet, put as cachePut, isSvgPair, type SvgPair } from './svgCache';
+import { sameMenuEntry } from './menu';
 import { codeFromHash } from './linkCode';
 import {
   codeForSelection,
@@ -135,7 +135,9 @@ class Editor {
     });
     const initial_state = EditorState.create({
       doc: code,
-      extensions: [...extensions, updateListener, this.themeSlot.of(editorTheme(theme))],
+      // Preserve a lone CR, which would otherwise become a new line.
+      // rustc itself normalizes any CRLF in the resulting string.
+      extensions: [EditorState.lineSeparator.of('\n'), ...extensions, updateListener, this.themeSlot.of(editorTheme(theme))],
     });
     this.view = new EditorView({ state: initial_state, parent: editorContainer });
   }
@@ -335,24 +337,31 @@ const Description: React.FC = () => (
     <h3>Annotation markers</h3>
     <ul>
       <li>
-        <code>// rustviz: skip</code> on a <code>let</code> or <code>fn</code>{' '}
-        line leaves the source visible and skips the whole function’s timeline.
+        <code>// rustviz: skip</code> on a function heading keeps the code
+        and leaves out its timeline. On a <code>let</code> it asks to leave
+        out that variable. If another explanation needs it, it stays.
       </li>
       <li>
-        <code>// rustviz: hide</code> on a function heading also hides its
-        source lines unless they share a line with other code.
+        <code>// rustviz: hide</code> means the same thing as{' '}
+        <code>// rustviz: skip</code>. Both keep the code and its line
+        numbers.
       </li>
     </ul>
     <h3>Known limitations</h3>
     <p>
       This lesson covers simple moves and copies of <code>String</code>,{' '}
       integers, <code>f32</code>, <code>f64</code>, <code>char</code>,{' '}
-      <code>bool</code> and <code>()</code>. It checks the program with
+      <code>bool</code> and <code>()</code>. It also shows shared borrows,
+      calls, simple uses of <code>println!</code> and whole values such as
+      tuples, structs, enums, boxes and vectors. It checks the program with
       the Rust compiler without running it.
     </p>
     <p>
-      Functions with borrows, branches, loops, closures or macros such as{' '}
-      <code>println!</code> may have no timeline. Look for the explanation
+      A thick dashed arrow shows a mutable borrow. A star on a dot
+      marks a read or write through a reference. Hover over a line
+      between statements to see which uses are allowed there.
+      Functions with field access, branches, loops or
+      closures may have no timeline. Look for the explanation
       beside the diagram. Other functions in the file can still be drawn.
     </p>
     <p>
@@ -563,10 +572,9 @@ const ExamplePicker: React.FC<ExamplePickerProps> = ({ selection, userExamples, 
 };
 
 function selectionMatchingCode(code: string): Selection {
-  const norm = normalizeCode(code);
   for (let chapter = 0; chapter < exampleGroups.length; chapter++) {
     const index = exampleGroups[chapter].examples.findIndex(
-      ex => normalizeCode(ex.code) === norm);
+      ex => sameMenuEntry(ex.code, code));
     if (index >= 0) return { kind: 'preloaded', chapter, index };
   }
   return DEFAULT_SELECTION;
@@ -585,14 +593,16 @@ function onResizeDrag(dragging: boolean): void {
   if (!dragging) uiEvent('panel_resize');
 }
 
+// One submission owns both panels and every note, or its error.
+type Display =
+  | { state: 'starting' | 'loading' | 'edited' }
+  | { state: 'failed'; code: string; message: string; kind: string | null }
+  | { state: 'ready'; code: string; page: SvgPair };
+
 const App: React.FC = () => {
-  const [isLoading, setIsLoading] = useState(false);
-  const [isErr, setErr] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  // Server-reported failure kind (X-RustViz-Error-Kind: "does-not-compile",
-  // "unsupported", ...) and the code that produced it, for the error card.
-  const [errorKind, setErrorKind] = useState<string | null>(null);
-  const [errorCode, setErrorCode] = useState('');
+  const [display, setDisplay] = useState<Display>({ state: 'starting' });
+  const isLoading = display.state === 'loading';
+  const inflightRef = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   // Colour theme. index.html already applied the saved one before first
   // paint; only an explicit choice is saved, so a viewer who never picks
@@ -609,12 +619,6 @@ const App: React.FC = () => {
     saveTheme(t);
     uiEvent('theme_change', t);
   };
-  const [code_svg, setCodeSvg] = useState<string | null>(null);
-  const [notes, setNotes] = useState<string[]>([]);
-  const [timeline_svg, setTimelineSvg] = useState<string | null>(null);
-  // The program the shown panels were rendered from (names the figure in
-  // the usage log; unused when telemetry is off).
-  const [renderedCode, setRenderedCode] = useState<string | null>(null);
 
   // Persisted user examples + the current selection. Both hydrated
   // from localStorage on first render (useState initializer runs once)
@@ -674,11 +678,16 @@ const App: React.FC = () => {
   const runExample = (code: string): string | undefined => {
     const sel = selectionRef.current;
     if (sel.kind === 'user') return 'user';
-    const shown = normalizeCode(codeForSelection(sel, userExamplesRef.current));
-    return shown === code ? exampleLabel(sel) : undefined;
+    const shown = codeForSelection(sel, userExamplesRef.current);
+    return sameMenuEntry(shown, code) ? exampleLabel(sel) : undefined;
   };
 
   const handleEditorChange = (code: string, charsChanged: number) => {
+    // An edit retires the previous answer even if its request or
+    // cache lookup has not returned yet.
+    inflightRef.current?.abort();
+    inflightRef.current = null;
+    setDisplay({ state: 'edited' });
     noteEdit(code, charsChanged);
     const sel = selectionRef.current;
     const examples = userExamplesRef.current;
@@ -725,121 +734,54 @@ const App: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Tracks the AbortController of the in-flight /submit-code request,
-  // if any. When a fresh request starts (Generate clicked OR a new
-  // example picked from the dropdown mid-loading) we abort the
-  // previous one and stash this controller so any later response from
-  // the now-stale request can be ignored. Without this, two rapid
-  // requests could race and the LATER-resolving one (which is older,
-  // because we don't control network ordering) would overwrite the
-  // newer result.
-  const inflightRef = useRef<AbortController | null>(null);
-
   const handleClick = async () => {
     if (!editor) return;
 
     inflightRef.current?.abort();
-    const controller = new AbortController();
-    inflightRef.current = controller;
+    const request = new AbortController();
+    inflightRef.current = request;
+    setDisplay({ state: 'starting' });
 
-    // Strip trailing-on-each-line whitespace before hashing and
-    // POSTing. The editor often gets terminal-pasted snippets with
-    // invisible right-padding, which would otherwise miss the
-    // dropdown / user-side cache and force an API round-trip for
-    // visually-identical input.
-    const code = normalizeCode(editor.getCurrentCode());
-
-    // Cache lookup before we set the spinner. If we've rendered this
-    // exact source before — either at build time (any dropdown
-    // example) or earlier in this browser (any user-edited snippet
-    // they've already Generated once) — show it instantly with no
-    // /submit-code round-trip and no "compile server is waking up"
-    // message.
+    // Use the very same text for the editor, lookup and request.
+    const code = editor.getCurrentCode();
     const run = runStarted(code, runExample(code));
-    const cached = await cacheGet(code);
+    const cached = await cacheGet(code).catch(() => null);
+    if (inflightRef.current !== request) return;
     if (cached) {
-      // A newer request might have started between the await above
-      // and now; honour it.
-      if (inflightRef.current !== controller) return;
-      setCodeSvg(cached.code_panel);
-      setTimelineSvg(cached.timeline_panel);
-      setNotes(cached.notes);
-      setRenderedCode(code);
-      setErr(false);
-      setIsLoading(false);
+      setDisplay({ state: 'ready', page: cached, code });
       runFinished(run, { cached: true });
       return;
     }
 
-    setIsLoading(true);
-
+    setDisplay({ state: 'loading' });
     try {
       const response = await axios.post(`${API_BASE}/submit-code`, { code }, {
-        signal: controller.signal,
+        signal: request.signal,
         headers: submitHeaders(),
       });
-      // A newer request was started while we were waiting; whoever
-      // started it owns the UI now. Drop this response on the floor.
-      if (inflightRef.current !== controller) return;
-
+      if (inflightRef.current !== request) return;
       runFinished(run, { status: response.status });
-      if (response.status === 200 && !isSvgPair(response.data)) {
-        setError('This page needs a matching RustViz server. Please reload and try again.');
-        setErrorKind(null);
-        setErrorCode(code);
-        setErr(true);
-      } else if (response.status === 200) {
-        setCodeSvg(response.data.code_panel);
-        setTimelineSvg(response.data.timeline_panel);
-        setNotes(response.data.notes);
-        setRenderedCode(code);
-        setErr(false);
-        // Memoize so a re-run of the same snippet is instant. Fire-
-        // and-forget — a localStorage write failure here doesn't
-        // affect the rendering the user is about to see.
-        void cachePut(code, {
-          code_panel: response.data.code_panel,
-          timeline_panel: response.data.timeline_panel,
-          notes: response.data.notes,
-        });
+      if (response.status === 200 && isSvgPair(response.data)) {
+        setDisplay({ state: 'ready', page: response.data, code });
+        void cachePut(code, response.data).catch(() => {});
       } else {
-        console.error('Error:', response.statusText);
-        setError(String(response.data));
-        setErrorKind(null);
-        setErrorCode(code);
-        setErr(true);
+        const message = 'This page needs a matching RustViz server. Please reload and try again.';
+        setDisplay({ state: 'failed', message, code, kind: null });
       }
     } catch (error) {
-      // We aborted this request because a newer one started; not an
-      // actual error from the user's perspective.
-      if (axios.isCancel(error) || controller.signal.aborted) return;
-      if (inflightRef.current !== controller) return;
-
+      if (inflightRef.current !== request) return;
       if (axios.isAxiosError(error) && error.response) {
         const data = error.response.data;
-        const message = typeof data === 'string' ? data : JSON.stringify(data);
-        setError(message);
-        const kind = error.response.headers?.['x-rustviz-error-kind'];
-        setErrorKind(typeof kind === 'string' ? kind : null);
-        runFinished(run, {
-          status: error.response.status,
-          errorKind: typeof kind === 'string' ? kind : null,
-          message,
-        });
+        const message = (typeof data === 'string' ? data : JSON.stringify(data)) ||
+          'RustViz didn’t return a page. Please try again.';
+        const header = error.response.headers?.['x-rustviz-error-kind'];
+        const kind = typeof header === 'string' ? header : null;
+        setDisplay({ state: 'failed', message, code, kind });
+        runFinished(run, { status: error.response.status, errorKind: kind, message });
       } else {
-        setError('An unexpected error occurred');
-        setErrorKind(null);
+        const message = 'RustViz couldn’t reach the compiler. Please try again.';
+        setDisplay({ state: 'failed', message, code, kind: null });
         runFinished(run, { network: true });
-      }
-      setErrorCode(code);
-      console.error('An error occurred:', error);
-      setErr(true);
-    } finally {
-      // Only the current (latest) request's resolution should toggle
-      // off the loading state — older aborted requests must not
-      // race-clear loading while a newer one is still running.
-      if (inflightRef.current === controller) {
-        setIsLoading(false);
       }
     }
   };
@@ -857,7 +799,7 @@ const App: React.FC = () => {
     const release = helpers('ex2');
     figuresChanged();
     return release;
-  }, [code_svg, timeline_svg, isErr]);
+  }, [display]);
 
   // Switch to a different example (preloaded or user-created).
   // Setting selection + pushing the new code into the editor are both
@@ -981,7 +923,13 @@ const App: React.FC = () => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const code = await file.text();
+    let code: string;
+    try {
+      code = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer());
+    } catch {
+      window.alert('RustViz couldn’t read this file as UTF-8. The editor hasn’t changed.');
+      return;
+    }
     const stem = file.name.replace(/\.rs$/i, '');
     const created: UserExample = {
       id: newId(),
@@ -1182,14 +1130,15 @@ const App: React.FC = () => {
               </p>
             </div>
           )}
-          {/* Keep the previous render visible while a fresh one is in
-              flight — losing it on every Generate click feels worse
-              than briefly showing stale arrows. */}
-          {isErr && error ? (
-            <ErrorCard err_string={error} kind={errorKind} code={errorCode} />
-          ) : (
+          {display.state === 'edited' && (
+            <p className="rv-note">The code has changed. Choose Generate Visualization to draw it.</p>
+          )}
+          {display.state === 'failed' && (
+            <ErrorCard err_string={display.message} kind={display.kind} code={display.code} />
+          )}
+          {display.state === 'ready' && (
             <div className="viz-content">
-              {notes.map(note => (
+              {display.page.notes.map(note => (
                 <p className="rv-note" key={note}>
                   {note.split(/(`[^`]+`)/).map((part, index) =>
                     index % 2 ? <code dir="auto" key={index}>{part.slice(1, -1)}</code> : part
@@ -1199,15 +1148,15 @@ const App: React.FC = () => {
               <div className="flex-container vis_block">
                 <div
                   className="ex2 code_panel"
-                  dangerouslySetInnerHTML={{ __html: code_svg ?? '' }}
+                  dangerouslySetInnerHTML={{ __html: display.page.code_panel }}
                 />
                 <div
                   className="ex2 tl_panel"
                   data-rv-figure-id={
-                    TELEMETRY_ENABLED && renderedCode !== null ? figureIdFor(renderedCode) : undefined
+                    TELEMETRY_ENABLED ? figureIdFor(display.code) : undefined
                   }
                   style={{ width: 'auto' }}
-                  dangerouslySetInnerHTML={{ __html: timeline_svg ?? '' }}
+                  dangerouslySetInnerHTML={{ __html: display.page.timeline_panel }}
                 />
               </div>
             </div>

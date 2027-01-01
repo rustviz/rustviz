@@ -57,7 +57,7 @@ impl Lifetimes {
 
     // Still visit everything under the outer &, including a lifetime
     // binder or const argument that disappears through a type alias.
-    fn outer(&mut self, syntax: &hir::Ty<'_>, ty: &Kind) -> Check<Option<Name>> {
+    fn outer(&mut self, tcx: TyCtxt<'_>, syntax: &hir::Ty<'_>, ty: &Kind) -> Check<Option<Name>> {
         let (inside, name) = if ty.is_reference() {
             let hir::TyKind::Ref(lt, t) = syntax.kind else {
                 return Err((Type, syntax.span));
@@ -66,7 +66,7 @@ impl Lifetimes {
         } else {
             (syntax, None)
         };
-        if let ControlFlow::Break(at) = WrittenTypes.visit_ty_unambig(inside) {
+        if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_ty_unambig(inside) {
             return Err((Type, at));
         }
         Ok(name)
@@ -94,6 +94,7 @@ impl Lifetimes {
 
 pub(super) fn signature(
     tcx: TyCtxt<'_>,
+    file: &File,
     d: LocalDefId,
     root: Option<&mut BTreeSet<BytePos>>,
 ) -> Check<(Kind, Signature)> {
@@ -143,14 +144,14 @@ pub(super) fn signature(
             // A parent lifetime can supply an input directly or
             // connect two other names through the parent's bounds.
             lifetimes.generics(imp.generics)?;
-            if let ControlFlow::Break(at) = WrittenTypes.visit_ty_unambig(imp.self_ty) {
+            if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_ty_unambig(imp.self_ty) {
                 return Err((Type, at));
             }
             let ty = tcx.type_of(parent).instantiate_identity().skip_norm_wip();
             if !matches!(ty.kind(),ty::Adt(def,args) if def.did().is_local() && args.is_empty()) {
                 return Err((Type, imp.self_ty.span));
             }
-            kind(tcx, d, ty, imp.self_ty.span)?;
+            kind(tcx, file, d, ty, imp.self_ty.span)?;
             if receiver || sig.decl.implicit_self().has_implicit_self() {
                 let token = first.map_or(sig.span, |p| p.pat.span);
                 receiver_type = Some((ty, root.is_some(), token));
@@ -196,9 +197,9 @@ pub(super) fn signature(
     }
     let mut inputs = vec![];
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        inputs.push(lifetimes.outer(syntax, &kind(tcx, d, t, syntax.span)?)?);
+        inputs.push(lifetimes.outer(tcx, syntax, &kind(tcx, file, d, t, syntax.span)?)?);
     }
-    let result = kind(tcx, d, signature.output(), sig.decl.output.span())?;
+    let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
     if result.is_mutable_reference() {
         return Err((Type, sig.decl.output.span()));
     }
@@ -229,7 +230,7 @@ pub(super) fn signature(
         }
     }
     let output = match sig.decl.output {
-        hir::FnRetTy::Return(syntax) => lifetimes.outer(syntax, &result)?,
+        hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
         _ => None,
     };
     if lifetimes.used != lifetimes.declared {

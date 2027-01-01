@@ -14,11 +14,14 @@ mod branch;
 mod describe;
 mod layout;
 mod model;
+mod project;
 mod svg;
 
 pub(super) struct Page<'a> {
     pub code_panel: String,
     pub timeline_panel: String,
+    // Bytes written for each nonempty body, before JSON quoting.
+    pub group_bytes: Vec<(usize, u32)>,
     pub height: usize,
     pub notes: Vec<String>,
     pub inventory: Vec<Entry<'a>>,
@@ -30,49 +33,77 @@ pub(super) struct Entry<'a> {
     pub name: &'a str,
     pub heading: Site,
     #[serde(flatten)]
-    pub decision: &'a Decision,
+    pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
 }
 
-// All geometry uses physical rows. Convert dates to the consecutive
-// numbers the reader sees only at the point of composing an answer.
-struct Lines(Vec<usize>);
+// Disjoint blocks can declare functions with the same printed
+// path. Include the other visible declarations even when their
+// drawings have no notice. A skip leaves its heading in the text.
+struct Headings<'a> {
+    names: BTreeMap<&'a str, usize>,
+    rows: BTreeMap<(&'a str, usize), usize>,
+}
 
-impl Lines {
-    fn new(file: &File) -> Self {
-        let mut n = 0;
-        let mut rows = vec![0];
-        for i in 1..=file.lines.len() {
-            if file.hidden.contains(&i) {
-                rows.push(0);
-            } else {
-                n += 1;
-                rows.push(n);
-            }
+impl<'a> Headings<'a> {
+    fn new(records: &'a [Record]) -> Self {
+        let mut titles = Self {
+            names: BTreeMap::new(),
+            rows: BTreeMap::new(),
+        };
+        for r in records {
+            *titles.names.entry(&r.name).or_default() += 1;
+            *titles.rows.entry((&r.name, r.heading.first)).or_default() += 1;
         }
-        Self(rows)
+        titles
     }
 
-    fn number(&self, line: usize) -> usize {
-        self.0[line]
+    fn name(&self, file: &File, r: &Record) -> String {
+        let name = r.name.as_str();
+        if self.names[name] == 1 {
+            return name.to_owned();
+        }
+        let row = r.heading.first;
+        if self.rows[&(name, row)] == 1 {
+            return format!("{name} (L{row})");
+        }
+        let start = file.lines[r.heading.first - 1];
+        let col = file.text[start..r.heading.start].encode_utf16().count() + 1;
+        format!("{name} (L{row}, C{col})")
     }
 }
 
+#[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
-    let lines = Lines::new(file);
+    offer(file, records, &BTreeMap::new())
+}
+
+pub(super) fn offer<'a>(
+    file: &File,
+    records: &'a [Record],
+    limits: &BTreeMap<u32, Decision>,
+) -> Page<'a> {
+    let headings = Headings::new(records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
     let mut groups: BTreeMap<Notice, Vec<String>> = BTreeMap::new();
-    let mut counts = BTreeMap::<_, usize>::new();
     for r in records {
-        *counts.entry(r.heading.start).or_default() += 1;
-    }
-    for r in records {
-        let notice = match &r.decision {
+        let decision = file
+            .author
+            .owners
+            .get(&r.owner)
+            .or_else(|| limits.get(&r.owner))
+            .copied()
+            .unwrap_or(r.decision);
+        let notice = match decision {
             Decision::Author { .. } => None,
             Decision::Outside => Some(r.outside_notice()),
             Decision::Crowded { .. } => Some(Notice::Crowded),
+            Decision::TooLarge {
+                dimension: "page" | "marks",
+                ..
+            } => Some(Notice::PageLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (
@@ -81,13 +112,24 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut body = match h.single() {
-                        Some(path) => describe::body(file, &lines, r.owner, r.heading, f, path),
-                        None => branch::describe(file, &lines, r.owner, r.heading, f, h),
+                    let body = match h.single() {
+                        Some(path) => {
+                            let mut b = describe::body(
+                                file,
+                                r.owner,
+                                r.heading,
+                                f,
+                                path,
+                                &branch::Plan::default(),
+                            );
+                            if let Some(mut request) = project::Request::new(file, f, &b) {
+                                request.observe(path, &b);
+                                request.apply(&mut b);
+                            }
+                            b
+                        }
+                        None => branch::describe(file, r.owner, r.heading, f, h),
                     };
-                    if counts[&r.heading.start] > 1 {
-                        body.instance = Some(r.name.clone());
-                    }
                     bodies.push(body);
                     None
                 }
@@ -95,14 +137,17 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
             },
         };
         if let Some(reason) = notice {
-            groups.entry(reason).or_default().push(r.name.clone());
+            groups
+                .entry(reason)
+                .or_default()
+                .push(headings.name(file, r));
         }
         inventory.push(Entry {
             owner: r.owner,
             name: &r.name,
             heading: r.heading,
-            decision: &r.decision,
-            drawn: matches!(r.decision, Decision::Inside) && notice.is_none(),
+            decision,
+            drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
         });
     }
@@ -110,11 +155,12 @@ pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
         .into_iter()
         .map(|(reason, names)| reason.say(&names))
         .collect();
-    let scene = layout::place(&lines, bodies);
-    let (code_panel, timeline_panel) = svg::draw(file, &lines, &scene);
+    let scene = layout::place(file, bodies);
+    let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene);
     Page {
         code_panel,
         timeline_panel,
+        group_bytes,
         height: scene.height,
         notes,
         inventory,

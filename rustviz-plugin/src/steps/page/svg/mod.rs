@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String) {
+pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -20,11 +20,14 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
                 .push((fig.body.owner, p));
         }
     }
-    let (source, first) = code::panel(file, lines, scene, &css, &links);
+    let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, lines, first);
+    let index = Index::new(file, first);
+    let mut bytes = Vec::new();
     for fig in &scene.figures {
+        let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
+        let content = panel.len();
         let mut a = Artist {
             links: &links,
             out: &mut panel,
@@ -33,10 +36,14 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
             serial: 0,
         };
         a.paint();
+        let nonempty = panel.len() > content;
         panel.push_str("</g>");
+        if nonempty {
+            bytes.push((panel.len() - start, fig.body.owner));
+        }
     }
     panel.push_str("</svg>");
-    (source, panel)
+    (source, panel, bytes)
 }
 
 fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
@@ -45,11 +52,9 @@ fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
     )
 }
 
-// XML 1.0 cannot contain a literal NUL, for example in a Rust
-// comment. Keep one visible code point at every such position.
 fn xml(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
+    for c in raw.chars().map(crate::steps::file::xml_char) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -59,8 +64,6 @@ fn xml(raw: &str) -> String {
             '\t' => out.push_str("&#9;"),
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
-            '\0'..='\u{1f}' => out.push(char::from_u32(0x2400 + u32::from(c)).unwrap()),
-            '\u{fffe}' | '\u{ffff}' => out.push('\u{fffd}'),
             _ => out.push(c),
         }
     }
@@ -90,13 +93,12 @@ fn ink(p: Port) -> usize {
 // the difference once, including non-BMP characters on long rows.
 struct Index<'a> {
     file: &'a File,
-    lines: &'a Lines,
     first: Vec<usize>,
     extra: Vec<(usize, usize)>,
 }
 
 impl<'a> Index<'a> {
-    fn new(file: &'a File, lines: &'a Lines, first: Vec<usize>) -> Self {
+    fn new(file: &'a File, first: Vec<usize>) -> Self {
         let mut extra = vec![(0, 0)];
         let mut n = 0;
         for (start, c) in file.text.char_indices() {
@@ -105,12 +107,7 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self {
-            file,
-            lines,
-            first,
-            extra,
-        }
+        Self { file, first, extra }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -127,14 +124,13 @@ impl<'a> Index<'a> {
                 .get(line)
                 .map_or(self.file.text.len(), |n| n - 1);
             let lo = site.start.max(self.first[line - 1]);
-            let hi = site.end.min(end);
+            let hi = site
+                .end
+                .min(end)
+                .min(*self.file.author.ends.get(&line).unwrap_or(&end));
             if lo < hi {
                 let base = self.offset(start);
-                ranges.push([
-                    self.lines.number(line),
-                    self.offset(lo) - base,
-                    self.offset(hi) - base,
-                ]);
+                ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
             }
         }
         ranges
@@ -211,8 +207,6 @@ impl Artist<'_> {
             .join(" "));
         let json = xml(&serde_json::to_string(&details).unwrap());
         let owner = self.fig.body.owner;
-        let first = self.index.lines.number(first);
-        let last = self.index.lines.number(last);
         let id = self.serial;
         self.serial += 1;
         let extra = if kind == "fn" { " fn-trigger" } else { "" };
@@ -234,6 +228,11 @@ impl Artist<'_> {
     fn subject(&self, p: Port) -> String {
         let id = hash(self.fig.body.owner, p);
         let label = xml(&self.label(p));
+        if matches!(p, Port::Column(s) if self.fig.body.columns[s].result()) {
+            return format!(
+                r#"data-rv-var="{id}" data-rv-label="{label}" data-hash="{id}" style="--ink:var(--rv-arrow)""#
+            );
+        }
         let color = match p {
             Port::Function(i) => {
                 let site = self.fig.body.calls[&i].1;
@@ -248,17 +247,10 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
-        if let Some(name) = &fig.body.instance {
-            write!(
-                self.out,
-                r#"<text class="instance" x="{}" y="{}">{}</text>"#,
-                fig.left,
-                fig.header + 5,
-                xml(name)
-            )
-            .unwrap();
-        }
         for (slot, column) in fig.body.columns.iter().enumerate() {
+            if fig.body.omitted.contains(&slot) {
+                continue;
+            }
             let x = fig.x[slot];
             let y = fig.header + 5;
             let name = xml(&column.label);
@@ -268,7 +260,12 @@ impl Artist<'_> {
             } else {
                 self.attributes("header", fig.body.top, fig.body.top, &column.heading)
             };
-            write!(self.out,r#"<g {attrs} {who}><text class="label" x="{x}" y="{y}" text-anchor="middle">{name}</text></g>"#).unwrap();
+            let style = if column.result() {
+                r#" style="font-style:italic""#
+            } else {
+                ""
+            };
+            write!(self.out,r#"<g {attrs} {who}><text class="label" x="{x}" y="{y}" text-anchor="middle"{style}>{name}</text></g>"#).unwrap();
         }
         for s in &fig.lines {
             self.stroke(s);
@@ -278,6 +275,9 @@ impl Artist<'_> {
         }
         for a in &fig.arrows {
             self.arrow(a);
+        }
+        for t in &fig.stems {
+            self.stem(t);
         }
         for d in &fig.dots {
             self.dot(d);
@@ -307,48 +307,95 @@ impl Artist<'_> {
     }
 
     fn junction(&mut self, j: &Junction) {
-        let (x, a, b) = (j.x, j.start, j.end);
+        let (x, b) = (j.x, j.end);
+        let upper = j.before.map(|brush| (j.start.expect("upper ring"), brush));
         let who = self.lane(j.slot);
         for l in &j.legs {
             let attrs = self.leg("leg", l.ways);
             write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
-            self.segment("", j.before, (x, a), (l.x, a + j.shoulder), true);
-            self.segment("", l.after, (l.x, b - j.shoulder), (x, b), true);
+            // Close to a ring the ink is its own target. Widen only
+            // the outer part, where no transparent stroke can cover
+            // another leg. A short central ray has the least room.
+            let offset = if x == l.x && j.shoulder == 16 {
+                12
+            } else {
+                j.shoulder / 2
+            };
+            let mid = x.midpoint(l.x);
+            if let Some((a, before)) = upper {
+                let knee = (l.x, a + j.shoulder);
+                self.segment(
+                    "",
+                    before,
+                    false,
+                    (x, a),
+                    knee,
+                    Some([(mid, a + offset), knee]),
+                );
+            }
+            if let Some(after) = l.after {
+                let knee = (l.x, b - j.shoulder);
+                self.segment(
+                    "",
+                    after,
+                    false,
+                    knee,
+                    (x, b),
+                    Some([knee, (mid, b - offset)]),
+                );
+            }
             self.out.push_str("</g>");
         }
         let start = j.fork.test.start;
         let ways = masks(j.ways);
-        write!(self.out,r#"<g data-rv-kind="fork" {who} data-rv-choice="{start}"{ways} pointer-events="none" stroke="var(--ink)" fill="var(--rv-bg)" stroke-width="2"><circle cx="{x}" cy="{a}" r="5"/><circle cx="{x}" cy="{b}" r="5"/></g>"#).unwrap();
+        write!(self.out,r#"<g data-rv-kind="fork" {who} data-rv-choice="{start}"{ways} pointer-events="none" stroke="var(--ink)" fill="var(--rv-bg)" stroke-width="2">"#).unwrap();
+        if let Some((a, _)) = upper {
+            write!(self.out, r#"<circle cx="{x}" cy="{a}" r="5"/>"#).unwrap();
+        }
+        if j.legs.iter().any(|l| l.after.is_some()) {
+            write!(self.out, r#"<circle cx="{x}" cy="{b}" r="5"/>"#).unwrap();
+        }
+        self.out.push_str("</g>");
     }
 
     fn stroke(&mut self, s: &Stroke) {
         let who = self.lane(s.slot);
-        let (attrs, hit) = if let Some(g) = &s.gap {
-            let attrs = self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
-            (attrs + &masks(s.ways), true)
-        } else if self
-            .fig
-            .body
-            .branches
-            .as_ref()
-            .is_some_and(|b| b.legs.contains_key(&s.ways))
-        {
-            (self.leg("rail", s.ways), true)
-        } else {
-            (
+        let (attrs, hit) = match &s.purpose {
+            Purpose::Answer(g) => {
+                let attrs =
+                    self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
+                (attrs + &masks(s.ways), true)
+            }
+            Purpose::Scope => {
+                let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
+                let attrs =
+                    self.attributes("scope", site.first, site.last, std::slice::from_ref(word));
+                (attrs + &masks(s.ways), true)
+            }
+            _ if self
+                .fig
+                .body
+                .branches
+                .as_ref()
+                .is_some_and(|b| b.legs.contains_key(&s.ways)) =>
+            {
+                (self.leg("rail", s.ways), true)
+            }
+            _ => (
                 format!(
                     r#"data-rv-kind="connector" pointer-events="none"{}"#,
                     masks(s.ways)
                 ),
                 false,
-            )
+            ),
         };
         self.segment(
             &format!("{attrs} {who} "),
             s.brush,
+            matches!(s.purpose, Purpose::Answer(_) | Purpose::Settled),
             (s.x, s.start),
             (s.x, s.end),
-            hit,
+            hit.then_some([(s.x, s.start), (s.x, s.end)]),
         );
     }
 
@@ -356,33 +403,45 @@ impl Artist<'_> {
         &mut self,
         attrs: &str,
         brush: Brush,
+        full: bool,
         (x, a): (usize, usize),
         (y, b): (usize, usize),
-        hit: bool,
+        hit: Option<[(usize, usize); 2]>,
     ) {
         let (state, dash) = match brush {
             Brush::Full => ("full_privilege", ""),
             Brush::Double => ("partial_privilege", ""),
             Brush::Hidden => ("hidden", ""),
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
+            Brush::Waiting => ("result", ""),
             Brush::Control => ("control", ""),
+        };
+        let stroke = if brush == Brush::Waiting {
+            "var(--rv-arrow)"
+        } else {
+            "var(--ink)"
+        };
+        let ink = if full || matches!(brush, Brush::Control | Brush::Waiting) {
+            format!(r#"data-rv-state="{state}""#)
+        } else {
+            r#"opacity="0.32""#.into()
         };
         write!(
             self.out,
-            r#"<g {attrs}data-rv-state="{state}" stroke="var(--ink)" fill="none">"#
+            r#"<g {attrs}{ink} stroke="{stroke}" fill="none">"#
         )
         .unwrap();
-        if hit {
+        if let Some([(u, c), (v, d)]) = hit {
             write!(
                 self.out,
-                r#"<polyline class="hit" stroke-width="13" points="{x},{a} {y},{b}"/>"#
+                r#"<polyline class="hit" stroke-width="13" points="{u},{c} {v},{d}"/>"#
             )
             .unwrap();
         }
         if brush == Brush::Hidden {
             write!(self.out,r#"<polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="{x},{a} {y},{b}"/>"#).unwrap();
-        } else if matches!(brush, Brush::Full | Brush::Control) {
-            let width = if brush == Brush::Control { 2 } else { 5 };
+        } else if matches!(brush, Brush::Full | Brush::Control | Brush::Waiting) {
+            let width = if brush == Brush::Full { 5 } else { 2 };
             let cap = if x == y {
                 ""
             } else {
@@ -438,9 +497,14 @@ impl Artist<'_> {
                 .map(|id| format!(r#" data-rv-drop="true" data-rv-destruction="{id}""#))
         };
         let radius = if possible { 8 } else { 6 };
+        let fill = if d.item.after == Some(Brush::Waiting) {
+            "var(--rv-arrow)"
+        } else {
+            "var(--ink)"
+        };
         write!(
             self.out,
-            r#"<g {attrs} {who}{}><circle cx="{x}" cy="{y}" r="{radius}" fill="var(--ink)"/>"#,
+            r#"<g {attrs} {who}{}><circle cx="{x}" cy="{y}" r="{radius}" fill="{fill}"/>"#,
             drop.as_deref().unwrap_or("")
         )
         .unwrap();
@@ -459,6 +523,12 @@ impl Artist<'_> {
             )
             .unwrap();
         }
+        if d.item.through {
+            // Entirely above the arrow and beside the stem. Use
+            // strokes so the symbol never depends on font metrics.
+            let (cx, cy) = (x + 10, y - 10);
+            write!(self.out,r#"<path d="M {cx} {} v 8 M {} {} l 7 4 M {} {} l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>"#,cy-4,cx-3,cy-2,cx-3,cy+2).unwrap();
+        }
         self.out.push_str("</g>");
     }
 
@@ -474,6 +544,15 @@ impl Artist<'_> {
         write!(self.out,r#"<g {attrs} {who}><rect x="{}" y="{}" width="20" height="26" fill="transparent"/><text class="fn-sign" text-anchor="middle" x="{}" y="{}">ƒ</text></g>"#,s.x-10,s.y-13,s.x,s.y+6).unwrap();
     }
 
+    fn stem(&mut self, t: &At<Stem>) {
+        let who = self.subject(t.item.from);
+        let attrs = self.attributes("stem", t.row, t.row, std::slice::from_ref(&t.item.word))
+            + &masks(t.ways);
+        let (x, y) = (t.x, t.y);
+        let path = format!("{},{y} {x},{y}", x + 30);
+        write!(self.out,r#"<g {attrs} {who}><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="2" stroke-dasharray="5 3"/><circle cx="{x}" cy="{y}" r="5" fill="var(--rv-bg)" stroke="var(--rv-arrow)" stroke-width="2"/></g>"#).unwrap();
+    }
+
     fn arrow(&mut self, a: &At<Route>) {
         let arrow = &a.item.arrow;
         let who = self.subject(arrow.from);
@@ -483,7 +562,7 @@ impl Artist<'_> {
             + &masks(a.ways);
         let loan = arrow.loan();
         let event = match arrow.from {
-            _ if matches!(arrow.word.fact, Fact::Release(_)) => "end_borrow",
+            _ if matches!(arrow.word.fact, Fact::Release(_) | Fact::ReleaseAt(..)) => "end_borrow",
             _ if loan.is_some() => "borrow",
             Port::Caller => "init_ref_param",
             _ if matches!(

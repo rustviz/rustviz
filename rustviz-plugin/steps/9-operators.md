@@ -108,12 +108,26 @@ The flags, constants, widths, operand identities, operation and
 diagnostic must agree. A guard local is anonymous and has exactly its
 listed occurrences in the whole body, including cleanup. The pair has
 three. Each flag has two. Every arithmetic instruction, assertion and
-projected payload belongs to exactly one such sequence. Its earlier
+projected field belongs to exactly one such sequence. Its earlier
 steps can neither change a named value nor intervene in another
 operation. Replace the sequence by its final delivery using the original
 operands. This preserves the induction hypothesis, including ownership
 and the order of ordinary drops. It says nothing about the result's
 numerical value or whether execution reaches it.
+
+The delivery can follow the first access to a named operand.
+For `x op= y` the compiler walk records the implicit read of x
+at the first instruction using the left operand. In a checked
+addition, subtraction or multiplication this is the computation
+of the pair. In a signed division or remainder it is the comparison
+of the dividend with its minimum. On the pin, the borrow check
+of an arithmetic assertion consumes the flag. It does not consume
+the operands in its message. In all other admitted updates the
+operation itself first uses x. A use of y has already been staged.
+All the intervening reads of x observe the same receipt by the
+sequence check above. The read, computation and store retain that
+order even where the three belong to one instruction. No insertion
+is offered between them.
 
 ## Which row?
 
@@ -133,6 +147,6 @@ operands retain their ordinary marks.
 
 The [driver tests](check.rs) require identical histories with overflow
 checks on and off, including [signed and unsigned division](9/arithmetic.rs).
-The [instruction tests](../src/steps/lowered.rs) damage individual
+The [instruction tests](../src/steps/lowered.rs) alter individual
 guards. A [publication test](../src/steps/audit/tests.rs) charges
 one silent read twice.

@@ -4,7 +4,7 @@
 use super::*;
 use rustc_hir::{self as hir, ExprKind as E};
 use rustc_middle::ty;
-use rustc_span::Symbol;
+use rustc_span::{BytePos, Symbol};
 use std::collections::HashMap;
 
 struct Argument {
@@ -15,20 +15,73 @@ struct Argument {
 
 pub(super) struct SiteOfBuild {
     pub site: Site,
+    finish: usize,
     head: Site,
     // Node carrying an annotation and whether it is a callable ctor.
     named: Option<(hir::HirId, bool)>,
     inputs: Vec<Argument>,
     // For an installing tuple the assignment may supply either span.
-    direct: Option<(Place, Site, Site)>,
+    direct: Option<(Target, Site, Site)>,
+}
+
+// Between the initial run of '(' and final run of ')', the least
+// parenthesis depth is the number of pairs enclosing the entire
+// expression. E.g. ((A)(x)) reaches depth one between A and x.
+// A tuple needs one of those pairs for its own list of positions.
+fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let span = e.span;
+    let text = file.original_text(site(file, span)?).ok_or(Error::Source)?;
+    if !text.starts_with('(') {
+        return Ok(span);
+    }
+    let mut at = span.lo();
+    let mut tokens = vec![];
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        let start = at;
+        at = at + BytePos(t.len);
+        if !matches!(
+            t.kind,
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
+        ) {
+            tokens.push((t.kind, start, at));
+        }
+    }
+    let left = tokens.iter().take_while(|t| t.0 == K::OpenParen).count();
+    let right = tokens
+        .iter()
+        .rev()
+        .take_while(|t| t.0 == K::CloseParen)
+        .count();
+    let (mut depth, mut least) = (left, left);
+    for t in &tokens[left..tokens.len() - right] {
+        match t.0 {
+            K::OpenParen => depth += 1,
+            K::CloseParen => depth = depth.checked_sub(1).ok_or(Error::Source)?,
+            _ => (),
+        }
+        least = least.min(depth);
+    }
+    if depth != right {
+        return Err(Error::Source);
+    }
+    if matches!(e.kind, E::Tup(_)) {
+        least = least.checked_sub(1).ok_or(Error::Source)?;
+    }
+    let body = &tokens[least..tokens.len() - least];
+    let lo = body.first().ok_or(Error::Source)?.1;
+    let hi = body.last().ok_or(Error::Source)?.2;
+    Ok(span.with_lo(lo).with_hi(hi))
 }
 
 pub(super) fn locate(
     file: &File,
     e: &hir::Expr<'_>,
-    direct: Option<(Place, Site, Site)>,
+    direct: Option<(Target, Site, Site)>,
 ) -> Check<SiteOfBuild> {
     let outer = site(file, e.span)?;
+    let own = without_groups(file, e)?;
+    let finish = site(file, own)?.last;
     let argument = |a: &hir::Expr<'_>, label| {
         let expr = site(file, a.span.source_callsite())?;
         let immediate_row = match a.kind {
@@ -39,7 +92,10 @@ pub(super) fn locate(
                     kind: E::Lit(_), ..
                 },
             ) => token(file, a.span, false)?.first,
-            E::Tup([]) => expr.first,
+            E::Tup([]) => site(file, without_groups(file, a)?)?.first,
+            E::Block(..) | E::Assign(..) | E::AssignOp(..) if !a.span.from_expansion() => {
+                site(file, without_groups(file, a)?)?.last
+            }
             _ => expr.last,
         };
         Ok(Argument {
@@ -54,41 +110,11 @@ pub(super) fn locate(
             .collect::<Check<Vec<_>>>()
     };
     let (head, named, inputs) = match e.kind {
-        E::Tup(args) => {
-            // Recover the unmatched open at the first field
-            // separator. Ignore commas up to the written end of
-            // the argument, including ones inside macro calls.
-            use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-            let first_end = args
-                .first()
-                .ok_or(Error::Source)?
-                .span
-                .source_callsite()
-                .hi();
-            let mut at = e.span.lo();
-            let mut stack = vec![];
-            let mut head = None;
-            for t in tokenize(file.snippet(outer), FrontmatterAllowed::No) {
-                let end = at + rustc_span::BytePos(t.len);
-                match t.kind {
-                    K::OpenParen => stack.push(e.span.with_lo(at).with_hi(end)),
-                    K::CloseParen => {
-                        stack.pop().ok_or(Error::Source)?;
-                    }
-                    K::Comma if at >= first_end => {
-                        head = stack.pop();
-                        break;
-                    }
-                    _ => (),
-                }
-                at = end;
-            }
-            (
-                site(file, head.ok_or(Error::Source)?)?,
-                None,
-                positional(args)?,
-            )
-        }
+        E::Tup(args) => (
+            site(file, own.with_hi(own.lo() + BytePos(1)))?,
+            None,
+            positional(args)?,
+        ),
         E::Call(
             f @ hir::Expr {
                 kind: E::Path(ref q),
@@ -112,6 +138,7 @@ pub(super) fn locate(
     };
     Ok(SiteOfBuild {
         site: outer,
+        finish,
         head,
         named,
         inputs,
@@ -120,12 +147,17 @@ pub(super) fn locate(
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
-    pub(super) fn constant(&self, c: &mir::ConstOperand<'tcx>) -> Check<Option<Constant>> {
+    pub(super) fn constant(&self, c: &mir::ConstOperand<'tcx>) -> Check<Option<Immediate>> {
         // Only ground scalars and unit can supply an aggregate. In
         // particular, a &'static str constant has no such witness.
         let ty = c.const_.ty();
         if ty.is_ref() {
-            return Ok(None);
+            if !matches!(c.const_, mir::Const::Val(mir::ConstValue::Slice { .. }, _))
+                || !matches!(*ty.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str())
+            {
+                return Err(Error::Operand);
+            }
+            return Ok(Some(Immediate::String(site(self.file, c.span)?)));
         }
         if c.user_ty.is_some() {
             return Err(Error::Operand);
@@ -136,26 +168,26 @@ impl<'tcx> Machine<'_, 'tcx> {
             } else {
                 let int = c.const_.try_to_scalar_int().ok_or(Error::Operand)?;
                 let bits = int.to_bits(int.size());
-                let ty = lowered::classify(self.tcx, ty, c.span).map_err(|_| Error::Operand)?;
+                let ty = lowered::classify(self.tcx, self.file, ty, c.span)
+                    .map_err(|_| Error::Operand)?;
                 Literal::Scalar {
                     ty,
                     bits: format!("{bits:x}"),
                 }
             };
-        Ok(Some(Constant {
+        Ok(Some(Immediate::Ground(Constant {
             site: site(self.file, c.span)?,
             value,
-        }))
+        })))
     }
 
     fn shape(
         &self,
         syntax: &SiteOfBuild,
         kind: &mir::AggregateKind<'tcx>,
-        dst: Local,
+        ty: ty::Ty<'tcx>,
     ) -> Check<(Shape, HashMap<Symbol, usize>)> {
         let mut labels = HashMap::new();
-        let ty = self.body.local_decls[dst].ty;
         let constructor = match (kind, *ty.kind(), syntax.named) {
             (&mir::AggregateKind::Tuple, ty::Tuple(_), None) => Constructor::Tuple,
             (
@@ -195,7 +227,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if d.is_enum() {
                     Constructor::Variant {
                         index: index.index(),
-                        name: crate::steps::whole::spelling(self.tcx, variant.def_id, variant.name),
+                        name: lowered::types::spelling(self.tcx, variant.def_id, variant.name),
                     }
                 } else {
                     Constructor::Struct
@@ -254,7 +286,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Operand);
         }
         let site = syntax.site;
-        let result = lowered::classify(self.tcx, ty, c.span).map_err(|_| Error::Operand)?;
+        let result =
+            lowered::classify(self.tcx, self.file, ty, c.span).map_err(|_| Error::Operand)?;
         let shape = Shape {
             head: syntax.head,
             constructor: Constructor::Struct,
@@ -278,7 +311,7 @@ impl<'tcx> Machine<'_, 'tcx> {
 
     pub(super) fn assemble(
         &mut self,
-        dst: Local,
+        dst: mir::Place<'tcx>,
         kind: &mir::AggregateKind<'tcx>,
         args: &[Operand<'tcx>],
         span: Span,
@@ -288,17 +321,18 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Ok(Value {
                 input: Input::Constant,
                 row: None,
-                constant: Some(Constant {
+                constant: Some(Immediate::Ground(Constant {
                     site: at,
                     value: Literal::Unit,
-                }),
+                })),
             });
         }
         let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
-        let (shape, labels) = self.shape(&syntax, kind, dst)?;
+        let ty = lowered::place_type(self.body, dst, true).ok_or(Error::Destination)?;
+        let (shape, labels) = self.shape(&syntax, kind, ty)?;
         let site = syntax.site;
-        let result = lowered::classify(self.tcx, self.body.local_decls[dst].ty, span)
-            .map_err(|_| Error::Operand)?;
+        let result =
+            lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
         if syntax.inputs.len() != args.len() {
             return Err(Error::Operand);
         }
@@ -314,7 +348,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 None => (i, None, None),
                 Some((name, at)) => (
                     *labels.get(&name).ok_or(Error::Operand)?,
-                    Some(self.file.snippet(at).to_owned()),
+                    Some(self.file.original_text(at).ok_or(Error::Source)?.to_owned()),
                     Some(at),
                 ),
             };
@@ -335,7 +369,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                     Element::Produced(k)
                 }
-                (Input::Constant, Some(value)) => {
+                (Input::Constant, Some(Immediate::Ground(value))) => {
                     if value.site.start < raw.site.start || value.site.end > raw.site.end {
                         return Err(Error::Operand);
                     }
@@ -350,31 +384,33 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             fields.push(Contribution { field, element });
         }
-        let row = site.last;
+        let row = syntax.finish;
         if let Some((target, left, assign)) = syntax.direct {
-            if self.outline.named(dst) != Some(target.slot)
-                || self.outline.stores.front().map(|s| s.place) != Some(target)
+            if self.outline.named(dst.local) != Some(target.place.slot)
+                || target.through != !dst.projection.is_empty()
+                || self.outline.stores.front().map(|s| s.target) != Some(target)
                 || at != if result.needs_drop() { left } else { assign }
             {
                 return Err(Error::Destination);
             }
-            self.replace(target.slot, site.end, row)?;
+            self.replace(target, site.end, row)?;
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }
-        Ok(self.product(site, shape, fields, result))
+        Ok(self.product(site, row, shape, fields, result))
     }
 
     pub(super) fn product(
         &mut self,
         site: Site,
+        row: usize,
         shape: Shape,
         fields: Vec<Contribution>,
         result: Kind,
     ) -> Value {
         let id = self.record(
             site.end,
-            site.last,
+            row,
             Build {
                 site,
                 shape,
@@ -384,7 +420,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         );
         Value {
             input: Input::From(id),
-            row: Some(site.last),
+            row: Some(row),
             constant: None,
         }
     }

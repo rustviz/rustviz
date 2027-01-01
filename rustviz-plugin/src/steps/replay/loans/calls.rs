@@ -316,6 +316,105 @@ impl Edges {
 }
 
 impl<'tcx> Walk<'_, 'tcx> {
+    // Every reference input contributes a demand at this terminator.
+    // The actual carrier and the checked call constraint are independent
+    // reasons for the same loan bits. A literal has no local to prolong.
+    pub(super) fn formal_seeds(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        h: &History,
+    ) -> Check<BTreeMap<usize, Vec<Local>>> {
+        let b = &self.facts.body;
+        let graph = self.facts.region_inference_context.constraint_sccs();
+        let mut actual = self.evidence.formals.iter();
+        let mut seeds = BTreeMap::<usize, Vec<Local>>::new();
+        for (i, &loc) in self.path.iter().enumerate() {
+            let Some(call) = self
+                .events(i)
+                .find(|&j| matches!(h.events[j].action, Call { format: None, .. }))
+            else {
+                continue;
+            };
+            let block = &b[loc.block];
+            let mir::TerminatorKind::Call { func, args, .. } = &block.terminator().kind else {
+                return Err(bad(i, "missing call"));
+            };
+            let ty::FnDef(id, params) = *func.ty(&b.local_decls, tcx).kind() else {
+                return Err(bad(i, "missing signature"));
+            };
+            if !id.is_local()
+                && !self.events(i).any(|j| {
+                    matches!(h.events[j].action,
+                Complete { call: k } if k == call)
+                })
+            {
+                continue; // e.g. String::from with a literal
+            }
+            let sig = tcx
+                .fn_sig(id)
+                .instantiate(tcx, params)
+                .skip_norm_wip()
+                .skip_binder();
+            if sig.inputs().len() != args.len() || loc.statement_index != block.statements.len() {
+                return Err(bad(i, "wrong signature"));
+            }
+            for (k, (&t, arg)) in sig.inputs().iter().zip(args).enumerate() {
+                let ty::Ref(r, pointee, mutability) = *t.kind() else {
+                    continue;
+                };
+                let f = actual.next().ok_or(bad(i, "missing formal demand"))?;
+                if f.call != call
+                    || f.at != position(loc)
+                    || f.argument != k
+                    || f.span != arg.span
+                    || !matches!(*arg.node.ty(&b.local_decls, tcx).kind(),ty::Ref(_,p,m) if p==pointee && m==mutability)
+                {
+                    return Err(bad(i, "wrong formal demand"));
+                }
+                let input = match (&arg.node, &f.from) {
+                    (Operand::Constant(c), Actual::Literal(v)) if super::literal(c, i)? == *v => *v,
+                    (Operand::Move(p) | Operand::Copy(p), Actual::Local(n))
+                        if p.as_local().is_some() && p.local.index() == *n =>
+                    {
+                        let c = self
+                            .carriers
+                            .get(&p.local)
+                            .filter(|c| c.live(i))
+                            .ok_or(bad(i, "formal argument"))?;
+                        seeds.entry(i).or_default().push(p.local);
+                        c.region
+                    }
+                    _ => return Err(bad(i, "formal supplier")),
+                };
+                let component = |r| {
+                    graph
+                        .scc_indices()
+                        .get(ty::RegionVid::from_usize(r))
+                        .copied()
+                        .ok_or(bad(i, "unknown input lifetime"))
+                };
+                let from = component(input)?;
+                let to = component(f.region)?;
+                if from != to && !graph.successors(from).contains(&to) {
+                    return Err(bad(i, "missing formal edge"));
+                }
+                // A late input without an output edge is terminal.
+                // A result or a declared bound can continue the path
+                // through the instance checked at this precise point.
+                if matches!(r.kind(), ty::ReBound(..))
+                    && !sig.output().is_ref()
+                    && (from == to || !graph.successors(to).is_empty())
+                {
+                    return Err(bad(i, "nonterminal input lifetime"));
+                }
+            }
+        }
+        if actual.next().is_some() {
+            return Err(bad(0, "extra formal demand"));
+        }
+        Ok(seeds)
+    }
+
     // Consume the saved operands before installing any result on
     // success. The caller never consults a callee's body.
     pub(super) fn call(
@@ -404,6 +503,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                     {
                         return Err(bad(i, "argument lifetime"));
                     }
+                    if matches!(
+                        b.local_decls[p.local].ty.kind(),
+                        ty::Ref(_, _, mir::Mutability::Mut)
+                    ) {
+                        let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
+                        self.writes.entry(call).or_default().push(root);
+                    }
                     (
                         c.region,
                         c.origin,
@@ -432,7 +538,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Input::From(operand) = *input else {
                 return Err(bad(i, "lost argument"));
             };
-            if end.is_none_or(|k| operand >= k) || self.points[operand] > c.first {
+            if c.operand != Some(operand)
+                || end.is_none_or(|k| operand >= k)
+                || self.points[operand] > c.first
+            {
                 return Err(bad(i, "argument order"));
             }
             match h.events[operand].action {
@@ -440,7 +549,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Call { .. } if c.origin == Origin::Result(operand) => {}
                 Read {
                     source,
-                    mode: Mode::Copy,
+                    mode: Mode::Copy | Mode::Share,
                     receipt,
                 } if h
                     .shared
@@ -465,6 +574,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             {
                 return Err(bad(i, "reused argument"));
             }
+            self.last_operand.record(call, operand, &c.trail);
             self.evidence.arguments.insert(operand, local.index());
         }
 
@@ -490,7 +600,16 @@ impl<'tcx> Walk<'_, 'tcx> {
             for (position, region, origin) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
                     selected.push(position);
-                    needs.extend(origin.issues(&h.shared.results));
+                    // The result can join independent shared loans.
+                    // A loan through a mutable base would instead
+                    // require carrying its reborrows out of this call.
+                    for &issue in origin.issues(&h.shared.results) {
+                        if !matches!(h.events[issue].action, Borrow { access, .. } if access.direct_shared())
+                        {
+                            return Err(bad(i, "mutable result input"));
+                        }
+                        needs.insert(issue);
+                    }
                 }
             }
         }
@@ -511,7 +630,7 @@ impl<'tcx> Walk<'_, 'tcx> {
 #[test]
 fn each_formal_needs_its_own_edge_at_the_call() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    use crate::steps::{compiler_test::with_compiler, lowered};
     for (source, name, count) in [
         ("11/methods", "count", 1),
         ("11/holders", "literal", 2),
@@ -520,8 +639,7 @@ fn each_formal_needs_its_own_edge_at_the_call() {
         ("16/change", "together", 2),
         ("16/reservations", "through", 5),
     ] {
-        with_compiler(source, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(source, move |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)
@@ -586,9 +704,8 @@ fn each_formal_needs_its_own_edge_at_the_call() {
 #[test]
 fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
     use super::{prove, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("30/positions", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("30/positions", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "ties")
@@ -636,9 +753,8 @@ fn a_join_requires_both_input_edges_and_the_output_edge_on_this_call() {
 #[test]
 fn check_promises_separately_from_the_constraints_at_each_call() {
     use super::{prove, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("31/through", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("31/through", |tcx, file| {
         for name in ["through", "again"] {
             let def = tcx
                 .hir_body_owners()
@@ -700,9 +816,8 @@ fn check_promises_separately_from_the_constraints_at_each_call() {
 #[test]
 fn a_direct_literal_needs_its_own_edge_even_for_a_statement() {
     use super::{prove, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("35/literals", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("35/literals", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "show")

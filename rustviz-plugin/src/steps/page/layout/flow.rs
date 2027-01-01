@@ -8,7 +8,7 @@ use branch::{Stage, Trail};
 const KNEE: usize = 16;
 const LANE: usize = 66;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Tick {
     row: usize,
     track: usize,
@@ -23,7 +23,8 @@ impl Tick {
 pub struct Leg {
     pub x: usize,
     pub ways: Ways,
-    pub after: Brush,
+    // An if let temporary has been dropped on this leg.
+    pub after: Option<Brush>,
 }
 
 pub struct Junction {
@@ -31,9 +32,10 @@ pub struct Junction {
     pub x: usize,
     pub ways: Ways,
     pub fork: history::Fork,
-    pub start: usize,
+    pub start: Option<usize>,
     pub end: usize,
-    pub before: Brush,
+    // A binding supplied in the arms has no incoming stroke.
+    pub before: Option<Brush>,
     pub shoulder: usize,
     pub legs: Vec<Leg>,
 }
@@ -57,14 +59,25 @@ struct Edge {
 #[derive(Default)]
 pub(super) struct Links {
     edges: Vec<Edge>,
-    splits: Vec<(Tick, Tick, Junction)>,
+    splits: Vec<(Option<Tick>, Tick, Junction)>,
+    stems: Vec<(Tick, usize, Ways, Stem)>,
 }
 
 impl Links {
     pub(super) fn draw(self, fig: &mut Figure, rows: &[Row]) {
+        let declarations = fig.declarations(rows);
         let branches = fig.body.branches.as_ref().unwrap();
+        for (t, x, ways, item) in self.stems {
+            fig.stems.push(At {
+                x,
+                y: t.y(rows),
+                row: t.row,
+                ways,
+                item,
+            });
+        }
         for (a, b, mut j) in self.splits {
-            j.start = a.y(rows);
+            j.start = a.map(|t| t.y(rows));
             j.end = b.y(rows);
             fig.junctions.push(j);
         }
@@ -76,6 +89,9 @@ impl Links {
                     .collect::<BTreeMap<_, _>>()
             })
             .collect::<Vec<_>>();
+        // A question belongs to its own arm. The independent
+        // line beside it may be settled too, as beside `} else {`.
+        let mut doubts = BTreeMap::new();
         for e in self.edges {
             let Edge {
                 x,
@@ -87,9 +103,41 @@ impl Links {
             let brush = pen.brush;
             let a = pen.when.y(rows) + pen.shoulder;
             let b = end.y(rows) - shoulder;
+            let visible = branches
+                .changing
+                .get(slot)
+                .filter(|_| brush != Brush::Waiting);
+            let calendar = visible.map(|shifts| {
+                doubts.entry((slot, pen.ways)).or_insert_with(|| {
+                    let mut spans: Vec<_> = shifts
+                        .iter()
+                        .filter(|(_, w)| **w & pen.ways != 0)
+                        .map(|(&p, _)| p)
+                        .collect();
+                    spans.extend(
+                        branches
+                            .code
+                            .iter()
+                            .filter(|(_, w)| w & pen.ways == 0)
+                            .map(|&(row, _)| (row - 1, row)),
+                    );
+                    Connections::new(rows, spans, declarations[slot])
+                })
+            });
+            // The slants shorten this vertical, but its two stops
+            // are still on the rows of the actual rings.
+            let above = rows[pen.when.row].last;
+            let below = end.y(rows);
             let mut cursor = a;
-            let mut draw = |to: usize, ways: Ways, gap: Option<Interval>| {
-                if to > cursor {
+            let mut draw = |until: usize, ways: Ways, mut gap: Option<Interval>| {
+                while cursor < until {
+                    let (to, purpose) = if let Some(g) = gap.take() {
+                        (until, Purpose::Answer(g))
+                    } else if let Some(c) = calendar.as_ref() {
+                        c.next(cursor, until, above, below)
+                    } else {
+                        (until, Purpose::Settled)
+                    };
                     fig.lines.push(Stroke {
                         x,
                         slot,
@@ -97,7 +145,7 @@ impl Links {
                         brush,
                         start: cursor,
                         end: to,
-                        gap,
+                        purpose,
                     });
                     cursor = to;
                 }
@@ -129,6 +177,7 @@ struct Drawing<'a> {
     x: Vec<usize>,
     pitch: Vec<usize>,
     pen: Vec<Option<Pen>>,
+    lost: BTreeMap<Fact, std::collections::BTreeSet<Slot>>,
     no_variable: usize,
     edge: usize,
     right: usize,
@@ -181,6 +230,46 @@ impl Drawing<'_> {
                 },
             )
         };
+        // A direct return can be attached to a later input on
+        // another column of this call. Draw double up to that track.
+        if let Some(r) = &route {
+            for &s in &r.arrow.returns {
+                let Some(pen) = self.pen[s] else { continue };
+                if pen.brush == Brush::Full
+                    && pen.when != when
+                    && !m.dots.iter().any(|d| d.slot == s)
+                {
+                    self.edge(
+                        s,
+                        Pen {
+                            brush: Brush::Double,
+                            ..pen
+                        },
+                        when,
+                        0,
+                    );
+                    self.pen[s] = Some(Pen {
+                        when,
+                        shoulder: 0,
+                        ..pen
+                    });
+                }
+            }
+        }
+        // This reference is still initialized. The conflicting
+        // action on its owner closes the usable part of the stem.
+        for w in m.dots.iter().flat_map(|d| &d.words) {
+            for s in self.lost.remove(&w.fact).into_iter().flatten() {
+                let pen = self.pen[s].expect("loss within lifetime");
+                self.edge(s, pen, when, 0);
+                self.pen[s] = Some(Pen {
+                    when,
+                    shoulder: 0,
+                    brush: Brush::Missing,
+                    ..pen
+                });
+            }
+        }
         for d in &m.dots {
             if let Some(pen) = self.pen[d.slot] {
                 self.edge(d.slot, pen, when, 0);
@@ -197,10 +286,76 @@ impl Drawing<'_> {
         self.right = self.right.max(edge);
     }
 
+    // Keep a single call sign and a common stem. Each tip is
+    // paid by just its own issuing leg. The owner's vertical
+    // permission belongs to both arrivals at this return.
+    fn either(&mut self, stem: Word, tips: [(Ways, Moment); 2], ways: Ways) {
+        let highest = tips.iter().map(|(_, m)| m.dots[0].slot).max().unwrap();
+        let ring = self.x[highest] + 76;
+        // At least one of the two neighbouring columns splits.
+        // This leaves 137px or more between the common centres.
+        debug_assert!(ring + 40 + 18 <= self.x[highest + 1]);
+        let again = tips[0].1.dots[0].slot == tips[1].1.dots[0].slot;
+        let row = tips[0].1.row;
+        let [(a, mut top), (b, bottom)] = tips;
+        let sign = top.signs.pop().unwrap();
+        let from = sign.port;
+        let high = self.allocate(
+            row,
+            Track {
+                ways: a,
+                ..Track::default()
+            },
+        );
+        let middle = self.allocate(
+            row,
+            Track {
+                ways,
+                signs: vec![(ring + 40, sign)],
+                ..Track::default()
+            },
+        );
+        self.links
+            .stems
+            .push((middle, ring, ways, Stem { from, word: stem }));
+        let low = self.allocate(
+            row,
+            Track {
+                ways: b,
+                ..Track::default()
+            },
+        );
+        for (upper, when, mut m) in [(true, high, top), (false, low, bottom)] {
+            let dot = m.dots.pop().unwrap();
+            let s = dot.slot;
+            let prior = self.pen[s].unwrap();
+            self.edge(s, prior, when, 0);
+            let brush = if prior.brush == Brush::Missing || (upper && again) {
+                prior.brush
+            } else {
+                dot.after.unwrap()
+            };
+            self.pen[s] = Some(Pen {
+                when,
+                brush,
+                ..prior
+            });
+            let t = &mut self.bands.get_mut(&row).unwrap()[when.track];
+            t.dots.insert(self.x[s], dot);
+            t.arrows.push(Route {
+                start: ring,
+                end: self.x[s],
+                arrow: m.arrow.unwrap(),
+                upper: Some(upper),
+            });
+        }
+    }
+
     fn trail(&mut self, trail: Trail) {
         for step in trail.stages {
             match step {
                 Stage::Point(m) => self.point(m, trail.ways),
+                Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
                 Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
             }
         }
@@ -209,35 +364,45 @@ impl Drawing<'_> {
     fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
         let row = fork.test.last;
         self.rows[row].fork = true;
-        self.rows[fork.extent.last].fork = true;
-        // A plain test dot can stand beside the rings, as long as
-        // that very column doesn't itself need a ring there.
-        let prior = self.bands.get(&row).and_then(|tracks| tracks.last());
-        let top = if prior.is_some_and(|t| {
-            t.dots.len() == 1
-                && t.dots.values().all(|d| {
-                    matches!(d.words[0].claim, Claim::Test(_))
-                        && !slots.contains(&d.slot)
-                        && fork.test.start <= d.words[0].pieces[0].start
-                        && d.words[0].pieces[0].end <= fork.test.end
-                })
-        }) {
-            Tick {
-                row,
-                track: self.bands[&row].len() - 1,
-            }
-        } else {
-            self.allocate(row, Track::default())
-        };
+        self.rows[fork.join].fork = true;
+        // A column first supplied in the arms has no upper ring.
+        // Do not reserve an empty track for an invisible split.
+        let top = slots
+            .iter()
+            .any(|&s| s == self.no_variable || self.pen[s].is_some())
+            .then(|| {
+                // A plain test dot can stand beside the rings, as long as
+                // that very column doesn't itself need a ring there.
+                let prior = self.bands.get(&row).and_then(|tracks| tracks.last());
+                if prior.is_some_and(|t| {
+                    t.dots.len() == 1
+                        && t.dots.values().all(|d| {
+                            matches!(d.words[0].claim, Claim::Test(_))
+                                && !slots.contains(&d.slot)
+                                && fork.test.start <= d.words[0].pieces[0].start
+                                && d.words[0].pieces[0].end <= fork.test.end
+                        })
+                }) {
+                    Tick {
+                        row,
+                        track: self.bands[&row].len() - 1,
+                    }
+                } else {
+                    self.allocate(row, Track::default())
+                }
+            });
         let mut columns = vec![];
         let mut spread = 0;
         for &s in &slots {
             let original = self.pen[s].take();
             if let Some(pen) = original {
-                self.edge(s, pen, top, 0);
+                self.edge(s, pen, top.expect("incoming stroke"), 0);
             }
-            debug_assert!(s == self.no_variable || original.is_some());
-            let before = original.map_or(Brush::Control, |p| p.brush);
+            let before = if s == self.no_variable {
+                Some(Brush::Control)
+            } else {
+                original.map(|p| p.brush)
+            };
             let width: usize = arms
                 .iter()
                 .map(|a| a.widths.get(&s).copied().unwrap_or(1))
@@ -252,7 +417,7 @@ impl Drawing<'_> {
                 fork: fork.clone(),
                 before,
                 shoulder: 0,
-                start: 0,
+                start: None,
                 end: 0,
                 legs: vec![],
             };
@@ -266,8 +431,10 @@ impl Drawing<'_> {
             0
         };
         let shoulder = KNEE + PITCH * extra;
-        for _ in 0..extra {
-            self.allocate(row, Track::default());
+        if top.is_some() {
+            for _ in 0..extra {
+                self.allocate(row, Track::default());
+            }
         }
         for arm in arms {
             for (_, j, left, _) in &mut columns {
@@ -275,9 +442,9 @@ impl Drawing<'_> {
                 let count = arm.widths.get(&s).copied().unwrap_or(1);
                 self.x[s] = *left + (count - 1) * self.pitch[s] / 2;
                 *left += count * self.pitch[s];
-                self.pen[s] = Some(Pen {
-                    when: top,
-                    brush: j.before,
+                self.pen[s] = j.before.map(|brush| Pen {
+                    when: top.expect("upper slope"),
+                    brush,
                     ways: arm.ways,
                     shoulder,
                 });
@@ -286,35 +453,42 @@ impl Drawing<'_> {
             self.trail(arm);
             for (_, j, _, ends) in &mut columns {
                 let s = j.slot;
-                let pen = self.pen[s].take().unwrap();
+                let pen = self.pen[s].take();
                 j.legs.push(Leg {
                     x: self.x[s],
                     ways: selected,
-                    after: pen.brush,
+                    after: pen.map(|p| p.brush),
                 });
-                ends.push(pen);
+                ends.extend(pen);
             }
         }
         for _ in 0..extra {
-            self.allocate(fork.extent.last, Track::default());
+            self.allocate(fork.join, Track::default());
         }
-        let bottom = self.allocate(fork.extent.last, Track::default());
+        let bottom = self.allocate(fork.join, Track::default());
         for (original, mut j, _, ends) in columns {
             j.shoulder = shoulder;
             let s = j.slot;
-            let mut after = ends[0].brush;
+            let Some(first) = ends.first() else {
+                // No value survives to join. A companion column
+                // still carries all the ways to the lower ring.
+                debug_assert_eq!(j.before, Some(Brush::Waiting));
+                self.x[s] = j.x;
+                self.links.splits.push((top, bottom, j));
+                continue;
+            };
+            debug_assert_eq!(j.legs.len(), ends.len());
+            let mut after = first.brush;
             for (leg, pen) in j.legs.iter().zip(ends) {
                 self.x[s] = leg.x;
                 self.edge(s, pen, bottom, shoulder);
-                if after != pen.brush {
-                    after = Brush::Missing;
-                }
+                after = after.meet(pen.brush);
             }
             self.x[s] = j.x;
-            self.pen[s] = original.map(|p| Pen {
+            self.pen[s] = (s != self.no_variable || original.is_some()).then_some(Pen {
                 when: bottom,
                 brush: after,
-                ways: p.ways,
+                ways: original.map_or(ways, |p| p.ways),
                 shoulder: 0,
             });
             self.links.splits.push((top, bottom, j));
@@ -322,19 +496,11 @@ impl Drawing<'_> {
     }
 }
 
-fn space(trail: &Trail, pad: &mut [usize]) {
+fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
-            Stage::Point(m) => {
-                if let Some(Arrow {
-                    from: Port::Function(_),
-                    to: Port::Column(s),
-                    ..
-                }) = &m.arrow
-                {
-                    pad[*s] = pad[*s].max((m.signs.len() - 1) * NEXT_SIGN);
-                }
-            }
+            Stage::Point(m) => Room::include(pad, m),
+            Stage::Return { .. } => {}
             Stage::Split { arms, .. } => {
                 for arm in arms {
                     space(arm, pad);
@@ -346,26 +512,28 @@ fn space(trail: &Trail, pad: &mut [usize]) {
 
 pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, usize) {
     let no_variable = body.columns.len();
-    let mut right = left + body.instance.as_ref().map_or(0, |s| 16 * s.width() + 16);
-    rows[body.top].header |= no_variable > 0 || body.instance.is_some();
+    let mut right = left;
+    rows[body.top].header |= no_variable > body.omitted.len();
     let branches = body.branches.as_mut().unwrap();
-    let mut pad = vec![0; no_variable + 1];
+    let mut pad = vec![Room::MIN; no_variable + 1];
     space(&branches.root, &mut pad);
-    let pitch: Vec<_> = pad.iter().map(|extra| LANE + extra).collect();
+    // An adjacent stroke has its own hit width. Reserve eight
+    // pixels past the sign's padded box on either side.
+    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8) + r.extra).collect();
     let mut x = vec![];
-    for (s, &extra) in pad.iter().enumerate() {
+    for (s, room) in pad.iter().enumerate() {
+        if body.omitted.contains(&s) {
+            x.push(0);
+            continue;
+        }
         let Some(&count) = branches.root.widths.get(&s) else {
             debug_assert_eq!(s, no_variable);
             break;
         };
-        let core = if let Some(c) = body.columns.get(s) {
-            (8 * c.label.width() + 4).max(52)
-        } else {
-            52
-        };
+        let core = body.columns.get(s).map_or(room.side, |c| room.half(c));
         let half = core + (count - 1) * pitch[s] / 2;
         x.push(right + half);
-        right += 2 * half + extra;
+        right += 2 * half + room.extra;
     }
     let mut d = Drawing {
         rows,
@@ -373,6 +541,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         x: x.clone(),
         pitch,
         pen: vec![None; x.len()],
+        lost: std::mem::take(&mut branches.lost),
         no_variable,
         edge: right,
         right,
@@ -382,11 +551,10 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     let root = std::mem::take(&mut branches.root);
     branches.root.ways = ways;
     d.trail(root);
-    debug_assert!(d.pen.iter().all(Option::is_none));
+    debug_assert!(d.pen.iter().all(Option::is_none) && d.lost.is_empty());
     (
         Plan {
             body,
-            left,
             x,
             rows: d.bands,
             links: Some(d.links),

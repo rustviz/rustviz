@@ -111,13 +111,17 @@ fn a_fixed_pointer_allows_mutation_and_a_reserved_one_allows_replacement() {
         json!({"read":true,"write":false})
     );
     assert_eq!(gap(through, 41)[0]["through"]["write"], true);
+    for row in [38, 39] {
+        check_edit(src, through, row, 0, "read", "let _ = &r;", &[]);
+        check_edit(src, through, row, 0, "through.read", "let _ = &*r;", &[]);
+    }
     check_edit(
         src,
         through,
         38,
         0,
         "assign",
-        "r=Box::leak(Box::new(String::new()));",
+        "r = Box::leak(Box::new(String::new())); r.push('!');",
         &[],
     );
     check_edit(
@@ -227,5 +231,27 @@ fn free(n: u8) -> P { P(n) }
     );
     for row in &cases[2..] {
         assert_eq!(row["decision"], "Inside");
+    }
+}
+
+#[test]
+fn a_unit_block_delivers_at_its_brace_after_the_call_releases_the_receiver() {
+    let rows = all("16/unit_tails");
+    assert_eq!(rows.len(), 5);
+    for (row, line) in rows[1..].iter().zip([7, 13, 20, 26]) {
+        let h = &row["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        let issue = events.iter().position(|e| e["op"] == "Borrow").unwrap();
+        let ends = h["shared"]["ends"].as_array().unwrap();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0]["issue"], issue);
+        let after = ends[0]["after"].as_u64().unwrap() as usize;
+        assert_eq!(events[after]["op"], "Complete");
+        assert_eq!(events[after]["row"], line);
+        if row["name"] == "argument" || row["name"] == "result" {
+            assert!(events[after + 1..]
+                .iter()
+                .any(|e| e["op"] == "Call" && e["row"] == line + 1));
+        }
     }
 }

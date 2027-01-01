@@ -3,55 +3,13 @@
 use super::*;
 use crate::steps::history::{Constructor, Literal};
 use rustc_hir::def::CtorKind;
-use rustc_span::BytePos;
 
 impl<'tcx> Reader<'_, 'tcx> {
-    // The comma belongs to the tuple. A macro's call site need
-    // not include grouping parentheses around the first argument.
-    // Peel those pairs, keeping the tuple's own opening token.
-    fn parenthesis(&self, e: &hir::Expr<'_>, first: &hir::Expr<'_>) -> Check<Site> {
-        let first = first.span.source_callsite();
-        let before = e.span.with_hi(first.lo());
-        let after = e.span.with_lo(first.hi());
-        let mut opens = Vec::new();
-        let mut at = before.lo();
-        for t in tokenize(
-            self.file.snippet(self.file.written(before)?),
-            FrontmatterAllowed::No,
-        ) {
-            let end = at + BytePos(t.len);
-            match t.kind {
-                K::OpenParen => opens.push(before.with_lo(at).with_hi(end)),
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
-                _ => return Err((MissingSource, before)),
-            }
-            at = end;
-        }
-        for t in tokenize(
-            self.file.snippet(self.file.written(after)?),
-            FrontmatterAllowed::No,
-        ) {
-            match t.kind {
-                K::CloseParen => {
-                    opens.pop().ok_or((MissingSource, after))?;
-                }
-                K::Comma => {
-                    return self
-                        .file
-                        .written(opens.pop().ok_or((MissingSource, before))?)
-                }
-                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
-                _ => break,
-            }
-        }
-        Err((MissingSource, e.span))
-    }
-
     // Only the field result needs a distinct constant witness. Look
     // through tail blocks without re-evaluating their statements.
     fn constant(&self, field: &hir::Expr<'tcx>, value: &Expr) -> Check<Option<(Constant, usize)>> {
         let mut e = field;
-        let mut last = value.site.last;
+        let mut last = value.ungrouped.last;
         if let Form::Literal(token) = &value.form {
             last = token.first;
         }
@@ -84,7 +42,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             let ty = self.types.expr_ty(e);
             let owner = self.types.hir_owner.def_id;
             let bits = self.bits(lit, ty, neg, e.span)?;
-            let ty = kind(self.cx, owner, ty, e.span)?;
+            let ty = kind(self.cx, self.file, owner, ty, e.span)?;
             break (
                 site,
                 Literal::Scalar {
@@ -131,7 +89,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    pub(super) fn construction(&mut self, e: &hir::Expr<'tcx>) -> Check<Form> {
+    pub(super) fn construction(&mut self, e: &hir::Expr<'tcx>, ungrouped: Site) -> Check<Form> {
         let bad = (Expression, e.span);
         let ty = self.types.expr_ty(e);
         let site = self.file.written(e.span)?;
@@ -146,14 +104,16 @@ impl<'tcx> Reader<'_, 'tcx> {
                 .enumerate()
                 .map(|(index, (arg, ty))| self.ingredient(index, None, arg, ty))
                 .collect::<Check<_>>()?;
-            // A forwarding macro can leave the inner name with its
-            // original site. Check for a remaining invocation before
-            // relying on the tokens around the first expression.
+            // A forwarding macro can leave an operand with its original
+            // site. Require every invocation to be accounted for.
             if self.bangs.range(e.span.lo()..e.span.hi()).next().is_some() {
                 return Err((Expansion, e.span));
             }
             let shape = Shape {
-                head: self.parenthesis(e, &args[0])?,
+                head: self
+                    .file
+                    .range(ungrouped.start, ungrouped.start + 1)
+                    .ok_or(bad)?,
                 constructor: Constructor::Tuple,
             };
             return Ok(Form::Build { shape, fields });

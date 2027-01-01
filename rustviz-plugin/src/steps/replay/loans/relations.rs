@@ -1,7 +1,7 @@
 //! Compare the input relations with the MIR and with the actual
 //! outlives graph used by the default borrow checker.
 use super::{bad, Check, PoloniusInput, Regions, Walk};
-use crate::steps::history::Results;
+use crate::steps::history::{Origin, Results};
 use rustc_borrowck::consumers::PoloniusLocationTable;
 use rustc_middle::{
     mir::{
@@ -11,7 +11,7 @@ use rustc_middle::{
     },
     ty,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 type Accesses = BTreeSet<(Local, Location)>;
 
@@ -42,35 +42,65 @@ pub(super) fn locations(
     w: &Walk<'_, '_>,
     raw: &PoloniusInput,
     table: &PoloniusLocationTable,
-) -> Check<()> {
+) -> Check<Live> {
     let mut accesses = Census::default();
     accesses.visit_body(&w.facts.body);
-    let points = |s: Accesses| {
-        s.into_iter()
+    let points = |s: &Accesses| {
+        s.iter()
+            .copied()
             .map(|(l, p)| (l, table.mid_index(p)))
             .collect::<BTreeSet<_>>()
     };
-    if points(accesses.uses) != raw.var_used_at.iter().copied().collect()
-        || points(accesses.defs) != raw.var_defined_at.iter().copied().collect()
-        || points(accesses.drops) != raw.var_dropped_at.iter().copied().collect()
+    if points(&accesses.uses) != raw.var_used_at.iter().copied().collect()
+        || points(&accesses.defs) != raw.var_defined_at.iter().copied().collect()
+        || points(&accesses.drops) != raw.var_dropped_at.iter().copied().collect()
     {
         return Err(bad(0, "MIR accesses"));
     }
 
     // In the compiler's CFG every location has two points. One step
     // takes Start to Mid. Its normal successor starts at the next Start.
-    let edges: BTreeSet<_> = raw.cfg_edge.iter().copied().collect();
+    // Check the entire relation. A missing imaginary edge could
+    // change liveness at a candidate on an ordinary walk.
+    let body = &w.facts.body;
+    let mut expected = Vec::new();
+    let mut next = BTreeMap::new();
+    let mut back = BTreeMap::<Location, Vec<Location>>::new();
+    for (bb, block) in body.basic_blocks.iter_enumerated() {
+        for statement_index in 0..=block.statements.len() {
+            let loc = Location {
+                block: bb,
+                statement_index,
+            };
+            expected.push((table.start_index(loc), table.mid_index(loc)));
+            let successors: Vec<_> = if statement_index == block.statements.len() {
+                block
+                    .terminator()
+                    .successors()
+                    .map(|b| b.start_location())
+                    .collect()
+            } else {
+                vec![loc.successor_within_block()]
+            };
+            for &p in &successors {
+                expected.push((table.mid_index(loc), table.start_index(p)));
+                back.entry(p).or_default().push(loc);
+            }
+            next.insert(loc, successors);
+        }
+    }
+    let mut actual = raw.cfg_edge.clone();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    if actual != expected {
+        return Err(bad(0, "MIR successors"));
+    }
     if w.path.first() != Some(&Location::START) {
         return Err(bad(0, "path entry"));
     }
     for (i, &loc) in w.path.iter().enumerate() {
-        let mid = table.mid_index(loc);
-        if !edges.contains(&(table.start_index(loc), mid)) {
-            return Err(bad(i, "missing primary effect"));
-        }
-        if let Some(&next) = w.path.get(i + 1) {
-            if !edges.contains(&(mid, table.start_index(next)))
-                || w.facts.body[next.block].is_cleanup
+        if let Some(&to) = w.path.get(i + 1) {
+            if !next.get(&loc).is_some_and(|edges| edges.contains(&to)) || body[to.block].is_cleanup
             {
                 return Err(bad(i, "not a normal edge"));
             }
@@ -83,11 +113,100 @@ pub(super) fn locations(
             return Err(bad(i, "path exit"));
         }
     }
-    Ok(())
+    // Both questions stop at definitions. Whether the value can
+    // be taken uses only accesses needing the value. Region liveness
+    // additionally counts PlaceMention of the local. A projected
+    // place would still have to compute its base.
+    let mut reads = vec![];
+    let mut mentions = vec![];
+    for &(l, loc) in &accesses.uses {
+        if !body.local_decls[l].ty.is_ref() {
+            continue;
+        }
+        let here = body[loc.block].statements.get(loc.statement_index);
+        if matches!(here.map(|s| &s.kind), Some(mir::StatementKind::PlaceMention(p)) if p.as_local()==Some(l))
+        {
+            mentions.push((l, loc));
+        } else {
+            reads.push((l, loc));
+        }
+    }
+    let propagate = |mut pending: Vec<(Local, Location)>, needed: &mut Accesses| -> Check<()> {
+        while let Some((l, loc)) = pending.pop() {
+            if accesses.defs.contains(&(l, loc)) {
+                if accesses.uses.contains(&(l, loc)) {
+                    return Err(bad(0, "simultaneous definition and use"));
+                }
+            } else if needed.insert((l, loc)) {
+                pending.extend(back.get(&loc).into_iter().flatten().map(|&p| (l, p)));
+            }
+        }
+        Ok(())
+    };
+    let mut needed = Accesses::new();
+    propagate(reads, &mut needed)?;
+    let without_mentions = (!mentions.is_empty()).then(|| needed.clone());
+    propagate(mentions, &mut needed)?;
+    Ok(Live {
+        without_mentions,
+        needed,
+        uses: accesses.uses,
+        next,
+    })
+}
+
+#[derive(Default)]
+pub(super) struct Live {
+    without_mentions: Option<Accesses>,
+    needed: Accesses,
+    uses: Accesses,
+    next: BTreeMap<Location, Vec<Location>>,
+}
+
+impl Live {
+    pub fn requires_value(&self, l: Local, at: Location) -> bool {
+        self.without_mentions
+            .as_ref()
+            .unwrap_or(&self.needed)
+            .contains(&(l, at))
+    }
+
+    // A carrier with one definition has one contiguous interval on
+    // any ordinary walk. It can include a switch, even when there
+    // isn't a single actual use on the rest of *this* walk.
+    pub fn last(&self, path: &[Location], local: Local, first: usize) -> Check<Option<usize>> {
+        let mut end = first;
+        for (i, &p) in path.iter().enumerate() {
+            if self.needed.contains(&(local, p)) {
+                if i != end {
+                    return Err(bad(i, "broken reaching value"));
+                }
+                end += 1;
+            }
+        }
+        Ok((end > first).then(|| end - 1))
+    }
+
+    // Follow only edges along which the current carrier is
+    // demanded. This cannot cross a definition.
+    pub fn from(&self, local: Local, dispatch: Location) -> BTreeSet<Location> {
+        let mut uses = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut pending = vec![dispatch];
+        while let Some(p) = pending.pop() {
+            if seen.insert(p) && self.needed.contains(&(local, p)) {
+                if self.uses.contains(&(local, p)) {
+                    uses.insert(p);
+                }
+                pending.extend(&self.next[&p]);
+            }
+        }
+        uses
+    }
 }
 
 pub(super) fn origins(
-    w: &Walk<'_, '_>,
+    w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
     regions: &Regions,
     results: &Results,
@@ -127,14 +246,53 @@ pub(super) fn origins(
             reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
-    for c in w.carriers.values() {
-        let actual = &reach[component(c.region)?.as_usize()];
-        let public = c.trail.iter().filter_map(|k| w.issued.get(k));
-        if public.ne(c.origin.issues(results))
-            || actual.len() != c.trail.len()
-            || actual != &c.trail.iter().copied().collect::<BTreeSet<_>>()
+    // Exactly the common suffix has two supplying regions. Even
+    // there the selected value has only one issued ancestor.
+    let alternatives = if let Some(pair) = w.pair {
+        let map = w.facts.borrow_set.location_map();
+        let mut both = BTreeSet::new();
+        for p in &pair.issues {
+            both.insert(map.get_full(p).ok_or(bad(0, "no arm reservation"))?.0);
+        }
+        if both.len() != 2
+            || map.len() != 2
+            || w.reserved.len() != 1
+            || !w.reserved.is_subset(&both)
+            || pair.joint.iter().any(|l| !w.carriers.contains_key(l))
         {
+            return Err(bad(0, "wrong arm reservations"));
+        }
+        Some((pair, both))
+    } else {
+        None
+    };
+    for (&l, c) in &w.carriers {
+        let actual = &reach[component(c.region)?.as_usize()];
+        // A reborrow has one immediate public supplier and possibly
+        // older loans. A returned reference has exactly its required
+        // public inputs, in issue order, and no private base.
+        let mut public = c.trail.iter().filter_map(|k| w.issued.get(k));
+        let supplied = match &c.origin {
+            Origin::Issue(k) => public.next_back() == Some(k),
+            Origin::Result(_) => {
+                public.eq(c.origin.issues(results))
+                    && c.trail.len() == c.origin.issues(results).len()
+            }
+            Origin::Parameter(_) | Origin::Literal => public.next().is_none(),
+        };
+        let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
+        let all = match &alternatives {
+            Some((_, _)) if selected != w.reserved => {
+                return Err(bad(c.first, "wrong selected loan"))
+            }
+            Some((pair, both)) if pair.joint.contains(&l) => both,
+            _ => &selected,
+        };
+        if !supplied || selected.len() != c.trail.len() || actual != all {
             return Err(bad(c.first, "unrelated loan"));
+        }
+        if all != &selected {
+            w.evidence.joint.insert(l.index(), actual.clone());
         }
     }
     for &r in &raw.universal_region {
@@ -148,9 +306,8 @@ pub(super) fn origins(
 #[test]
 fn every_carrier_use_and_every_edge_on_the_path_matters() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/copies", |tcx, file| {
         for name in ["siblings", "separate"] {
             let def = tcx
                 .hir_body_owners()
@@ -225,9 +382,8 @@ fn every_carrier_use_and_every_edge_on_the_path_matters() {
 #[test]
 fn a_literal_and_a_parameter_need_evidence_at_the_first_local() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/inputs", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/inputs", |tcx, file| {
         for name in ["incoming", "literals"] {
             let def = tcx
                 .hir_body_owners()

@@ -1,17 +1,16 @@
-//! Only a full product in declaration order. No projection, implicit
-//! operand from a base, active union field or private representation.
+//! Only a full product in declaration order. The receiver can
+//! be projected. No implicit field, union or private representation.
 use super::*;
 
 pub(super) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
-    dst: mir::Local,
+    result: Ty<'tcx>,
     kind: &mir::AggregateKind<'tcx>,
     args: &[Operand<'tcx>],
     at: Span,
 ) -> Check<()> {
     let bad = (UnsupportedValue, at);
-    let result = b.local_decls[dst].ty;
     let verify = |arg: &Operand<'tcx>, expected: Ty<'tcx>| {
         match arg {
             // The builder saves every non-immediate operand. Even a
@@ -95,7 +94,7 @@ pub(super) fn twin<'tcx>(
 #[cfg(test)]
 #[test]
 fn the_other_installation_has_to_match_too() {
-    crate::steps::compiler_test::with_compiler("14/replace_whole", |tcx| {
+    crate::steps::compiler_test::with_compiler("14/replace_whole", |tcx, _| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "tuple")

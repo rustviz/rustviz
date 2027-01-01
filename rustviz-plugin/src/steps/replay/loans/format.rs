@@ -359,6 +359,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         until,
                         index,
                     });
+                    self.last_operand.record(call, k, &[index]);
                     let mut from = vec![outer];
                     let mut needed = vec![k];
                     if b.local_decls[input.source].ty.is_ref() {
@@ -370,15 +371,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(start, "format receipt"));
                         }
                         from.push(c.region);
-                        for &inner in c.origin.issues(&h.shared.results) {
-                            let index = self.evidence.issues[&inner].index;
-                            self.packed.push(Held {
-                                start,
-                                until,
-                                index,
-                            });
-                            needed.push(inner);
-                        }
+                        needed.extend(c.origin.issues(&h.shared.results));
+                        self.packed.extend(c.trail.iter().map(|&index| Held {
+                            start,
+                            until,
+                            index,
+                        }));
+                        self.last_operand.record(call, k, &c.trail);
                     }
                     slots.copy(&mut proof, input.local, &from)?;
                     if h.shared
@@ -427,9 +426,8 @@ impl<'tcx> Walk<'_, 'tcx> {
 #[test]
 fn formatting_needs_every_private_loan_and_each_argument_path() {
     use super::{prove, Error, Machine};
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("12/borrowed", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("12/borrowed", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "copies")

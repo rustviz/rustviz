@@ -4,6 +4,7 @@ import { codeFromHash, decodeCode, encodeCode, hashForCode } from '../src/linkCo
 
 const samples = [
   'fn main() {}',
+  ' ', '\t\n', '  \r\n  ', '\uFEFF', '\uFEFFfn main() {}\n',
   'fn main() {\n    let s = "héllo \\"q\\" \\\\ ✓ 🦀";\n}\n',
   '// rustviz: hide\nlet a = 1;\r\n',
   '??>>~~', // bytes that hit '+' and '/' in standard base64
@@ -16,6 +17,8 @@ for (const s of samples) {
   assert.equal(codeFromHash(hashForCode(s)), s);
   assert.equal(Buffer.from(s, 'utf8').toString('base64url'), e, 'matches node base64url');
 }
+assert.equal(decodeCode(encodeCode('')), '');
+assert.equal(hashForCode(''), '#code=');
 assert.equal(encodeCode('héllo'), 'aMOpbGxv');
 for (const bad of ['#code=!!!', '#code=a', '#code=_w', '#other=abc', '#code=', '', '#code=gA']) {
   assert.equal(codeFromHash(bad), null, bad);

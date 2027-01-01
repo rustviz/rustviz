@@ -207,9 +207,8 @@ impl Instance {
 
 #[test]
 fn the_qualified_path_needs_all_three_layers_of_regions() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("33/picker", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("33/picker", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "choose")
@@ -285,15 +284,14 @@ fn the_qualified_path_needs_all_three_layers_of_regions() {
 
 #[test]
 fn ground_calls_and_permanent_inputs_still_need_their_edges() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    use crate::steps::{compiler_test::with_compiler, lowered};
     for (case, name) in [
         ("35/ground_bounds", "pair"),
         ("35/ground_bounds", "plain"),
         ("35/ground_bounds", "also"),
         ("35/static_bounds", "uses"),
     ] {
-        with_compiler(case, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(case, move |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)

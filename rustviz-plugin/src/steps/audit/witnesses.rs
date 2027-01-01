@@ -2,6 +2,7 @@
 //! retained before the drawing. Read each operand by position, even
 //! when several actuals have the very same origin.
 mod holders;
+pub(super) use holders::Continuations;
 
 use super::*;
 use crate::steps::{
@@ -174,54 +175,72 @@ pub(super) fn issues<'a>(h: &'a History, origin: &'a Origin) -> Result<&'a [Id]>
     })
 }
 
-// Walk backwards. At a shared issue the entry for its owner is the
-// first later instruction incompatible with a longer shared loan.
-// A reservation counts at the enclosing call, a replacing drop at
-// its own event even when a later store overwrites the same slot.
+// Compare a loan with the earliest incompatible operation ahead.
+// Working backwards, a read changes the answer for an exclusive
+// loan only. A write changes both answers. Keep the event that
+// caused the conflict even when the visible dot belongs to a later
+// part of the same operation.
 fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
-    let mut next = BTreeMap::new();
+    let mut any = BTreeMap::new();
+    let mut writes = BTreeMap::new();
     let mut conflicts = BTreeMap::new();
     for (i, e) in h.events.iter().enumerate().rev() {
-        match &e.action {
-            Borrow { source, access, .. } => match access.kind {
-                BorrowKind::Shared => {
-                    if let Some(&v) = next.get(&source.slot) {
-                        conflicts.insert(i, v);
+        let (slot, loss) = match e.action {
+            Borrow { source, access, .. } => {
+                let slot = source.slot;
+                let (future, cause) = match access.kind {
+                    BorrowKind::Shared => (&writes, Loss::SharedBorrow(i)),
+                    BorrowKind::Mutable => (&any, Loss::Borrow(i)),
+                    BorrowKind::Reserved => {
+                        any.insert(slot, (i, Loss::Reservation(i)));
+                        continue;
                     }
+                };
+                if let Some(&hit) = future.get(&slot) {
+                    conflicts.insert(i, hit);
                 }
-                BorrowKind::Mutable => {
-                    next.insert(source.slot, (i, Loss::Borrow(i)));
-                }
-                BorrowKind::Reserved => {}
-            },
-            Call { args, .. } => {
+                (slot, cause)
+            }
+            Call { ref args, .. } => {
                 for input in args {
                     let Input::From(k) = *input else { continue };
-                    let Borrow { source, access, .. } = h.events[k].action else {
-                        continue;
-                    };
-                    if access.kind == BorrowKind::Reserved {
-                        next.insert(source.slot, (i, Loss::Activation(i)));
+                    if let Borrow { source, access, .. } = h.events[k].action {
+                        if access.kind == BorrowKind::Reserved {
+                            any.insert(source.slot, (i, Loss::Activation(i)));
+                            writes.insert(source.slot, (i, Loss::Activation(i)));
+                        }
                     }
                 }
+                continue;
             }
             Read {
                 source,
                 mode: Mode::Move,
                 ..
-            } => {
-                next.insert(source.slot, (i, Loss::Move(i)));
+            } => (source.slot, Loss::Move(i)),
+            Read {
+                source,
+                mode: Mode::Update,
+                ..
             }
+            | Load {
+                source,
+                implicit: true,
+                ..
+            } => (source.slot, Loss::Update(i + 2)),
+            Read { source, .. } | Load { source, .. } => (source.slot, Loss::Read(i)),
             Drop {
                 cause: Cause::Replace(slot),
                 ..
-            } => {
-                next.insert(*slot, (i, Loss::Replace(i)));
+            } => (slot, Loss::Replace(i)),
+            Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
+                (target.slot, Loss::Replace(i))
             }
-            Write { target, .. } => {
-                next.insert(target.slot, (i, Loss::Replace(i)));
-            }
-            _ => {}
+            _ => continue,
+        };
+        any.insert(slot, (i, loss));
+        if matches!(loss, Loss::Borrow(_) | Loss::Move(_) | Loss::Replace(_)) {
+            writes.insert(slot, (i, loss));
         }
     }
     conflicts
@@ -230,7 +249,7 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
 // A cut is before the event at its index. Within one closing brace
 // storage ends in reverse declaration order. Compare all causes in
 // this order, including changes with identical printed line numbers.
-fn losses(h: &History) -> Result<()> {
+fn losses(f: &Function, h: &History) -> Result<()> {
     if h.shared.references.is_empty() {
         return Ok(());
     }
@@ -241,33 +260,38 @@ fn losses(h: &History) -> Result<()> {
         }
     }
     let changes = effects(h);
-    for value in h.shared.references.values() {
+    for (&id, value) in &h.shared.references {
         let mut first = None;
         let mut conflicts = Vec::new();
         let stop = closes.get(&value.slot).context("missing reference close")?;
-        for &issue in issues(h, &value.origin)? {
-            let owner = h
-                .shared
-                .loans
-                .get(&issue)
-                .context("loss without loan")?
-                .owner;
-            let end = closes.get(&owner).context("missing owner close")?;
-            let (order, loss) = match changes.get(&issue) {
-                Some(&(i, reason)) if i < stop.cut => ((i, usize::MAX, Reverse(0)), reason),
-                _ if end.block.end < stop.block.end => {
-                    ((end.cut, end.block.end, Reverse(owner)), Loss::Close(owner))
+        // A moved pointer is no longer a candidate for extension
+        // from this name. Its new holder has its own receipt.
+        if h.exit[value.slot] == State::Full(id) {
+            for issue in holders::chain(h, issues(h, &value.origin)?)? {
+                let owner = h.shared.loans[&issue].owner;
+                let end = closes.get(&owner).context("missing owner close")?;
+                let (order, loss) = match changes.get(&issue) {
+                    Some(&(i, reason)) if i < stop.cut => ((i, usize::MAX, Reverse(0)), reason),
+                    _ if !matches!(f.bindings[owner].ty, Kind::Mutable(_) | Kind::Shared(_))
+                        && end.block.end < stop.block.end =>
+                    {
+                        ((end.cut, end.block.end, Reverse(owner)), Loss::Close(owner))
+                    }
+                    _ => continue,
+                };
+                conflicts.push((issue, loss));
+                if first.is_none_or(|(k, _, _)| order < k) {
+                    first = Some((order, issue, loss));
                 }
-                _ => continue,
-            };
-            conflicts.push((issue, loss));
-            if first.is_none_or(|(k, _)| order < k) {
-                first = Some((order, loss));
             }
         }
+        conflicts.sort_by_key(|p| p.0);
         ensure!(value.conflicts == conflicts, "wrong conflicts");
+        let parent = first.and_then(|(_, issue, _)| {
+            matches!(value.origin, Origin::Issue(head) if head != issue).then_some(issue)
+        });
         ensure!(
-            value.lost == first.map(|(_, loss)| loss),
+            value.lost == first.map(|(_, _, loss)| loss) && value.ancestor == parent,
             "wrong first loss"
         );
     }
@@ -279,11 +303,19 @@ fn losses(h: &History) -> Result<()> {
             };
             let past = lost.filter(|loss| match *loss {
                 Loss::Close(owner) => closes[&owner].block.last < gap.first,
-                Loss::Activation(k) | Loss::Move(k) | Loss::Replace(k) | Loss::Borrow(k) => {
-                    k < gap.cut
-                }
+                Loss::Activation(k)
+                | Loss::Move(k)
+                | Loss::Replace(k)
+                | Loss::Borrow(k)
+                | Loss::SharedBorrow(k)
+                | Loss::Read(k)
+                | Loss::Reservation(k)
+                | Loss::Update(k) => k < gap.cut,
             });
-            ensure!(answer.invalid == past, "wrong loss at gap");
+            ensure!(
+                answer.invalid == past,
+                "wrong loss at gap (wrong cause or date of expiry)"
+            );
         }
     }
     Ok(())
@@ -341,6 +373,10 @@ fn returned_field(file: &File, proof: &Proof) -> Result<()> {
                 && file.snippet(last) == field.name,
             "wrong field tokens"
         );
+        // The address instruction can span several lines. The
+        // receiver is read where its name occurs, even if the field
+        // token or the end of the grouping is on a later line.
+        ensure!(e.row == base.first, "wrong field date");
     }
     ensure!(actual.next().is_none(), "unexplained field instruction");
     Ok(())
@@ -461,6 +497,7 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
                 .ends
                 .iter()
                 .find(|d| d.issue == operand)
+                .and_then(|e| e.last())
                 .context("missing call end")?;
             ensure!(
                 end.after == consumer - 1
@@ -484,11 +521,16 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn verify(file: &File, f: &Function, proof: &Proof) -> Result<()> {
+pub(super) fn verify(
+    file: &File,
+    f: &Function,
+    proof: &Proof,
+    future: &Continuations,
+) -> Result<()> {
     temporary_borrows(file, f, proof)?;
     returned_field(file, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;
-    holders::verify(file, proof)?;
-    losses(&proof.observed)
+    holders::verify(file, f, proof, future)?;
+    losses(f, &proof.observed)
 }

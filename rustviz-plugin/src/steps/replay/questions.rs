@@ -66,6 +66,11 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
     }
     let mut opaque = vec![Vec::new(); revisions.len()];
     for (i, e) in events.iter().enumerate() {
+        if let Action::Borrow { source, access, .. } = e.action {
+            if !access.through && access.kind == crate::steps::history::BorrowKind::Mutable {
+                opaque[source.slot].push(i);
+            }
+        }
         let Action::Complete { call } = e.action else {
             continue;
         };
@@ -99,9 +104,10 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
                     boundary[i]
                 },
             ),
-            Action::Write { input, .. } | Action::Return { input } => {
-                (std::slice::from_ref(input), i)
-            }
+            Action::Write { input, .. }
+            | Action::Save { input, .. }
+            | Action::Store { input, .. }
+            | Action::Return { input } => (std::slice::from_ref(input), i),
             _ => continue,
         };
         for input in inputs {
@@ -154,10 +160,14 @@ pub(super) fn finish(
     let mut moved = vec![false; events.len()];
     let mut installed = vec![false; outline.vars.len()];
     for (id, e) in events.iter().enumerate() {
-        // A read of the discriminant needs the receipt, but keeps
-        // it in the slot. Only uses at or beyond the cut prevent a take.
+        // A discriminant read needs the receipt and keeps it.
+        // A PlaceMention needs no receipt, even after a move. Its
+        // separate use for loan liveness is checked in loans.
         if let Action::Read { receipt, .. }
         | Action::Borrow { receipt, .. }
+        | Action::Load { receipt, .. }
+        | Action::DropThrough { receipt, .. }
+        | Action::Store { receipt, .. }
         | Action::Inspect { receipt, .. } = e.action
         {
             if receipt >= id || moved[receipt] {

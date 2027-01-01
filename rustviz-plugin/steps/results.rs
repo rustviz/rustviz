@@ -1,196 +1,163 @@
-//! The result's supplier and the signature's requirements are two
-//! different questions, even when the body always returns x.
+//! A destination can receive one of several values without ever
+//! being available inside the initializer.
 use super::*;
 
 #[test]
-fn two_equal_inputs_do_not_make_two_returns() {
-    let rows = checked("30/positions");
+fn the_arms_supply_one_binding_and_the_later_use_needs_this_receipt() {
+    let rows = checked("23/choose_one");
+    let visits = rows[1]["values"]["Ok"].as_array().unwrap();
+    assert_eq!(visits.len(), 2);
+    for (i, visit) in visits.iter().enumerate() {
+        let h = &visit["value"];
+        let events = h["events"].as_array().unwrap();
+        let first = h["turns"][0]["start"].as_u64().unwrap() as usize;
+        let end = h["turns"][0]["end"].as_u64().unwrap() as usize;
+        assert_eq!(end - first, 2);
+        let source = &events[first];
+        let delivery = &events[first + 1];
+        assert_eq!(source["source"]["slot"], 1 + i);
+        assert_eq!(source["mode"], "Move");
+        assert_eq!(delivery["op"], "Write");
+        assert_eq!(delivery["target"]["slot"], 3);
+        assert_eq!(delivery["target"]["token"]["first"], 5);
+        assert_eq!(delivery["arm_value"], source["source"]["token"]);
+        assert_eq!(delivery["row"], 6 + i * 2);
+        assert_eq!(delivery["input"]["From"], first);
+        assert_eq!(gap(h, 6 + i as u64 * 2).as_array().unwrap().len(), 3);
+        let joined = gap(h, 10);
+        for s in [1, 2] {
+            assert_eq!(joined[s]["read"], false);
+        }
+        assert_eq!(joined[1 + i]["state"]["Moved"], first);
+        assert_eq!(joined[2 - i]["state"]["Full"], 2 - i);
+        assert_eq!(joined[3]["state"]["Full"], first + 1);
+        assert_eq!(joined[3]["read"], true);
+        assert_eq!(joined[3]["take"], false);
+        assert_eq!(events[end]["op"], "Read");
+        assert_eq!(events[end]["receipt"], first + 1);
+        let drops = events
+            .iter()
+            .filter_map(|e| e["cause"]["Exit"].as_u64())
+            .collect::<Vec<_>>();
+        assert_eq!(drops, [2 - i as u64]);
+    }
+}
+
+#[test]
+fn a_delivery_precedes_the_arm_locals_destruction() {
+    let rows = checked("23/arm_ends");
+    for (f, op) in [(1, "Write"), (2, "Return")] {
+        for path in rows[f]["values"]["Ok"].as_array().unwrap() {
+            let h = &path["value"];
+            let end = h["turns"][0]["end"].as_u64().unwrap() as usize;
+            let done = &h["events"][end - 2];
+            assert_eq!(done["op"], op);
+            let leaf = done["arm_value"]["last"].as_u64().unwrap();
+            assert_eq!(h["events"][end - 1]["op"], "Drop");
+            assert_eq!(h["events"][end - 1]["row"], leaf + 1);
+            assert!(h["gaps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|g| g["first"] != leaf + 1));
+        }
+    }
+}
+
+#[test]
+fn a_delivery_inherits_only_the_choices_on_its_result_path() {
+    for (file, expected) in [
+        ("23/choose_one", &[1, 2][..]),
+        ("23/every_arm", &[1, 1, 3, 2][..]),
+        ("23/to_caller", &[1, 3, 2, 3][..]),
+        ("23/arm_ends", &[1, 2, 2][..]),
+        ("23/which_number", &[1, 1, 3, 2, 2][..]),
+        ("23/smaller_choice", &[1, 4, 3][..]),
+        ("23/afterwards", &[1, 4, 4][..]),
+        ("23/tagged", &[2, 0, 0, 2][..]),
+    ] {
+        let rows = checked(file);
+        assert_eq!(rows.len(), expected.len(), "{file}");
+        for (r, &n) in rows.iter().zip(expected) {
+            if n == 0 {
+                assert_eq!(r["decision"], "Outside");
+                continue;
+            }
+            assert_eq!(r["decision"], "Inside", "{file}: {}", r["name"]);
+            if n == 1 {
+                assert!(r["values"]["Ok"].is_object());
+                continue;
+            }
+            let visits = r["values"]["Ok"].as_array().unwrap();
+            assert_eq!(visits.len(), n);
+            let mut suppliers = std::collections::BTreeSet::new();
+            for path in visits {
+                let h = &path["value"];
+                let mut count = 0;
+                for (id, e) in h["events"].as_array().unwrap().iter().enumerate() {
+                    let Some(lo) = e["arm_value"]["start"].as_u64() else {
+                        continue;
+                    };
+                    assert!(e["op"] == "Write" || e["op"] == "Return");
+                    let hi = e["arm_value"]["end"].as_u64().unwrap();
+                    suppliers.insert((lo, hi));
+                    assert!(h["turns"].as_array().unwrap().iter().any(|t| {
+                        let body = &t["fork"]["arms"][t["arm"].as_u64().unwrap() as usize]["body"];
+                        t["start"].as_u64().unwrap() <= id as u64
+                            && (id as u64) < t["end"].as_u64().unwrap()
+                            && body["start"].as_u64().unwrap() <= lo
+                            && hi <= body["end"].as_u64().unwrap()
+                    }));
+                    count += 1;
+                }
+                assert!(count > 0);
+            }
+            // Two literal arms or two mentions of x have different
+            // suppliers even when the answer after the join is equal.
+            assert!(suppliers.len() >= 2);
+        }
+    }
+}
+
+#[test]
+fn only_a_fresh_result_or_the_caller_has_a_direct_delivery() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("destinations.rs");
+    std::fs::write(
+        &file,
+        r#"#![allow(unused)]
+fn take(s:String){}
+fn call(c:bool,x:String,y:String){take(if c{x}else{y});}
+fn previous(c:bool,mut s:String,t:String){s=if c{s}else{t};}
+fn unit(c:bool){let z=if c{};}
+fn initializer(c:bool,x:String,y:String){let z=if c{x}else{y};take(z);}
+fn tail(c:bool,x:String,y:String)->String{match c{true=>x,_=>y}}
+"#,
+    )
+    .unwrap();
+    let rows = trace_path("checked", "destinations", &file);
     assert_eq!(
         ledger(&rows),
         [
-            ("both", "Inside"),
-            ("first", "Inside"),
-            ("ties", "Inside"),
-            ("independent", "Inside"),
-            ("twice", "Inside")
+            ("take", "Inside"),
+            ("call", "Inside"),
+            ("previous", "Inside"),
+            ("unit", "Outside"),
+            ("initializer", "Inside"),
+            ("tail", "Inside"),
         ]
     );
-    let body = &rows[0]["values"]["Ok"];
-    assert_eq!(
-        ops(body),
-        [("Enter", 3), ("Enter", 3), ("Read", 3), ("Return", 3)]
-    );
-    assert_eq!(body["events"][2]["source"]["slot"], 0);
-    assert_eq!(body["events"][3]["input"], json!({"From":2}));
-    let loans = &rows[0]["proof"]["Ok"]["loans"];
-    assert_eq!(loans["promise"][1], loans["flows"]["1"][0]);
-    assert_eq!(loans["promise"][1], loans["flows"]["2"][0]);
-    assert!(
-        rows[2]["lowered"]["Ok"]["size"]["witnesses"]
-            .as_u64()
-            .unwrap()
-            > 0
-    );
-    let h = &rows[2]["values"]["Ok"];
-    assert_eq!(h["shared"]["results"], json!({"5":[2,3]}));
-    for key in ["6", "9"] {
-        assert_eq!(
-            h["shared"]["references"][key]["origin"],
-            json!({"Result":5})
-        );
-        assert_eq!(
-            h["shared"]["references"][key]["lost"],
-            json!({"Replace":11})
-        );
+    for (i, delivery) in [(1, "Save"), (2, "Save"), (4, "Write"), (5, "Return")] {
+        super::branches::family(&rows[i]);
+        for path in rows[i]["values"]["Ok"].as_array().unwrap() {
+            let h = &path["value"];
+            let end = h["turns"][0]["end"].as_u64().unwrap() as usize;
+            assert_eq!(h["events"][end - 1]["op"], delivery);
+            if i == 1 {
+                let consumer = &h["events"][end];
+                assert_eq!(consumer["op"], "Call");
+                assert_eq!(consumer["args"], json!([{"From":end-1}]));
+            }
+        }
     }
-    let inputs = &rows[2]["proof"]["Ok"]["loans"]["formals"];
-    assert_eq!(inputs[0]["region"], inputs[1]["region"]);
-    let separate = &rows[3]["proof"]["Ok"]["loans"]["formals"];
-    assert_ne!(separate[0]["region"], separate[1]["region"]);
-    assert_eq!(
-        rows[3]["values"]["Ok"]["shared"]["results"]["5"],
-        json!([2])
-    );
-}
-
-#[test]
-fn a_repeated_argument_is_two_routes_but_a_repeated_borrow_is_two_loans() {
-    let rows = checked("30/positions");
-    let h = &rows[4]["values"]["Ok"];
-    let s = &h["shared"];
-    assert_eq!(
-        s["results"],
-        json!({"4":[1],"10":[7,8],"19":[13],"25":[7,8,13]})
-    );
-    for k in ["16", "17"] {
-        assert_eq!(s["arguments"][k], json!({"call":19,"issues":[13]}));
-    }
-    let routes = &h["events"][19]["requires"];
-    assert_eq!(routes[0]["position"], 0);
-    assert_eq!(routes[1]["position"], 1);
-    assert_ne!(routes[0]["site"], routes[1]["site"]);
-    let last = &gap(h, 26)[0]["demands"];
-    assert_eq!(last.as_array().unwrap().len(), 3);
-    assert_eq!(last[0]["by"], last[2]["by"]);
-    let ends = s["ends"].as_array().unwrap();
-    assert_eq!(ends.len(), 5);
-    assert!(ends[2..].iter().all(|e| e["after"] == 30));
-}
-
-#[test]
-fn an_opaque_body_does_not_hide_the_return_rule() {
-    let rows = checked("30/longest");
-    assert_eq!(
-        ledger(&rows),
-        [
-            ("longest", "Outside"),
-            ("caller", "Inside"),
-            ("replace", "Inside")
-        ]
-    );
-    assert_eq!(rows[0]["written"]["Err"]["reason"], "Adjustment");
-    let h = &rows[1]["values"]["Ok"];
-    assert_eq!(h["shared"]["arguments"]["11"]["issues"], json!([11, 2, 3]));
-    for k in [0, 1] {
-        assert_eq!(gap(h, 9)[k]["demands"][0]["by"]["Named"]["slot"], 2);
-        assert_eq!(gap(h, 10)[k]["demands"][0]["by"]["Named"]["slot"], 3);
-        assert_eq!(gap(h, 11)[k]["exclusive"], true);
-        assert_eq!(gap(h, 12)[k + 2]["invalid"], json!({"Replace":15}));
-    }
-    assert_eq!(ops(h)[15], ("Drop", 11));
-}
-
-#[test]
-fn a_saved_return_and_a_later_read_can_need_different_inputs() {
-    let rows = checked("30/forward");
-    assert!(rows.iter().all(|r| r["decision"] == "Inside"));
-    let h = &rows[2]["values"]["Ok"];
-    let a = &gap(h, 9)[0]["demands"];
-    assert_eq!(a[0]["by"]["Named"]["slot"], 2);
-    assert_eq!(a[1]["by"], json!({"Argument":{"operand":8,"call":11}}));
-    assert_eq!(gap(h, 9)[1]["demands"][0]["by"], a[1]["by"]);
-    assert_eq!(gap(h, 11)[1]["exclusive"], true);
-    assert_eq!(gap(h, 11)[0]["exclusive"], false);
-    let copied = &rows[4]["values"]["Ok"]["shared"];
-    assert_eq!(copied["results"], json!({"3":[],"8":[]}));
-    assert_eq!(copied["loans"], json!({}));
-}
-
-#[test]
-fn the_last_obligation_can_be_a_call_a_store_or_a_later_inspection() {
-    let rows = checked("30/last_use");
-    let h = &rows[1]["values"]["Ok"];
-    let ops = ops(h);
-    let ends = h["shared"]["ends"].as_array().unwrap();
-    let last: Vec<_> = ends
-        .iter()
-        .map(|e| ops[e["after"].as_u64().unwrap() as usize])
-        .collect();
-    assert_eq!(last, [("Complete", 6), ("Write", 8), ("Inspect", 12)]);
-    assert_eq!(ops[15..18], [("Write", 11), ("Drop", 12), ("Inspect", 12)]);
-    let r = &rows[2]["values"]["Ok"];
-    assert_eq!(gap(r, 22)[1]["read"], true);
-    assert_eq!(gap(r, 23)[1]["invalid"], json!({"Close":2}));
-}
-
-#[test]
-fn rustc_checks_each_link_and_each_release_at_the_original_gap() {
-    let src = include_str!("30/positions.rs");
-    let rows = checked("30/positions");
-    let h = &rows[2]["values"]["Ok"];
-    check_edit(src, h, 8, 0, "assign", "x = 0;", &[("E0506", 8, 7)]);
-    check_edit(src, h, 8, 1, "assign", "y = 0;", &[("E0506", 8, 7)]);
-    check_edit(src, h, 9, 1, "assign", "y = 0;", &[]);
-    check_edit(src, h, 10, 2, "read", "let probe = r;", &[("E0506", 9, 7)]);
-    let h = &rows[3]["values"]["Ok"];
-    check_edit(src, h, 15, 1, "assign", "y = 0;", &[]);
-    check_edit(src, h, 15, 0, "assign", "x = 0;", &[("E0506", 15, 14)]);
-    let rows = checked("30/forward");
-    let h = &rows[2]["values"]["Ok"];
-    let src = include_str!("30/forward.rs");
-    check_edit(
-        src,
-        h,
-        9,
-        1,
-        "exclusive",
-        "let probe = &mut y;",
-        &[("E0502", 9, 8)],
-    );
-    check_edit(src, h, 11, 1, "exclusive", "let probe = &mut y;", &[]);
-    let rows = checked("30/last_use");
-    let h = &rows[2]["values"]["Ok"];
-    let src = include_str!("30/last_use.rs");
-    check_edit(src, h, 22, 1, "read", "let probe = r;", &[]);
-    check_edit(
-        src,
-        h,
-        23,
-        1,
-        "read",
-        "let probe = r;",
-        &[("E0597", 20, 22)],
-    );
-}
-
-#[test]
-fn the_move_of_y_precedes_the_drop_of_x_on_the_same_line() {
-    let rows = checked("30/longest");
-    let h = &rows[2]["values"]["Ok"];
-    let z = &h["shared"]["references"]["6"];
-    assert_eq!(&ops(h)[8..11], &[("Read", 17), ("Drop", 17), ("Write", 17)]);
-    assert_eq!(z["conflicts"], json!([[2,{"Replace":9}],[3,{"Move":8}]]));
-    assert_eq!(z["lost"], json!({"Move":8}));
-    assert_eq!(gap(h, 18)[2]["invalid"], z["lost"]);
-    let src = include_str!("30/longest.rs");
-    check_edit(src, h, 17, 2, "read", "z;", &[]);
-    check_edit(
-        src,
-        h,
-        18,
-        2,
-        "read",
-        "z;",
-        &[("E0506", 17, 16), ("E0505", 17, 16)],
-    );
 }

@@ -1,5 +1,6 @@
 //! A switch table describes the *values* selecting each target. For a flat
 //! match the imaginary edges link the candidates in written order.
+//! A refutable let has one candidate and an edge to failure.
 //! Prove that those extra arrivals carry the very same prefix as the
 //! direct switch edges before following just the real continuations.
 use super::*;
@@ -9,15 +10,31 @@ pub(in crate::steps) struct Match {
     pub span: Span,
     pub tag: Option<mir::Local>,
     boolean: bool,
+    // The switch on an if let is attributed to the one pattern.
+    predicate: Option<Site>,
     labels: Vec<(Option<Site>, Selector)>,
 }
 
 impl Match {
+    pub fn accept(&self, pattern: Site) -> Option<Label> {
+        let &[(Some(first), selector), (None, other)] = self.labels.as_slice() else {
+            return None;
+        };
+        if self.predicate != Some(pattern)
+            || first != pattern
+            || selector == Selector::Rest
+            || (!self.boolean && other != Selector::Rest)
+        {
+            return None;
+        }
+        Some(Label::Let { pattern, selector })
+    }
+
     // A bool's fallback tests the other truth value. The final
     // candidate alone can have spelled that value as a wildcard.
     pub fn label(&self, index: usize, pattern: Site, wildcard: bool) -> Option<Label> {
         let &(span, mut selector) = self.labels.get(index)?;
-        if span.is_some_and(|s| s != pattern) {
+        if self.predicate.is_some() || span.is_some_and(|s| s != pattern) {
             return None;
         }
         if wildcard {
@@ -127,11 +144,7 @@ impl Markers {
         let start = end.checked_sub(1 + usize::from(tag.is_some())).ok_or(bad)?;
         let mention = &block.statements[start];
         let span = mention.source_info.span;
-        if !matches!(&mention.kind,S::PlaceMention(p) if **p==place_read)
-            || span.from_expansion()
-            || span.hi() != at.hi()
-            || span.lo() <= at.lo()
-        {
+        if !matches!(&mention.kind,S::PlaceMention(p) if **p==place_read) || span.from_expansion() {
             return Err(bad);
         }
         for statement_index in start..end {
@@ -250,7 +263,17 @@ impl Markers {
         mut table: Entries,
     ) -> Check<Switch> {
         let Scrutinee { place, span, tag } = subject;
-        let bad = (Branch, b[bb].terminator().source_info.span);
+        let head = b[bb].terminator().source_info.span;
+        let bad = (Branch, head);
+        // Match starts before its subject and ends with it. The
+        // decision tree of a refutable let starts at the pattern.
+        let predicate = if head.lo() < span.lo() && head.hi() == span.hi() {
+            None
+        } else if head.hi() < span.lo() && table.len() == 2 {
+            Some(file.written(head)?)
+        } else {
+            return Err(bad);
+        };
         // Each candidate has the switch as a predecessor. Exactly one
         // has no other predecessor. Walk from there, removing each arm.
         let predecessors = b.basic_blocks.predecessors();
@@ -295,6 +318,7 @@ impl Markers {
                 span,
                 tag,
                 boolean: b.local_decls[place.local].ty.is_bool(),
+                predicate,
                 labels,
             }),
         })
@@ -308,8 +332,7 @@ mod tests {
 
     #[test]
     fn even_an_imaginary_detour_has_to_be_paid_for() {
-        with_compiler("22/order_of_arms", |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler("22/order_of_arms", |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == "choose")

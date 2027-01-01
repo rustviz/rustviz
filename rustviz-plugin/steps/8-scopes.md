@@ -87,11 +87,18 @@ opening brace. For a direct unit tail an edit can add a semicolon,
 so its final gap follows evaluation and precedes outward delivery.
 A child block used as a tail has already closed at the parent's gap.
 
-In [end](8/end.rs), only a direct final `return e;` in the function
-body has a special rule. Use the operand as the result and the whole
-statement as the last item. No later gap is reachable. Only this
-outer block may coerce never to its result, and no instruction may
-mention the anonymous never destination.
+In [end](8/end.rs) and [final_return](18/final_return.rs), only
+a direct final `return e` in the function body has a special rule.
+The last item can be a statement ending in a semicolon or the
+entire tail, including any enclosing parentheses. The source
+reader inspects the last statement only if the tail is absent.
+The replay takes the operand of a return only at that same outer
+boundary. Date the result as a delivery of e in its own right.
+Preserve the whole enclosing item for the break *before* it. No
+later gap in that body is reachable even when e has type unit.
+A block inside e still has its own gaps. Only this outer block
+may coerce never to its result, and no instruction may mention
+the anonymous never destination.
 
 ## What the page must show
 
@@ -102,7 +109,7 @@ Even with no drop it separates two function signs. On equal cuts the
 position. The two one-line calls in `operands` exercise both boundaries.
 
 A full hidden slot has round dots. Missing and moved ones retain short
-dashes. Their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)
+dashes. At insertion intervals their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)
 also checks the first name and the two names after “here” directly
 against the declarations, even if the vocabulary changes.
 For each new declaration,
@@ -113,9 +120,19 @@ for the same prior winner, since each later declaration hides the
 then-current winner. Containing declarations begin only after their
 initializers. The [independent check](../src/steps/audit/marks.rs)
 takes the union of all later active declarations of that spelling.
-The union covers exactly the same breaks. Intersect this mask with
-the dot states and gap endpoints to check every stroke. Only a hover
-offers an insertion. The [edit test](../../rustviz-lib/tests/common/page.rs)
+The union covers exactly the same breaks. For a row with a change,
+subtract all intervals ending there before counting those that begin
+there. Ignore intervals confined to the row in both counts but keep
+the row. If any interval spans the row, the old name stays hidden.
+Otherwise it changes hands there, even if only temporarily. Indeed,
+lexical intervals nest or are disjoint. A covering interval that ends
+and one that starts on the row cannot overlap unless one contains
+the other. This gives the same two [stops](delivery-proof.md) as
+the previous winner rule. See `prices` and `twice` in
+[stops](15/stops.rs). Intersect this mask with
+the dot states and gap endpoints to check every stroke. An unfaded
+stroke with a hover gives an insertion answer. A [scope hover](4-page.md) on a
+faded stroke can explain where the binding begins. The [edit test](../../rustviz-lib/tests/common/page.rs)
 requires every hidden link to end at a selected declaration and probes
 that declaration with its original source token.
 

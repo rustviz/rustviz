@@ -64,7 +64,7 @@ fn main() {
 
 ### "Open in Playground" links
 
-Under every figure the preprocessor adds a small right-aligned
+For every nonempty code block the preprocessor adds a small right-aligned
 "Open in Playground" link. It opens the [RustViz playground](https://rustviz.github.io/)
 with that figure's code (the full text of the ` ```rv ` block, including any
 `// rustviz: hide` / `skip` markers) loaded and visualized. To point at a
@@ -136,17 +136,16 @@ your browser (no name, IP address or cookies). See
 Two comment markers, written at the end of the line an item starts on, work
 in ` ```rv ` blocks (the marker is stripped from the displayed code):
 
-- `// rustviz: skip` on a `let` or `fn` line: the item stays in the source
-  but is left out of the trace.
-- `// rustviz: hide` removes the whole item from the code panel; the
-  following lines move up. Supported items: `fn` (free fns and methods),
-  `struct`, `enum`, `union`, `impl` (the whole block; its methods aren't
-  traced), `trait`, `use`, `type`, `const` and `static`. For an item with
-  attributes, put the marker on the item line or on an attribute line
-  (`#[derive(..)]`); the attributes are hidden with it. Calls into a
-  hidden fn still draw their arrows, and a hidden struct's fields still get
-  columns where an instance is used. On any other line (a `let`, a `mod`)
-  `hide` hides nothing.
+- `// rustviz: skip` on a function keeps its code and omits its drawing.
+  On a `let` it requests omission of those variables. Variables needed
+  for any remaining explanation stay. To omit a whole group, mark each
+  declaration in it.
+- `// rustviz: hide` is another spelling of `// rustviz: skip`.
+  Both keep all the code, including any helper a call uses. Only
+  the directive comment disappears from its line.
+
+Ineffective requests give the author a build diagnostic. The full source
+is always checked. See the [excerpt rules](../rustviz-plugin/steps/15-excerpts.md).
 
 Run `mdbook build` (or `mdbook serve`) as usual. For verbose logs, set
 `RUST_LOG=info`.

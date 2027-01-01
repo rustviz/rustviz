@@ -30,11 +30,33 @@ local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
 [borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
-[printing whole values](steps/15-printing.md)
-and [mutable borrows in calls](steps/16-exclusive.md). Try
+[printing whole values](steps/15-printing.md),
+[mutable borrows in calls](steps/16-exclusive.md)
+and [local reborrows](steps/17-reborrows.md). Try
 `change(&mut text)`, `text.push_str("!")` or `values.push(values.len())`.
 A thick dashed arrow shows a mutable borrow. Hover over the line during
 a later argument to see what you can still do with the receiver.
+
+With `r: &mut String`, compare `let q = r;` with `let q: &mut String = r;`.
+The first moves the reference. The second borrows through it. You
+can use r again after q's last use in the second example. See
+[the two timelines](steps/17/handoff.rs).
+
+A star on a dot shows an [access through a reference](steps/18-dereference.md).
+In `*r = y;`, the star is on r's column. The value of y goes into
+the place r points to. The triangle inside that dot means Rust drops
+the previous value first. Compare [two replacements](steps/18/through.rs)
+and try [a copy through r](steps/18/copy_out.rs).
+
+The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
+`r.len()` and `println!("{r}")`. Compare [passing r and passing {r}](steps/19/braces.rs)
+in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
+hover over the reservation to see [why r can still be used](steps/19/activation.rs).
+
+[Compare two functions named `drop`](steps/19/which_calls.rs).
+The standard `drop` gets an explanation. A call to the lesson's own
+`drop` can have a drawing. The same example compares `vec![]` with
+a list of elements.
 
 Follow [inherent functions such as P::new](steps/33-associated.md),
 [methods with a shared receiver](steps/39-methods.md),
@@ -43,22 +65,29 @@ Follow [inherent functions such as P::new](steps/33-associated.md),
 [shared String slices](steps/32-slices.md), [slices through a saved
 reference](steps/38-views.md) and [conversions from
 `&String` to `&str`](steps/34-coercions.md).
-In bodies without borrows you can also explore the alternatives of an
+Explore the alternatives of an
 [if](steps/21-if.md) or [match](steps/22-match.md). See how a caller can
 [borrow the result of a choice](steps/36-joined.md). For an
 [unused reference](steps/37-unused.md), hover over the call's ƒ.
+Compare [the end of a borrow with the loss of a returned reference](steps/51-joined.md)
+when a call needs two inputs.
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
-return. A body using field access or other features beyond
-the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
-to leave a function out silently. `// rustviz: hide` on a function's
-heading also removes its source rows when no other code shares them.
+return. You can follow a [getter returning a field as a slice](steps/50-field-slices.md).
+Other field access and features beyond the lesson get a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
+to leave out a function's drawing. On a `let`, the directive asks
+to omit its variables when every other drawing can still be read.
+`// rustviz: hide` means the same thing. The code and its line
+numbers stay. See the [rules for excerpts](steps/15-excerpts.md).
 
 Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
 [compare the instructions](steps/3-instructions.md),
 [draw the transfers](steps/4-page.md) and
-[check the delivered panels](steps/5-delivery.md).
+[check the delivered panels](steps/5-delivery.md). The
+[comparison argument](steps/15-checks.md) lists what each reading
+establishes and what they share. [Source and arrival](steps/source-and-arrival.md)
+covers the commands, book and playground.
 
 ## Installing
 

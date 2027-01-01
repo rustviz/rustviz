@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 struct Point {
     // Number of completed operations on the first visit, for diagnostics.
     step: usize,
+    ways: u64,
     missing: Vec<bool>,
     prior: Prior,
 }
@@ -25,15 +26,26 @@ pub(super) struct Census<'tcx> {
     data: MoveData<'tcx>,
     roots: Vec<MovePathIndex>,
     points: BTreeMap<Cut, Point>,
+    next: u32,
 }
 
-pub(super) struct Verified(BTreeMap<Cut, Vec<(bool, bool)>>);
+struct Arrivals {
+    ways: u64,
+    bits: Vec<(bool, bool)>,
+}
+pub(super) struct Verified(BTreeMap<Cut, Arrivals>);
 
 impl Verified {
+    // Even when two prefixes have identical initialization bits,
+    // neither can stand in for the other at a shared instruction.
+    pub(super) fn ways(&self, cut: Cut) -> Check<u64> {
+        self.0.get(&cut).map(|p| p.ways).ok_or(Error::Order)
+    }
+
     pub(super) fn bits(&self, cut: Cut, slot: usize) -> Check<(bool, bool)> {
         self.0
             .get(&cut)
-            .and_then(|a| a.get(slot))
+            .and_then(|a| a.bits.get(slot))
             .copied()
             .ok_or(Error::Order)
     }
@@ -61,6 +73,7 @@ impl<'tcx> Census<'tcx> {
             data,
             roots,
             points: BTreeMap::new(),
+            next: 0,
         })
     }
 
@@ -69,7 +82,10 @@ impl<'tcx> Census<'tcx> {
             data,
             roots,
             points,
+            next,
         } = self;
+        let way = 1u64.checked_shl(*next).ok_or(Error::Choices)?;
+        *next += 1;
         let b = m.body;
         let mut full: Vec<Option<Id>> = vec![None; roots.len()];
         let mut prior = Prior::new_empty(data.inits.len());
@@ -209,11 +225,26 @@ impl<'tcx> Census<'tcx> {
                     }
                     | Borrow {
                         source, receipt, ..
+                    }
+                    | Load {
+                        source, receipt, ..
+                    }
+                    | Store {
+                        target: source,
+                        receipt,
+                        ..
+                    }
+                    | DropThrough {
+                        target: source,
+                        receipt,
                     } => {
                         if full[source.slot] != Some(receipt) {
                             return Err(bad(source.slot));
                         }
                     }
+                    Mention {
+                        source, receipt, ..
+                    } if full[source.slot] != receipt => return Err(bad(source.slot)),
                     Inspect { slot, receipt } if full[slot] != Some(receipt) => {
                         return Err(bad(slot))
                     }
@@ -232,9 +263,11 @@ impl<'tcx> Census<'tcx> {
             let mut add = |cut| {
                 let p = points.entry(cut).or_insert_with(|| Point {
                     step,
+                    ways: 0,
                     missing: vec![false; roots.len()],
                     prior: Prior::new_empty(data.inits.len()),
                 });
+                p.ways |= way;
                 for (missing, value) in p.missing.iter_mut().zip(&full) {
                     *missing |= value.is_none();
                 }
@@ -258,6 +291,7 @@ impl<'tcx> Census<'tcx> {
             data,
             roots,
             points,
+            ..
         } = self;
         let mut uninit = MaybeUninitializedPlaces::new(tcx, body, &data)
             .iterate_to_fixpoint(tcx, body, None)
@@ -284,7 +318,7 @@ impl<'tcx> Census<'tcx> {
                     .any(|&k| ever.get().contains(k));
                 bits.push((missing, seen));
             }
-            verified.insert(cut, bits);
+            verified.insert(cut, Arrivals { bits, ways: p.ways });
         }
         Ok(Verified(verified))
     }
@@ -292,10 +326,9 @@ impl<'tcx> Census<'tcx> {
 
 #[test]
 fn a_borrow_cannot_reinitialize_the_receipt() {
-    use super::super::{compiler_test::with_compiler, file::File, lowered};
+    use super::super::{compiler_test::with_compiler, lowered};
     use crate::steps::written::Place;
-    with_compiler("16/change", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("16/change", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "greeting")
@@ -330,9 +363,8 @@ fn a_borrow_cannot_reinitialize_the_receipt() {
 #[test]
 fn a_shared_instruction_needs_each_installation_and_each_edge_keeps_its_own_state() {
     use super::{runtime::Runtime, BasicBlock, T};
-    use crate::steps::{compiler_test::with_compiler, file::File};
-    with_compiler("22/messages", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::compiler_test::with_compiler;
+    with_compiler("22/messages", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "start")

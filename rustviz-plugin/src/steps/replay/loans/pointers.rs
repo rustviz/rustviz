@@ -15,6 +15,11 @@ pub(in crate::steps) struct Instructions {
     pub parts: Vec<usize>,
     pub intervals: Vec<[usize; 2]>,
     pub braces: BTreeMap<Slot, usize>,
+    /// Prefix at each switch and index of the first instruction
+    /// in the selected arm, past any empty candidate.
+    pub switches: Vec<[usize; 2]>,
+    /// Named mutable pointers with a StorageDead on this path.
+    pub storage: BTreeMap<Slot, (usize, rustc_span::Span)>,
     /// Single definitions in execution order. Dates count instructions
     /// including the defining or using instruction. Zero is entry.
     pub pointers: Vec<Pointer>,
@@ -78,13 +83,25 @@ impl Walk<'_, '_> {
         for l in b.args_iter().filter(|&l| b.local_decls[l].ty.is_ref()) {
             keep(l, 0, Source::Parameter);
         }
+        let mut switches = vec![];
+        let mut storage = BTreeMap::new();
         for (i, &loc) in self.path.iter().enumerate() {
             let block = &b[loc.block];
             let ordinary =
                 |l: Local| b.local_decls[l].ty.is_ref() && !self.formats.private.contains_key(&l);
             if let Some(s) = block.statements.get(loc.statement_index) {
+                if let S::StorageDead(l) = s.kind {
+                    if let Some(slot) = self.outline.named(l) {
+                        if matches!(b.local_decls[l].ty.kind(), rustc_middle::ty::Ref(_, _, m) if m.is_mut())
+                            && storage.insert(slot, (i + 1, s.source_info.span)).is_some()
+                        {
+                            return Err(bad(i, "repeated pointer storage end"));
+                        }
+                    }
+                }
                 let S::Assign(a) = &s.kind else { continue };
-                if !ordinary(a.0.local) {
+                // A write to *p uses p. It never defines p.
+                if !a.0.projection.is_empty() || !ordinary(a.0.local) {
                     continue;
                 }
                 let from = match &a.1 {
@@ -102,6 +119,11 @@ impl Walk<'_, '_> {
                     _ => return Err(bad(i, "reference assignment")),
                 };
                 keep(a.0.local, i + 1, from);
+            } else if matches!(block.terminator().kind, T::SwitchInt { .. }) {
+                let next = self.path.get(i + 1).ok_or(bad(i, "missing arm"))?;
+                let candidate = b[next.block].statements.is_empty()
+                    && matches!(b[next.block].terminator().kind, T::FalseEdge { .. });
+                switches.push([i + 1, i + 1 + usize::from(candidate)]);
             } else if let T::Call {
                 call_source,
                 args,
@@ -109,7 +131,7 @@ impl Walk<'_, '_> {
                 ..
             } = &block.terminator().kind
             {
-                if !ordinary(destination.local) {
+                if !destination.projection.is_empty() || !ordinary(destination.local) {
                     continue;
                 }
                 let from = if matches!(call_source, mir::CallSource::OverloadedOperator) {
@@ -143,6 +165,8 @@ impl Walk<'_, '_> {
             .filter_map(|(slot, v)| Some((slot, v.initializer_close?)))
             .collect();
         Ok(Instructions {
+            switches,
+            storage,
             braces,
             parts: parts.to_vec(),
             intervals,

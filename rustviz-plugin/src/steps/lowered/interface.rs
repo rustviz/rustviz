@@ -36,6 +36,7 @@ fn suppliers(incoming: &BTreeMap<Formal, Vec<Formal>>, root: Formal) -> BTreeSet
 
 pub(in crate::steps) fn signature<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     id: DefId,
     at: Span,
 ) -> Check<Signature> {
@@ -50,7 +51,7 @@ pub(in crate::steps) fn signature<'tcx>(
             if !matches!(ty.kind(),ty::Adt(def,args) if def.did().is_local() && args.is_empty()) {
                 return Err((Type, at));
             }
-            classify(tcx, ty, at)?;
+            classify(tcx, file, ty, at)?;
             tcx.associated_item(id).is_method().then_some(ty)
         }
         _ => return Err((FunctionItem, at)),
@@ -92,7 +93,7 @@ pub(in crate::steps) fn signature<'tcx>(
             .push(formal(a, at)?);
     }
     let lifetime = |t: Ty<'tcx>| {
-        if !classify(tcx, t, at)?.is_reference() {
+        if !classify(tcx, file, t, at)?.is_reference() {
             return Ok(None);
         }
         let ty::Ref(r, _, _) = *t.kind() else {

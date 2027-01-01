@@ -23,10 +23,10 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
     Ok(Access { kind, through })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Receiver {
-    Loan(BorrowKind),
-    SharedCopy,
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) struct Receiver {
+    mode: BorrowKind,
+    direct: bool,
 }
 
 // A projection through &self is one of rustc's untracked shared
@@ -90,7 +90,6 @@ fn check_field<'tcx>(
     Ok(())
 }
 
-// Check the two types at each Ref, including scratch reborrows.
 // Only the successful chain clone -> conversion -> push_str ->
 // drop can borrow an unnamed String. The instruction pass checks
 // the call types. Replay follows each pointer operand on the chain.
@@ -136,6 +135,9 @@ fn pushed_clone<'tcx>(
 }
 
 // Distinguish a fresh loan from a saved &T.
+// Check the two types at each Ref, including scratch reborrows.
+// A receiver needs a fresh Ref of a named place or of a temporary
+// holding just such a Ref. A reservation must go straight to a call.
 pub(super) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
@@ -143,11 +145,12 @@ pub(super) fn check<'tcx>(
     kind: mir::BorrowKind,
     p: Place<'tcx>,
     loc: mir::Location,
-) -> Check<Option<Receiver>> {
+    receivers: &mut BTreeMap<mir::Local, Receiver>,
+) -> Check<()> {
     let at = b.source_info(loc).span;
     if p.projection.len() > 1 {
         check_field(tcx, b, dst, kind, p, at)?;
-        return Ok(None);
+        return Ok(());
     }
     let mode = access(kind, p, at)?;
     let decl = &b.local_decls[p.local];
@@ -158,14 +161,13 @@ pub(super) fn check<'tcx>(
     if mutable.is_mut() != (mode.kind != BorrowKind::Shared) {
         return Err((Type, at));
     }
-    let tracked = if mode.through {
+    if mode.through {
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
         if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
             return Err((Projection, at));
         }
-        pointer.is_mut()
     } else {
         // Replay must also find the successful call producing
         // this scratch, the use as a slice and the retained drop.
@@ -176,16 +178,20 @@ pub(super) fn check<'tcx>(
         if !(named || temporary) || decl.ty.is_ref() || target != decl.ty {
             return Err((UnsupportedValue, at));
         }
-        true
-    };
-    if dst.index() <= b.arg_count || b.local_decls[dst].is_user_variable() {
-        return Ok(None);
     }
-    Ok(if tracked {
-        named.then_some(Receiver::Loan(mode.kind))
-    } else {
-        Some(Receiver::SharedCopy)
-    })
+    let address = receivers
+        .get(&p.local)
+        .is_some_and(|r| r.direct && r.mode != BorrowKind::Reserved);
+    if (named || address) && dst.index() > b.arg_count && !b.local_decls[dst].is_user_variable() {
+        receivers.insert(
+            dst,
+            Receiver {
+                mode: mode.kind,
+                direct: named,
+            },
+        );
+    }
+    Ok(())
 }
 
 pub(super) fn method<'tcx>(
@@ -209,7 +215,7 @@ pub(super) fn method<'tcx>(
     let Some(local) = p.as_local() else {
         return false;
     };
-    let Some(&mode) = receivers.get(&local) else {
+    let Some(&receiver) = receivers.get(&local) else {
         return false;
     };
     let ty::Ref(_, base, mutable) = *b.local_decls[local].ty.kind() else {
@@ -238,11 +244,9 @@ pub(super) fn method<'tcx>(
     }
     let string = Some(adt.did()) == tcx.lang_items().string() && actual.is_empty();
     let vector = tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && actual.len() == 2;
-    // A private reborrow of &String is a saved copy. Its origin
-    // and required loans are checked on the way into the call.
-    let shared = !mutable.is_mut()
-        && (mode == Receiver::Loan(BorrowKind::Shared) || (slice && mode == Receiver::SharedCopy));
-    let reserved = mutable.is_mut() && mode == Receiver::Loan(BorrowKind::Reserved);
+    let mode = receiver.mode;
+    let shared = !mutable.is_mut() && mode == BorrowKind::Shared;
+    let reserved = mutable.is_mut() && mode == BorrowKind::Reserved;
     let ok = if Some(id) == tcx.lang_items().clone_fn() {
         string
             && shared
@@ -272,14 +276,14 @@ pub(super) fn method<'tcx>(
                 (string
                     && tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"), id)
                     && matches!(extra.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str()))
-                    || (vector
-                        && tcx.item_name(id).as_str() == "push"
-                        && actual[0].as_type() == Some(*extra))
+                    || (tcx.item_name(id).as_str() == "push"
+                        && ((string && *extra == tcx.types.char)
+                            || (vector && actual[0].as_type() == Some(*extra))))
             }
             _ => false,
         }
     } else {
         false
     };
-    ok && receivers.remove(&local) == Some(mode)
+    ok && receivers.remove(&local) == Some(receiver)
 }

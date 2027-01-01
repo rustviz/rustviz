@@ -50,7 +50,13 @@ pub(super) fn family(r: &Value) {
             for (i, a) in g["slots"].as_array().unwrap().iter().enumerate() {
                 let s = g["active"][i].as_u64().unwrap_or(i as u64);
                 let key = (g["first"].as_u64().unwrap(), s);
-                let permission = [&a["read"], &a["exclusive"], &a["take"], &a["assign"]];
+                let permission = [
+                    &a["read"],
+                    &a["exclusive"],
+                    &a["take"],
+                    &a["assign"],
+                    &a["through"],
+                ];
                 assert_eq!(*answers.entry(key).or_insert(permission), permission);
             }
         }

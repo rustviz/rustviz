@@ -23,7 +23,7 @@ pub(super) fn unused(h: &History, to: &[Destination]) -> BTreeMap<Id, Fact> {
         }
     }
     for (id, end) in h.shared.ends.iter().enumerate() {
-        if let Holder::Argument { operand, call } = end.by {
+        if let Some(Holder::Argument { operand, call }) = end.last().map(|u| u.by) {
             if discarded(call) && end.issue != operand {
                 marks.entry(call).or_insert(Fact::Release(id));
             }
@@ -99,9 +99,11 @@ impl Book<'_> {
         word
     }
 
-    pub(super) fn sent(&self, lines: &Lines, issue: Id, source: Place, call: Id) -> Word {
+    pub(super) fn sent(&self, issue: Id, source: Place, call: Id) -> Word {
         let (name, path) = &self.body.calls[&call];
         let mut links = vec![];
+        let readers = self.readers(issue, call, &mut links);
+        let end = self.h.shared.ends[self.until[&issue]].last();
         let result = self
             .h
             .shared
@@ -110,13 +112,13 @@ impl Book<'_> {
             .filter(|ks| ks.contains(&issue))
             .map(|_| {
                 let (to, target) = self.receipt_of(call);
-                let end = self.until[&issue];
+                let end = end.expect("reference result on one path").after;
                 links.extend(target);
                 links.push(last_use(self.f, self.h, end));
                 Continuation {
                     slice_result: self.h.shared.slices.contains(&call),
                     to,
-                    until: lines.number(self.h.events[end].row),
+                    until: self.h.events[end].row,
                 }
             });
         let Borrow { access, .. } = self.h.events[issue].action else {
@@ -127,7 +129,10 @@ impl Book<'_> {
             joined: false,
             as_slice: self.h.shared.slices.contains(&issue),
             result,
-            still: false,
+            readers,
+            closes: end.is_some_and(|u| matches!(u.by, Holder::Storage { .. })),
+            weakened: self.h.shared.weakens(issue),
+            still: None,
             call: name.clone(),
             owner: self.body.columns[source.slot].label.clone(),
         };

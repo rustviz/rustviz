@@ -614,6 +614,10 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
                     assert!(g.shared && !g.exclusive, "missing borrow: {}", a.what);
                     true
                 }
+                "mut" => {
+                    assert!(g.borrowed_mutably && !g.exclusive, "{}", a.what);
+                    false
+                }
                 "moved" | "moved*" | "unassigned" | "unassigned*" => false,
                 _ => panic!("unexpected state for a simple binding: {}", a.what),
             };
@@ -732,6 +736,51 @@ fn user_string(rv: &rustviz_lib::Rustviz) {
     ]);
 }
 
+/// #1621. The vector is unavailable during both calls. The two
+/// loans through r overlap while the length is read. Only the
+/// reservation must reach the closing parenthesis of push.
+fn two_phase(case: &Case, rv: &rustviz_lib::Rustviz) {
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let arrows: Vec<_> = doc.descendants().filter(|n| matches!(
+        n.attribute("data-rv-event"), Some("borrow" | "end_borrow")
+    )).collect();
+    let edge = |from: &str, to: &str, event: &str, width: &str, words: &str| {
+        let mut matches = arrows.iter().filter(|n|
+            n.attribute("data-rv-label") == Some(from)
+                && n.attribute("data-rv-to-label") == Some(to)
+                && n.attribute("data-rv-event") == Some(event));
+        let arrow = matches.next().unwrap();
+        assert!(matches.next().is_none());
+        assert!(arrow.attribute("data-tooltip-text").unwrap().contains(words));
+        let shaft = arrow.children().find(|n|
+            n.attribute("class") == Some("shaft arrow-shaft")).unwrap();
+        assert_eq!(shaft.attribute("stroke-width"), Some(width));
+        arrow.attribute("data-rv-line").unwrap().parse::<u32>().unwrap()
+    };
+    assert_eq!(arrows.len(), 5);
+    assert_eq!(edge("v", "r", "borrow", "4", "borrows v mutably"), 3);
+    assert_eq!(case.loan.len(), 2);
+    for l in &case.loan {
+        assert_eq!(l.lender, "*r");
+        match l.kind.as_deref() {
+            Some("shared") => {
+                let row = edge("r", "len", "borrow", "2", "until it returns");
+                assert_eq!(row, l.row);
+                assert!(matches!(l.ends.as_deref(), Some([EndSpec::Row(end)]) if *end == row));
+            }
+            Some("mut") => {
+                assert_eq!(edge("r", "push", "borrow", "4", "reserves"), l.row);
+                let end = edge("push", "r", "end_borrow", "4", "push borrows what r points to mutably for the call. That borrow ends when push returns.");
+                assert_eq!(l.ends_include, [end]);
+                assert!(!l.ends_exclude.contains(&end));
+                assert_eq!(edge("push", "v", "end_borrow", "4", "has returned"), end);
+            }
+            _ => panic!("unexpected loan {l:?}"),
+        }
+    }
+}
+
 #[test]
 fn rv3_issue_cases_against_pages() {
     let all = cases();
@@ -749,6 +798,10 @@ fn rv3_issue_cases_against_pages() {
             "1620_same_var_assign_oneline" => {
                 assert!(matched > 0, "missing evidence for the final value of s");
                 same_line(&case, rv);
+            }
+            "1621_two_phase_push_len_b" => {
+                assert_eq!(matched, 5);
+                two_phase(&case, rv);
             }
             "1781_user_string_from" => {
                 assert_eq!(matched, case.state.len() + case.oracle.as_ref().unwrap().states.len());

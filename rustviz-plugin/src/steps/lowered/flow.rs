@@ -83,7 +83,10 @@ pub(super) fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 replace,
                 ..
             } => {
-                place(*p, at)?;
+                place_type(b, *p, true).ok_or((Projection, at))?;
+                if !p.projection.is_empty() && !*replace {
+                    return Err((Projection, at));
+                }
                 if *replace {
                     let UnwindAction::Cleanup(other) = unwind else {
                         return Err((Cleanup, at));

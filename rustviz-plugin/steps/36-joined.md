@@ -1,5 +1,9 @@
 # From a choice to a borrowed result
 
+For the later rules on choices carrying references, see
+[36 with 19](36-with-19.md) and [their combination with returned
+references](51-joined.md). The argument here starts from step 22.
+
 In [choose_then_borrow](36/choose_then_borrow.rs) follow each of the
 three ways to install `answer`. One arm moves `s`. The other two leave
 it for the closing brace. In `display` the caller gets one String on

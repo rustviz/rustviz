@@ -149,7 +149,7 @@ fn main() {
     common::run("borrow", &cases, "RV_JOBS", |case, _, page, report| {
         assert_eq!(report.author, 0);
         let both = matches!(case, "parameter" | "field_reference" | "method");
-        let whole = matches!(case, "shared" | "two_shared" | "print_scalars");
+        let whole = matches!(case, "shared" | "two_shared" | "print_scalars" | "mutable");
         assert_eq!(page.notes().len(), usize::from(!whole));
         assert_eq!(
             page.inventory()
@@ -182,6 +182,7 @@ fn main() {
         }
         for variable in match case {
             "shared" => &["r", "x"][..],
+            "mutable" => &["x"],
             "two_shared" => &["y", "z"],
             "parameter" => &["x"],
             "print_scalars" => &["n", "s"],

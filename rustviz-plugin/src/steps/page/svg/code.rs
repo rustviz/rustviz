@@ -46,13 +46,7 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
     write!(row, r#"<tspan class="{class}">{raw}</tspan>"#).unwrap();
 }
 
-pub(super) fn panel(
-    file: &File,
-    lines: &Lines,
-    scene: &Scene,
-    css: &str,
-    links: &Links,
-) -> (String, Vec<usize>) {
+pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (String, Vec<usize>) {
     let mut links = links.iter().peekable();
     let mut contents = vec![String::new(); file.lines.len()];
     let mut first = file.lines.clone();
@@ -70,6 +64,10 @@ pub(super) fn panel(
             .peek()
             .filter(|((a, b), _)| *a <= at && end <= *b)
             .map_or(&[][..], |(_, subjects)| subjects.as_slice());
+        if file.author.ends.get(&(line + 1)) == Some(&at) {
+            at = end;
+            continue;
+        }
         for (i, part) in file.text[at..end].split('\n').enumerate() {
             if i > 0 {
                 line += 1;
@@ -85,17 +83,18 @@ pub(super) fn panel(
         }
         at = end;
     }
-    let digits = lines.0.iter().max().unwrap().to_string().len();
+    let digits = file.lines.len().to_string().len();
     let mut width = 160;
     let mut code = String::from(r#"<g id="code">"#);
     for (i, (raw, text)) in file.text.split('\n').zip(contents).enumerate() {
-        let n = lines.number(i + 1);
-        if n == 0 {
-            continue;
-        }
+        let n = i + 1;
         let row = &scene.rows[i + 1];
         let tracks = row.tracks();
         let y = usize::midpoint(row.first, row.last) + 5;
+        let raw = match file.author.ends.get(&(i + 1)) {
+            Some(&end) => &file.text[file.lines[i]..end],
+            None => raw,
+        };
         let cells = raw.width() + 4 * raw.matches('\t').count() + digits + 3;
         width = width.max(32 + 9 * cells);
         write!(code,r#"<text class="code" x="12" y="{y}" data-rv-id="code:L{n}" data-rv-kind="code_line" data-rv-line="{n}" data-rv-tracks="{tracks}"> <tspan class="line-number">{n:>digits$}  </tspan>{text}</text>"#).unwrap();

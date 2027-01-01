@@ -19,11 +19,14 @@ function helpers(classname) {
     const controller = new AbortController();
     const events = {signal: controller.signal};
     let active;
-    const clearWays = followWays(timeline, events, () => active?.());
+    // Even a pair with no fork can have a tooltip and source underlines.
+    const dismiss = () => active?.();
+    window.addEventListener('beforeprint', dismiss, events);
+    const clearWays = followWays(timeline, events, dismiss);
     const release = () => {
         controller.abort();
         clearWays();
-        active?.();
+        dismiss();
         delete timeline.rvPair;
     };
     timeline.rvPair = {code, release};
@@ -37,6 +40,14 @@ function helpers(classname) {
             'top:0; left:0; margin:0;';
         document.body.append(tip);
     }
+    // A dot and its star or triangle form a single sign. Two
+    // such signs can share a line and even a source range (*r += n).
+    const dots = new Map();
+    for (const dot of timeline.querySelectorAll('[data-rv-kind="dot"]')) {
+        const line = dot.dataset.rvLine;
+        if (!dots.has(line)) dots.set(line, []);
+        dots.get(line).push(dot);
+    }
     for (const mark of timeline.querySelectorAll('.tooltip-trigger')) {
         let rows = [], start;
         const highlight = hash => {
@@ -46,11 +57,11 @@ function helpers(classname) {
             }
         };
         function place(e) {
-            const pos = placeTooltip(tip, mousePos(e,right), rows);
+            const pos = placeTooltip(tip, mousePos(e,right), rows, dots.get(mark.dataset.rvLine));
             tip.style.transform = 'translate(' + pos.x + 'px,' + pos.y + 'px)';
         }
         mark.addEventListener('mouseenter', e => {
-            active?.();
+            dismiss();
             active = clear;
             const data = JSON.parse(mark.dataset.rvDetails);
             start = Date.now();
@@ -126,6 +137,9 @@ function followWays(timeline, events, dismiss) {
                 }
             }
             for (const [mask, leg] of choices) {
+                // Browsers can print a focus frame around one leg. Keep
+                // keyboard focus in place while the paper shows all ways.
+                leg.style.outlineStyle = printing ? 'none' : '';
                 leg.setAttribute('aria-pressed', String(fixed.includes(mask)));
             }
         }
@@ -174,7 +188,7 @@ function followWays(timeline, events, dismiss) {
         const escape = e => { if (e.key === 'Escape') reset(); };
         document.addEventListener('keydown', escape, events);
         if (timeline.ownerDocument !== document) timeline.ownerDocument.addEventListener('keydown', escape, events);
-        window.addEventListener('beforeprint', () => { dismiss(); panels.forEach(p => p.paint(true)); }, events);
+        window.addEventListener('beforeprint', () => panels.forEach(p => p.paint(true)), events);
         window.addEventListener('afterprint', () => panels.forEach(p => p.paint()), events);
     }
     return () => panels.forEach(p => p.release());
@@ -405,13 +419,17 @@ function mousePos(evt, obj) {
 // second `const` would be an error.)
 var TOOLTIP_DX = 12, TOOLTIP_DY = 16, TOOLTIP_UP_GAP = 8;
 
+function viewportOrigin(node) {
+    const panel = node.ownerDocument !== document && node.ownerDocument.defaultView.frameElement;
+    return panel ? panel.getBoundingClientRect() : {left:0,top:0};
+}
+
 // Use the row's actual height and the measured ends of each underline.
 // In an object both are local to the SVG viewport, like a mouse event.
 function protectedPieces(rows) {
     const ink = [], context = [];
     for (const {text,parts} of rows) {
-        const panel = text.ownerDocument !== document && text.ownerDocument.defaultView.frameElement;
-        const origin = panel ? panel.getBoundingClientRect() : {left:0,top:0};
+        const origin = viewportOrigin(text);
         const row = text.getBoundingClientRect();
         const full = {
             left: origin.left + row.left - 3,
@@ -471,7 +489,7 @@ function besidePieces(preferred, limits, size, pieces, mouse) {
     return best;
 }
 
-function placeTooltip(tooltip, mouse, highlighted=[]) {
+function placeTooltip(tooltip, mouse, highlighted=[], dots=[]) {
     const margin = 8;
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = window.innerHeight || document.documentElement.clientHeight;
@@ -485,10 +503,20 @@ function placeTooltip(tooltip, mouse, highlighted=[]) {
     x = Math.round(Math.max(margin, Math.min(x,right)));
     y = Math.round(Math.max(margin, Math.min(y,bottom)));
     const {context,ink} = protectedPieces(highlighted);
+    const signs = dots.map(dot => {
+        const origin = viewportOrigin(dot);
+        const rect = dot.getBoundingClientRect();
+        // The geometry box omits the stroke and round caps.
+        return {
+            left: origin.left + rect.left - 3, right: origin.left + rect.right + 3,
+            top: origin.top + rect.top - 3, bottom: origin.top + rect.bottom + 3
+        };
+    });
     const place = keep => besidePieces({x,y}, {left:margin,top:margin,right,bottom},
         {width,height}, keep, mouse);
-    // Prefer to keep the surrounding expression in view too. Fall
-    // back to just the marked ranges on a crowded or narrow page.
-    const pos = place(context) || place(ink) || {x,y};
+    // Keep the surrounding expression and all its dots visible
+    // where possible. On a crowded page the underlines come first.
+    const pos = place(context.concat(signs)) || place(ink.concat(signs)) ||
+        place(ink) || place(signs) || {x,y};
     return {x:pos.x+window.scrollX, y:pos.y+window.scrollY};
 }

@@ -148,3 +148,76 @@ fn direction_marks_and_unlinked_names_cannot_reorder_the_row() {
         ]
     );
 }
+
+#[test]
+fn a_project_can_make_an_unused_binding_a_compilation_error() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = temp.path();
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='levels'\nversion='0.1.0'\nedition='2024'\n[workspace]\n[lints.rust]\nwarnings='deny'\n",
+    )
+    .unwrap();
+    let input = root.join("src/main.rs");
+    fs::write(&input, "fn main() { let x = 5; }").unwrap();
+    let rejected = run(root, &[]);
+    assert!(!rejected.status.success() && rejected.stdout.is_empty());
+    let err = String::from_utf8_lossy(&rejected.stderr);
+    assert!(err.contains("unused variable"), "{err}");
+    fs::write(input, "fn main() { let _x = 5; }").unwrap();
+    let accepted = success(run(root, &[]));
+    let page: Value = serde_json::from_slice(&accepted.stdout).unwrap();
+    assert_eq!(page["inventory"][0]["drawn"], true);
+}
+
+#[test]
+fn diagnostics_belong_to_the_program_irrespective_of_what_gets_drawn() {
+    let temp = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = temp.path();
+    let input = root.join("src/main.rs");
+    fs::create_dir(root.join("src")).unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='limits'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
+    )
+    .unwrap();
+
+    let error = |src: &str, msg: &str| {
+        fs::write(&input, src).unwrap();
+        let out = run(root, &[]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{src}");
+        let s = String::from_utf8(out.stderr).unwrap();
+        assert!(s.contains(msg), "{s}");
+        for noise in ["-Ztrack-diagnostics", "&'?", "compiler/rustc_"] {
+            assert!(!s.contains(noise), "{s}");
+        }
+        s
+    };
+    let bad_types = error(r#"fn main() { let s = "x" + "y"; }"#, "E0369");
+    assert!(bad_types.contains("`&str`"), "{bad_types}");
+    for src in [
+        "fn main() { let n = 1/0; }",
+        "fn main() { if true {} let n = 1/0; }",
+        "fn bad()->i32{1/0} // rustviz: skip\nfn main(){ let n=bad(); }",
+        "fn bad()->i32{[1][1]} // rustviz: hide\nfn main(){ let n=bad(); }",
+        "fn bad()->i32{[1][1]}\nfn main(){ let n=bad(); }",
+    ] {
+        error(src, "unconditional_panic");
+    }
+    error(
+        "fn main(){ if true {} let n: u8 = 255+1; }",
+        "arithmetic_overflow",
+    );
+    // The compiler applies the actual lint levels and expectations.
+    for level in ["allow", "expect"] {
+        for (choice, drawn) in [("if true {}", true), ("match true { _b => () }", false)] {
+            let src = format!("#![deny(unfulfilled_lint_expectations)]\n#[{level}(unconditional_panic)]\nfn bad() -> i32 {{ {choice} 1/0 }}\nfn main() {{ let n = bad(); }}");
+            fs::write(&input, src).unwrap();
+            let output = success(run(root, &[]));
+            let p: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(p["inventory"][0]["drawn"], drawn);
+            assert_eq!(p["inventory"][1]["drawn"], true);
+        }
+    }
+}
