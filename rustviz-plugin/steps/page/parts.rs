@@ -123,3 +123,35 @@ fn simultaneous_ends_can_occupy_different_heights() {
         );
     }
 }
+
+#[test]
+fn the_print_links_to_the_pointer_and_its_older_loan() {
+    let p = draw("61/evaluating");
+    for name in ["pointer", "both_paths", "through_copy"] {
+        assert!(p["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["name"] == name && r["drawn"] == true));
+    }
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, uses) in [
+        ("88", vec![88, 86, 86, 88]),
+        ("95", vec![95, 93, 93, 95]),
+        ("105", vec![102, 100, 100, 102, 105]),
+    ] {
+        let end = at_mark(&doc, "arrow", row, "println!");
+        assert_eq!(end.attribute("data-rv-to-label"), Some("p.name"));
+        assert_eq!(
+            end.attribute("data-tooltip-text"),
+            Some("println! has returned, so this immutable borrow of p.name ends here.")
+        );
+        let lines = details(end)["pieces"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p[0][0].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(lines, uses);
+    }
+}

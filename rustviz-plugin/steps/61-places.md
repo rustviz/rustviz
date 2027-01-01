@@ -211,3 +211,33 @@ changes until placement. A sweep counts open intervals in height
 order. The other reader intersects the occupied intervals and
 individual loan spans measured at the marks. Both must give the
 same answer on every resulting piece of every stroke.
+
+## Two routes to the same call
+
+In `pointer` in [the same file](61/evaluating.rs), the address
+taken by `println!` is of `r`. The print also needs the older
+borrow of `p.name`. The issue on `r` can fit with its return
+on one arrow. The issue on `p.name` began at `let r = &p.name`.
+For this second end require the address of a pointer slot at the
+actual operand, its current receipt, and the original issue on
+the path of the pointer in that receipt. This path is reconstructed
+from the assignments. A rule testing only which field is released
+at return would conflate these cases.
+
+In `both_paths` the print takes a fresh address of `p.name` too.
+The fresh address and the earlier issue are separate, even when
+their last user is the same. Conversely the two pointer arguments
+in `through_copy` carry the same earlier issue. The end has to link
+both operands. Counting distinct issues and counting uses are
+different obligations.
+
+## When the type is inferred later
+
+In [later](61/records.rs), before `p = other`, both a field read
+and an assignment to a field fail. The assignment to the whole
+has yet to happen. Rustc can reject an edit naming `p.y` even
+earlier. At that selection the type of `p` is still unknown.
+In `typed` the type is known and the missing initialization
+prevents the read. The assertion in B is about acceptance of
+one edit. A failed field read need not produce a borrow error.
+The tests check both rejection sites in both programs.

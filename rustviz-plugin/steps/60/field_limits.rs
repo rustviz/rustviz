@@ -21,27 +21,6 @@ fn lend(p: Pair) {
     let r = &p.x;
 }
 
-fn lend_mut(mut p: Pair) {
-    let r = &mut p.x;
-}
-
-struct Text {
-    body: String,
-}
-
-fn method(p: Text) -> usize {
-    p.body.len()
-}
-
-#[repr(packed)]
-struct Packed {
-    n: u8,
-}
-
-fn packet(p: Packed) -> u8 {
-    p.n
-}
-
 fn through(r: &Pair) {
     println!("{}", r.y);
 }
@@ -96,4 +75,25 @@ fn earlier(mut p: Pair) {
 
 fn after(p: Pair) {
     print!("{}", p.y);
+}
+
+fn lend_mut(mut p: Pair) {
+    let r = &mut p.x;
+}
+
+struct Text {
+    body: String,
+}
+
+fn method(p: Text) -> usize {
+    p.body.len()
+}
+
+#[repr(packed)]
+struct Packed {
+    n: u8,
+}
+
+fn packet(p: Packed) -> u8 {
+    p.n
 }

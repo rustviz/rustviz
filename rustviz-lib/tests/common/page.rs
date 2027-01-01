@@ -340,6 +340,7 @@ struct Question<'a> {
     invalid: Option<Conflict>,
     moved_pointer: bool,
     missing: Vec<Bytes>,
+    empty_base: Option<Bytes>,
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
@@ -390,7 +391,25 @@ impl Question<'_> {
                     .iter()
                     .any(|s| s["is_primary"] == false && covers(s, site))
             };
-            if (self.invalid.is_some() || self.moved_pointer)
+            if let ("E0282", Some(base)) = (code, &self.empty_base) {
+                // In `let p; ... p = other;`, looking up `p.x` can
+                // need the type of p before rustc checks initialization.
+                // Require both the empty declaration and the new base.
+                let dot = name.find('.').unwrap();
+                let use_site = inserted.start..inserted.start + dot;
+                assert!(
+                    !self.read && !self.exclusive && primary(base),
+                    "{}",
+                    context()
+                );
+                assert!(
+                    spans.iter().any(|s| s["is_primary"] == false
+                        && covers(s, &use_site)
+                        && s["label"] == "type must be known at this point"),
+                    "{}",
+                    context()
+                );
+            } else if (self.invalid.is_some() || self.moved_pointer)
                 && matches!(
                     code,
                     "E0505" | "E0506" | "E0597" | "E0502" | "E0499" | "E0503"
@@ -969,6 +988,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     path,
                     moved_pointer,
                     missing,
+                    empty_base: (field.is_some()
+                        && sentence.contains(" has no value yet, so you can’t use "))
+                    .then(|| source.bytes(token)),
                 };
                 // Check every break offered by the line.
                 for row in a..b {

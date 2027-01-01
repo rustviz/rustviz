@@ -795,7 +795,7 @@ fn a_whole_drop_means_all_and_only_the_glue_in_declaration_order() {
             let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
             let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
             let machine = || Machine::load(tcx, &file, def, &f, &chain).unwrap();
-            let mut good = machine();
+            let good = machine();
             assert_eq!(good.retained.back().unwrap().fields, expected);
             good.observe(chain.normal.single().unwrap()).unwrap();
             for change in [

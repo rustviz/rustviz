@@ -65,3 +65,19 @@ fn discard_tag(mut p: Parcel, q: Parcel) {
     p = q;
     let text = p.second;
 }
+
+fn later(other: Point) {
+    let p;
+    let a = 0;
+    p = other;
+    let x = p.x;
+    let y = p.y;
+}
+
+fn typed(other: Point) {
+    let p: Point;
+    let a = 0;
+    p = other;
+    let x = p.x;
+    let y = p.y;
+}

@@ -804,7 +804,7 @@ impl Loans<'_> {
                         owner: label,
                     };
                     let mut word = source_link(Sentence::at(Fact::Release(id), claim, last));
-                    let Action::Call { args, .. } = &h.events[call].action else {
+                    let Action::Call { args, format, .. } = &h.events[call].action else {
                         bail!("caller")
                     };
                     let saved = h.held.get(&(call, k)).context("no holding argument")?;
@@ -860,12 +860,47 @@ impl Loans<'_> {
                             continue;
                         }
                     }
-                    ensure!(
-                        selection.is_none()
-                            || matches!(h.events[call].action, Action::Call { format: None, .. })
-                            || args.iter().any(|input|matches!(input, Input::From(i) if *i>k && matches!(h.events[*i].action, Action::Call{..}))),
-                        "unaccounted interval after field operand"
-                    );
+                    if selection.is_some() && format.is_some() {
+                        // Formatting a reference to a field ends an older
+                        // issue through the pointer it reads. Only a fresh
+                        // field address needs a reason for a separate end.
+                        let waiting = h
+                            .shared
+                            .arguments
+                            .get(&operand)
+                            .context("missing format address")?;
+                        ensure!(
+                            waiting.issue == operand && waiting.call == call,
+                            "wrong format operand"
+                        );
+                        if k == operand {
+                            ensure!(
+                                waiting.through.is_none()
+                                    && args.iter().any(|input|matches!(input, Input::From(i) if *i>k && matches!(h.events[*i].action, Action::Call{..}))),
+                                "unaccounted interval after field operand"
+                            );
+                        } else {
+                            let Action::Borrow {
+                                field: None,
+                                receipt,
+                                ..
+                            } = h.events[operand].action
+                            else {
+                                bail!("expected an address of the pointer")
+                            };
+                            let head = waiting
+                                .through
+                                .context("missing field loan through pointer")?;
+                            ensure!(
+                                h.shared
+                                    .references
+                                    .get(&receipt)
+                                    .is_some_and(|r| r.origin == Origin::Issue(head))
+                                    && self.keeps(head, k),
+                                "pointer does not keep the field loan"
+                            );
+                        }
+                    }
                     if k == operand && access.kind == BorrowKind::Shared {
                         (word, None)
                     } else {

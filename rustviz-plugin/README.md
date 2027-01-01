@@ -70,6 +70,13 @@ arrows for `user.name` and `user.age`. Printing leaves both fields
 in `user`. In `expires`, try the dashes beside `r` to see why
 this reference to the whole user can no longer be used.
 
+[Moving one field](steps/61-places.md) can leave the others usable.
+Compare [taking a name and printing an age](tests/book/c4_14_partial_move_field.rs)
+with [borrowing one field and moving another](steps/61/letters.rs).
+Under a bracket, the first line is for the whole variable. In
+`letters`, point at the dashes on `p` above and below `let q = r`.
+When could you also take `p.name`?
+
 [Compare two functions named `drop`](steps/19/which_calls.rs).
 The standard `drop` gets an explanation. A call to the lesson's own
 `drop` can have a drawing. The same example compares `vec![]` with
@@ -77,7 +84,7 @@ a list of elements.
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
-return. A body using field moves, branches or other features beyond
+return. A body using field assignments, branches or other features beyond
 the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.

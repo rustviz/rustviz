@@ -10,7 +10,20 @@ An array in file order, one record per function body. `name` is a qualified Rust
 
 Before the page the decision tag is one of Inside, Outside, Unchecked, Crowded and TooLarge. Size refusals carry the failed comparison. The author projection and aggregate limits affect only the page. `written` and `lowered` are tagged Result values. For Inside records, `written.Ok` gives block Site, result Kind, count of parameters, bindings in slot order, typed statements and optional tail. A binding has compiler name, token Site, ty and mutable. The printed identifier is rustc's display spelling, e.g. r#type retains its required prefix but r#ordinary is ordinary. `lowered` records admission evidence. An Inside record also has `values`, and if evaluation succeeded, `proof`. A positive proof has event, gap and answer counts plus the MIR blocks of retained drops in order. An Err records a failed check.
 
-`values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. The simple value kinds are I8, I16, I32, I64, I128, Isize, U8, U16, U32, U64, U128, Usize, F32, F64, Char, Bool, String and Unit. Whole carries a printable type name, a vector of local definition indices and a transfer mode (Copy, Move or MoveWithDrop). The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read, Load, Borrow, Call or Build supplying the operand. Computed references a Compute event. A Build lists contributions in source order with their field positions, including constants. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers are in scope order, starting at slot 0. A cut covers insertion immediately before any physical row from first through last. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings.
+`values.Ok` is History. See [history.rs](../src/steps/history.rs) for every field. Id and Slot are zero-based usize indices. Place is {slot,token}. The simple value kinds are I8, I16, I32, I64, I128, Isize, U8, U16, U32, U64, U128, Usize, F32, F64, Char, Bool, String and Unit. Whole carries a printable type name, a vector of local definition indices and a transfer mode (Copy, Move or MoveWithDrop). The row is physical. Each event has an op tag plus the fields of its variant at top level. Other enums follow default Serde JSON, a string for a unit variant (e.g. "Constant"), a single-key object otherwise (e.g. {"From":3}). An input From references the Read, Load, Borrow, Call or Build supplying the operand. Computed references a Compute event. A Build lists contributions in source order with their field positions, including constants. A state Full references the Enter or Write receipt, Moved the consuming read. A gap cut is the number of events performed. Slot answers are in scope order, starting at slot 0. A cut covers insertion immediately before any physical row from first through last. Exit is the state before ordinary scope destruction. Slot labels for discarded temporaries occur only on the page, following the bindings and their field columns.
+
+For a [named struct](../steps/61-places.md), `members` on a binding or
+instruction root lists the immediate fields in declaration order,
+including private fields. A `Read` or `Borrow` can select one of them
+with `field` (definition, index, token, spelling and type). A loan
+names this index too. Each answer has a parallel list `fields` of
+answers for its children. Empty lists can be omitted. A `Partial`
+state still identifies the root installation. Consult the child
+states for individual moves. In `parts`, `remaining` maps a move
+event to the positions and receipts still present immediately
+afterwards. `drops` maps a destruction event to the portions due
+in order. `exit` maps a binding to the child states just before
+leaving scope.
 
 A shared reference kind wraps the referent, for example `{"Shared":"String"}` or `{"Shared":"Str"}`. Borrow records a place and its receipt. Inspect follows completion of a reference initializer. The optional shared object maps each reference slot to its installation, origin and first loss, and each loan to its owner, receipt, final obligation and last holder. An outstanding demand names the issue and its holder. An invalid reference carries the earlier move, write or scope end. The checked proof records the borrow set indices, first and last MIR locations and region paths in loans. See [the shared reference rules](../steps/10-shared.md).
 
@@ -42,14 +55,24 @@ An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-r
 
 The text baseline is 5 below the midpoint of the first and last tracks of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. An end arrow carries no value. A construction sign has a hit rectangle, a diamond and its number. Its label is ◇ followed by the number. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
-A direct [format address](../steps/60-print-fields.md) can
-select one field. The `Borrow` action then has a `field` with
-the definition index, declaration order index, use token, spelling
-and type. The thin dashed arrow still starts at the column of
-its owner. Its fourth child is the qualified field name in a
-`text` element. The dot and arrow share one `Direct` fact and
-link the owner, the field token and the macro. The field label
-belongs to that arrow's hover.
+The slot in a `v` key is a **column** number. Binding numbers
+come first. Additional field numbers follow in order of binding
+then declaration, before temporarily labelled results. The headings
+appear in reading order, with each field next to its binding.
+A `rect` with `data-rv-family` set to the binding key and a
+bracket path sit behind an open group. Neither is interactive.
+Use the `header` text and the linked declaration and selection
+tokens to identify a field column. A `Gap` fact names a gap index
+and a column. Its answer for a field is in the corresponding
+binding's `fields` list.
+
+On a shared column a selected field has its name on the arrow,
+or on the dot for an operation with no arrow. This `text` belongs
+to that mark's hover. The source dot of a field move also carries
+a `Remaining` fact with the move event number. A [format
+address](../steps/60-print-fields.md) links both tokens and the
+macro. It can have one `Direct` fact for the issue and end, or
+separate marks when the field waits through a calculation.
 
 On a dot, a six-ray star above and to the right of the circle means a value access through that pointer. The path is a child of the dot after the circle and optional triangle. A triangle here belongs to the old contents of the pointed-to place. Match an arrow's endpoint to its dot by subject and occurrence, since a transfer into a star does not install a reference. An indirect read saved before a loan ends and the subsequent receipt can be two separately dated dots with links to both uses.
 

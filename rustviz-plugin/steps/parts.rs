@@ -179,3 +179,48 @@ fn count_every_child_even_when_there_are_no_projections() {
     assert_eq!(entry["fields"][1]["read"], false);
     assert_eq!(entry["fields"][1]["take"], false);
 }
+
+#[test]
+fn the_print_can_use_the_field_through_a_saved_pointer() {
+    let src = include_str!("61/evaluating.rs");
+    let rows = checked("61/evaluating");
+    for (name, at, after, grant) in [
+        ("pointer", 88, 89, 86),
+        ("both_paths", 95, 96, 93),
+        ("through_copy", 103, 106, 100),
+    ] {
+        let h = &rows.iter().find(|r| r["name"] == name).unwrap()["values"]["Ok"];
+        check_edit(
+            src,
+            h,
+            at,
+            0,
+            "fields.0.exclusive",
+            "let k = &mut p.name;",
+            &[("E0502", at, grant)],
+        );
+        check_edit(
+            src,
+            h,
+            after,
+            0,
+            "fields.0.exclusive",
+            "let k = &mut p.name;",
+            &[],
+        );
+        let a = &gap(h, at)[0];
+        assert_eq!(a["fields"][1]["assign"], true);
+        assert_eq!(a["fields"][0]["demands"], a["demands"]);
+    }
+}
+
+#[test]
+fn an_empty_owner_cannot_supply_a_field_even_before_type_inference() {
+    let rows = checked("61/records");
+    for (n, at, why) in [(8, 71, ("E0282", 70, 71)), (9, 79, ("E0381", 79, 78))] {
+        let h = &rows[n]["values"]["Ok"];
+        let src = include_str!("61/records.rs");
+        check_edit(src, h, at, 1, "fields.1.read", "let _ = &p.y;", &[why]);
+        check_edit(src, h, at + 2, 1, "fields.1.read", "let _ = &p.y;", &[]);
+    }
+}

@@ -81,3 +81,27 @@ fn separate(mut p: Card) {
 fn plain(mut x: usize) {
     add(&x, size(x), &x);
 }
+
+fn pointer(mut p: Card) {
+    let r = &p.name;
+    let n = p.email;
+    println!("{}", r);
+    let s = p.name;
+}
+
+fn both_paths(mut p: Card) {
+    let r = &p.name;
+    let s = r;
+    println!("{} {} {}", p.name, s, p.age);
+    let n = p.name;
+}
+
+fn through_copy(mut p: Card) {
+    let r = &p.name;
+    let s = r;
+    println!("{} {} {}", s, size({
+        let n = p.email;
+        p.age
+    }), r);
+    let x = p.name;
+}

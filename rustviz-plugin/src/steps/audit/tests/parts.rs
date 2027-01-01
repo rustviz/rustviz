@@ -174,3 +174,32 @@ fn equal_accounts_cannot_reverse_the_glue_or_swap_field_answers() {
         assert!(format!("{bad:#}").contains("wrong permissions"), "{bad:#}");
     });
 }
+
+#[test]
+fn a_print_of_a_pointer_must_keep_the_original_field_loan() {
+    with_compiler("61/evaluating", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for r in records
+            .iter_mut()
+            .filter(|r| matches!(r.name.as_str(), "pointer" | "both_paths" | "through_copy"))
+        {
+            facts(&file, r).unwrap();
+            both(r, |h| {
+                let a = h
+                    .shared
+                    .arguments
+                    .values_mut()
+                    .find(|a| a.through.is_some())
+                    .unwrap();
+                let i = a.through.take().unwrap();
+                assert_eq!(h.shared.loans[&i].field, Some(0));
+            });
+            let bad = facts(&file, r).unwrap_err();
+            assert!(
+                format!("{bad:#}").contains("wrong held operands"),
+                "{bad:#}"
+            );
+        }
+    });
+}
