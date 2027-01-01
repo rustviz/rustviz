@@ -623,3 +623,24 @@ fn a_literal_receiver_needs_no_named_owner() {
         )));
     }
 }
+
+#[test]
+fn adding_a_word_and_extending_a_name_take_different_arguments() {
+    let rows = inside("20/adding_words");
+    let e = &history(&rows, "label")["events"];
+    assert_eq!(e[1]["mode"], "Move");
+    for i in [3, 5] {
+        assert_eq!(e[i - 1]["call"], i);
+        assert_eq!(e[i]["args"], json!([{"From": i - 2}, "Constant"]));
+        assert_eq!(e[i]["result"], "String");
+    }
+    let e = &history(&rows, "greet")["events"];
+    assert_eq!(e[1]["access"]["kind"], "Reserved");
+    assert_eq!(e[3]["result"], "Unit");
+    assert_eq!(e[4]["op"], "Drop");
+    assert_eq!(e[4]["value"], 0);
+    let xml = panel("20/adding_words");
+    assert!(xml.contains("first moves into +."));
+    assert!(xml.contains("+= borrows name mutably until it returns."));
+    assert!(xml.contains("The result of + moves into ◇1, a new Vec&lt;String&gt; (element 0)."));
+}

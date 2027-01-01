@@ -261,7 +261,8 @@ impl Links {
                         let mut at = path.start;
                         let mut count = 0;
                         let raw = fragment(file, path).context("call token")?;
-                        let operator = matches!(raw, "==" | "!=" | "<" | ">" | "<=" | ">=");
+                        let operator =
+                            matches!(raw, "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "+=");
                         for token in tokenize(
                             fragment(file, path).context("call name")?,
                             FrontmatterAllowed::No,
@@ -294,7 +295,7 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
         }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
-            K::Eq | K::Bang | K::Lt | K::Gt
+            K::Eq | K::Bang | K::Lt | K::Gt | K::Plus
                 if subjects
                     .as_ref()
                     .is_some_and(|v| v.iter().all(|(_, s)| matches!(s, Subject::Call(_)))) =>

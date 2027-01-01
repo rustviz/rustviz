@@ -4,8 +4,11 @@ use super::*;
 
 impl<'tcx> Reader<'_, 'tcx> {
     pub(super) fn operator(&mut self, e: &hir::Expr<'tcx>, id: DefId) -> Check<Form> {
-        let E::Binary(op, left, right) = e.kind else {
-            return Err((Expression, e.span));
+        use hir::BinOpKind::*;
+        let (op, span, left, right, assign) = match e.kind {
+            E::Binary(op, l, r) => (op.node, op.span, l, r, false),
+            E::AssignOp(op, l, r) => (op.node.into(), op.span, l, r, true),
+            _ => return Err((Expression, e.span)),
         };
         let tcx = self.cx;
         let params = self.types.node_args(e.hir_id);
@@ -14,16 +17,20 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err(err);
         }
         let trait_id = tcx.trait_of_assoc(id).ok_or(err)?;
-        use hir::BinOpKind::*;
-        let expected = match op.node {
-            Eq | Ne => tcx.lang_items().eq_trait(),
-            Lt | Le | Gt | Ge => tcx.lang_items().partial_ord_trait(),
+        let (expected, comparison) = match op {
+            Eq | Ne => (tcx.lang_items().eq_trait(), true),
+            Lt | Le | Gt | Ge => (tcx.lang_items().partial_ord_trait(), true),
+            Add if assign => (tcx.lang_items().add_assign_trait(), false),
+            Add => (tcx.lang_items().add_trait(), false),
             _ => return Err(err),
         };
-        if expected != Some(trait_id) || self.types.expr_ty(e) != tcx.types.bool {
+        if expected != Some(trait_id)
+            || comparison && self.types.expr_ty(e) != tcx.types.bool
+            || assign && !self.types.expr_ty(e).is_unit()
+        {
             return Err(err);
         }
-        let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+        let bound = crate::steps::call_types::signature(tcx, id, params).ok_or(err)?;
         let sig = tcx.instantiate_bound_regions_with_erased(bound);
         if !bound.is_fn_trait_compatible()
             || !independent_inputs(bound)
@@ -33,15 +40,18 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err(err);
         }
-        let mut args = vec![];
-        for (place, t) in [left, right].into_iter().zip(params.iter()) {
-            let value = self.receiver(place, t.expect_ty())?;
-            if !matches!(value.ty, Kind::Shared(_)) {
+        let first = self.receiver(left, params[0].expect_ty())?;
+        let second = if comparison {
+            let arg = self.receiver(right, params[1].expect_ty())?;
+            if !matches!(first.ty, Kind::Shared(_)) || !matches!(arg.ty, Kind::Shared(_)) {
                 return Err(err);
             }
-            args.push(value);
-        }
-        let path = self.file.written(op.span)?;
+            arg
+        } else {
+            self.expr(right, Use::Argument)?
+        };
+        let args = vec![first, second];
+        let path = self.file.written(span)?;
         self.charge(path);
         Ok(Form::Call {
             path,

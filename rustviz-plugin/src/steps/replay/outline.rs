@@ -126,6 +126,16 @@ fn free_call_end(file: &File, call: Span, callee: Span) -> Check<usize> {
     Err(Error::Source)
 }
 
+fn operator<'tcx>(
+    e: &hir::Expr<'tcx>,
+) -> Option<(Span, &'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)> {
+    match e.kind {
+        E::Binary(op, l, r) => Some((op.span, l, r)),
+        E::AssignOp(op, l, r) => Some((op.span, l, r)),
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 struct Syntax<'tcx> {
     blocks: Vec<&'tcx hir::Block<'tcx>>,
@@ -487,21 +497,23 @@ impl Outline {
         };
         let mut operators = BTreeMap::new();
         for &(e, _) in &syntax.calculations {
-            if let E::Binary(op, left, right) = e.kind {
-                if types.type_dependent_def_id(e.hir_id).is_some() {
-                    let at = site(file, e.span)?;
-                    if operators
-                        .insert((at.start, at.end), site(file, op.span)?)
-                        .is_some()
-                    {
-                        return Err(Error::Source);
-                    }
-                    syntax.calls.push(e);
-                    for part in [left, right] {
-                        if types.expr_ty_adjusted(part).is_ref() && named_place(part) {
-                            syntax.addresses.push(part);
-                        }
-                    }
+            if types.type_dependent_def_id(e.hir_id).is_none() {
+                continue;
+            }
+            let Some((token, left, right)) = operator(e) else {
+                continue;
+            };
+            let at = site(file, e.span)?;
+            if operators
+                .insert((at.start, at.end), site(file, token)?)
+                .is_some()
+            {
+                return Err(Error::Source);
+            }
+            syntax.calls.push(e);
+            for part in [left, right] {
+                if types.expr_ty_adjusted(part).is_ref() && named_place(part) {
+                    syntax.addresses.push(part);
                 }
             }
         }
@@ -546,6 +558,9 @@ impl Outline {
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
         for e in syntax.assignments {
+            if types.type_dependent_def_id(e.hir_id).is_some() {
+                continue;
+            }
             let left = match e.kind {
                 E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
                 _ => return Err(Error::Destination),
@@ -594,7 +609,7 @@ impl Outline {
         stores.sort_by_key(|s| (s.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
-            if matches!(e.kind, E::Binary(..)) && types.type_dependent_def_id(e.hir_id).is_some() {
+            if operator(e).is_some() && types.type_dependent_def_id(e.hir_id).is_some() {
                 continue;
             }
             // A block forces its consumer to wait. An immediate literal
@@ -657,14 +672,17 @@ impl Outline {
                 continue;
             }
             let (callee, args, finish, definition) = match e.kind {
-                E::Binary(op, _, right) => (
-                    op.span,
-                    std::slice::from_ref(right),
-                    site(file, right.span.source_callsite())?.last,
-                    types
-                        .type_dependent_def_id(e.hir_id)
-                        .ok_or(Error::Operand)?,
-                ),
+                E::Binary(..) | E::AssignOp(..) => {
+                    let (span, _, right) = operator(e).ok_or(Error::Operand)?;
+                    (
+                        span,
+                        std::slice::from_ref(right),
+                        site(file, right.span.source_callsite())?.last,
+                        types
+                            .type_dependent_def_id(e.hir_id)
+                            .ok_or(Error::Operand)?,
+                    )
+                }
                 E::Call(f, args) => {
                     let rustc_middle::ty::FnDef(id, _) = *types.expr_ty(f).kind() else {
                         return Err(Error::Operand);

@@ -128,8 +128,13 @@ pub(super) fn inspect(
             _ if e.span.from_expansion() => returns.contains_key(&at.start).then_some(at),
             E::Call(f, _) => locate(f.span),
             E::MethodCall(s, ..) => locate(s.ident.span),
-            E::Binary(op, ..) if types.type_dependent_def_id(e.hir_id).is_some() => {
-                let operator = locate(op.span).context("unlocated operator")?;
+            E::Binary(..) | E::AssignOp(..) if types.type_dependent_def_id(e.hir_id).is_some() => {
+                let span = match e.kind {
+                    E::Binary(op, ..) => op.span,
+                    E::AssignOp(op, ..) => op.span,
+                    _ => unreachable!(),
+                };
+                let operator = locate(span).context("unlocated operator")?;
                 let &(path, _, action) = returns
                     .get(&operator.start)
                     .context("operator without completion")?;
@@ -137,11 +142,12 @@ pub(super) fn inspect(
                     .type_dependent_def_id(e.hir_id)
                     .context("missing definition")?;
                 ensure!(path == operator, "wrong operator extent");
+                let actual = crate::steps::lowered::classify(tcx, file, types.expr_ty(e), e.span)
+                    .map_err(|_| anyhow::anyhow!("unknown operator result"))?;
                 ensure!(
                     matches!(action,
                     Action::Call{definition,args,result,format:None,..} if definition==&tcx.def_path_str(def)
-                    && args.len()==2 && *result==crate::steps::Kind::Value(crate::steps::words::Ground::Bool)
-                    && types.expr_ty(e)==tcx.types.bool),
+                    && args.len()==2 && *result==actual),
                     "wrong operator result or definition"
                 );
                 Some(operator)

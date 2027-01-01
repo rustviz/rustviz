@@ -61,7 +61,10 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
             links.next();
         }
         let operator = links.peek().is_some_and(|((a, b), _)| {
-            matches!(&file.text[*a..*b], "==" | "!=" | "<" | ">" | "<=" | ">=")
+            matches!(
+                &file.text[*a..*b],
+                "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "+="
+            )
         });
         let link = links
             .peek()

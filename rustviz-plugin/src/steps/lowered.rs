@@ -738,7 +738,7 @@ fn instructions<'tcx>(
                 return Err((Call, at));
             };
             if *call_source == mir::CallSource::OverloadedOperator
-                && !borrowing::relation(tcx, tcx.parent(id), params)
+                && !borrowing::binary(tcx, tcx.parent(id), params)
             {
                 return Err((Call, at));
             }
