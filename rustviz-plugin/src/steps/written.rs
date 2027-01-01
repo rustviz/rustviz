@@ -1,5 +1,7 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod application;
+pub(super) use application::Application;
 mod borrowing;
 mod branches;
 mod construction;
@@ -1301,7 +1303,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                        if matches!(place.kind, E::Field(..)));
         // A direct call may supply a binding or end at a semicolon.
         // In either case check the call itself without an adjustment.
-        let result_here = usage == Use::Finish && matches!(e.kind, E::Call(..));
+        let operation = Application::read(self.types, e);
+        let result_here =
+            usage == Use::Finish && matches!(operation, Some(Application::Function(..)));
         if (ty.is_mutable_reference() && !result_here)
             || (!slice && !field && !index && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
         {
@@ -1398,8 +1402,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Form::Assign { value, target }
             }
-            E::Call(f, args) => self.call(e, f, args, ty.clone(), ungrouped)?,
-            E::MethodCall(..) => self.method(e, ty.clone(), usage)?,
+
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(test, yes, no) => self.conditional(e.span, ungrouped, test, yes, no)?,
@@ -1410,7 +1413,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }
-            _ => return Err((Expression, e.span)),
+            _ => match operation {
+                Some(Application::Function(f, args)) => {
+                    self.call(e, f, args, ty.clone(), ungrouped)?
+                }
+                Some(Application::Method(..)) => self.method(e, ty.clone(), usage)?,
+                Some(Application::Index { .. }) | None => return Err((Expression, e.span)),
+            },
         };
         // An opaque mutable call can have changed an owner even
         // though rustc records no installation in the caller's slot.

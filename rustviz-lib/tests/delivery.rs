@@ -3395,6 +3395,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "chosen_index",
+            include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "choosing_start",
+            include_str!("../../rustviz-plugin/steps/65/choosing_start.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "choosing_end",
+            include_str!("../../rustviz-plugin/steps/65/choosing_end.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "two_limits",
+            include_str!("../../rustviz-plugin/steps/65/two_limits.rs"),
+            (1, 0, 2),
+        ),
+        (
             "a_score",
             include_str!("../../rustviz-plugin/steps/65/a_score.rs"),
             (2, 0, 0),

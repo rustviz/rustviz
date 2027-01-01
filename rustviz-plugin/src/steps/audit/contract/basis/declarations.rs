@@ -3,6 +3,7 @@
 //! Read only the declaration of a local function, even within its
 //! own body. An input is a position, not a loan or a local variable.
 use super::*;
+use crate::steps::audit::application::{Application, Head};
 use crate::steps::{history::SliceRange, Lifetime, Signature};
 use rustc_hir::{
     def::DefKind,
@@ -161,83 +162,83 @@ impl Program {
             if e.span.from_expansion() {
                 continue;
             }
-            let (path, id, operands) = match e.kind {
-                E::Field(base, ident) => {
-                    if let ty::Ref(_, receiver, rustc_hir::Mutability::Not) =
-                        *types.expr_ty(base).kind()
-                    {
-                        if let ty::Adt(owner, _) = *receiver.kind() {
-                            if owner.is_struct() && owner.did().is_local() {
-                                let token = site(ident.span)?;
-                                let index = types.field_index(e.hir_id);
-                                let member = owner
-                                    .non_enum_variant()
-                                    .fields
-                                    .get(index)
-                                    .context("missing field")?;
-                                ensure!(member.name == ident.name, "wrong resolved field");
-                                let field = history::ProjectedField {
-                                    index: index.index(),
-                                    token,
-                                    name: file.snippet(token).to_owned(),
-                                };
-                                // Resolve the use to its original parameter. Two
-                                // identical structs can supply different addresses.
-                                let E::Path(q) = &base.kind else { continue };
-                                let rustc_hir::def::Res::Local(binding) =
-                                    types.qpath_res(q, base.hir_id)
-                                else {
-                                    continue;
-                                };
-                                let params = tcx.hir_body_owned_by(def).params;
-                                let selected = |p: &rustc_hir::Param<'_>| {
-                                    matches!(p.pat.kind, rustc_hir::PatKind::Binding(_, id, _, None)
+            if let E::Field(base, ident) = e.kind {
+                if let ty::Ref(_, receiver, rustc_hir::Mutability::Not) =
+                    *types.expr_ty(base).kind()
+                {
+                    if let ty::Adt(owner, _) = *receiver.kind() {
+                        if owner.is_struct() && owner.did().is_local() {
+                            let token = site(ident.span)?;
+                            let index = types.field_index(e.hir_id);
+                            let member = owner
+                                .non_enum_variant()
+                                .fields
+                                .get(index)
+                                .context("missing field")?;
+                            ensure!(member.name == ident.name, "wrong resolved field");
+                            let field = history::ProjectedField {
+                                index: index.index(),
+                                token,
+                                name: file.snippet(token).to_owned(),
+                            };
+                            // Resolve the use to its original parameter. Two
+                            // identical structs can supply different addresses.
+                            let E::Path(q) = &base.kind else { continue };
+                            let rustc_hir::def::Res::Local(binding) =
+                                types.qpath_res(q, base.hir_id)
+                            else {
+                                continue;
+                            };
+                            let params = tcx.hir_body_owned_by(def).params;
+                            let selected = |p: &rustc_hir::Param<'_>| {
+                                matches!(p.pat.kind, rustc_hir::PatKind::Binding(_, id, _, None)
                                         if id == binding)
-                                };
-                                let Some(slot) = params.iter().position(selected) else {
-                                    continue;
-                                };
-                                let base = file
-                                    .ungrouped(base)
-                                    .ok()
-                                    .context("unknown field parameter")?;
-                                ensure!(
-                                    fields.insert(token.start, (slot, base, field)).is_none(),
-                                    "duplicate field occurrence"
-                                );
-                            }
+                            };
+                            let Some(slot) = params.iter().position(selected) else {
+                                continue;
+                            };
+                            let base = file
+                                .ungrouped(base)
+                                .ok()
+                                .context("unknown field parameter")?;
+                            ensure!(
+                                fields.insert(token.start, (slot, base, field)).is_none(),
+                                "duplicate field occurrence"
+                            );
                         }
                     }
-                    continue;
                 }
-                E::Call(callee, args) => {
-                    let ty::FnDef(id, _) = *types.expr_ty(callee).kind() else {
+                continue;
+            }
+            let Some(call) = Application::find(types, e) else {
+                continue;
+            };
+            let operands = call
+                .operands()
+                .map(|a| site(a.span))
+                .collect::<Result<_>>()?;
+            let (path, id) = match call.head {
+                Head::Function => {
+                    let ty::FnDef(id, _) = *types.expr_ty(call.prefix).kind() else {
                         continue;
                     };
                     if !matches!(tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
                         continue;
                     }
-                    let path = file
-                        .ungrouped(callee)
-                        .ok()
-                        .context("unknown function path")?;
                     (
-                        path,
+                        file.ungrouped(call.prefix)
+                            .ok()
+                            .context("unknown function path")?,
                         id,
-                        args.iter().map(|a| site(a.span)).collect::<Result<_>>()?,
                     )
                 }
-                E::MethodCall(segment, receiver, rest, _) => {
-                    let id = types
+                Head::Method(name) => (
+                    site(name)?,
+                    types
                         .type_dependent_def_id(e.hir_id)
-                        .context("unresolved method")?;
-                    let operands = std::iter::once(receiver)
-                        .chain(rest)
-                        .map(|a| site(a.span))
-                        .collect::<Result<_>>()?;
-                    (site(segment.ident.span)?, id, operands)
-                }
-                E::Index(object, key, brackets) => {
+                        .context("unresolved method")?,
+                ),
+                Head::Index(brackets, _) => {
                     let id = types
                         .type_dependent_def_id(e.hir_id)
                         .context("missing subscript method")?;
@@ -247,23 +248,13 @@ impl Program {
                             && tcx.item_name(id).as_str() == "index",
                         "wrong subscript method"
                     );
-                    let mut operands = vec![site(object.span)?];
-                    match key.kind {
-                        E::Struct(_, fields, _) if key.span.from_expansion() => {
-                            for field in fields {
-                                operands.push(site(field.expr.span)?);
-                            }
-                        }
-                        _ => operands.push(site(key.span)?),
-                    }
-                    (site(brackets)?, id, operands)
+                    (site(brackets)?, id)
                 }
-                _ => continue,
             };
             let target = if id.is_local() {
                 declarations.insert(id.index.as_u32(), id);
                 Callee::Local(id)
-            } else if let E::Index(_, key, _) = e.kind {
+            } else if let Head::Index(_, key) = call.head {
                 // Keep the named side of a one-ended range. The
                 // number and types of the operands cannot identify it.
                 let ty = types.expr_ty(key);

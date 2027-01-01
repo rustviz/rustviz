@@ -251,17 +251,11 @@ impl<'tcx> Search<'_, 'tcx> {
         }
         if !e.span.from_expansion() {
             self.address(e);
+            if let Some(call) = super::written::Application::read(self.types, e) {
+                self.operation(call);
+                return;
+            }
             match e.kind {
-                E::Call(f, args) => {
-                    self.visit_expr(f);
-                    self.arguments(args, false);
-                    return;
-                }
-                E::MethodCall(_, base, args, _) => {
-                    self.visit_expr(base);
-                    self.arguments(args, self.types.expr_ty_adjusted(base).is_ref());
-                    return;
-                }
                 E::If(cond, ..) => {
                     self.choice |= self
                         .file

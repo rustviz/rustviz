@@ -5219,6 +5219,46 @@ fn a_direct_argument_can_preserve_or_lose_result_position() {
 }
 
 #[test]
+fn an_identical_choice_before_the_brackets_is_no_witness() {
+    use crate::steps::Reason;
+    with_compiler("65/two_limits", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+
+        let why = records[1].written.as_ref().err().unwrap();
+        let good = why.site.unwrap();
+        let heading = records[1].heading.end;
+        let text = file.snippet(good);
+        let start = file.text[heading..good.start].find(text).unwrap() + heading;
+        let earlier = file.range(start, start + text.len()).unwrap();
+        assert_eq!(file.snippet(earlier), text);
+        assert_eq!(why.reason, Reason::IfWithReference);
+
+        for (at, reason) in [
+            (earlier, Reason::IfWithReference),
+            (good, Reason::MatchWithReference),
+            (good, Reason::IfArgument),
+        ] {
+            let why = records[1].written.as_mut().err().unwrap();
+            why.site = Some(at);
+            why.reason = reason;
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(format!("{err:#}").contains("no source witness"), "{err:#}");
+        }
+        let why = records[1].written.as_mut().err().unwrap();
+        why.site = Some(good);
+        why.reason = Reason::IfWithReference;
+
+        let obstacle = records[1].obstacle.as_mut().unwrap();
+        assert_eq!(obstacle.site, good);
+        obstacle.site = earlier;
+        let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(format!("{err:#}").contains("wrong obstacle"), "{err:#}");
+    });
+}
+
+#[test]
 fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
     use crate::steps::Obstacle;
     with_compiler("50/print_length", |tcx, mut file| {

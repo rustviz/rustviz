@@ -337,6 +337,7 @@ If an arm uses a slice or blocks a later use of a pointer,
 look at [which operation matters](rustviz-plugin/steps/64-repairs.md).
 In `a_score`, try changing either score before and after
 [the copy through `m`](rustviz-plugin/steps/65-copy.md).
+Compare a named index with [a choice inside brackets](rustviz-plugin/steps/65-brackets.md).
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

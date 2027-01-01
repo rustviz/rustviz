@@ -27,6 +27,47 @@ fn examples(path: &str, text: &str, cases: &[(&str, &str, &str)]) {
 }
 
 #[test]
+fn a_choice_in_brackets_leaves_the_named_version_available() {
+    examples(
+        "65/chosen_index",
+        include_str!("../65/chosen_index.rs"),
+        &[
+            ("separate", "", ""),
+            ("inline", "IfWithReference", "if c { 0 } else { 1 }"),
+        ],
+    );
+    examples(
+        "65/choosing_start",
+        include_str!("../65/choosing_start.rs"),
+        &[
+            ("separate", "", ""),
+            ("inline", "IfWithReference", "if c { 0 } else { n }"),
+        ],
+    );
+    examples(
+        "65/choosing_end",
+        include_str!("../65/choosing_end.rs"),
+        &[
+            ("separate", "", ""),
+            (
+                "inline",
+                "MatchWithReference",
+                "match n {\n        0 => 1,\n        _ => 2,\n    }",
+            ),
+        ],
+    );
+    examples(
+        "65/two_limits",
+        include_str!("../65/two_limits.rs"),
+        &[
+            ("separate", "", ""),
+            ("inline", "IfWithReference", "if c { 0 } else { 1 }"),
+            ("inclusive", "IfWithReference", "if c { 0 } else { 1 }"),
+        ],
+    );
+}
+
+#[test]
 fn early_exits_and_short_circuiting() {
     examples(
         "48/early",

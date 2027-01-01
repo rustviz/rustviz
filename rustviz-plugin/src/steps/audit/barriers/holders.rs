@@ -62,7 +62,11 @@ impl<'tcx> Index<'_, 'tcx> {
     fn consumer(&mut self, e: &hir::Expr<'_>) {
         let conditional = matches!(e.kind, E::If(..));
         let mut child = e.hir_id;
+        let mut below = Vec::new();
         for (id, parent) in self.tcx.hir_parent_iter(child) {
+            // A written endpoint reaches the brackets through an
+            // expression field and the generated range constructor.
+            below.push(child);
             if child == self.body.value.hir_id {
                 break;
             }
@@ -73,12 +77,15 @@ impl<'tcx> Index<'_, 'tcx> {
                 continue;
             }
             self.enclosing(e.span, call, within);
-            let (args, receiver) = match call.kind {
-                E::Call(_, args) => (args, None),
-                E::MethodCall(_, base, args, _) => (args, Some(base)),
-                _ => continue,
+            let Some(application) = super::super::application::Application::find(self.types, call)
+            else {
+                continue;
             };
-            let Some(arg) = args.iter().find(|x| x.hir_id == within) else {
+            let Some(arg) = application
+                .arguments
+                .iter()
+                .find(|x| below.contains(&x.hir_id))
+            else {
                 continue;
             };
             if !decision(arg) {
@@ -90,12 +97,8 @@ impl<'tcx> Index<'_, 'tcx> {
                     },
                     e.span,
                 );
-            } else if within == e.hir_id {
-                if args
-                    .iter()
-                    .chain(receiver)
-                    .any(|a| self.types.expr_ty_adjusted(a).is_ref())
-                {
+            } else if arg.hir_id == e.hir_id {
+                if application.takes_reference(self.types) {
                     self.add(
                         if conditional {
                             IfWithReference

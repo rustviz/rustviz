@@ -2081,25 +2081,22 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(f.notice_site.is_some());
                     Some(kind)
                 }
-                Some(Notice::IfArgument) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("if") && tail.contains('('));
-                    Some(Notice::IfArgument)
-                }
-                Some(Notice::MatchArgument) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("match") && tail.contains('('));
-                    Some(Notice::MatchArgument)
-                }
-                Some(Notice::IfWithReference) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("if") && tail.contains('('));
-                    Some(Notice::IfWithReference)
-                }
-                Some(Notice::MatchWithReference) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("match") && tail.contains('('));
-                    Some(Notice::MatchWithReference)
+                Some(
+                    kind @ (Notice::IfArgument
+                    | Notice::MatchArgument
+                    | Notice::IfWithReference
+                    | Notice::MatchWithReference),
+                ) => {
+                    let site = f.notice_site.as_ref().expect("missing choice");
+                    let keyword = if matches!(kind, Notice::IfArgument | Notice::IfWithReference) {
+                        "if"
+                    } else {
+                        "match"
+                    };
+                    assert!(normalized[site.start..site.end].contains(keyword));
+                    // An operand can also appear between brackets.
+                    assert!(normalized[f.heading.end..site.start].contains(['(', '[']));
+                    Some(kind)
                 }
                 Some(Notice::SecondReference) => {
                     let tail = &normalized[f.heading.end..];

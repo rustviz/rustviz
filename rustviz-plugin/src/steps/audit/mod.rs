@@ -15,6 +15,7 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod application;
 mod barriers;
 mod capacity;
 pub(super) use capacity::{deliver, DoesNotFit};

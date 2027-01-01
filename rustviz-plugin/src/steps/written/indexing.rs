@@ -3,7 +3,13 @@ use super::*;
 
 impl<'tcx> Reader<'_, 'tcx> {
     pub(super) fn subscript(&mut self, e: &hir::Expr<'tcx>) -> Check<Form> {
-        let E::Index(base, key, brackets) = e.kind else {
+        let Some(Application::Index {
+            object: base,
+            key,
+            brackets,
+            bounds,
+        }) = Application::read(self.types, e)
+        else {
             return Err((Projection, e.span));
         };
         self.plain(e)?;
@@ -43,21 +49,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             args.push(self.expr(key, Use::Argument)?);
             None
         } else if text && self.types.expr_ty(e).is_str() {
-            // Account for just the bounds that occur on the page.
-            // Only the compiler may have introduced this record.
             let bad = (Projection, key.span);
-            let E::Struct(_, fields, hir::StructTailExpr::None) = key.kind else {
-                return Err(bad);
-            };
+            let fields = bounds.ok_or(bad)?;
             let ty::Adt(d, _) = *self.types.expr_ty(key).kind() else {
                 return Err(bad);
             };
-            if !matches!(
-                key.span.ctxt().outer_expn_data().kind,
-                rustc_span::ExpnKind::Desugaring(rustc_span::DesugaringKind::RangeExpr)
-            ) {
-                return Err(bad);
-            }
             let shape = match fields {
                 [] if tcx.is_lang_item(d.did(), hir::LangItem::RangeFull) => SliceRange::Full,
                 [a] if a.ident.name.as_str() == "start"
