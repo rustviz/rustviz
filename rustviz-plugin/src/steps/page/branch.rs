@@ -447,7 +447,7 @@ impl Plan {
                 }
             }
             for e in &h.events {
-                if let Action::Read { source, .. } = e.action {
+                if let Action::Read { source, .. } | Action::Mention { source, .. } = e.action {
                     let last = result.last_read.entry(source.slot).or_default();
                     *last = (*last).max(e.row);
                 }
@@ -724,6 +724,11 @@ impl Fold {
             for (bit, _, m) in &points {
                 let other = &m.dots[i];
                 debug_assert_eq!((slot, key), (other.slot, other.words.last().unwrap().fact));
+                if let Some(brush) = &mut d.after {
+                    *brush = brush.meet(other.after.expect("ongoing column"));
+                } else {
+                    debug_assert!(other.after.is_none());
+                }
                 if other.drop.is_some() {
                     destroyed |= *bit;
                     if other.install.is_some() && older.is_none() {

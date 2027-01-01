@@ -604,6 +604,29 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                 }
             }
+            S::PlaceMention(p) => {
+                let m = self.outline.mentions.pop_front().ok_or(Error::Choices)?;
+                if site(self.file, span)? != m.subject
+                    || p.as_local() != Some(self.outline.vars[m.slot].local)
+                {
+                    return Err(Error::Choices);
+                }
+                let token = token(self.file, span, false)?;
+                let source = Place {
+                    slot: m.slot,
+                    token,
+                };
+                let receipt = self.named[m.slot];
+                self.record(
+                    m.subject.end,
+                    token.first,
+                    Mention {
+                        source,
+                        pattern: m.pattern,
+                        receipt,
+                    },
+                );
+            }
             S::FakeRead(pair) => {
                 if let Some(slot) = self.outline.named(pair.1.local) {
                     let v = &self.outline.vars[slot];
@@ -979,7 +1002,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.outline.tests.is_empty() || !self.open.is_empty() {
+        if !self.outline.tests.is_empty()
+            || !self.outline.mentions.is_empty()
+            || !self.open.is_empty()
+        {
             return Err(Error::Choices);
         }
         if !self.outline.borrows.is_empty()

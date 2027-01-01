@@ -211,7 +211,7 @@ impl Links {
                             ..
                         } => {}
                         Borrow { .. } if captures.contains(&id) => {}
-                        Read { source, .. } | Borrow { source, .. } => {
+                        Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
                             add(source.token.start, Subject::Slot(source.slot))
                         }
                         Call { path, .. } => {

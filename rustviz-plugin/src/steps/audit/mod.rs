@@ -102,7 +102,9 @@ fn members<'a>(records: &'a [Record], page: &Page<'_>) -> Result<Vec<Member<'a>>
                 let mut reads_through = vec![0; f.bindings.len()];
                 for h in &visits {
                     for event in &h.events {
-                        if let history::Action::Read { source, .. } = event.action {
+                        if let history::Action::Read { source, .. }
+                        | history::Action::Mention { source, .. } = event.action
+                        {
                             let through = &mut reads_through[source.slot];
                             *through = (*through).max(source.token.first);
                         }

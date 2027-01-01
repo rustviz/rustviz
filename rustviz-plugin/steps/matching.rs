@@ -127,19 +127,25 @@ fn nine(k:u8) { match k { 0=>(),1=>(),2=>(),3=>(),4=>(),5=>(),6=>(),7=>(),_=>() 
 }
 
 #[test]
-fn a_mention_alone_is_no_read_and_must_not_admit_the_function() {
+fn a_mention_alone_is_no_read_and_a_guard_still_changes_the_rule() {
     let rows = checked("22/mention");
     assert_eq!(
         ledger(&rows),
         [
             ("take", "Inside"),
             ("first", "Inside"),
-            ("mention", "Outside"),
+            ("mention", "Inside"),
             ("shadow", "Outside"),
             ("guard", "Outside"),
             ("last", "Inside")
         ]
     );
+    let h = &rows[2]["values"]["Ok"];
+    assert_eq!(h["events"][2]["op"], "Mention");
+    assert_eq!(h["events"][2]["source"]["slot"], 1);
+    assert!(h["events"][2]["receipt"].is_null());
+    assert_eq!(gap(h, 10)[1]["read"], false);
+    assert_eq!(gap(h, 10)[1]["assign"], true);
     let rows = membership(
         "no_bindings",
         r#"

@@ -437,14 +437,7 @@ impl Drawing<'_> {
             for (leg, pen) in j.legs.iter().zip(ends) {
                 self.x[s] = leg.x;
                 self.edge(s, pen, bottom, shoulder);
-                if after != pen.brush {
-                    after = match (after, pen.brush) {
-                        (Brush::Full, Brush::Double) | (Brush::Double, Brush::Full) => {
-                            Brush::Double
-                        }
-                        _ => Brush::Missing,
-                    };
-                }
+                after = after.meet(pen.brush);
             }
             self.x[s] = j.x;
             self.pen[s] = (s != self.no_variable || original.is_some()).then_some(Pen {

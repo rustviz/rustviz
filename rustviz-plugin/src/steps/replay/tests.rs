@@ -1258,3 +1258,72 @@ fn the_scrutinee_and_its_own_end_are_identified_by_the_compiler() {
         })
     }
 }
+
+#[test]
+fn the_instruction_supplies_the_actual_mention_even_without_a_value() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("33/already_gone", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "sometimes")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let history = values::evaluate(&f).unwrap();
+        assert_eq!(check(tcx, &file, def, &f, &history, &p).unwrap().len(), 2);
+        for arm in 0..2 {
+            for change in 0..4 {
+                let mut proposed = values::evaluate(&f).unwrap();
+                let h = proposed.values_mut().nth(arm).unwrap();
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e.action, Mention { .. }))
+                    .unwrap();
+                let Mention {
+                    source,
+                    pattern,
+                    receipt,
+                } = &mut e.action
+                else {
+                    unreachable!()
+                };
+                match change {
+                    0 => source.slot = 0,
+                    1 => pattern.start -= 1,
+                    2 => *receipt = if arm == 0 { Some(1) } else { None },
+                    _ => {
+                        e.action = Read {
+                            source: *source,
+                            receipt: 1,
+                            mode: Mode::Copy,
+                        }
+                    }
+                }
+                assert!(matches!(
+                    check(tcx, &file, def, &f, &proposed, &p),
+                    Err(Error::Different { .. })
+                ));
+            }
+        }
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let mut count = 0;
+        for (block, bb) in facts.body.basic_blocks.iter_enumerated() {
+            for (statement_index, s) in bb.statements.iter().enumerate() {
+                if matches!(s.kind, S::PlaceMention(_)) {
+                    count += 1;
+                    assert!(p.controls.insert(mir::Location {
+                        block,
+                        statement_index
+                    }));
+                }
+            }
+        }
+        assert_eq!(count, 1);
+        assert!(matches!(
+            check(tcx, &file, def, &f, &history, &p),
+            Err(Error::Choices)
+        ));
+    })
+}

@@ -264,7 +264,8 @@ fn accounting(
                 assert!(x.full);
                 assert_eq!(x.exclusive, available);
             }
-            assert_eq!(rv.inventory()[2].notice, Some(rustviz_lib::Notice::Match));
+            assert!(rv.inventory()[2].drawn && rv.notes().is_empty());
+            assert!(!gap(r, "n", 22) && !gap(r, "n", 23));
         }
         "more_choices" => {
             assert!(gap(r, "r", 9) && !gap(r, "r", 10));
@@ -885,9 +886,84 @@ fn accounting(
         "eight" => {
             assert!(!gap(r, "s", 14));
         }
+        "just_a_name" => {
+            assert!(!gap(r, "n", 5) && !gap(r, "n", 8) && !gap(r, "s", 8));
+            assert!(gap(r, "n", 15) && !gap(r, "s", 15));
+        }
+        "already_gone" => {
+            for row in [5, 6, 12, 15] {
+                assert!(!gap(r, "s", row));
+            }
+            assert!(gap(r, "s", 18) && gap(r, "s", 19));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("This pattern doesn’t read s."));
+        }
+        "still_needed" => {
+            for (row, can) in [
+                (5, false),
+                (6, true),
+                (11, false),
+                (12, false),
+                (13, true),
+                (14, true),
+            ] {
+                let s = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.name == "s" && g.row == row)
+                    .unwrap();
+                assert!(s.full);
+                assert_eq!(s.exclusive, can);
+            }
+        }
+        "give_it_a_value" => {
+            assert!(
+                !gap(r, "s", 5)
+                    && !gap(r, "s", 7)
+                    && gap(r, "s", 9)
+                    && gap(r, "s", 11)
+                    && gap(r, "s", 14)
+            );
+        }
+        "once_more" => {
+            assert!(!gap(r, "s", 7) && !gap(r, "s", 9) && gap(r, "s", 10) && gap(r, "s", 12));
+        }
+        "the_only_arm" => {
+            assert!(gap(r, "n", 11) && !gap(r, "s", 11) && !gap(r, "t", 11));
+        }
+        "another_name" => {
+            for name in ["r", "q", "s"] {
+                assert!(gap(r, name, 7) && gap(r, name, 12) && !gap(r, name, 13));
+            }
+            for row in 7..=12 {
+                let s = r
+                    .gaps
+                    .iter()
+                    .find(|g| g.name == "s" && g.row == row)
+                    .unwrap();
+                assert_eq!(s.exclusive, matches!(row, 9 | 11 | 12));
+            }
+        }
+        "through_a_group" => {
+            assert!(gap(r, "a", 8) && !gap(r, "a", 9) && gap(r, "b", 11) && gap(r, "b", 12));
+        }
+        "only_the_name" => {
+            use rustviz_lib::Notice::*;
+            assert_eq!(
+                rv.inventory()
+                    .iter()
+                    .filter_map(|x| x.notice.as_ref())
+                    .collect::<Vec<_>>(),
+                [&Match, &If, &Match]
+            );
+            assert!(!gap(r, "s", 19));
+        }
         "mention" => {
             assert!(!gap(r, "s", 5) && !gap(r, "s", 29));
-            assert!(r.gaps.iter().all(|g| g.row < 8 || g.row > 26));
+            assert!(rv.inventory()[2].drawn);
+            assert!(!gap(r, "n", 9) && !gap(r, "n", 10) && !gap(r, "s", 10));
+            assert!(r.gaps.iter().all(|g| g.row < 12 || g.row > 26));
         }
         "causes" => {
             assert!(!gap(r, "s", 11) && !gap(r, "s", 20) && !gap(r, "s", 29));
@@ -1015,7 +1091,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "still_checked",
             include_str!("../../rustviz-plugin/steps/27/still_checked.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "more_choices",
@@ -1286,6 +1362,51 @@ fn moves_and_omissions_reach_the_library() {
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
             (3, 0, 3),
+        ),
+        (
+            "just_a_name",
+            include_str!("../../rustviz-plugin/steps/33/just_a_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "already_gone",
+            include_str!("../../rustviz-plugin/steps/33/already_gone.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "still_needed",
+            include_str!("../../rustviz-plugin/steps/33/still_needed.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "give_it_a_value",
+            include_str!("../../rustviz-plugin/steps/33/give_it_a_value.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "once_more",
+            include_str!("../../rustviz-plugin/steps/33/once_more.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "the_only_arm",
+            include_str!("../../rustviz-plugin/steps/33/the_only_arm.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "another_name",
+            include_str!("../../rustviz-plugin/steps/33/another_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "through_a_group",
+            include_str!("../../rustviz-plugin/steps/33/through_a_group.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "only_the_name",
+            include_str!("../../rustviz-plugin/steps/33/only_the_name.rs"),
+            (2, 0, 3),
         ),
         (
             "two_endings",
@@ -1610,7 +1731,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "mention",
             include_str!("../../rustviz-plugin/steps/22/mention.rs"),
-            (3, 0, 3),
+            (4, 0, 2),
         ),
         (
             "causes",

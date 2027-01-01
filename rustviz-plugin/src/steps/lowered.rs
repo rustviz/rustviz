@@ -318,6 +318,17 @@ fn statement<'tcx>(
     match &s.kind {
         S::StorageLive(_) | S::StorageDead(_) | S::Nop => Ok(()),
         S::AscribeUserType(pair, _) => place(pair.0, at),
+        // The switch reader has already consumed its own mentions.
+        // A remaining one must name a root. Replay must pair it with
+        // a single unguarded wildcard at this very subject.
+        S::PlaceMention(p)
+            if !cleanup
+                && p.as_local().is_some_and(|l| {
+                    b.local_decls[l].is_user_variable() || (1..=b.arg_count).contains(&l.index())
+                }) =>
+        {
+            Ok(())
+        }
         S::FakeRead(pair) if matches!(pair.0, mir::FakeReadCause::ForLet(None)) => {
             place(pair.1, at)
         }

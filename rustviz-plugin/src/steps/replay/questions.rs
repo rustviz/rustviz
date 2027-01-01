@@ -154,8 +154,9 @@ pub(super) fn finish(
     let mut moved = vec![false; events.len()];
     let mut installed = vec![false; outline.vars.len()];
     for (id, e) in events.iter().enumerate() {
-        // A read of the discriminant needs the receipt, but keeps
-        // it in the slot. Only uses at or beyond the cut prevent a take.
+        // A discriminant read needs the receipt and keeps it.
+        // A PlaceMention needs no receipt, even after a move. Its
+        // separate use for loan liveness is checked in loans.
         if let Action::Read { receipt, .. }
         | Action::Borrow { receipt, .. }
         | Action::Inspect { receipt, .. } = e.action

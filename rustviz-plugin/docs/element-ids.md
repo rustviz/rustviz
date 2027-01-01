@@ -191,6 +191,13 @@ cause with the turn index and the complete region for the
 payment. Its operand is the turn's input, also the result of
 the particular supplying call.
 
+A [single wildcard on a place](../steps/33-mentions.md) has a
+`Mention` event with `source`, `pattern` and an optional `receipt`.
+The receipt can be `null`. It is not an input operand. The
+corresponding dot links the name and the underscore. It uses
+`Event` on a straight history and `At` for a family. No `Turn`,
+`Way` or test read is owed for this match.
+
 ## Reading an id
 
 Treat ids as opaque outside the current page. A code row has id

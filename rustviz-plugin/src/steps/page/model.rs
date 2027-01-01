@@ -85,6 +85,20 @@ pub(super) enum Brush {
     Control,
 }
 
+impl Brush {
+    /// A common stroke answers for all the visits it carries. This
+    /// also applies after a dot which leaves the place untouched.
+    pub fn meet(self, other: Self) -> Self {
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Self::Full, Self::Double) | (Self::Double, Self::Full) => Self::Double,
+            (Self::Missing, Self::Full | Self::Double)
+            | (Self::Full | Self::Double, Self::Missing) => Self::Missing,
+            _ => unreachable!("different kinds of column"),
+        }
+    }
+}
+
 pub(super) struct Dot {
     pub slot: Slot,
     // The receipt can share the supplier's caption. Its own event

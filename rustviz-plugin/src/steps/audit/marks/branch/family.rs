@@ -385,9 +385,14 @@ fn check_departures(h: &History, visits: &[&History]) -> Result<()> {
             }
             ensure!(t.start == a.start, "different dispatch cuts");
             for event in &other.events[a.start..] {
-                let Action::Read {
+                let (Action::Read {
                     source, receipt, ..
-                } = event.action
+                }
+                | Action::Mention {
+                    source,
+                    receipt: Some(receipt),
+                    ..
+                }) = event.action
                 else {
                     continue;
                 };

@@ -3021,3 +3021,53 @@ fn one_sign_for_a_call_with_only_a_discriminant_test() {
         assert_eq!(d["pieces"].as_array().unwrap().len(), 2);
     }
 }
+
+#[test]
+fn a_lone_wildcard_links_the_name_and_the_pattern_and_needs_no_fork() {
+    let p = draw("33/through_a_group");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let a = marks(&doc, "dot").find(|&n| at(n, "6", "a")).unwrap();
+    assert_eq!(details(a)["pieces"], json!([[[6, 8, 9]], [[8, 9, 10]]]));
+    assert_eq!(
+        a.attribute("data-tooltip-text"),
+        Some("This pattern doesn’t read a.")
+    );
+    assert_eq!(marks(&doc, "fork").count(), 1);
+    let p = draw("33/already_gone");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let dots = marks(&doc, "dot")
+        .filter(|n| n.attribute("data-tooltip-text") == Some("This pattern doesn’t read s."))
+        .collect::<Vec<_>>();
+    assert_eq!(dots.len(), 3);
+    assert_eq!(dots[1].attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        details(dots[1])["pieces"],
+        json!([[[13, 10, 11]], [[14, 8, 9]]])
+    );
+    assert_eq!(marks(&doc, "leg").count(), 2);
+    let triangle = marks(&doc, "dot").find(|&n| at(n, "16", "s")).unwrap();
+    assert_eq!(triangle.attribute("data-rv-drop-ways"), Some("2"));
+}
+
+#[test]
+fn the_mention_of_a_pointer_can_be_the_end_of_a_borrow() {
+    let p = draw("33/still_needed");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let ends = marks(&doc, "arrow")
+        .filter(|n| n.attribute("data-rv-event") == Some("end_borrow"))
+        .collect::<Vec<_>>();
+    assert_eq!(ends.len(), 3);
+    for line in ["6", "13"] {
+        let on = |n: Node<'_, '_>| at(n, line, "r");
+        let dot = marks(&doc, "dot")
+            .find(|&n| {
+                on(n)
+                    && n.attribute("data-tooltip-text")
+                        .unwrap()
+                        .contains("The reference still has to be valid here.")
+            })
+            .unwrap();
+        let end = ends.iter().copied().find(|&n| on(n)).unwrap();
+        assert_eq!(details(end)["pieces"][0], details(dot)["pieces"][0]);
+    }
+}

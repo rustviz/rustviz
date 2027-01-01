@@ -87,8 +87,15 @@ pub(super) struct Calculation {
     pub last: Option<usize>,
 }
 
+pub(super) struct Mention {
+    pub slot: Slot,
+    pub subject: Site,
+    pub pattern: Site,
+}
+
 pub(super) struct Outline {
     pub tests: VecDeque<(Choice, Fork)>,
+    pub mentions: VecDeque<Mention>,
     pub block: Site,
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
@@ -176,6 +183,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
 #[derive(Default)]
 struct Route<'tcx> {
     tests: VecDeque<(Choice, Fork)>,
+    mentions: Vec<(hir::HirId, Site, Site)>,
     selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
     skipped: Vec<Span>,
 }
@@ -246,6 +254,32 @@ impl<'tcx> Route<'tcx> {
         let mut choices = via.iter();
         for e in &syntax.branches {
             if !route.entered(e.span) {
+                continue;
+            }
+            // One candidate with no test has no switch. Recover the
+            // binding independently, then require a PlaceMention of
+            // precisely that local on this path, in written order.
+            if let E::Match(input, [arm], hir::MatchSource::Normal) = e.kind {
+                let E::Path(ref q) = input.kind else {
+                    return Err(Error::Choices);
+                };
+                let Res::Local(id) = types.qpath_res(q, input.hir_id) else {
+                    return Err(Error::Binding);
+                };
+                if !matches!(arm.pat.kind, hir::PatKind::Wild)
+                    || arm.guard.is_some()
+                    || !types.expr_ty(e).is_unit()
+                    || !types.expr_ty(arm.body).is_unit()
+                    || !types.expr_adjustments(input).is_empty()
+                {
+                    return Err(Error::Choices);
+                }
+                route.mentions.push((
+                    id,
+                    site(file, input.span)?,
+                    token(file, arm.pat.span, false)?,
+                ));
+                route.selected.insert(e.hir_id, Some(arm.body));
                 continue;
             }
             let &c = choices.next().ok_or(Error::Choices)?;
@@ -927,8 +961,24 @@ impl Outline {
             return Err(Error::Destination);
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
+        let mentions = route
+            .mentions
+            .into_iter()
+            .map(|(id, subject, pattern)| {
+                let slot = *ids.get(&id).ok_or(Error::Binding)?;
+                if !vars[slot].entered {
+                    return Err(Error::Binding);
+                }
+                Ok(Mention {
+                    slot,
+                    subject,
+                    pattern,
+                })
+            })
+            .collect::<Check<_>>()?;
         Ok(Self {
             tests: route.tests,
+            mentions,
             builds: builds.into(),
             block: outer,
             blocks,

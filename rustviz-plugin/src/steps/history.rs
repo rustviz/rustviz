@@ -219,6 +219,14 @@ pub(super) enum Action {
     Empty {
         slot: Slot,
     },
+    /// This place is named, even when it has no value. Its
+    /// present receipt, if any, is not required for initialization.
+    /// For a reference the occurrence still counts for liveness.
+    Mention {
+        source: Place,
+        pattern: Site,
+        receipt: Option<Id>,
+    },
     Read {
         source: Place,
         receipt: Id,

@@ -934,6 +934,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Read {
                         source, receipt, ..
                     } => (source.slot, receipt),
+                    Mention {
+                        source,
+                        receipt: Some(receipt),
+                        ..
+                    } => (source.slot, receipt),
                     Inspect { slot, receipt } => (slot, receipt),
                     _ => return None,
                 };

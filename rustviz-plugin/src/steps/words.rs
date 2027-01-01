@@ -437,6 +437,10 @@ pub enum Claim {
     Empty(String),
     Full(String, Kind),
     Test(String),
+    Mention {
+        name: String,
+        reference: bool,
+    },
     Then,
     Else,
     Skip,
@@ -836,6 +840,13 @@ impl Claim {
                 sentence
             }
             Test(x) => format!("{x} is read here."),
+            Mention { name, reference } => {
+                let mut text = format!("This pattern doesn’t read {name}.");
+                if *reference {
+                    text.push_str(" The reference still has to be valid here.");
+                }
+                text
+            }
             Then => "The if block.".into(),
             Else => "The else branch.".into(),
             Skip => "Skip the block.".into(),

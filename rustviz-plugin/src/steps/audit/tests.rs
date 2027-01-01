@@ -1939,3 +1939,59 @@ fn a_temporary_dropped_twice_on_paper_needs_two_different_ways() {
         }
     })
 }
+
+#[test]
+fn the_mention_cannot_disappear_or_become_a_read_on_either_way() {
+    with_compiler("33/already_gone", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let p = draft();
+        assert!(p.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, p).unwrap();
+        for which in 0..3 {
+            for change in 0..3 {
+                let mut page = draft();
+                let text = &mut page.timeline_panel;
+                let doc = Document::parse(text).unwrap();
+                let mark = doc
+                    .descendants()
+                    .filter(|n| {
+                        n.attribute("data-tooltip-text") == Some("This pattern doesn’t read s.")
+                    })
+                    .nth(which)
+                    .unwrap();
+                let range = mark.range();
+                let mut alt = text[range.clone()].to_string();
+                match change {
+                    0 => alt.clear(),
+                    1 => alt = alt.replace("This pattern doesn’t read s.", "s is read here."),
+                    2 => {
+                        let other = doc
+                            .descendants()
+                            .filter(|n| {
+                                n.attribute("data-tooltip-text")
+                                    == Some("This pattern doesn’t read s.")
+                            })
+                            .nth((which + 1) % 3)
+                            .unwrap();
+                        let key = |n: roxmltree::Node<'_, '_>| {
+                            n.attribute_node("data-rv-details").unwrap().range()
+                        };
+                        let at = key(mark);
+                        alt.replace_range(
+                            at.start - range.start..at.end - range.start,
+                            &text[key(other)],
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                assert_ne!(alt, text[range.clone()]);
+                text.replace_range(range, &alt);
+                Document::parse(text).unwrap();
+                assert!(publish(&file, &records, page).is_err());
+            }
+        }
+    })
+}

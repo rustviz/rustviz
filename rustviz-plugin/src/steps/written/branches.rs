@@ -92,8 +92,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
-    /// One tested literal or variant is required. A wildcard on
-    /// its own can mention an uninitialized place without reading it.
+    /// A lone wildcard does not dispatch. Only a local place
+    /// is admitted there. Even {x} could need a read of x.
     pub(super) fn matching(
         &mut self,
         extent: Site,
@@ -103,7 +103,29 @@ impl<'tcx> Reader<'_, 'tcx> {
         for a in alternatives {
             no_binding(a.pat)?;
         }
-        if alternatives.len() < 2 {
+        if let [a] = alternatives {
+            source(self.cx, a.hir_id, a.span)?;
+            if a.guard.is_some()
+                || !matches!(a.pat.kind, P::Wild)
+                || !self.types.expr_adjustments(input).is_empty()
+            {
+                return Err((Match, a.span));
+            }
+            source(self.cx, a.pat.hir_id, a.pat.span)?;
+            let pattern = self.file.token(a.pat.span, false)?;
+            if !matches!(input.kind, E::Path(..)) {
+                return Err((Match, input.span));
+            }
+            let source = self.place(input)?;
+            self.charge(source.token);
+            self.branching = true;
+            return Ok(Form::Mention {
+                source,
+                pattern,
+                body: Box::new(self.expr(a.body, Use::Finish)?),
+            });
+        }
+        if alternatives.is_empty() {
             return Err((Match, input.span));
         }
         let (test, count) = self.subject(input, Match)?;
@@ -257,6 +279,12 @@ fn expression(
     bindings: &[Binding],
 ) -> Result<Cost, crate::steps::Reason> {
     match &e.form {
+        Form::Mention { body, .. } => {
+            if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
+                return Err(Match);
+            }
+            expression(body, position, bindings)
+        }
         Form::Choose { test, arms } => {
             let reason = match (&arms[0].label, position) {
                 (Label::Case { .. }, Position::Argument) => return Err(MatchArgument),

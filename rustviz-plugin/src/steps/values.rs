@@ -329,11 +329,8 @@ impl Frame<'_> {
     // a temporary at a variant test. No operand inherits that date.
     fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
-            Form::Choose { .. } => self
-                .branch(e, e.site, Delivery::direct(Destination::Operand))?
-                .ok_or(Error::MissingResult),
-            Form::Block(b) => self
-                .scope(b, &e.ty, Delivery::direct(Destination::Operand), false)?
+            Form::Choose { .. } | Form::Mention { .. } | Form::Block(_) => self
+                .arm(e, Delivery::direct(Destination::Operand))?
                 .ok_or(Error::MissingResult),
             Form::Literal(_) => Ok(Pending {
                 input: Input::Constant,
@@ -530,6 +527,39 @@ impl Frame<'_> {
         Ok(None)
     }
 
+    /// Evaluate an arm or a block tail in the caller's destination.
+    /// A lone wildcard enters its body on this very path. Even a
+    /// place with no current receipt is a valid subject.
+    fn arm(&mut self, e: &Expr, dest: Delivery) -> Check<Option<Pending>> {
+        match &e.form {
+            Form::Block(b) => self.scope(b, &e.ty, dest, false),
+            Form::Choose { .. } => self.branch(e, e.site, dest),
+            Form::Mention {
+                source,
+                pattern,
+                body,
+            } => {
+                let receipt = match self.slots[source.slot] {
+                    State::Full(id) => Some(id),
+                    State::Empty | State::Moved(_) => None,
+                };
+                self.emit(
+                    source.token.first,
+                    Mention {
+                        source: *source,
+                        pattern: *pattern,
+                        receipt,
+                    },
+                );
+                self.arm(body, dest)
+            }
+            _ => {
+                let value = self.eval(e)?;
+                self.deliver(value, dest, &e.ty, Some(e))
+            }
+        }
+    }
+
     fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
         let Form::Choose { test, arms } = &e.form else {
             return Err(Error::Choices);
@@ -600,20 +630,7 @@ impl Frame<'_> {
         }
         dest.through_choice = e.ty != Kind::UNIT;
         let mut pending = match &arms.get(arm).ok_or(Error::Choices)?.body {
-            Some(Expr {
-                form: Form::Block(b),
-                ..
-            }) => self.scope(b, &e.ty, dest, false)?,
-            Some(
-                b @ Expr {
-                    form: Form::Choose { .. },
-                    ..
-                },
-            ) => self.branch(b, b.site, dest)?,
-            Some(value) => {
-                let result = self.eval(value)?;
-                self.deliver(result, dest, &e.ty, Some(value))?
-            }
+            Some(body) => self.arm(body, dest)?,
             None => match dest.destination {
                 Destination::Operand => Some(Pending {
                     input: Input::Constant,
@@ -736,22 +753,12 @@ impl Frame<'_> {
         // Its receipt, if any, must precede the inner destructions.
         let mut pending = if let Some(
             e @ Expr {
-                form: Form::Choose { .. },
+                form: Form::Choose { .. } | Form::Mention { .. } | Form::Block(_),
                 ..
             },
         ) = &body.tail
         {
-            let pending = self.branch(e, e.site, dest)?;
-            if after {
-                self.gap(last, end);
-            }
-            pending
-        } else if let Some(Expr {
-            form: Form::Block(child),
-            ..
-        }) = &body.tail
-        {
-            let pending = self.scope(child, ty, dest, false)?;
+            let pending = self.arm(e, dest)?;
             if after {
                 self.gap(last, end);
             }
@@ -938,6 +945,14 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
             match &event.action {
                 Read { source, .. } | Borrow { source, .. } => {
                     next[source.slot] = Some(Next::Demand)
+                }
+                // A bare mention uses no value. It does keep the
+                // region of a named shared carrier live. A mutable
+                // parameter has no local issue in this class.
+                Mention { source, .. } => {
+                    if matches!(f.bindings[source.slot].ty, Kind::Shared(_)) {
+                        next[source.slot] = Some(Next::Demand)
+                    }
                 }
                 Inspect { slot, .. } => next[*slot] = Some(Next::Demand),
                 Write { target, .. } => next[target.slot] = Some(Next::Store),

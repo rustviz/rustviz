@@ -76,7 +76,7 @@ fn argument(h: &History, operand: Id) -> Site {
 
 fn last_use(f: &Function, h: &History, end: Id) -> Site {
     match h.events[end].action {
-        Read { source, .. } => source.token,
+        Read { source, .. } | Mention { source, .. } => source.token,
         Write { target, .. } => target.token,
         Inspect { slot, .. } => f.bindings[slot].token,
         Complete { call } => {
@@ -455,7 +455,7 @@ pub(super) fn body(
             Read {
                 mode: Mode::Update, ..
             } => {}
-            Read { source, .. } | Borrow { source, .. } => {
+            Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
                 // The capture is a tooltip range inside a string.
                 // Its source is one literal, never a styled name.
                 let capture = h.shared.arguments.get(&id).is_some_and(|w| {
@@ -1216,6 +1216,25 @@ impl Book<'_> {
                     let var = &f.bindings[*slot];
                     let word = Word::new(fact, Claim::Empty(var.label.clone()), var.token);
                     self.named(*slot, word, Brush::Missing)
+                }
+                Mention {
+                    source,
+                    pattern,
+                    receipt,
+                } => {
+                    let s = source.slot;
+                    let var = &f.bindings[s];
+                    let claim = Claim::Mention {
+                        name: var.label.clone(),
+                        reference: var.ty.is_reference(),
+                    };
+                    let word = Word::new(fact, claim, source.token).also(*pattern);
+                    let after = if receipt.is_some() {
+                        self.access(s, (id, None))
+                    } else {
+                        Brush::Missing
+                    };
+                    self.named(s, word, after)
                 }
                 Inspect { .. } | Complete { .. } => continue,
                 Borrow { source, access, .. } => {

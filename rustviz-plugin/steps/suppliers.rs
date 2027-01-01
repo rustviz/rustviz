@@ -164,7 +164,11 @@ fn a_literal_test_keeps_both_sides_but_a_wildcard_alone_reads_nothing() {
             }
         }
     }
-    assert_eq!(rows[2]["written"]["Err"]["reason"], "Match");
+    assert_eq!(rows[2]["decision"], "Inside");
+    let subject = &rows[2]["values"]["Ok"];
+    assert_eq!(subject["events"][1]["op"], "Mention");
+    assert!(subject["turns"].is_null());
+    assert_eq!(gap(subject, 23)[0]["read"], false);
     assert_eq!(rows[3]["decision"], "Inside");
 }
 

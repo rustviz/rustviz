@@ -20,9 +20,14 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
             let need = tests.entry(prefix.clone()).or_default();
             prefix.push(t.arm);
             for event in &h.events[t.start..] {
-                let Read {
+                let (Read {
                     source, receipt, ..
-                } = event.action
+                }
+                | Mention {
+                    source,
+                    receipt: Some(receipt),
+                    ..
+                }) = event.action
                 else {
                     continue;
                 };

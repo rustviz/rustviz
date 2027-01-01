@@ -165,6 +165,11 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 operands.insert(id, r.origin);
                 (source.slot, *receipt)
             }
+            Mention {
+                source,
+                receipt: Some(r),
+                ..
+            } if shared.references.contains_key(r) => (source.slot, *r),
             Inspect { slot, receipt } => (*slot, *receipt),
             _ => continue,
         };

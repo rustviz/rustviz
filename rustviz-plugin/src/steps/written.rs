@@ -144,6 +144,11 @@ pub(super) struct Alternative {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Mention {
+        source: Place,
+        pattern: Site,
+        body: Box<Expr>,
+    },
     Choose {
         test: Box<Expr>,
         arms: Vec<Alternative>,
@@ -802,7 +807,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             let complete = match &action {
                 Action::Evaluate(e)
                     if e.ty == Kind::UNIT
-                        && matches!(e.form, Form::Choose { .. } | Form::Block(_))
+                        && matches!(
+                            e.form,
+                            Form::Choose { .. } | Form::Mention { .. } | Form::Block(_)
+                        )
                         && e.site.start == statement.start
                         && self.file.snippet(e.site).ends_with('}') =>
                 {

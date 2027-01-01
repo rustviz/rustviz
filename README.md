@@ -398,6 +398,11 @@ both legs end in triangles. Only one drop belongs to each way.
 In [second](rustviz-plugin/steps/32/one_ending.rs) both ways
 share a single drop. Which one can drop the result before `take`?
 
+A [single wildcard](rustviz-plugin/steps/33-mentions.md) can
+mention a name without reading it. In [after](rustviz-plugin/steps/33/already_gone.rs)
+the String has already moved. In [before](rustviz-plugin/steps/33/still_needed.rs)
+follow the reference instead. When could you borrow `s` mutably?
+
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

@@ -576,7 +576,7 @@ impl Contract {
     fn last_token(f: &Function, h: &History, k: Id) -> Result<Site> {
         Ok(match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
-            Action::Read { source, .. } => source.token,
+            Action::Read { source, .. } | Action::Mention { source, .. } => source.token,
             Action::Write { target, .. } => target.token,
             Action::Complete { call } => match h.events[call].action {
                 Action::Call { path, .. } if call > k => path,
@@ -1525,6 +1525,30 @@ impl Contract {
                             sign: vec![],
                         },
                     );
+                }
+                Mention {
+                    source,
+                    pattern,
+                    receipt,
+                } => {
+                    ensure!(
+                        source.token.first == row
+                            && source.token.end <= pattern.start
+                            && file.snippet(*pattern) == "_",
+                        "missing wildcard"
+                    );
+                    let col = &mut c.columns[source.slot];
+                    let claim = Claim::Mention {
+                        name: col.label.clone(),
+                        reference: col.kind.is_reference(),
+                    };
+                    let word = Sentence::event(i, claim, source.token).to(Some(*pattern));
+                    let after = if receipt.is_none() {
+                        Access::None
+                    } else {
+                        col.full
+                    };
+                    col.add(i, row, word, after);
                 }
                 Inspect { .. } | Complete { .. } => {}
                 Read { .. } | Borrow { .. } => {} // charged to the consumer, if any

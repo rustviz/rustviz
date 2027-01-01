@@ -194,6 +194,9 @@ impl<'tcx> Census<'tcx> {
                             return Err(bad(source.slot));
                         }
                     }
+                    Mention {
+                        source, receipt, ..
+                    } if full[source.slot] != receipt => return Err(bad(source.slot)),
                     Inspect { slot, receipt } if full[slot] != Some(receipt) => {
                         return Err(bad(slot))
                     }
