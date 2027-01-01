@@ -28,3 +28,26 @@ including which written vector position gets each String.
 It must find no invented source owner. The literal is
 read in the source listing. There are no new words and
 no claim about the text returned by the method.
+
+## The actual result type
+
+The first walk of `"Pine".to_owned()` stopped at the
+method signature. The declared result is Self::Owned.
+The compiler has already resolved this occurrence to a
+String. The same question arises for the output of Add.
+
+Use rustc to normalize an associated result in the concrete
+instance. Accept that replacement only if the new result
+has **no lifetime positions**. The query erases regions.
+It can prove the identity of a closed type but cannot supply
+a dependency on an input or establish independence of an
+output reference. Preserve the actual inputs with all their
+bound and instantiated regions. A lifetime mentioned by
+the projection's parameters is not itself a lifetime in
+the returned String.
+
+On one side compare this result with the type of the
+written expression, on the other with the actual call
+destination. The page reader still checks both the
+operation type and its consumer. The compiler's type
+query is a shared premise of these comparisons.
