@@ -2093,6 +2093,7 @@ mod construction;
 mod dereference;
 mod everyday;
 mod exclusive;
+mod lists;
 mod methods;
 mod pointers;
 mod reborrows;

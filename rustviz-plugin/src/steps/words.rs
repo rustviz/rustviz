@@ -342,12 +342,30 @@ pub enum Product {
     Plain(Kind),
     Variant(Kind, String),
     EmptyVector(Kind),
+    List(Kind, usize),
+    Repeat {
+        vector: Kind,
+        element: Kind,
+        length: Option<u128>,
+    },
+}
+
+fn with_length(vector: &Kind, n: u128) -> String {
+    match n {
+        0 => format!("an empty {}", vector.spelling()),
+        1 => format!("{} with one element", vector.noun()),
+        _ => format!("{} with {n} elements", vector.noun()),
+    }
 }
 
 impl Product {
     pub fn ty(&self) -> &Kind {
         match self {
-            Self::Plain(t) | Self::Variant(t, _) | Self::EmptyVector(t) => t,
+            Self::Plain(t)
+            | Self::Variant(t, _)
+            | Self::EmptyVector(t)
+            | Self::List(t, _)
+            | Self::Repeat { vector: t, .. } => t,
         }
     }
 
@@ -356,6 +374,27 @@ impl Product {
             Self::Plain(t) => t.noun(),
             Self::Variant(t, v) => format!("{} ({v})", t.noun()),
             Self::EmptyVector(t) => format!("an empty {}", t.spelling()),
+            Self::List(t, n) => with_length(t, *n as u128),
+            Self::Repeat {
+                vector,
+                element,
+                length,
+            } => {
+                let mut text = length.map_or_else(|| vector.noun(), |n| with_length(vector, n));
+                match length {
+                    Some(0) if element.needs_drop() => text.push_str(". vec! drops the supplied value"),
+                    Some(0) => text.push_str(". vec! still evaluates the value once"),
+                    Some(1) => text.push_str(". vec! keeps the supplied value"),
+                    Some(n) if *element == Kind::STRING => {
+                        let copies = if *n == 2 { "one clone".into() } else {format!("{} clones", n-1)};
+                        text.push_str(&format!(". vec! makes {copies} and puts the original String last"));
+                    }
+                    None if *element == Kind::STRING => text.push_str(". At length zero, vec! drops the String. Otherwise it keeps the String and clones it for the other positions"),
+                    None if element.needs_drop() => text.push_str(". At length zero, vec! drops the supplied value"),
+                    _ => text.push_str(". vec! evaluates the value to repeat once"),
+                }
+                text
+            }
         }
     }
 }
@@ -806,7 +845,11 @@ impl Claim {
                     Supply::Unit => "The unit value () goes".into(),
                     Supply::Built(n, ty) => format!("◇{n} is complete. It {}", verb(ty)),
                 };
-                format!("{action} into {recipient}.")
+                if matches!(product, Product::Repeat {..}) {
+                    format!("{action} into vec! for {recipient}.")
+                } else {
+                    format!("{action} into {recipient}.")
+                }
             }
             Fresh(x, p) => format!("{x} now {} {}.", p.ty().possession(), p.noun()),
             ResultType(n, p) => format!("◇{n} is {}.", p.noun()),
@@ -1037,7 +1080,6 @@ pub enum Notice {
     MutableBlock,
     Impl,
     DropCall,
-    VectorElements,
     Repeated,
     Substitution,
     DropHint,
@@ -1062,8 +1104,6 @@ impl Notice {
             Self::Impl => "each is inside an `impl`",
             Self::DropCall if one => "it calls `drop`",
             Self::DropCall => "each calls `drop`",
-            Self::VectorElements if one => "it uses `vec!` with elements",
-            Self::VectorElements => "each uses `vec!` with elements",
             Self::Repeated => "this file is used more than once",
             Self::Substitution => "some characters in this file can’t be shown exactly",
             Self::DropHint => {
@@ -1655,11 +1695,6 @@ mod tests {
                 Notice::DropCall,
                 "Not drawn, because it calls `drop`: `a`.",
                 "Not drawn, because each calls `drop`: `a`, `m::b`.",
-            ),
-            (
-                Notice::VectorElements,
-                "Not drawn, because it uses `vec!` with elements: `a`.",
-                "Not drawn, because each uses `vec!` with elements: `a`, `m::b`.",
             ),
             (
                 Notice::Impl,

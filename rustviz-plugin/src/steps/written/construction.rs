@@ -64,7 +64,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Some((Constant { site, value }, last)))
     }
 
-    fn ingredient(
+    pub(super) fn ingredient(
         &mut self,
         index: usize,
         written: Option<&hir::ExprField<'_>>,

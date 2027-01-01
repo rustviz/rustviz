@@ -19,7 +19,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
             self.0.push(e);
-            crate::steps::expansion::visit_written_calls(e, self);
+            crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
         if matches!(
@@ -56,7 +56,12 @@ pub(super) fn inspect(
     let mut loads = BTreeMap::new();
     for event in &proof.observed.events {
         let span = match &event.action {
-            Action::Build { shape, site, .. } if shape.constructor != Constructor::EmptyVector => {
+            Action::Build { shape, site, .. }
+                if matches!(
+                    shape.constructor,
+                    Constructor::Tuple | Constructor::Struct | Constructor::Variant { .. }
+                ) =>
+            {
                 *site
             }
             Action::Compute { site, .. } => *site,
@@ -118,7 +123,7 @@ pub(super) fn inspect(
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
-            _ if e.span.from_expansion() => Some(at),
+            _ if e.span.from_expansion() => returns.contains_key(&at.start).then_some(at),
             E::Call(f, _) => locate(f.span),
             E::MethodCall(s, ..) => locate(s.ident.span),
             _ => None,

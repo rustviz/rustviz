@@ -9,13 +9,39 @@ use rustc_hir::{
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::BytePos;
 
-// Re-enter written subtrees under the generated tuple. Keep all
+// A vector has complete expressions at the boundary of its
+// generated array or as arguments of from_elem. This traversal is
+// only for lexical visitors, which have no interest in the box.
+// A formatting invocation re-enters written calls under the tuple. Keep all
 // generated bindings, calls and blocks out of the lexical visitors.
 // The two readers separately establish which operands are legal.
-pub(super) fn visit_written_calls<'tcx>(
+pub(super) fn visit_written_inputs<'tcx>(
     outer: &'tcx hir::Expr<'tcx>,
     visitor: &mut impl Visitor<'tcx, Result = ()>,
 ) {
+    if let E::Call(_, args) = outer.kind {
+        let inputs = match args {
+            [hir::Expr {
+                kind:
+                    E::Call(
+                        _,
+                        [_, hir::Expr {
+                            kind: E::Array(items),
+                            ..
+                        }],
+                    ),
+                ..
+            }] => Some(*items),
+            [_, _] => Some(args),
+            _ => None,
+        };
+        if let Some(inputs) = inputs {
+            for input in inputs {
+                visitor.visit_expr(input);
+            }
+            return;
+        }
+    }
     struct Roots<'a, V>(&'a mut V);
     impl<'tcx, V: Visitor<'tcx, Result = ()>> Visitor<'tcx> for Roots<'_, V> {
         fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
@@ -56,7 +82,6 @@ impl Invocation {
 
 pub(super) struct Tokens {
     pub path: Site,
-    pub name: Site,
     pub bang: BytePos,
     pub body: Vec<(K, Span)>,
 }
@@ -102,14 +127,12 @@ impl Tokens {
         ) {
             return Err(error);
         }
-        let name = file.written(path.last().ok_or(error)?.1)?;
         let path = file.written(path[0].1.to(*bang))?;
         let bang = bang.lo();
         words.pop();
         words.drain(..i + 2);
         Ok(Self {
             path,
-            name,
             bang,
             body: words,
         })

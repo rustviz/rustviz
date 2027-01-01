@@ -3,7 +3,7 @@
 //! up that input at the later instant when the product is complete.
 use super::*;
 use crate::steps::{
-    history::{Constructor, Element, Literal, Shape},
+    history::{Constructor, Contribution, Element, Literal, Shape},
     words::{Assembly, Delivery, Product, Supply},
 };
 
@@ -85,10 +85,27 @@ pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
     out
 }
 
-fn product(shape: &Shape, ty: &Kind) -> Product {
+fn product(shape: &Shape, ty: &Kind, fields: &[Contribution]) -> Product {
     match &shape.constructor {
         Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
         Constructor::EmptyVector => Product::EmptyVector(ty.clone()),
+        Constructor::List => Product::List(ty.clone(), fields.len()),
+        Constructor::Repeat { element } => {
+            let length = match &fields[1].element {
+                Element::Constant { value, .. } => match &value.value {
+                    Literal::Scalar { bits, .. } => {
+                        Some(u128::from_str_radix(bits, 16).expect("typed length"))
+                    }
+                    _ => unreachable!("usize length"),
+                },
+                Element::Produced(_) => None,
+            };
+            Product::Repeat {
+                vector: ty.clone(),
+                element: element.clone(),
+                length,
+            }
+        }
         Constructor::Tuple | Constructor::Struct => Product::Plain(ty.clone()),
     }
 }
@@ -102,12 +119,18 @@ impl Book<'_> {
         };
         let mut words = vec![word];
         if words[0].fact == Fact::Event(id) {
-            let Build { shape, result, .. } = &self.h.events[id].action else {
+            let Build {
+                shape,
+                fields,
+                result,
+                ..
+            } = &self.h.events[id].action
+            else {
                 unreachable!()
             };
             words.push(Word::new(
                 Fact::ResultType(id),
-                Claim::ResultType(n, product(shape, result)),
+                Claim::ResultType(n, product(shape, result, fields)),
                 shape.head,
             ));
         }
@@ -132,7 +155,13 @@ impl Book<'_> {
         };
         let part = &fields[n];
         let field = &part.field;
-        let position = if shape.constructor == Constructor::Tuple {
+        let position = if matches!(shape.constructor, Constructor::Repeat { .. }) {
+            if field.index == 0 {
+                "value to repeat".into()
+            } else {
+                "length".into()
+            }
+        } else if matches!(shape.constructor, Constructor::Tuple | Constructor::List) {
             format!("element {}", field.index)
         } else if let Some(name) = &field.name {
             format!("field {name}")
@@ -200,7 +229,7 @@ impl Book<'_> {
         let claim = Claim::Contribute {
             from,
             position,
-            product: product(shape, result),
+            product: product(shape, result, fields),
             assembly,
         };
         let mut word = Word::new(fact, claim, origin);
@@ -254,7 +283,7 @@ impl Book<'_> {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(
                     self.f.bindings[p.slot].label.clone(),
-                    product(shape, result),
+                    product(shape, result, fields),
                 );
                 let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
                 let mut dot = self.receipt(write, p, word);

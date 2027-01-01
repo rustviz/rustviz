@@ -326,8 +326,10 @@ A numbered diamond keeps the inputs and result together when another
 action comes between them or the result has no new binding. Hover over
 the [examples](rustviz-plugin/steps/14/fields.rs) to follow each input.
 An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
-`vec![]` needs no inputs. Lists with elements and repeat counts are
-outside the lesson.
+`vec![]` needs no inputs. For [a list](rustviz-plugin/steps/20-lists.md)
+such as `vec![a, b]`, follow each input at its own height.
+In [the examples](rustviz-plugin/steps/20/lists.rs), `vec![word; 3]`
+takes one String and makes two clones. Even `vec![word; 0]` takes word.
 
 A thick dashed arrow starts a mutable borrow or
 [reserves one for a call](rustviz-plugin/steps/16-exclusive.md).

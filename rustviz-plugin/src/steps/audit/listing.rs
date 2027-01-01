@@ -4,6 +4,7 @@
 mod authors;
 mod cost;
 mod fields;
+mod lists;
 mod names;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
@@ -148,6 +149,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         );
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
         expression(tcx, file, r, &locate)?;
+        lists::inspect(tcx, file, r, locate).with_context(|| format!("lists for {}", r.name))?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
             for b in &f.bindings {
@@ -258,7 +260,6 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::MutableBlock => Notice::MutableBlock,
         Reason::ImplItem => Notice::Impl,
         Reason::DropCall => Notice::DropCall,
-        Reason::VectorElements => Notice::VectorElements,
         _ => Notice::Outside,
     })
 }
@@ -293,7 +294,6 @@ fn expression(
             | Reason::BlockAssignment
             | Reason::MutableBlock
             | Reason::DropCall
-            | Reason::VectorElements
     ) {
         return Ok(());
     }
@@ -344,58 +344,6 @@ fn expression(
                 )
         }
 
-        // On the pin only the list arm of the standard macro calls
-        // this function. Its identity distinguishes both an empty
-        // invocation and repetition, even with a zero count.
-        fn vector_elements(&self, e: &hir::Expr<'_>) -> bool {
-            let E::Call(func, [_]) = e.kind else {
-                return false;
-            };
-            let data = e.span.ctxt().outer_expn_data();
-            let Some(id) = data.macro_def_id else {
-                return false;
-            };
-            if id.is_local()
-                || data.parent != rustc_span::ExpnId::root()
-                || data.call_site.from_expansion()
-                || (self.locate)(data.call_site) != Some(self.site)
-                || self.tcx.crate_name(id.krate).as_str() != "alloc"
-                || self
-                    .tcx
-                    .get_diagnostic_item(rustc_span::Symbol::intern("vec_macro"))
-                    != Some(id)
-            {
-                return false;
-            }
-            let rustc_middle::ty::FnDef(call, _) = *self.types.expr_ty(func).kind() else {
-                return false;
-            };
-            let list = rustc_span::Symbol::intern("box_assume_init_into_vec_unsafe");
-            if call.krate != id.krate || self.tcx.get_diagnostic_item(list) != Some(call) {
-                return false;
-            }
-            let Some(text) = fragment(self.file, self.site) else {
-                return false;
-            };
-            let mut i = 0;
-            let mut previous = "";
-            let tokens = tokenize(text, FrontmatterAllowed::No).filter_map(|t| {
-                let start = i;
-                i += t.len as usize;
-                match t.kind {
-                    K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => None,
-                    _ => Some((t.kind, &text[start..i])),
-                }
-            });
-            for (kind, text) in tokens {
-                if kind == K::Bang {
-                    return matches!(previous, "vec" | "r#vec");
-                }
-                previous = text;
-            }
-            false
-        }
-
         fn braces(&self, e: &hir::Expr<'_>) -> bool {
             let E::Block(block, _) = e.kind else {
                 return false;
@@ -420,7 +368,6 @@ fn expression(
             }
             self.found = match (self.reason, e.kind) {
                 (Reason::DropCall, E::Call(f, _)) => self.drop_call(f),
-                (Reason::VectorElements, _) => self.vector_elements(e),
                 (Reason::If, E::If(..)) => self.at(e) && self.keyword("if"),
                 (
                     Reason::Match,

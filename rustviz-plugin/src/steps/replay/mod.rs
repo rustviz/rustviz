@@ -838,6 +838,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let body = self.body;
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
+        let mut pending_array = None;
         loop {
             let block = &body[bb];
             if block.is_cleanup || !seen.insert(bb) {
@@ -853,7 +854,24 @@ impl<'tcx> Machine<'_, 'tcx> {
                     self.formatting(loc, index, role)?;
                 } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
                     self.arithmetic(loc, step)?;
-                } else {
+                } else if self.program.vectors.arrays.contains_key(&loc) {
+                    let S::Assign(store) = &s.kind else {
+                        return Err(Error::Operand);
+                    };
+                    let Rvalue::Aggregate(_, args) = &store.1 else {
+                        return Err(Error::Operand);
+                    };
+                    let values = args
+                        .iter()
+                        .map(|op| self.argument(op, s.source_info.span).map(Some))
+                        .collect::<Check<Vec<_>>>()?;
+                    if pending_array
+                        .replace((loc, self.events.len(), values))
+                        .is_some()
+                    {
+                        return Err(Error::Order);
+                    }
+                } else if !self.program.vectors.private.contains(&loc) {
                     self.statement(s)?;
                 }
             }
@@ -871,8 +889,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                 bb = next;
                 continue;
             }
+            if self.program.vectors.private.contains(&loc) {
+                let T::Call {
+                    target: Some(next), ..
+                } = t.kind
+                else {
+                    return Err(Error::Order);
+                };
+                bb = next;
+                continue;
+            }
             if let Some(op) = self.program.vectors.calls.get(&loc) {
                 let T::Call {
+                    ref args,
                     destination,
                     target: Some(next),
                     ..
@@ -885,11 +914,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 {
                     return Err(Error::Destination);
                 }
-                let shape = Shape {
-                    head: op.path,
-                    constructor: Constructor::EmptyVector,
-                };
-                let value = self.product(op.site, op.site.last, shape, vec![], op.result.clone());
+                let value = self.vector(op, &mut pending_array, args)?;
                 self.store(destination, value, op.invocation.span)?;
                 bb = next;
                 continue;
@@ -985,7 +1010,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.format_inputs.is_empty()
+        if pending_array.is_some()
+            || !self.format_inputs.is_empty()
             || !self.outline.borrows.is_empty()
             || !self.outline.loads.is_empty()
             || !self.outline.stores.is_empty()

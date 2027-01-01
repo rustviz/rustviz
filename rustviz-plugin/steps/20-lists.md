@@ -149,3 +149,22 @@ that explains them are read once against the pinned implementation.
 Checking the rendered words independently can catch changed text
 but cannot prove that English premise. The usual limits on panics,
 callee internals and silent calculations still apply.
+
+### Reading the first examples
+
+In [lists](20/lists.rs) compare the two moves on line 8 with the
+two copies on line 14. The constants take positions zero and three
+on the second list. Both references to points leave its receipt
+alone. The only inputs to the last three constructions are one
+value and one length, even where the resulting length is zero.
+
+[Waiting for a list](20/waiting_for_list.rs) gives editable cuts.
+Above line 7 a has moved and b can still be read. Above line 20
+compare is still waiting. A mutable borrow of old works above 24.
+Above 35 the value to repeat has already moved. Above 42 the
+result was empty and the old name still has no value. The [edit
+tests](lists.rs) ask rustc each of those questions. [Other
+inputs](20/list_inputs.rs) cover the allocation identity, uses of
+the same name on either side of an assignment, ordinary calls
+inside formatting, alias paths, a replacement through a pointer
+and a temporary which drops.

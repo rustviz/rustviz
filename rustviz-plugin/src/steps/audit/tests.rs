@@ -5,6 +5,7 @@ use super::*;
 use history::History;
 
 mod answers;
+mod lists;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
@@ -1795,17 +1796,12 @@ fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
 }
 
 #[test]
-fn an_omission_needs_the_actual_function_or_the_list_arm() {
+fn an_omission_needs_the_actual_function() {
     use crate::steps::{Exclusion, Reason::*};
     for (lesson, name, token, reason) in [
         ("19/which_calls", "return_ticket", "library::drop", DropCall),
-        (
-            "19/which_calls",
-            "empty",
-            "vec![ /* later */ ]",
-            VectorElements,
-        ),
-        ("15/which_vec", "repeat", "std::vec![s; 0]", VectorElements),
+        ("19/which_calls", "empty", "vec![ /* later */ ]", DropCall),
+        ("15/which_vec", "repeat", "std::vec![s; 0]", DropCall),
     ] {
         with_compiler(lesson, move |tcx, mut file| {
             let mut records = read(tcx, &mut file);

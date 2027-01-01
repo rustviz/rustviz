@@ -1,5 +1,5 @@
 //! The standard vector macro. Keep the expansion identity, even
-//! though all empty invocations share one library source location.
+//! though invocations of the same arm share library locations.
 pub(super) mod instructions;
 use super::{Check, Reason::Expansion, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
@@ -9,6 +9,25 @@ use rustc_span::{ExpnId, Symbol};
 pub(super) struct Invocation {
     pub id: ExpnId,
     pub span: Span,
+}
+
+// Argument tokens keep their own written spans but an expansion
+// inside a vector has that vector as its parent, even inside a block.
+pub(super) fn written_parent(tcx: TyCtxt<'_>, mut id: ExpnId) -> bool {
+    while id != ExpnId::root() {
+        let m = id.expn_data();
+        if m.call_site.from_expansion()
+            || !m.macro_def_id.is_some_and(|d| {
+                !d.is_local()
+                    && tcx.crate_name(d.krate).as_str() == "alloc"
+                    && tcx.is_diagnostic_item(Symbol::intern("vec_macro"), d)
+            })
+        {
+            return false;
+        }
+        id = m.parent;
+    }
+    true
 }
 
 impl Invocation {
@@ -23,7 +42,7 @@ impl Invocation {
         }
         if def.is_local()
             || tcx.crate_name(def.krate).as_str() != "alloc"
-            || info.parent != ExpnId::root()
+            || !written_parent(tcx, info.parent)
             || info.call_site.from_expansion()
         {
             return Err((Expansion, at));

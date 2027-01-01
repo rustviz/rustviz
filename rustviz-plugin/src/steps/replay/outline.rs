@@ -143,7 +143,7 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         // Keep the invocation and its original call operands.
         if e.span.from_expansion() {
             self.calls.push(e);
-            crate::steps::expansion::visit_written_calls(e, self);
+            crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
         match e.kind {
@@ -598,24 +598,12 @@ impl Outline {
             .iter()
             .map(|op| (op.site.start, op))
             .collect::<BTreeMap<_, _>>();
+        let mut builds = vec![];
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
                 if let Some(v) = vectors.remove(&outer.start) {
-                    let E::Call(f, []) = e.kind else {
-                        return Err(Error::Operand);
-                    };
-                    let annotation = b
-                        .user_type_annotations
-                        .get(v.annotation)
-                        .ok_or(Error::Operand)?;
-                    if outer != v.site
-                        || e.span.ctxt().outer_expn() != v.invocation.id
-                        || f.span != annotation.span
-                        || types.user_provided_types().get(f.hir_id) != Some(&*annotation.user_ty)
-                    {
-                        return Err(Error::Operand);
-                    }
+                    builds.push(super::construction::vector(file, b, types, e, v)?);
                     continue;
                 }
                 let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
@@ -690,7 +678,6 @@ impl Outline {
         if !generated.is_empty() || !vectors.is_empty() {
             return Err(Error::Operand);
         }
-        let mut builds = vec![];
         for e in syntax.potential {
             if let E::Path(ref q) = e.kind {
                 if !matches!(

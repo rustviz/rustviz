@@ -50,7 +50,6 @@ pub(super) enum Reason {
     FunctionItem,
     ImplItem,
     DropCall,
-    VectorElements,
     Header,
     Generic,
     Expansion,
@@ -147,7 +146,6 @@ impl Record {
             Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
             Some(Reason::DropCall) => Notice::DropCall,
-            Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,
         }
     }

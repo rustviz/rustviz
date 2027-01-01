@@ -545,6 +545,7 @@ impl Program {
         b: &Body<'tcx>,
         normal: &[usize],
         bangs: &mut BTreeSet<rustc_span::BytePos>,
+        other_storage: &BTreeSet<Location>,
     ) -> Check<Self> {
         let mut program = Self::default();
         if bangs.is_empty() {
@@ -643,7 +644,7 @@ impl Program {
             }
             program.calls.push(expansion);
         }
-        program.storage(b, &path)?;
+        program.storage(b, &path, other_storage)?;
         Ok(program)
     }
 }
@@ -659,7 +660,12 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Touches {
 }
 
 impl Program {
-    fn storage(&mut self, b: &Body<'_>, path: &[Location]) -> Check<()> {
+    fn storage(
+        &mut self,
+        b: &Body<'_>,
+        path: &[Location],
+        other_storage: &BTreeSet<Location>,
+    ) -> Check<()> {
         use mir::visit::Visitor;
         if self.calls.iter().any(|op| {
             self.private.contains_key(&op.to)
@@ -702,7 +708,7 @@ impl Program {
                         self.support.insert(loc);
                         continue;
                     }
-                    S::StorageDead(l) if at.from_expansion() => {
+                    S::StorageDead(l) if at.from_expansion() && !other_storage.contains(&loc) => {
                         let d = &b.local_decls[l];
                         let site = d.source_info.span;
                         if !d.ty.is_ref()

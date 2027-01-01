@@ -15,6 +15,21 @@ fn standard(tcx: TyCtxt<'_>, id: DefId, krate: &str, name: &str) -> bool {
         && Some(id) == tcx.get_diagnostic_item(Symbol::intern(name))
 }
 
+fn written(tcx: TyCtxt<'_>, mut parent: ExpnId) -> bool {
+    while parent != ExpnId::root() {
+        let data = parent.expn_data();
+        if !data.call_site.ctxt().is_root()
+            || !data
+                .macro_def_id
+                .is_some_and(|d| standard(tcx, d, "alloc", "vec_macro"))
+        {
+            return false;
+        }
+        parent = data.parent;
+    }
+    true
+}
+
 pub(in crate::steps) fn vector(tcx: TyCtxt<'_>, at: Span) -> Check<Option<vectors::Invocation>> {
     let id = at.ctxt().outer_expn();
     let data = id.expn_data();
@@ -24,7 +39,7 @@ pub(in crate::steps) fn vector(tcx: TyCtxt<'_>, at: Span) -> Check<Option<vector
     {
         return Ok(None);
     }
-    if data.parent != ExpnId::root() || !data.call_site.ctxt().is_root() {
+    if !written(tcx, data.parent) || !data.call_site.ctxt().is_root() {
         return Err((Expansion, at));
     }
     Ok(Some(vectors::Invocation {
@@ -59,7 +74,7 @@ impl Invocation {
         .into_iter()
         .find(|&(krate, item, _, _)| standard(tcx, emitted, krate, item))
         .ok_or(err)?;
-        let delegated = direct.parent != ExpnId::root();
+        let delegated = !written(tcx, direct.parent);
         let (definition, span) = if delegated {
             // The only allowed second layer is the print/eprint
             // called by the corresponding empty line macro.
@@ -70,7 +85,7 @@ impl Invocation {
             };
             let outer = direct.parent.expn_data();
             let def = outer.macro_def_id.ok_or(err)?;
-            if outer.parent != ExpnId::root()
+            if !written(tcx, outer.parent)
                 || direct.call_site.ctxt().outer_expn() != direct.parent
                 || !standard(tcx, def, krate, name)
             {
@@ -190,7 +205,7 @@ pub(in crate::steps) struct Tokens {
 }
 
 impl Tokens {
-    fn parse(file: &File, span: Span, empty: bool) -> Check<Self> {
+    pub fn envelope(file: &File, span: Span) -> Check<Self> {
         let err = (Expansion, span);
         let site = file.original_site(span).ok_or(err)?;
         let mut at = site.start;
@@ -231,15 +246,26 @@ impl Tokens {
             | [(K::OpenBracket, _), body @ .., (K::CloseBracket, _)] => body,
             _ => return Err(err),
         };
-        let mut answer = Self {
+        Ok(Self {
             path: file.range(words[0].1.start, bang.end).ok_or(err)?,
             bang: span.lo() + BytePos((bang.start - site.start) as u32),
             template: None,
-            operands: vec![],
-        };
-        if empty {
-            return body.is_empty().then_some(answer).ok_or(err);
+            operands: body.to_vec(),
+        })
+    }
+
+    pub fn empty(&self) -> bool {
+        self.operands.is_empty()
+    }
+
+    pub fn read(file: &File, inv: Invocation) -> Check<Self> {
+        let err = (Expansion, inv.span);
+        let mut answer = Self::envelope(file, inv.span)?;
+        if inv.delegated {
+            return answer.empty().then_some(answer).ok_or(err);
         }
+        let tokens = std::mem::take(&mut answer.operands);
+        let body = tokens.as_slice();
         let body = match body {
             [args @ .., (K::Comma, _)] => args,
             fields => fields,
@@ -257,14 +283,6 @@ impl Tokens {
         answer.template = Some(*template);
         answer.operands.extend_from_slice(written);
         Ok(answer)
-    }
-
-    pub fn read(file: &File, inv: Invocation) -> Check<Self> {
-        Self::parse(file, inv.span, inv.delegated)
-    }
-
-    pub fn empty(file: &File, span: Span) -> Check<Self> {
-        Self::parse(file, span, true)
     }
 
     pub fn accepts(&self, sites: impl DoubleEndedIterator<Item = (Site, bool)>) -> bool {

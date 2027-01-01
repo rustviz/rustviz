@@ -24,6 +24,36 @@ fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
             ensure!(fields.is_empty() && drops(result), "invalid empty vector");
             Product::EmptyVector(result.clone())
         }
+        Constructor::List => {
+            ensure!(!fields.is_empty() && drops(result), "invalid list");
+            Product::List(result.clone(), fields.len())
+        }
+        Constructor::Repeat { element } => {
+            let [_, count] = fields.as_slice() else {
+                bail!("repeat requires one value and one length")
+            };
+            let length = match &count.element {
+                Element::Produced(_) => None,
+                Element::Constant {
+                    value:
+                        history::Constant {
+                            value:
+                                Literal::Scalar {
+                                    ty: Kind::Value(Ground::Usize),
+                                    bits,
+                                },
+                            ..
+                        },
+                    ..
+                } => Some(u128::from_str_radix(bits, 16).context("invalid length")?),
+                _ => bail!("length must be a usize"),
+            };
+            Product::Repeat {
+                vector: result.clone(),
+                element: element.clone(),
+                length,
+            }
+        }
         Constructor::Tuple | Constructor::Struct => Product::Plain(result.clone()),
     })
 }
@@ -170,6 +200,11 @@ impl Contract {
             let field = &a.field;
             let position = match (&shape.constructor, &field.name) {
                 (Constructor::Tuple, None) => format!("element {}", field.index),
+                (Constructor::List, None) => format!("element {n}"),
+                (Constructor::Repeat { .. }, None) => ["value to repeat", "length"]
+                    .get(n)
+                    .context("unexpected repetition argument")?
+                    .to_string(),
                 (_, Some(s)) => format!("field {s}"),
                 (_, None) => format!("field {}", field.index),
             };

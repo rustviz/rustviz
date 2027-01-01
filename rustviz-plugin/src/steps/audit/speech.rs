@@ -83,7 +83,11 @@ pub(super) fn temporary(t: &Kind, n: usize) -> String {
 
 fn base(product: &Product) -> &Kind {
     match product {
-        Product::EmptyVector(t) | Product::Plain(t) | Product::Variant(t, _) => t,
+        Product::EmptyVector(t)
+        | Product::Plain(t)
+        | Product::Variant(t, _)
+        | Product::List(t, _)
+        | Product::Repeat { vector: t, .. } => t,
     }
 }
 
@@ -174,11 +178,60 @@ impl Reader<'_> {
         }
     }
 
+    fn length(&mut self, t: &Kind, count: Option<u128>) -> Result<()> {
+        if count == Some(0) {
+            self.take("an empty ")?;
+            return self.take(spelled(t));
+        }
+        self.noun(t, false, false)?;
+        if let Some(n) = count {
+            self.take(" with ")?;
+            if n == 1 {
+                self.take("one element")?;
+            } else {
+                self.take(format!("{n} elements"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn product(&mut self, p: &Product) -> Result<()> {
         match p {
             Product::EmptyVector(t) => {
                 self.take("an empty ")?;
                 self.take(spelled(t))
+            }
+            Product::List(t, n) => self.length(t, Some(*n as u128)),
+            Product::Repeat {
+                vector,
+                element,
+                length,
+            } => {
+                self.length(vector, *length)?;
+                self.take(". ")?;
+                match length {
+                    Some(0) if drops(element) => self.take("vec! drops the supplied value"),
+                    Some(0) => self.take("vec! still evaluates the value once"),
+                    Some(1) => self.take("vec! keeps the supplied value"),
+                    Some(n) if string(element) => {
+                        self.take("vec! makes ")?;
+                        match n - 1 {
+                            1 => self.take("one clone")?,
+                            k => self.take(format!("{k} clones"))?,
+                        }
+                        self.take(" and puts the original String last")
+                    }
+                    None if string(element) => {
+                        self.take("At length zero, vec! drops the String. ")?;
+                        self.take(
+                            "Otherwise it keeps the String and clones it for the other positions",
+                        )
+                    }
+                    None if drops(element) => {
+                        self.take("At length zero, vec! drops the supplied value")
+                    }
+                    _ => self.take("vec! evaluates the value to repeat once"),
+                }
             }
             Product::Plain(t) => self.noun(t, false, false),
             Product::Variant(t, v) => {
@@ -422,6 +475,9 @@ impl Reader<'_> {
             Supply::Built(n, t) => self.take(format!("◇{n} is complete. It {}", verb(t)))?,
         }
         self.take(" into ")?;
+        if let Product::Repeat { .. } = product {
+            self.take("vec! for ")?;
+        }
         match assembly {
             Assembly::Binding(name) => self.take(name)?,
             Assembly::Number(n) => {
@@ -940,8 +996,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Impl => "it’s inside an `impl`",
         Notice::DropCall if several => "each calls `drop`",
         Notice::DropCall => "it calls `drop`",
-        Notice::VectorElements if several => "each uses `vec!` with elements",
-        Notice::VectorElements => "it uses `vec!` with elements",
         Notice::If if several => "each has an `if`",
         Notice::If => "it has an `if`",
         Notice::Match if several => "each has a `match`",

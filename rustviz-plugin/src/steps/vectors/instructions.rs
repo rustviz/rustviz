@@ -1,19 +1,32 @@
-//! Recover the vector invocation from the actual callee at a
-//! normal-path terminator. A generated scratch retains the same
-//! expansion mark from its declaration through its defining call.
+//! Index a resolved invocation by its own instructions on the
+//! ordinary path. Storage and potential drops still go through
+//! replay. Only a proved box allocation and forward are private.
+mod boxed;
+
 use super::Invocation;
 use crate::steps::{
     lowered::{self, invocation},
     Check, File, Kind,
     Reason::*,
-    Site, TyCtxt,
+    Site, Span, TyCtxt,
 };
 use rustc_middle::{
     mir::{self, Body, Local, Location, Operand, StatementKind as S, TerminatorKind as T},
-    ty,
+    ty::{self, Ty},
 };
-use rustc_span::BytePos;
+use rustc_span::{BytePos, Spanned, Symbol};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(in crate::steps) enum Arm {
+    Empty(ty::UserTypeAnnotationIndex),
+    List {
+        allocation: ty::UserTypeAnnotationIndex,
+        store: Location,
+    },
+    Repeat {
+        element: Kind,
+    },
+}
 
 pub(in crate::steps) struct Creation {
     pub invocation: Invocation,
@@ -21,14 +34,228 @@ pub(in crate::steps) struct Creation {
     pub path: Site,
     pub to: Local,
     pub result: Kind,
-    pub annotation: ty::UserTypeAnnotationIndex,
+    pub arm: Arm,
 }
 
 #[derive(Default)]
 pub(in crate::steps) struct Program {
     pub calls: BTreeMap<Location, Creation>,
-    pub storage: BTreeSet<Location>,
+    pub support: BTreeSet<Location>,
     pub scratch: BTreeSet<Local>,
+    pub boxes: BTreeSet<Local>,
+    pub private: BTreeSet<Location>,
+    pub arrays: BTreeMap<Location, Location>,
+}
+
+struct Function<'a, 'tcx> {
+    id: rustc_hir::def_id::DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    args: &'a [Spanned<Operand<'tcx>>],
+    to: Local,
+    result: Ty<'tcx>,
+    annotation: Option<ty::UserTypeAnnotationIndex>,
+}
+
+struct Reader<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    inv: Invocation,
+}
+
+impl<'a, 'tcx> Reader<'a, 'tcx> {
+    fn same(&self, a: Ty<'tcx>, b: Ty<'tcx>) -> bool {
+        self.tcx.erase_and_anonymize_regions(a) == self.tcx.erase_and_anonymize_regions(b)
+    }
+
+    fn function(&self, loc: Location) -> Check<Function<'a, 'tcx>> {
+        let b = self.body;
+        let at = b.source_info(loc).span;
+        let bad = (Call, at);
+        let T::Call {
+            func: Operand::Constant(c),
+            args,
+            destination,
+            fn_span,
+            target: Some(_),
+            call_source: mir::CallSource::Normal,
+            ..
+        } = &b[loc.block].terminator().kind
+        else {
+            return Err(bad);
+        };
+        let ty::FnDef(id, params) = *c.const_.ty().kind() else {
+            return Err(bad);
+        };
+        if b.terminator_loc(loc.block) != loc
+            || id.is_local()
+            || self.tcx.crate_name(id.krate).as_str() != "alloc"
+            || [at, c.span, *fn_span]
+                .iter()
+                .any(|s| s.ctxt().outer_expn() != self.inv.id)
+            || !destination.projection.is_empty()
+        {
+            return Err(bad);
+        }
+        if let Some(index) = c.user_ty {
+            let a = b.user_type_annotations.get(index).ok_or(bad)?;
+            if a.span != c.span
+                || !self.same(a.inferred_ty, c.const_.ty())
+                || !matches!(a.user_ty.value.kind, ty::UserTypeKind::TypeOf(d, _) if d == id)
+            {
+                return Err(bad);
+            }
+        }
+        let to = destination.local;
+        let result = b.local_decls[to].ty;
+        let sig = self
+            .tcx
+            .fn_sig(id)
+            .instantiate(self.tcx, params)
+            .skip_norm_wip()
+            .skip_binder();
+        if !self.same(sig.output(), result)
+            || sig.inputs().len() != args.len()
+            || sig
+                .inputs()
+                .iter()
+                .zip(args)
+                .any(|(&t, arg)| !self.same(t, arg.node.ty(&b.local_decls, self.tcx)))
+        {
+            return Err(bad);
+        }
+        Ok(Function {
+            id,
+            params,
+            args,
+            to,
+            result,
+            annotation: c.user_ty,
+        })
+    }
+
+    // All non-immediates must be moves from distinct unnamed slots.
+    // The first read at the public name determines copy versus move.
+    fn input(&self, op: &Operand<'tcx>, slots: &mut BTreeSet<Local>) -> Check<()> {
+        let b = self.body;
+        match op {
+            Operand::Move(p)
+                if p.projection.is_empty()
+                    && p.local.index() > b.arg_count
+                    && !b.local_decls[p.local].is_user_variable()
+                    && slots.insert(p.local) =>
+            {
+                Ok(())
+            }
+            Operand::Constant(c)
+                if c.user_ty.is_none()
+                    && !c.span.from_expansion()
+                    && lowered::scalar(self.tcx, c.const_.ty()).is_some()
+                    && c.const_.try_to_scalar_int().is_some() =>
+            {
+                Ok(())
+            }
+            _ => Err((UnsupportedOperand, self.inv.span)),
+        }
+    }
+
+    fn read(
+        &self,
+        file: &File,
+        program: &mut Program,
+        operations: &[Location],
+        bangs: &mut BTreeSet<BytePos>,
+        slots: &mut BTreeSet<Local>,
+    ) -> Check<()> {
+        let tcx = self.tcx;
+        let inv = self.inv;
+        let bad = (Call, inv.span);
+        let (&end, prefix) = operations.split_last().ok_or(bad)?;
+        let f = self.function(end)?;
+        let tokens = invocation::Tokens::envelope(file, inv.span)?;
+        if !bangs.remove(&tokens.bang) {
+            return Err((Expansion, inv.span));
+        }
+        let result = lowered::classify(tcx, file, f.result, inv.span)?;
+        let ty::Adt(d, params) = *f.result.kind() else {
+            return Err(bad);
+        };
+        if !tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did()) {
+            return Err(bad);
+        }
+        let item = params.type_at(0);
+        let is = |name| tcx.get_diagnostic_item(Symbol::intern(name)) == Some(f.id);
+        let arm = match (prefix, f.args) {
+            ([], [])
+                if tokens.empty()
+                    && lowered::container(tcx, self.body, f.id, f.params, f.args, f.result) =>
+            {
+                Arm::Empty(f.annotation.ok_or(bad)?)
+            }
+            ([], [value, count])
+                if is("vec_from_elem")
+                    && !tokens.empty()
+                    && f.annotation.is_none()
+                    && f.params.len() == 1
+                    && self.same(f.params.type_at(0), item) =>
+            {
+                self.input(&value.node, slots)?;
+                self.input(&count.node, slots)?;
+                Arm::Repeat {
+                    element: lowered::classify(tcx, file, item, inv.span)?,
+                }
+            }
+            (&[alloc, store, forward], [arg])
+                if is("box_assume_init_into_vec_unsafe")
+                    && !tokens.empty()
+                    && f.annotation.is_none()
+                    && f.params.len() == 2
+                    && self.same(f.params.type_at(0), item) =>
+            {
+                let n = f.params.const_at(1).try_to_target_usize(tcx).ok_or(bad)?;
+                let allocation = self.boxed(
+                    [alloc, store, forward],
+                    &arg.node,
+                    (item, n),
+                    program,
+                    slots,
+                )?;
+                program.arrays.insert(store, end);
+                Arm::List { allocation, store }
+            }
+            _ => return Err(bad),
+        };
+        let op = Creation {
+            invocation: inv,
+            site: file.written(inv.span)?,
+            path: tokens.path,
+            to: f.to,
+            result,
+            arm,
+        };
+        if self.body.local_decls[f.to]
+            .source_info
+            .span
+            .from_expansion()
+        {
+            self.scratch(f.to, program)?;
+        }
+        if program.calls.insert(end, op).is_some() {
+            return Err(bad);
+        }
+        Ok(())
+    }
+
+    fn scratch(&self, l: Local, program: &mut Program) -> Check<()> {
+        let d = &self.body.local_decls[l];
+        if l.index() <= self.body.arg_count
+            || d.is_user_variable()
+            || d.source_info.span.ctxt().outer_expn() != self.inv.id
+            || !program.scratch.insert(l)
+        {
+            return Err((Expansion, self.inv.span));
+        }
+        Ok(())
+    }
 }
 
 impl Program {
@@ -43,105 +270,48 @@ impl Program {
         if bangs.is_empty() {
             return Ok(program);
         }
-        let mut waiting = BTreeMap::new();
-        let mut ready = BTreeSet::new();
+        let mut groups = BTreeMap::new();
+        let mut path = Vec::new();
         for &n in normal {
-            let bb = mir::BasicBlock::from_usize(n);
-            let block = &body[bb];
-            for (statement_index, stmt) in block.statements.iter().enumerate() {
-                let at = stmt.source_info.span;
-                match stmt.kind {
-                    S::StorageLive(l) if at.from_expansion() => {
-                        let Some(inv) = invocation::vector(tcx, at)? else {
-                            continue;
-                        };
-                        let decl = &body.local_decls[l];
-                        if l.index() <= body.arg_count
-                            || decl.is_user_variable()
-                            || decl.source_info.span.ctxt().outer_expn() != inv.id
-                            || !program.scratch.insert(l)
-                            || waiting.insert(l, inv.id).is_some()
-                        {
-                            return Err((Expansion, at));
-                        }
-                        program.storage.insert(Location {
-                            block: bb,
-                            statement_index,
-                        });
-                    }
-                    S::StorageDead(l) if program.scratch.contains(&l) => {
-                        if !ready.remove(&l) {
-                            return Err((UnsupportedStatement, at));
-                        }
-                    }
-                    _ => (),
+            let block = mir::BasicBlock::from_usize(n);
+            let bb = &body[block];
+            for statement_index in 0..=bb.statements.len() {
+                let loc = Location {
+                    block,
+                    statement_index,
+                };
+                path.push(loc);
+                let at = body.source_info(loc).span;
+                if !at.from_expansion() {
+                    continue;
+                }
+                let Some(inv) = invocation::vector(tcx, at)? else {
+                    continue;
+                };
+                let (reader, ops) = groups
+                    .entry(inv.span.lo())
+                    .or_insert_with(|| (Reader { tcx, body, inv }, vec![]));
+                if reader.inv.id != inv.id {
+                    return Err((Expansion, at));
+                }
+                match bb.statements.get(statement_index).map(|s| &s.kind) {
+                    Some(S::StorageLive(_) | S::StorageDead(_)) => (),
+                    None if matches!(bb.terminator().kind, T::Drop { .. }) => (),
+                    _ => ops.push(loc),
                 }
             }
-            let t = block.terminator();
-            let at = t.source_info.span;
-            if !at.from_expansion() {
-                continue;
-            }
-            let Some(inv) = invocation::vector(tcx, at)? else {
-                continue;
-            };
-            let T::Call {
-                func: Operand::Constant(c),
-                args,
-                destination,
-                fn_span,
-                target: Some(_),
-                call_source: mir::CallSource::Normal,
-                ..
-            } = &t.kind
-            else {
-                return Err((Call, at));
-            };
-            let to = destination.local;
-            let decl = &body.local_decls[to];
-            let ty::FnDef(id, params) = *c.const_.ty().kind() else {
-                return Err((Call, at));
-            };
-            let annotation = c.user_ty.ok_or((Call, at))?;
-            let a = body
-                .user_type_annotations
-                .get(annotation)
-                .ok_or((Call, at))?;
-            if !args.is_empty()
-                || !destination.projection.is_empty()
-                || c.span.ctxt().outer_expn() != inv.id
-                || fn_span.ctxt().outer_expn() != inv.id
-                || a.span != c.span
-                || a.inferred_ty != c.const_.ty()
-                || !matches!(a.user_ty.value.kind,ty::UserTypeKind::TypeOf(d,_) if d == id)
-                || !lowered::container(tcx, body, id, params, args, decl.ty)
-            {
-                return Err((Call, at));
-            }
-            if decl.source_info.span.from_expansion()
-                && (waiting.remove(&to) != Some(inv.id) || !ready.insert(to))
-            {
-                return Err((Expansion, at));
-            }
-            let tokens = invocation::Tokens::empty(file, inv.span)?;
-            if !bangs.remove(&tokens.bang) {
-                return Err((Expansion, inv.span));
-            }
-            let op = Creation {
-                invocation: inv,
-                site: file.written(inv.span)?,
-                path: tokens.path,
-                to,
-                result: lowered::classify(tcx, file, decl.ty, at)?,
-                annotation,
-            };
-            if program.calls.insert(body.terminator_loc(bb), op).is_some() {
-                return Err((Call, at));
+        }
+        let mut slots = BTreeMap::new();
+        for (_, (reader, ops)) in groups {
+            let mut inputs = BTreeSet::new();
+            reader.read(file, &mut program, &ops, bangs, &mut inputs)?;
+            for l in inputs {
+                if slots.insert(l, reader.inv.id).is_some() {
+                    return Err((UnsupportedOperand, reader.inv.span));
+                }
             }
         }
-        if !waiting.is_empty() || !ready.is_empty() {
-            return Err((UnsupportedStatement, body.span));
-        }
+        program.storage(body, &path, slots)?;
         Ok(program)
     }
 }

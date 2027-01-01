@@ -74,6 +74,86 @@ fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
     Ok(span.with_lo(lo).with_hi(hi))
 }
 
+fn argument(file: &File, a: &hir::Expr<'_>, label: Option<(Symbol, Site)>) -> Check<Argument> {
+    let expr = site(file, a.span.source_callsite())?;
+    let immediate_row = match a.kind {
+        E::Lit(_)
+        | E::Unary(
+            _,
+            hir::Expr {
+                kind: E::Lit(_), ..
+            },
+        ) => token(file, a.span, false)?.first,
+        E::Tup([]) => site(file, without_groups(file, a)?)?.first,
+        E::Block(..) | E::Assign(..) | E::AssignOp(..) if !a.span.from_expansion() => {
+            site(file, without_groups(file, a)?)?.last
+        }
+        _ => expr.last,
+    };
+    Ok(Argument {
+        site: expr,
+        label,
+        immediate_row,
+    })
+}
+
+pub(super) fn vector<'tcx>(
+    file: &File,
+    b: &Body<'tcx>,
+    types: &ty::TypeckResults<'tcx>,
+    e: &hir::Expr<'_>,
+    op: &crate::steps::vectors::instructions::Creation,
+) -> Check<SiteOfBuild> {
+    use crate::steps::vectors::instructions::Arm;
+    let outer = site(file, e.span.source_callsite())?;
+    if outer != op.site || e.span.ctxt().outer_expn() != op.invocation.id {
+        return Err(Error::Operand);
+    }
+    let E::Call(f, args) = e.kind else {
+        return Err(Error::Operand);
+    };
+    let check = |node: &hir::Expr<'_>, index: ty::UserTypeAnnotationIndex| {
+        let a = b.user_type_annotations.get(index).ok_or(Error::Operand)?;
+        if node.span != a.span || types.user_provided_types().get(node.hir_id) != Some(&*a.user_ty)
+        {
+            return Err(Error::Operand);
+        }
+        Ok(())
+    };
+    let inputs = match (&op.arm, args) {
+        (Arm::Empty(annotation), []) => {
+            check(f, *annotation)?;
+            args
+        }
+        (Arm::Repeat { .. }, [_, _]) => args,
+        (Arm::List { allocation, .. }, [write]) => {
+            let E::Call(_, [make, array]) = write.kind else {
+                return Err(Error::Operand);
+            };
+            let E::Call(allocator, []) = make.kind else {
+                return Err(Error::Operand);
+            };
+            check(allocator, *allocation)?;
+            let E::Array(items) = array.kind else {
+                return Err(Error::Operand);
+            };
+            items
+        }
+        _ => return Err(Error::Operand),
+    };
+    Ok(SiteOfBuild {
+        site: outer,
+        finish: outer.last,
+        head: op.path,
+        named: None,
+        inputs: inputs
+            .iter()
+            .map(|a| argument(file, a, None))
+            .collect::<Check<_>>()?,
+        direct: None,
+    })
+}
+
 pub(super) fn locate(
     file: &File,
     e: &hir::Expr<'_>,
@@ -82,31 +162,9 @@ pub(super) fn locate(
     let outer = site(file, e.span)?;
     let own = without_groups(file, e)?;
     let finish = site(file, own)?.last;
-    let argument = |a: &hir::Expr<'_>, label| {
-        let expr = site(file, a.span.source_callsite())?;
-        let immediate_row = match a.kind {
-            E::Lit(_)
-            | E::Unary(
-                _,
-                hir::Expr {
-                    kind: E::Lit(_), ..
-                },
-            ) => token(file, a.span, false)?.first,
-            E::Tup([]) => site(file, without_groups(file, a)?)?.first,
-            E::Block(..) | E::Assign(..) | E::AssignOp(..) if !a.span.from_expansion() => {
-                site(file, without_groups(file, a)?)?.last
-            }
-            _ => expr.last,
-        };
-        Ok(Argument {
-            site: expr,
-            label,
-            immediate_row,
-        })
-    };
     let positional = |args: &[hir::Expr<'_>]| {
         args.iter()
-            .map(|a| argument(a, None))
+            .map(|a| argument(file, a, None))
             .collect::<Check<Vec<_>>>()
     };
     let (head, named, inputs) = match e.kind {
@@ -130,7 +188,13 @@ pub(super) fn locate(
         E::Struct(q, fields, _) => {
             let inputs = fields
                 .iter()
-                .map(|f| argument(f.expr, Some((f.ident.name, site(file, f.ident.span)?))))
+                .map(|f| {
+                    argument(
+                        file,
+                        f.expr,
+                        Some((f.ident.name, site(file, f.ident.span)?)),
+                    )
+                })
                 .collect::<Check<_>>()?;
             (site(file, q.span())?, Some((e.hir_id, false)), inputs)
         }
@@ -268,12 +332,38 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         // Consume *actual* saved values once, in MIR position order.
         // Only then match written labels. Never re-read a named place.
-        let mut values = args
+        let values = args
             .iter()
             .map(|op| self.argument(op, span).map(Some))
             .collect::<Check<Vec<_>>>()?;
+        let fields = self.contributions(syntax.inputs, labels, values)?;
+        let row = syntax.finish;
+        if let Some((target, left, assign)) = syntax.direct {
+            if self.outline.named(dst.local) != Some(target.place.slot)
+                || target.through != !dst.projection.is_empty()
+                || self.outline.stores.front().map(|s| s.target) != Some(target)
+                || at != if result.needs_drop() { left } else { assign }
+            {
+                return Err(Error::Destination);
+            }
+            self.replace(target, site.end, row)?;
+        } else if at != site || self.replacement.is_some() {
+            return Err(Error::Order);
+        }
+        Ok(self.product(site, row, shape, fields, result))
+    }
+
+    fn contributions(
+        &self,
+        inputs: Vec<Argument>,
+        labels: HashMap<Symbol, usize>,
+        mut values: Vec<Option<Value>>,
+    ) -> Check<Vec<Contribution>> {
+        if inputs.len() != values.len() {
+            return Err(Error::Operand);
+        }
         let mut fields = Vec::with_capacity(values.len());
-        for (i, raw) in syntax.inputs.into_iter().enumerate() {
+        for (i, raw) in inputs.into_iter().enumerate() {
             let (index, name, label) = match raw.label {
                 None => (i, None, None),
                 Some((name, at)) => (
@@ -314,20 +404,48 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             fields.push(Contribution { field, element });
         }
-        let row = syntax.finish;
-        if let Some((target, left, assign)) = syntax.direct {
-            if self.outline.named(dst.local) != Some(target.place.slot)
-                || target.through != !dst.projection.is_empty()
-                || self.outline.stores.front().map(|s| s.target) != Some(target)
-                || at != if result.needs_drop() { left } else { assign }
-            {
-                return Err(Error::Destination);
-            }
-            self.replace(target, site.end, row)?;
-        } else if at != site || self.replacement.is_some() {
+        Ok(fields)
+    }
+
+    pub(super) fn vector(
+        &mut self,
+        op: &crate::steps::vectors::instructions::Creation,
+        pending: &mut Option<(mir::Location, usize, Vec<Option<Value>>)>,
+        args: &[rustc_span::Spanned<Operand<'tcx>>],
+    ) -> Check<Value> {
+        use crate::steps::vectors::instructions::Arm;
+        let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
+        if syntax.site != op.site || syntax.head != op.path || self.replacement.is_some() {
             return Err(Error::Order);
         }
-        Ok(self.product(site, row, shape, fields, result))
+        let (constructor, values) = match &op.arm {
+            Arm::Empty(_) => (Constructor::EmptyVector, Vec::new()),
+            Arm::Repeat { element } => {
+                let values = args
+                    .iter()
+                    .map(|a| self.argument(&a.node, a.span).map(Some))
+                    .collect::<Check<_>>()?;
+                (
+                    Constructor::Repeat {
+                        element: element.clone(),
+                    },
+                    values,
+                )
+            }
+            Arm::List { store, .. } => {
+                let (at, cut, values) = pending.take().ok_or(Error::Operand)?;
+                if *store != at || cut != self.events.len() {
+                    return Err(Error::Order);
+                }
+                (Constructor::List, values)
+            }
+        };
+        let fields = self.contributions(syntax.inputs, HashMap::new(), values)?;
+        let shape = Shape {
+            head: op.path,
+            constructor,
+        };
+        Ok(self.product(op.site, op.site.last, shape, fields, op.result.clone()))
     }
 
     pub(super) fn product(

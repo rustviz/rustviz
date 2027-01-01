@@ -275,14 +275,14 @@ fn accounting(
             assert!(gap(r, "文字", 18));
         }
         "which_calls" => {
-            use rustviz_lib::Notice::{DropCall, VectorElements};
+            use rustviz_lib::Notice::DropCall;
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|row| row.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&DropCall, &VectorElements]);
-            assert_eq!(rv.notes().len(), 2);
+            assert_eq!(reasons, [&DropCall]);
+            assert_eq!(rv.notes().len(), 1);
         }
         "reasons" => {
             let rows = rv
@@ -613,12 +613,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "which_calls",
             include_str!("../../rustviz-plugin/steps/19/which_calls.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "which_vec",
             include_str!("../../rustviz-plugin/steps/15/which_vec.rs"),
-            (3, 0, 3),
+            (4, 0, 2),
         ),
         (
             "change",

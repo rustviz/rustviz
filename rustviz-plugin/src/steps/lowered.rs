@@ -652,7 +652,9 @@ fn instructions<'tcx>(
             };
             if forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
-                || vectors.storage.contains(&loc)
+                || vectors.support.contains(&loc)
+                || vectors.arrays.contains_key(&loc)
+                || vectors.private.contains(&loc)
             {
                 continue;
             }
@@ -674,6 +676,8 @@ fn instructions<'tcx>(
         if forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
+            || vectors.support.contains(&last)
+            || vectors.private.contains(&last)
         {
             continue;
         }
@@ -761,7 +765,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
 
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
-    let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    let formats = Formats::read(tcx, file, b, &normal, &mut bangs, &vectors.support)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
@@ -802,7 +806,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         return Err((Name, b.span));
     }
     for (l, d) in b.local_decls.iter_enumerated() {
-        if formats.private.contains_key(&l) {
+        if formats.private.contains_key(&l) || vectors.boxes.contains(&l) {
             continue;
         }
         let at = d.source_info.span;

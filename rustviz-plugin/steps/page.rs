@@ -2833,18 +2833,16 @@ fn standard_names_have_to_mean_the_standard_call() {
     let page = draw("19/which_calls");
     assert_eq!(
         page["notes"],
-        json!([
-            "Not drawn, because it calls `drop`: `finish`.",
-            "Not drawn, because it uses `vec!` with elements: `pair`."
-        ])
+        json!(["Not drawn, because it calls `drop`: `finish`."])
     );
     let timeline = page["timeline_panel"].as_str().unwrap();
+    assert!(timeline.contains("counts now owns a Vec&lt;i32&gt; with 2 elements."));
     assert!(timeline.contains("counts moves into other."));
     assert!(timeline.contains("ticket moves into library::drop."));
 }
 
 #[test]
-fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
+fn every_standard_arm_is_drawn_and_a_namesake_still_has_a_notice() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let path = dir.path().join("standard_names.rs");
     std::fs::write(
@@ -2869,34 +2867,25 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
     )
     .unwrap();
     let p = output("page", "standard_names", &path);
-    let reasons: Vec<_> = p["inventory"]
-        .as_array()
-        .unwrap()
+    let rows = p["inventory"].as_array().unwrap();
+    assert_eq!(rows.len(), 11);
+    assert!(rows[4..9].iter().all(|row| row["decision"] == "Inside"));
+    let reasons: Vec<_> = rows
         .iter()
-        .map(|row| row["notice"].as_str().unwrap())
+        .filter_map(|row| row["notice"].as_str())
         .collect();
     assert_eq!(
         reasons,
-        [
-            "DropCall",
-            "DropCall",
-            "DropCall",
-            "Outside",
-            "VectorElements",
-            "VectorElements",
-            "VectorElements",
-            "Outside",
-            "Outside",
-            "If",
-            "Outside"
-        ]
+        ["DropCall", "DropCall", "DropCall", "Outside", "If", "Outside"]
     );
-    assert_eq!(p["notes"],json!([
-        "Not drawn, because RustViz doesn't cover everything used here yet: `renamed`, `renamed_list`, `repeat`, `namesake`.",
+    assert_eq!(
+        p["notes"],
+        json!([
+        "Not drawn, because RustViz doesn't cover everything used here yet: `renamed`, `namesake`.",
         "Not drawn, because it has an `if`: `guarded`.",
-        "Not drawn, because each calls `drop`: `qualified`, `raw`, `grouped`.",
-        "Not drawn, because each uses `vec!` with elements: `filled`, `also_filled`, `with_inner_list`."
-    ]));
+        "Not drawn, because each calls `drop`: `qualified`, `raw`, `grouped`."
+    ])
+    );
 }
 
 #[test]

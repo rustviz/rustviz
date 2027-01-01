@@ -66,11 +66,11 @@ impl Invocation {
         let info = emitter.expn_data();
         let (mut definition, sink, newline) = standard(tcx, emitter, at)?;
         let mut span = info.call_site;
-        let blank = info.parent != ExpnId::root();
+        let blank = !super::vectors::written_parent(tcx, info.parent);
         if blank {
             let (outer, channel, line) = standard(tcx, info.parent, at)?;
             let parent = info.parent.expn_data();
-            if parent.parent != ExpnId::root()
+            if !super::vectors::written_parent(tcx, parent.parent)
                 || span.ctxt().outer_expn() != info.parent
                 || channel != sink
                 || !line

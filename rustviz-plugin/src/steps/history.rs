@@ -93,9 +93,17 @@ pub(super) struct Shape {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Constructor {
     EmptyVector,
+    List,
+    /// Position zero supplies one value, position one a usize length.
+    Repeat {
+        element: Kind,
+    },
     Tuple,
     Struct,
-    Variant { index: usize, name: String },
+    Variant {
+        index: usize,
+        name: String,
+    },
 }
 
 /// A record can supply its positions in any order. A shorthand
