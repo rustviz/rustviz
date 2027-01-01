@@ -227,7 +227,17 @@ pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span)
     if !t.is_sized(tcx, env) {
         return Err((Type, at));
     }
-    let transfer = if t.needs_drop(tcx, env) {
+    let transfer = transfer(tcx, t, at)?;
+    Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
+        name: name.text,
+        definitions: name.definitions,
+        transfer,
+    }))))
+}
+
+fn transfer<'tcx>(tcx: TyCtxt<'tcx>, t: Ty<'tcx>, at: Span) -> Check<Transfer> {
+    let env = ty::TypingEnv::fully_monomorphized();
+    Ok(if t.needs_drop(tcx, env) {
         if tcx.type_is_copy_modulo_regions(env, t) {
             return Err((Type, at));
         }
@@ -236,10 +246,41 @@ pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span)
         Transfer::Copy
     } else {
         Transfer::Move
-    };
-    Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
-        name: name.text,
-        definitions: name.definitions,
-        transfer,
-    }))))
+    })
+}
+
+pub(super) fn members<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: LocalDefId,
+    t: Ty<'tcx>,
+    base: Symbol,
+    at: Span,
+) -> Check<Vec<crate::steps::history::Member>> {
+    use crate::steps::history::Member;
+    let mut result = vec![];
+    if let ty::Adt(d, args) = *t.kind() {
+        if d.is_struct()
+            && d.did().is_local()
+            && !d.repr().packed()
+            && d.non_enum_variant().ctor.is_none()
+        {
+            let prefix = Member::OVERHEAD + base.as_str().len();
+            let bytes = d.all_fields().fold(0usize, |n, f| {
+                n.saturating_add(prefix)
+                    .saturating_add(f.name.as_str().len())
+            });
+            if bytes > Member::BYTES {
+                return Err((MembersLimit(bytes), at));
+            }
+            for field in d.all_fields() {
+                result.push(Member {
+                    definition: field.did.index.as_u32(),
+                    name: spelling(tcx, field.did, field.name),
+                    transfer: transfer(tcx, field.ty(tcx, args), at)?,
+                    visible: field.vis.is_accessible_from(owner.to_def_id(), tcx),
+                });
+            }
+        }
+    }
+    Ok(result)
 }

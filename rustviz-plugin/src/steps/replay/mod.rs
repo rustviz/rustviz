@@ -1087,6 +1087,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
                 v.name != b.name
                     || v.token != b.token
                     || v.kind != b.ty
+                    || v.members != b.members
                     || v.mutable != b.mutable
                     || v.scope != b.scope
                     || v.declared != b.declared

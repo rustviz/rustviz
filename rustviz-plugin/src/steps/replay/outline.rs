@@ -32,6 +32,7 @@ pub(super) struct Var {
     pub name: String,
     pub token: Site,
     pub kind: Kind,
+    pub members: Vec<crate::steps::history::Member>,
     pub mutable: bool,
     pub declared: Site,
     pub scope: Site,
@@ -440,7 +441,12 @@ impl Outline {
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
+            let root = chain.roots.get(index).ok_or(Error::Binding)?;
+            if root.local != local.index() || root.token != token {
+                return Err(Error::Binding);
+            }
             vars.push(Var {
+                members: root.members.clone(),
                 name: name.to_string(),
                 token,
                 kind,

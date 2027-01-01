@@ -445,3 +445,35 @@ fn the_whole_loan_does_not_make_a_sibling_the_conflicting_field() {
         "sentence contradicts the answer",
     );
 }
+
+#[test]
+fn the_declaration_supplies_even_the_fields_neither_reader_mentioned() {
+    use crate::steps::words::Transfer;
+    for change in 0..4 {
+        with_compiler("61/records", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let r = records.iter_mut().find(|r| r.name == "untouched").unwrap();
+            assert!(matches!(r.decision, Decision::Inside));
+            let a = &mut r.written.as_mut().ok().unwrap().bindings[0].members;
+            let b = &mut r.lowered.as_mut().ok().unwrap().roots[0].members;
+            assert_eq!(a, b);
+            for members in [a, b] {
+                match change {
+                    0 => {
+                        members.remove(1);
+                    }
+                    1 => members.swap(0, 1),
+                    2 => members[2].transfer = Transfer::Copy,
+                    _ => members[3].visible = false,
+                }
+            }
+            let p = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong list of children"),
+                "{err:#}"
+            );
+        });
+    }
+}

@@ -98,6 +98,23 @@ pub(super) enum Constructor {
     Variant { index: usize, name: String },
 }
 
+/// Immediate named children, in declaration order, including those
+/// with no occurrence in the body and those without a MIR move path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Member {
+    pub definition: u32,
+    pub name: String,
+    pub visible: bool,
+    pub transfer: super::words::Transfer,
+}
+
+impl Member {
+    /// Charge the repeated owner, the separator and the field,
+    /// allowing for two raw identifiers and the subscript.
+    pub const BYTES: usize = 4096;
+    pub const OVERHEAD: usize = 16;
+}
+
 /// A projection out of one particular struct. The two occurrences
 /// in `p.x, p.x` share a field definition but have distinct tokens.
 /// Keep the spelling from this use, including a possible `r#`.

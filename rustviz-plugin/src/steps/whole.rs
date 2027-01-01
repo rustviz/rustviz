@@ -296,21 +296,77 @@ pub(super) fn classify<'tcx>(
     if !t.is_sized(tcx, env) {
         return Err((Reason::Type, at));
     }
-    let transfer = match (
-        tcx.type_is_copy_modulo_regions(env, t),
-        t.needs_drop(tcx, env),
-    ) {
-        (true, false) => Transfer::Copy,
-        (false, false) => Transfer::Move,
-        (false, true) => Transfer::MoveWithDrop,
-        (true, true) => return Err((Reason::Type, at)),
-    };
+    let transfer = transfer(tcx, env, t, at)?;
     Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
         name,
         definitions,
         transfer,
     }))))
 }
+
+fn transfer<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    env: TypingEnv<'tcx>,
+    t: Ty<'tcx>,
+    at: Span,
+) -> Check<Transfer> {
+    Ok(
+        match (
+            tcx.type_is_copy_modulo_regions(env, t),
+            t.needs_drop(tcx, env),
+        ) {
+            (true, false) => Transfer::Copy,
+            (false, false) => Transfer::Move,
+            (false, true) => Transfer::MoveWithDrop,
+            (true, true) => return Err((Reason::Type, at)),
+        },
+    )
+}
+
+/// Only an ordinary named struct exposes immediate edit questions.
+/// In particular a reference to a packed field might be unaligned.
+pub(super) fn members<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    owner: rustc_hir::def_id::LocalDefId,
+    t: Ty<'tcx>,
+    name: Symbol,
+    at: Span,
+) -> Check<Vec<super::history::Member>> {
+    use super::history::Member;
+    let ty::Adt(d, args) = *t.kind() else {
+        return Ok(Vec::new());
+    };
+    if !d.did().is_local()
+        || !d.is_struct()
+        || d.non_enum_variant().ctor.is_some()
+        || d.repr().packed()
+    {
+        return Ok(Vec::new());
+    }
+    let fields = &d.non_enum_variant().fields;
+    let bytes = fields.iter().fold(0usize, |total, f| {
+        total
+            .saturating_add(name.as_str().len())
+            .saturating_add(f.name.as_str().len())
+            .saturating_add(Member::OVERHEAD)
+    });
+    if bytes > Member::BYTES {
+        return Err((Reason::MembersLimit(bytes), at));
+    }
+    let env = TypingEnv::non_body_analysis(tcx, owner);
+    fields
+        .iter()
+        .map(|f| {
+            Ok(Member {
+                name: spelling(tcx, f.did, f.name),
+                definition: f.did.index.as_u32(),
+                visible: f.vis.is_accessible_from(owner.to_def_id(), tcx),
+                transfer: transfer(tcx, env, f.ty(tcx, args), at)?,
+            })
+        })
+        .collect()
+}
+
 // The date belongs to the page. The spelling limit is charged on
 // the type expression, before adding dates. Removing a comment or
 // hiding an earlier row cannot affect admission by changing a digit.

@@ -47,10 +47,19 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
 #[derive(Default)]
 struct Selections<'tcx> {
     uses: Vec<&'tcx hir::Expr<'tcx>>,
+    declarations: Vec<(&'tcx hir::Pat<'tcx>, Span)>,
     operands: std::collections::HashMap<hir::HirId, (Span, usize)>,
 }
 
 impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
+    fn visit_pat(&mut self, pat: &'tcx hir::Pat<'tcx>) {
+        if let hir::PatKind::Binding(_, _, ident, _) = pat.kind {
+            if !ident.span.from_expansion() {
+                self.declarations.push((pat, ident.span));
+            }
+        }
+        intravisit::walk_pat(self, pat);
+    }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if matches!(e.kind, E::Field(..)) && !e.span.from_expansion() {
             self.uses.push(e);
@@ -83,6 +92,65 @@ impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
     fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
 }
 
+// The set of selections, even if independently reconstructed, is
+// insufficient. A sibling can be live without a mention or a move
+// path. Recover the entire immediate family from each declaration.
+fn families<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    record: &Record,
+    observed: &Selections<'tcx>,
+    locate: &impl Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    use crate::steps::{lowered::types::spelling, words::Transfer};
+    let f = record.written.as_ref().ok().context("missing program")?;
+    let types = tcx.typeck(record.def);
+    let mut declarations = BTreeMap::new();
+    for &(pat, span) in &observed.declarations {
+        let at = locate(span).context("missing binding token")?;
+        ensure!(
+            declarations.insert(at.start, (at, pat)).is_none(),
+            "ambiguous owner"
+        );
+    }
+    for b in &f.bindings {
+        let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;
+        ensure!(at == b.token, "wrong binding");
+        let mut expected = vec![];
+        if let ty::Adt(d, args) = *types.pat_ty(pat).kind() {
+            if d.did().is_local()
+                && d.is_struct()
+                && !d.repr().packed()
+                && d.non_enum_variant().ctor.is_none()
+            {
+                let env = ty::TypingEnv::post_analysis(tcx, record.def);
+                for field in &d.non_enum_variant().fields {
+                    let t = field.ty(tcx, args);
+                    let transfer = match (
+                        t.needs_drop(tcx, env),
+                        tcx.type_is_copy_modulo_regions(env, t),
+                    ) {
+                        (true, false) => Transfer::MoveWithDrop,
+                        (false, true) => Transfer::Copy,
+                        (false, false) => Transfer::Move,
+                        _ => bail!("Copy with drop glue"),
+                    };
+                    expected.push(history::Member {
+                        definition: field.did.index.as_u32(),
+                        name: spelling(tcx, field.did, field.name),
+                        visible: tcx
+                            .visibility(field.did)
+                            .is_accessible_from(record.def, tcx),
+                        transfer,
+                    });
+                }
+            }
+        }
+        ensure!(expected == b.members, "wrong list of children");
+    }
+    ensure!(declarations.is_empty(), "unaccounted declaration");
+    Ok(())
+}
+
 fn selections(
     tcx: TyCtxt<'_>,
     file: &File,
@@ -92,6 +160,7 @@ fn selections(
 ) -> Result<()> {
     let mut observed = Selections::default();
     observed.visit_body(tcx.hir_body_owned_by(record.def));
+    families(tcx, record, &observed, locate)?;
     let mut fields = BTreeMap::new();
     let mut inputs = BTreeMap::new();
     for (issue, event) in events.iter().enumerate() {

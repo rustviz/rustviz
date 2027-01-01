@@ -296,6 +296,7 @@ fn expression(
             | Reason::DropCall
             | Reason::FieldUse(_)
             | Reason::SelectionLimit(_)
+            | Reason::MembersLimit(_)
             | Reason::VectorElements
     ) {
         return Ok(());
@@ -481,6 +482,25 @@ fn expression(
             }
             if !p.span.from_expansion() && (self.locate)(p.span) == Some(self.site) {
                 self.found = match self.reason {
+                    Reason::MembersLimit(measured) => {
+                        use rustc_middle::ty;
+                        let hir::PatKind::Binding(_, _, ident, _) = p.kind else {
+                            return;
+                        };
+                        let ty::Adt(d, _) = *self.types.pat_ty(p).kind() else {
+                            return;
+                        };
+                        d.is_struct()
+                            && d.did().is_local()
+                            && !d.repr().packed()
+                            && d.non_enum_variant().ctor.is_none()
+                            && d.all_fields().fold(0usize, |bytes, f| {
+                                bytes
+                                    .saturating_add(ident.name.as_str().len())
+                                    .saturating_add(f.name.as_str().len())
+                                    .saturating_add(crate::steps::history::Member::OVERHEAD)
+                            }) == measured
+                    }
                     Reason::FieldUse(FieldLimit::Pattern) => {
                         matches!(p.kind, hir::PatKind::Struct(..))
                     }

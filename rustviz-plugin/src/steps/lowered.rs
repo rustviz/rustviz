@@ -43,6 +43,8 @@ pub(super) struct Root {
     pub token: Site,
     pub local: usize,
     pub ty: Kind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<super::history::Member>,
     pub mutable: bool,
 }
 
@@ -70,6 +72,8 @@ fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Erro
 #[derive(Serialize, Default, PartialEq, Eq)]
 pub(super) struct Size {
     pub(super) locals: usize,
+    #[serde(skip)]
+    pub(super) fields: usize,
     pub(super) locations: usize,
     pub(super) rows: usize,
     pub(super) occurrences: usize,
@@ -86,6 +90,7 @@ impl Size {
         // column. Saturation cannot wrap a large input into the lesson.
         let grid = self
             .locals
+            .saturating_add(self.fields)
             .max(1)
             .saturating_mul(self.locations.max(self.rows));
         let uses = self
@@ -143,6 +148,7 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
 fn size(
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
     rows: usize,
+    fields: usize,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
     let input = facts.input_facts.as_deref().ok_or((MissingFacts, b.span))?;
@@ -199,6 +205,7 @@ fn size(
     Ok((
         Size {
             locals: b.local_decls.len() - 1,
+            fields,
             locations,
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
@@ -790,6 +797,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             token: file.token(at, false)?,
             local: p.local.index(),
             ty: classify(tcx, file, d.ty, at)?,
+            members: types::members(tcx, id, d.ty, info.name, at)?,
             mutable: d.mutability.is_mut(),
         };
         roots.push(root);
@@ -848,7 +856,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             }
         }
     }
-    let (size, counts) = size(facts, snippet.lines().count())?;
+    let fields = roots
+        .iter()
+        .fold(0usize, |n, r| n.saturating_add(r.members.len()));
+    let (size, counts) = size(facts, snippet.lines().count(), fields)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Chain {
         formats,
@@ -871,6 +882,7 @@ mod tests {
     fn inclusive_bounds_and_saturation() {
         let exact = Size {
             locals: 400,
+            fields: 0,
             locations: 3000,
             rows: 800,
             occurrences: 400,
@@ -880,6 +892,7 @@ mod tests {
         };
         assert_eq!(exact.excess(), None);
         for (s, excess) in [
+            (Size { fields: 1, ..exact }, ("grid", 1_203_000, 1_200_000)),
             (
                 Size {
                     locals: 401,

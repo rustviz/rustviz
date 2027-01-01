@@ -30,6 +30,17 @@ is shadowed, or the same owner supplies two arguments.
 
 Enumerate children from the declaration. A field never named
 can still accept an edit, outlast a sibling, and need destruction.
+A private field still counts for destruction. Where its name is
+inaccessible no proposal to use that name succeeds. Keep tuple and packed
+records in the preceding whole lesson. In the latter, an
+address of even an initialized field may be unaligned.
+
+Charge the grid of answers for every declared child, even one
+without a line in the picture. Before enumerating them, allow
+4,096 units per binding. Charge the UTF-8 lengths of the resolved
+owner and field names plus 16 for each pair. This bounds the
+repetition in explanations too. Check both counts independently.
+
 An absent compiler move path says only that the analysis did not
 need a separate bit for that field.
 

@@ -187,6 +187,25 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
             }
         }
     }
+    let mut fields = 0usize;
+    for root in &chain.roots {
+        let local = mir::Local::from_usize(root.local);
+        if let ty::Adt(d, _) = *body
+            .local_decls
+            .get(local)
+            .context("missing root")?
+            .ty
+            .kind()
+        {
+            if d.did().is_local()
+                && d.is_struct()
+                && d.non_enum_variant().ctor.is_none()
+                && !d.repr().packed()
+            {
+                fields = fields.saturating_add(d.non_enum_variant().fields.len());
+            }
+        }
+    }
     let ancestry_cells = locations
         .max(rows)
         .saturating_mul(carriers)
@@ -195,6 +214,7 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
         chain.size
             == lowered::Size {
                 locals,
+                fields,
                 locations,
                 rows,
                 occurrences: uses,
@@ -204,7 +224,7 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
             },
         "MIR cost differs"
     );
-    let a = usize::max(rows, locations).saturating_mul(locals.max(1));
+    let a = usize::max(rows, locations).saturating_mul(locals.saturating_add(fields).max(1));
     let b = usize::max(uses, locations).saturating_mul(uses);
     Ok(if a > 1_200_000 {
         Decision::TooLarge {
@@ -351,6 +371,15 @@ pub(super) fn inspect(
         (Err(e), _) => match e.reason {
             Reason::MissingSource => Decision::Unchecked,
             // The source visitor checks both tokens at this site.
+            Reason::MembersLimit(measured) => {
+                let limit = history::Member::BYTES;
+                ensure!(measured > limit, "member list within limit");
+                Decision::TooLarge {
+                    dimension: "members",
+                    measured,
+                    limit,
+                }
+            }
             Reason::SelectionLimit(measured) => {
                 let limit = history::Selection::MAX_BYTES;
                 ensure!(measured > limit, "field name within limit");
@@ -386,6 +415,7 @@ pub(super) fn inspect(
                         d.token == b.token
                             && d.name == b.name
                             && d.ty == b.ty
+                            && d.members == b.members
                             && d.mutable == b.mutable
                             && if i >= f.parameters {
                                 d.local > f.parameters

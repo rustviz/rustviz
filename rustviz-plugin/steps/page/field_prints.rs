@@ -175,3 +175,22 @@ fn after(p:S){{ let q=p; }}"#
     assert_eq!(inv[1]["limit"], 512);
     assert_eq!(inv[2]["drawn"], true);
 }
+
+#[test]
+fn the_declaration_inventory_has_its_own_limit() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("budget.rs");
+    let fields = (0..200)
+        .map(|i| format!("word{i}: u32,"))
+        .collect::<String>();
+    let code =
+        format!("struct Record {{{fields}}}\nfn large(p: Record) {{}}\nfn next(i: u32) {{}}");
+    std::fs::write(&path, code).unwrap();
+    let v = output("page", "budget", &path);
+    let inv = v["inventory"].as_array().unwrap();
+    assert_eq!(inv.len(), 2);
+    assert_eq!(inv[0]["notice"], "TooLong");
+    assert_eq!(inv[0]["measured"], 4690);
+    assert_eq!(inv[0]["limit"], 4096);
+    assert_eq!(inv[1]["drawn"], true);
+}

@@ -8,7 +8,7 @@ mod vector;
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Selection, Shape};
+use super::history::{Access, BorrowKind, Constant, Field, Member, Selection, Shape};
 use super::words::{FieldLimit, Ground};
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -104,6 +104,8 @@ pub(super) struct Binding {
     pub scope: Site,
     pub token: Site,
     pub ty: Kind,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<Member>,
     pub mutable: bool,
 }
 
@@ -662,6 +664,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.file,
                 self.types.hir_owner.def_id,
                 self.types.pat_ty(p),
+                p.span,
+            )?,
+            members: super::whole::members(
+                self.cx,
+                self.types.hir_owner.def_id,
+                self.types.pat_ty(p),
+                ident.name,
                 p.span,
             )?,
             mutable: mode == hir::Mutability::Mut,

@@ -61,6 +61,7 @@ pub(super) enum Reason {
     Type,
     TypeLimit(usize, usize),
     SelectionLimit(usize),
+    MembersLimit(usize),
     Name,
     Pattern,
     FieldUse(words::FieldLimit),
@@ -167,6 +168,7 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
                 b.name == r.name
                     && b.token == r.token
                     && b.ty == r.ty
+                    && b.members == r.members
                     && b.mutable == r.mutable
                     && if i < f.parameters {
                         r.local == i + 1
@@ -183,6 +185,13 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> Decision {
     const PER_ROW: usize = 16;
     let written = match source {
+        Err((Reason::MembersLimit(measured), _)) => {
+            return Decision::TooLarge {
+                dimension: "members",
+                measured: *measured,
+                limit: history::Member::BYTES,
+            }
+        }
         Err((Reason::SelectionLimit(measured), _)) => {
             return Decision::TooLarge {
                 dimension: "field",
@@ -400,11 +409,12 @@ mod tests {
                 scope: site,
                 token: site,
                 ty: Kind::Value(Ground::I32),
+                members: vec![],
                 mutable: false,
             }],
             busiest: Some((1, 1)),
         });
-        let compare = |local, ty, mutable| {
+        let compare = |local, ty, mutable, members| {
             let chain = lowered::Chain {
                 arithmetic: Default::default(),
                 formats: Default::default(),
@@ -414,6 +424,7 @@ mod tests {
                     token: site,
                     local,
                     ty,
+                    members,
                     mutable,
                 }],
                 normal: Paths::straight(vec![0]),
@@ -425,13 +436,24 @@ mod tests {
             decide(&f, &Ok(chain))
         };
         assert!(matches!(
-            compare(1, Kind::Value(Ground::I32), false),
+            compare(1, Kind::Value(Ground::I32), false, vec![]),
             Decision::Inside
         ));
         for fail in [
-            compare(2, Kind::Value(Ground::I32), false),
-            compare(1, Kind::Value(Ground::Bool), false),
-            compare(1, Kind::Value(Ground::I32), true),
+            compare(2, Kind::Value(Ground::I32), false, vec![]),
+            compare(1, Kind::Value(Ground::Bool), false, vec![]),
+            compare(1, Kind::Value(Ground::I32), true, vec![]),
+            compare(
+                1,
+                Kind::Value(Ground::I32),
+                false,
+                vec![history::Member {
+                    definition: 1,
+                    name: "s".into(),
+                    visible: true,
+                    transfer: words::Transfer::Copy,
+                }],
+            ),
             decide(&f, &Err((Reason::MissingFacts, rustc_span::DUMMY_SP))),
         ] {
             assert!(matches!(fail, Decision::Unchecked));
