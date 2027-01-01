@@ -58,6 +58,134 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
 }
 
 #[test]
+fn two_ends_at_one_entrance_can_need_different_compiler_edges() {
+    with_compiler("68/the_middle_arm", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "punctuate").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(tcx, &file, &grid, r).unwrap();
+        for later in [true, false] {
+            let paths = r.proof.as_mut().unwrap().as_mut().unwrap();
+            let p = paths.values_mut().nth(1).unwrap();
+            let ends = &mut p.loans.ends[..3];
+            let dates = ends.iter().map(|e| (e.after, e.before)).collect::<Vec<_>>();
+            assert_eq!(dates[0], dates[1]);
+            assert_eq!(dates[1].1, dates[2].0);
+            // The middle arm uses neither reference. Move the loss
+            // of early onto the real edge or the loss of late onto
+            // the dispatch edge. Preserve the order on each edge.
+            if later {
+                ends[1].after = dates[2].0;
+                ends[1].before = dates[2].1;
+                ends.swap(1, 2);
+            } else {
+                ends[2].after = dates[1].0;
+                ends[2].before = dates[1].1;
+                ends.rotate_right(1);
+            }
+            let err = Member::derive(tcx, &file, &grid, r)
+                .err()
+                .expect("moved to the other edge");
+            assert!(
+                format!("{err:#}").contains("wrong side of empty candidate"),
+                "{err:#}"
+            );
+            let paths = r.proof.as_mut().unwrap().as_mut().unwrap();
+            let ends = &mut paths.values_mut().nth(1).unwrap().loans.ends[..3];
+            if later {
+                ends.swap(1, 2);
+            } else {
+                ends.rotate_left(1);
+            }
+            for (e, (after, before)) in ends.iter_mut().zip(dates) {
+                e.after = after;
+                e.before = before;
+            }
+            Member::derive(tcx, &file, &grid, r).unwrap();
+        }
+    });
+}
+
+#[test]
+fn the_last_load_precedes_the_entrance_even_with_two_call_inputs() {
+    refused(
+        "68/at_the_switch",
+        "announce",
+        |v, h| {
+            if v == 1 {
+                let ends = &mut h.shared.ends;
+                assert!(matches!(ends[0].point, End::Use(_)));
+                assert!(matches!(ends[1].point, End::Entry { .. }));
+                // Put both accounts in the compiler set's enumeration order.
+                ends.rotate_left(1);
+            }
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        "68/at_the_desk",
+        "check_in",
+        |v, h| {
+            if v == 1 {
+                let [flag, parent, ..] = h.shared.ends.as_mut_slice() else {
+                    panic!()
+                };
+                assert!(matches!(flag.point, End::Use(_)));
+                assert!(matches!(parent.point, End::Entry { .. }));
+                // Keep the issues, exchange the reasons.
+                std::mem::swap(&mut flag.point, &mut parent.point);
+            }
+            None
+        },
+        "wrong last demand",
+    );
+}
+
+#[test]
+fn the_public_order_cannot_replace_the_order_of_the_compiler_edges() {
+    with_compiler("68/at_the_switch", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter_mut().find(|r| r.name == "announce").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(tcx, &file, &grid, record).unwrap();
+        let paths = record.proof.as_mut().unwrap().as_mut().unwrap();
+        let future = witnesses::Continuations::collect(paths.iter().map(|p| &p.value)).unwrap();
+        let quiet = paths.values_mut().nth(1).unwrap();
+        let Ok(f) = &record.written else { panic!() };
+        let ends = &mut quiet.loans.ends;
+        assert_eq!(ends.len(), 3);
+        assert!(ends
+            .windows(2)
+            .all(|p| p[0].after == p[1].after && p[0].before == p[1].before));
+        ends.rotate_right(1);
+        assert!(ends.iter().map(|e| e.issue).eq(quiet
+            .observed
+            .shared
+            .ends
+            .iter()
+            .map(|e| e.issue)));
+        let err = witnesses::verify(&file, f, quiet, &future).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong order of compiler edges"),
+            "{err:#}"
+        );
+        quiet.loans.ends.rotate_left(1);
+        witnesses::verify(&file, f, quiet, &future).unwrap();
+        let first = &mut quiet.loans.ends[0];
+        first.before = first.after;
+        let err = witnesses::verify(&file, f, quiet, &future).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong compiler edge at entrance"),
+            "{err:#}"
+        );
+        assert!(Member::derive(tcx, &file, &grid, record).is_err());
+    });
+}
+
+#[test]
 fn two_borrows_of_the_same_owner_still_need_two_contributions() {
     refused(
         "75/common_input",

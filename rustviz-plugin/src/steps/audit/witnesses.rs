@@ -556,6 +556,81 @@ fn temporary_borrows(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     Ok(())
 }
 
+// When an empty pattern candidate stands between the switch and
+// the chosen arm, either edge gives the same visible entrance.
+// Incoming demand has already been checked at the switch. Rustc's
+// early effect removes loans independently. Apply it to this one
+// loan at the candidate. No statement there can change the set.
+pub(super) fn candidates(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
+    def: rustc_hir::def_id::LocalDefId,
+    paths: &crate::steps::Paths<Proof>,
+) -> Result<()> {
+    use rustc_borrowck::consumers::{BorrowIndex, Borrows};
+    use rustc_middle::mir::{BasicBlock, Location, TerminatorKind};
+    use rustc_mir_dataflow::Analysis;
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    let mut analysis = None;
+    let location = |[block, statement_index]: [usize; 2]| -> Result<Location> {
+        ensure!(block < facts.body.basic_blocks.len(), "missing loan block");
+        Ok(Location {
+            block: BasicBlock::from_usize(block),
+            statement_index,
+        })
+    };
+    for path in paths.iter() {
+        let proof = &path.value;
+        let d = &proof.loans.instructions;
+        if !d.switches.iter().any(|[a, b]| a != b) {
+            continue;
+        }
+        let edges: BTreeMap<_, _> = proof.loans.ends.iter().map(|e| (e.issue, e)).collect();
+        for end in &proof.observed.shared.ends {
+            let history::End::Entry { turn, .. } = end.point else {
+                continue;
+            };
+            let [first, entry] = d.switches[turn];
+            if first == entry {
+                continue;
+            }
+            let at = location(d.path[first])?;
+            let b = &facts.body[at.block];
+            ensure!(
+                entry == first + 1
+                    && at.statement_index == 0
+                    && b.statements.is_empty()
+                    && matches!(b.terminator().kind, TerminatorKind::FalseEdge { real_target, .. }
+                        if d.path[entry] == [real_target.index(), 0]),
+                "wrong empty candidate"
+            );
+            let witness = proof.loans.issues.get(&end.issue).context("missing loan")?;
+            let n = facts
+                .borrow_set
+                .location_map()
+                .get_index_of(&location(witness.reserve)?)
+                .context("missing compiler loan")?;
+            let analysis = analysis.get_or_insert_with(|| {
+                Borrows::new(
+                    tcx,
+                    &facts.body,
+                    &facts.region_inference_context,
+                    &facts.borrow_set,
+                )
+            });
+            let loan = BorrowIndex::from_usize(n);
+            let mut live = analysis.bottom_value(&facts.body);
+            live.insert(loan);
+            analysis.apply_early_terminator_effect(&mut live, b.terminator(), at);
+            let edge = edges.get(&end.issue).context("missing compiler edge")?;
+            ensure!(
+                live.contains(loan) == (edge.after == d.path[first]),
+                "wrong side of empty candidate"
+            );
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn verify(
     file: &File,
     f: &Function,

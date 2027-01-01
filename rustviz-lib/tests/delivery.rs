@@ -1895,6 +1895,26 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "entrances",
+            include_str!("../../rustviz-plugin/steps/68/entrances.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "at_the_switch",
+            include_str!("../../rustviz-plugin/steps/68/at_the_switch.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "at_the_desk",
+            include_str!("../../rustviz-plugin/steps/68/at_the_desk.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "the_middle_arm",
+            include_str!("../../rustviz-plugin/steps/68/the_middle_arm.rs"),
+            (1, 0, 0),
+        ),
+        (
             "base_ends",
             include_str!("../../rustviz-plugin/steps/70/base_ends.rs"),
             (5, 0, 0),
