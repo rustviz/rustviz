@@ -5,6 +5,7 @@ mod activation;
 mod calls;
 mod format;
 mod instance;
+mod invalidations;
 pub(in crate::steps) mod pointers;
 mod relations;
 
@@ -314,7 +315,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     }
     walk.activations(h)?;
     walk.intervals(m.tcx, h)?;
-    walk.losses(h)?;
+    walk.losses(h, input)?;
     walk.questions(m, h)?;
     walk.evidence.instructions = walk.instructions(input, &m.parts)?;
     Ok(walk.evidence)
@@ -1089,7 +1090,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             .ok_or(bad(i, "no carrier at last point"))
     }
 
-    fn losses(&self, h: &mut History) -> Check<()> {
+    fn losses(&self, h: &mut History, input: &PoloniusInput) -> Check<()> {
+        let first = self.first_conflicts(h, input)?;
         let vars = &self.outline.vars;
         let mut closed = vec![h.events.len(); vars.len()];
         for close in &h.closes {
@@ -1097,118 +1099,52 @@ impl<'tcx> Walk<'_, 'tcx> {
                 closed[slot] = close.cut;
             }
         }
-        // A later copy could lengthen an otherwise finished loan.
-        // Look forward from the issue to the first conflict, even
-        // when rustc has no remaining loan on the original program.
+        // Call results can carry several independent issues. Restrict
+        // the compiler's first conflict of each one to this name's scope.
         for value in h.shared.references.values_mut() {
             let slot = value.slot;
-            let mut first = None;
+            let mut earliest = None;
             for &k in value.origin.issues(&h.shared.results) {
                 let owner = h.shared.loans[&k].owner;
-                let a = &vars[owner];
-                let mut loss = None;
-                for j in k + 1..closed[slot].min(closed[owner]) {
-                    match h.events[j].action {
-                        Borrow { source, .. } if source.slot == owner => {
-                            let reserve = self.path[self.points[j] - 1];
-                            let data = self
-                                .facts
-                                .borrow_set
-                                .location_map()
-                                .get(&reserve)
-                                .ok_or(bad(j, "missing later issue"))?;
-                            if matches!(
-                                data.kind(),
-                                mir::BorrowKind::Mut {
-                                    kind: mir::MutBorrowKind::Default
-                                }
-                            ) {
-                                loss = Some(Loss::Borrow(j));
-                                break;
-                            }
+                let cause = *first.get(&k).ok_or(bad(k, "missing first conflict"))?;
+                let at = match cause {
+                    Loss::Close(s) if vars[s].scope.end < vars[slot].scope.end => {
+                        let stop = *self
+                            .dead
+                            .get(&vars[s].local)
+                            .ok_or(bad(k, "missing storage end"))?;
+                        if s != owner
+                            || stop <= self.points[k]
+                            || stop
+                                >= self
+                                    .dead
+                                    .get(&vars[slot].local)
+                                    .copied()
+                                    .unwrap_or(self.path.len() + 1)
+                        {
+                            return Err(bad(k, "storage order"));
                         }
-                        Call { .. } => {
-                            let loc = self.path[self.points[j] - 1];
-                            let set = &self.facts.borrow_set;
-                            if set.activation_map().get(&loc).is_some_and(|activated| {
-                                activated
-                                    .iter()
-                                    .any(|&l| set[l].borrowed_place().local == a.local)
-                            }) {
-                                loss = Some(Loss::Activation(j));
-                                break;
-                            }
-                        }
-                        Read {
-                            source,
-                            mode: Mode::Move,
-                            ..
-                        } if source.slot == owner => {
-                            loss = Some(Loss::Move(j));
-                            break;
-                        }
-                        Drop {
-                            value: old,
-                            cause: Cause::Replace(s),
-                        } if s == owner => {
-                            let at = self.points[j] - 1;
-                            let loc = self.path[at];
-                            let block = &self.facts.body[loc.block];
-                            if old != h.shared.loans[&k].receipt
-                                || loc.statement_index != block.statements.len()
-                                || !matches!(block.terminator().kind,
-                                mir::TerminatorKind::Drop {place,replace: true, ..}
-                                if place.as_local() == Some(a.local))
-                            {
-                                return Err(bad(at, "missing first conflict at replacing drop"));
-                            }
-                            loss = Some(Loss::Replace(j));
-                            break;
-                        }
-                        Write { target, .. } if target.slot == owner => {
-                            if a.kind.needs_drop() {
-                                return Err(bad(j, "write without replacing live value"));
-                            }
-                            loss = Some(Loss::Replace(j));
-                            break;
-                        }
-                        _ => {}
+                        (stop, 0)
                     }
-                }
-                if loss.is_none() && a.scope.end < vars[slot].scope.end {
-                    let stop = *self
-                        .dead
-                        .get(&a.local)
-                        .ok_or(bad(k, "missing storage end"))?;
-                    if stop <= self.points[k]
-                        || stop
-                            >= self
-                                .dead
-                                .get(&vars[slot].local)
-                                .copied()
-                                .unwrap_or(self.path.len() + 1)
-                    {
-                        return Err(bad(k, "storage order"));
+                    Loss::Close(_) => continue,
+                    Loss::Move(j) | Loss::Replace(j) | Loss::Borrow(j) | Loss::Activation(j) => {
+                        if j >= closed[owner] {
+                            return Err(bad(k, "conflict after owner close"));
+                        }
+                        if j >= closed[slot] {
+                            continue;
+                        }
+                        // On one instruction a move from the right
+                        // precedes replacement of the destination.
+                        (self.points[j], j)
                     }
-                    loss = Some(Loss::Close(owner));
-                }
-                if let Some(cause) = loss {
-                    value.conflicts.push((k, cause));
-                    // Compare by the instruction that spoils this use.
-                    // Several storage ends can share a written brace.
-                    let at = match cause {
-                        Loss::Move(j)
-                        | Loss::Replace(j)
-                        | Loss::Borrow(j)
-                        | Loss::Activation(j) => self.points[j],
-                        Loss::Close(_) => self.dead[&a.local],
-                    };
-                    if first.is_none_or(|(old, _)| at < old) {
-                        first = Some((at, cause));
-                    }
+                };
+                value.conflicts.push((k, cause));
+                if earliest.is_none_or(|(prior, _)| at < prior) {
+                    earliest = Some((at, cause));
                 }
             }
-            value.lost = first.map(|(_, loss)| loss);
+            value.lost = earliest.map(|(_, cause)| cause);
         }
         Ok(())
     }

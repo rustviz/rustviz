@@ -63,6 +63,55 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn the_dashes_follow_the_first_conflict_of_a_required_input() {
+    for (example, label, row, text, site) in [
+        ("change_order", "r", "9", "y moved on L9", [9, 8, 9]),
+        ("change_order", "r", "14", "y moved on L14", [14, 8, 9]),
+        (
+            "kept_slice",
+            "copy",
+            "11",
+            "y was borrowed exclusively on L11",
+            [8, 6, 14],
+        ),
+        (
+            "second_view",
+            "b",
+            "10",
+            "s was borrowed mutably on L10",
+            [10, 15, 16],
+        ),
+        (
+            "second_view",
+            "copy",
+            "13",
+            "s was borrowed exclusively on L13",
+            [13, 6, 14],
+        ),
+        (
+            "closed_pair",
+            "r",
+            "13",
+            "y went out of scope on L13",
+            [13, 4, 5],
+        ),
+    ] {
+        let page = draw(&format!("45/{example}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let line = marks(&doc, "line").find(|&n| at(n, row, label)).unwrap();
+        assert!(line
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(&format!("{text}, so you can’t use {label}.")));
+        let data = details(line);
+        assert_eq!(
+            data["pieces"].as_array().unwrap().last(),
+            Some(&json!([site]))
+        );
+    }
+}
+
+#[test]
 fn a_heading_describes_the_binding_and_the_line_describes_the_reborrow() {
     let page = draw("43/waiting_method");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

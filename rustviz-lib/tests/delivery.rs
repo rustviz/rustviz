@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "change_order",
+            include_str!("../../rustviz-plugin/steps/45/change_order.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "kept_slice",
+            include_str!("../../rustviz-plugin/steps/45/kept_slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "second_view",
+            include_str!("../../rustviz-plugin/steps/45/second_view.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "closed_pair",
+            include_str!("../../rustviz-plugin/steps/45/closed_pair.rs"),
+            (2, 0, 0),
+        ),
+        (
             "two_holders",
             include_str!("../../rustviz-plugin/steps/44/two_holders.rs"),
             (4, 0, 0),

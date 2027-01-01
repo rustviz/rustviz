@@ -103,7 +103,7 @@ in issue order for ties. A later incompatible move, replacement or
 storage end of *any* required owner rules out a new use. Such a use
 would extend every contributing route back across that conflict.
 Before the first conflict the extra demand crosses only compatible
-operations. A new occupant cannot restore the old one. Retain the first conflict
+operations. A new occupant cannot restore the old one. Retain the [first compiler conflict](45-conflicts.md)
 for **each** issue through the lifetime of the receiving slot, then
 take the earliest in instruction order for the stroke. In
 [replace](30/longest.rs), a later use of z conflicts with both the

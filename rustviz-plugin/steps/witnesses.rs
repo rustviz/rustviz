@@ -3,6 +3,109 @@
 use super::*;
 
 #[test]
+fn moving_an_input_precedes_replacing_the_other_in_either_argument_order() {
+    let src = include_str!("45/change_order.rs");
+    let rows = checked("45/change_order");
+    for (i, at, first, second) in [(1, 9, 3, 2), (2, 14, 2, 3)] {
+        let h = &rows[i]["values"]["Ok"];
+        let r = &h["shared"]["references"]["6"];
+        assert_eq!(r["lost"], json!({"Move":8}));
+        let conflicts = r["conflicts"].as_array().unwrap();
+        assert_eq!(conflicts.len(), 2);
+        assert!(conflicts.contains(&json!([first,{"Move":8}])));
+        assert!(conflicts.contains(&json!([second,{"Replace":9}])));
+        check_edit(src, h, at, 2, "read", "r;", &[]);
+        check_edit(
+            src,
+            h,
+            at + 1,
+            2,
+            "read",
+            "r;",
+            &[("E0506", at, at - 1), ("E0505", at, at - 1)],
+        );
+    }
+}
+
+#[test]
+fn extending_a_returned_slice_can_cross_the_reservation() {
+    let src = include_str!("45/kept_slice.rs");
+    let rows = checked("45/kept_slice");
+    let h = &rows[1]["values"]["Ok"];
+    let refs = &h["shared"]["references"];
+    assert_eq!(h["shared"]["slices"], json!([2, 3]));
+    assert_eq!(refs["9"]["lost"], json!({"Activation":16}));
+    assert_eq!(h["events"][15]["row"], 11);
+    assert_eq!(refs["13"]["lost"], Value::Null);
+    check_edit(src, h, 9, 3, "read", "let still = copy;", &[]);
+    check_edit(
+        src,
+        h,
+        12,
+        3,
+        "read",
+        "let later = copy;",
+        &[("E0502", 8, 6)],
+    );
+    check_edit(
+        src,
+        h,
+        13,
+        2,
+        "read",
+        "let later = r;",
+        &[("E0502", 8, 6), ("E0502", 12, 6)],
+    );
+}
+
+#[test]
+fn a_new_view_starts_a_new_search_on_the_same_string() {
+    let src = include_str!("45/second_view.rs");
+    let rows = checked("45/second_view");
+    let h = &rows[2]["values"]["Ok"];
+    let refs = &h["shared"]["references"];
+    for id in ["4", "7"] {
+        assert_eq!(refs[id]["conflicts"], json!([[1,{"Borrow":9}]]));
+    }
+    for id in ["15", "18"] {
+        assert_eq!(refs[id]["conflicts"], json!([[12,{"Activation":26}]]));
+    }
+    check_edit(src, h, 11, 2, "read", "let saved = b;", &[("E0502", 10, 8)]);
+    check_edit(src, h, 13, 4, "read", "let saved = copy;", &[]);
+    check_edit(
+        src,
+        h,
+        14,
+        4,
+        "read",
+        "let saved = copy;",
+        &[("E0502", 13, 11)],
+    );
+}
+
+#[test]
+fn two_owners_can_close_at_the_same_brace() {
+    let src = include_str!("45/closed_pair.rs");
+    let rows = checked("45/closed_pair");
+    let h = &rows[1]["values"]["Ok"];
+    for v in ["10", "12"] {
+        let r = &h["shared"]["references"][v];
+        assert_eq!(r["conflicts"], json!([[6,{"Close":2}],[7,{"Close":3}]]));
+        assert_eq!(r["lost"], json!({"Close":3}));
+    }
+    check_edit(src, h, 13, 0, "read", "let saved = r;", &[]);
+    check_edit(
+        src,
+        h,
+        14,
+        1,
+        "read",
+        "let saved = copy;",
+        &[("E0597", 11, 9), ("E0597", 11, 10)],
+    );
+}
+
+#[test]
 fn each_saved_copy_has_its_own_last_use() {
     let rows = checked("44/two_holders");
     assert!(rows.iter().all(|r| r["decision"] == "Inside"));
