@@ -3261,6 +3261,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 1),
         ),
         (
+            "second_title",
+            include_str!("../../rustviz-plugin/steps/57/second_title.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "other_title",
+            include_str!("../../rustviz-plugin/steps/57/other_title.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "pair_number",
+            include_str!("../../rustviz-plugin/steps/57/pair_number.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "last_flag",
+            include_str!("../../rustviz-plugin/steps/57/last_flag.rs"),
+            (2, 0, 0),
+        ),
+        (
             "two_positions",
             include_str!("../../rustviz-plugin/steps/56/two_positions.rs"),
             (2, 0, 0),

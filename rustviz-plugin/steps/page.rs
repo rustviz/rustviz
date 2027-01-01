@@ -515,7 +515,7 @@ fn a_dashed_arrow_to_the_caller_names_and_underlines_the_projected_field() {
         ("41/field_bound", "n", json!([[[7, 9, 13]], [[7, 14, 15]]])),
     ] {
         let text = format!("The caller receives an immutable reference to self.{name}.");
-        check_field_arrow(case, &text, spans);
+        check_field_arrow(case, "self", &text, spans);
     }
 }
 
@@ -548,18 +548,50 @@ fn the_caller_can_receive_a_slice_or_a_reference_to_the_string_itself() {
             json!([[[7, 16, 20]], [[7, 21, 25]]]),
         ),
     ] {
-        check_field_arrow(case, text, pieces);
+        check_field_arrow(case, "self", text, pieces);
     }
 }
 
-fn check_field_arrow(case: &str, text: &str, spans: Value) {
+#[test]
+fn the_visible_field_starts_with_the_parameter_that_supplies_the_address() {
+    for (case, root, text, links) in [
+        (
+            "57/second_title",
+            "second",
+            "The caller receives a slice of the String in second.name.",
+            json!([[[8, 5, 11]], [[8, 12, 16]]]),
+        ),
+        (
+            "57/other_title",
+            "other",
+            "The caller receives a slice of the String in other.name.",
+            json!([[[9, 9, 14]], [[9, 15, 19]]]),
+        ),
+        (
+            "57/pair_number",
+            "pair₁",
+            "The caller receives an immutable reference to pair₁.1.",
+            json!([[[10, 16, 20]], [[10, 21, 22]]]),
+        ),
+        (
+            "57/last_flag",
+            "r#final",
+            "The caller receives an immutable reference to r#final.r#type.",
+            json!([[[9, 7, 14]], [[10, 9, 15]]]),
+        ),
+    ] {
+        check_field_arrow(case, root, text, links);
+    }
+}
+
+fn check_field_arrow(case: &str, root: &str, text: &str, spans: Value) {
     let page = draw(case);
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let mut arrows =
         marks(&doc, "arrow").filter(|a| a.attribute("data-tooltip-text") == Some(text));
     let arrow = arrows.next().unwrap();
     assert!(arrows.next().is_none());
-    assert_eq!(arrow.attribute("data-rv-label"), Some("self"));
+    assert_eq!(arrow.attribute("data-rv-label"), Some(root));
     assert_eq!(arrow.attribute("data-rv-event"), Some("borrow"));
     assert_eq!(arrow.attribute("data-rv-to-label"), Some("caller"));
     assert_eq!(
@@ -571,15 +603,21 @@ fn check_field_arrow(case: &str, text: &str, spans: Value) {
         spans[0][0][0].as_u64().unwrap()
     );
     assert_eq!(details(arrow)["pieces"], spans);
+    let mut labels = arrow.children().filter(|n| n.has_tag_name("text"));
+    let place = text.strip_suffix('.').unwrap().rsplit_once(' ').unwrap().1;
+    assert_eq!(labels.next().unwrap().text(), Some(place));
+    assert!(labels.next().is_none());
     let path = arrow
         .children()
         .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
         .unwrap();
     assert_eq!(path.attribute("stroke-width"), Some("2"));
     assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
+    // The caller may have a distinct loan of a binding with the same spelling.
+    let parameter = arrow.attribute("data-rv-var").unwrap();
     assert!(
         !marks(&doc, "arrow").any(|a| a.attribute("data-rv-event") == Some("end_borrow")
-            && a.attribute("data-rv-to-label") == Some("self"))
+            && a.attribute("data-rv-to") == Some(parameter))
     );
 }
 

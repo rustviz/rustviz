@@ -1,4 +1,4 @@
-//! A field reached through the shared receiver needs its own index
+//! A field reached through a shared parameter needs its own index
 //! and tokens. Callers still reason from lifetimes alone.
 use super::*;
 
@@ -13,17 +13,21 @@ fn drawn(name: &str) -> Vec<Value> {
 
 #[test]
 fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
-    for (name, row, index, field, slice) in [
-        ("41/named_fields", 0usize, 0, "left", false),
-        ("41/named_fields", 1, 1, "right", false),
-        ("41/spelled_field", 0, 1, "r#type", false),
-        ("41/saved_field", 0, 1, "1", false),
-        ("41/field_bound", 0, 0, "n", false),
-        ("50/book_name", 0, 0, "name", true),
-        ("50/book_name", 1, 1, "author", false),
-        ("50/title_slice", 0, 1, "1", true),
-        ("50/saved_name", 0, 1, "name", true),
-        ("50/choice_name", 0, 0, "name", true),
+    for (name, row, slot, index, field, slice) in [
+        ("41/named_fields", 0usize, 0, 0, "left", false),
+        ("41/named_fields", 1, 0, 1, "right", false),
+        ("41/spelled_field", 0, 0, 1, "r#type", false),
+        ("41/saved_field", 0, 0, 1, "1", false),
+        ("41/field_bound", 0, 0, 0, "n", false),
+        ("50/book_name", 0, 0, 0, "name", true),
+        ("50/book_name", 1, 0, 1, "author", false),
+        ("50/title_slice", 0, 0, 1, "1", true),
+        ("50/saved_name", 0, 0, 1, "name", true),
+        ("50/choice_name", 0, 0, 0, "name", true),
+        ("57/second_title", 0, 1, 0, "name", true),
+        ("57/other_title", 0, 1, 0, "name", true),
+        ("57/pair_number", 0, 0, 1, "1", false),
+        ("57/last_flag", 0, 2, 1, "r#type", false),
     ] {
         let rows = drawn(name);
         let r = &rows[row];
@@ -35,7 +39,7 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
             .unwrap();
         let read = &events[k];
         assert_eq!(read["op"], "Read");
-        assert_eq!(read["source"]["slot"], 0);
+        assert_eq!(read["source"]["slot"], slot);
         assert_eq!(read["mode"]["Field"]["index"], index);
         assert_eq!(read["mode"]["Field"]["name"], field);
         let ret = events.iter().find(|e| e["op"] == "Return").unwrap();
@@ -50,7 +54,7 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
             .filter(|e| e.get("field").is_some())
             .collect::<Vec<_>>();
         assert_eq!(projections.len(), 1);
-        assert_eq!(projections[0]["source"], 1);
+        assert_eq!(projections[0]["source"], slot + 1);
         assert_eq!(projections[0]["field"], index);
         if slice {
             assert_eq!(h["shared"]["slices"], json!([k]));
@@ -70,6 +74,65 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
             proof["promise"][0],
             *proof["flows"]["0"].as_array().unwrap().last().unwrap()
         );
+    }
+}
+
+#[test]
+fn the_second_book_supplies_both_titles_but_only_one_signature_also_requires_the_first() {
+    for (example, src, row, positions) in [
+        (
+            "57/second_title",
+            include_str!("57/second_title.rs"),
+            13,
+            &[1][..],
+        ),
+        (
+            "57/other_title",
+            include_str!("57/other_title.rs"),
+            15,
+            &[0, 1][..],
+        ),
+    ] {
+        let rows = drawn(example);
+        let h = &rows[1]["values"]["Ok"];
+        let call = h["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|e| e["requires"].as_array())
+            .unwrap();
+        let needed = call
+            .iter()
+            .map(|e| e["position"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(needed, positions);
+
+        let conflict = [("E0502", row, row - 1)];
+        let first = "let probe = &mut first;";
+        let second = "let probe = &mut second;";
+        check_edit(
+            src,
+            h,
+            row,
+            0,
+            "exclusive",
+            first,
+            if positions.contains(&0) {
+                &conflict
+            } else {
+                &[]
+            },
+        );
+        check_edit(src, h, row, 1, "exclusive", second, &conflict);
+        let after_print = if positions.contains(&0) {
+            row + 1
+        } else {
+            row + 2
+        };
+        if positions.contains(&0) {
+            check_edit(src, h, after_print, 0, "exclusive", first, &[]);
+        }
+        check_edit(src, h, after_print, 1, "exclusive", second, &[]);
     }
 }
 
