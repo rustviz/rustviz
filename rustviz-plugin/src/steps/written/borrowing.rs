@@ -319,7 +319,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 source,
                 access,
                 forward: None,
-            } if access.direct_shared() && self.bindings[source.slot].ty == Kind::STRING => {
+            } if access.kind == BorrowKind::Shared
+                && self.bindings[source.slot].ty
+                    == if access.through {
+                        Kind::Mutable(Ground::String)
+                    } else {
+                        Kind::STRING
+                    } =>
+            {
                 source.slot
             }
             _ => return Err((Expression, receiver.span)),
@@ -397,19 +404,32 @@ impl<'tcx> Reader<'_, 'tcx> {
     // A String in method notation needs the same conversion as
     // an explicit &s argument. The shared address has no written &.
     fn string_receiver(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let source = self.local(e)?;
+        let ty = &self.bindings[source.slot].ty;
+        let (through, adjustments) = match (ty, self.types.expr_adjustments(e)) {
+            (Kind::Value(Ground::String), steps) => (false, steps),
+            (
+                Kind::Mutable(Ground::String),
+                [Step {
+                    kind: Adjust::Deref(DerefAdjustKind::Builtin),
+                    target,
+                }, rest @ ..],
+            ) if matches!(self.types.expr_ty(e).kind(), ty::Ref(_, t, hir::Mutability::Mut) if t == target) => {
+                (true, rest)
+            }
+            _ => return Err((Adjustment, e.span)),
+        };
         let [Step {
             kind: Adjust::Deref(DerefAdjustKind::Overloaded(op)),
             target: view,
         }, Step {
             kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
             target,
-        }] = self.types.expr_adjustments(e)
+        }] = adjustments
         else {
             return Err((Adjustment, e.span));
         };
-        let source = self.local(e)?;
         if op.mutbl.is_mut()
-            || self.bindings[source.slot].ty != Kind::STRING
             || !view.is_str()
             || !matches!(target.kind(), ty::Ref(_, inner, hir::Mutability::Not) if inner == view)
         {
@@ -424,7 +444,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             ty: Kind::Shared(Ground::String),
             form: Form::Borrow {
                 source,
-                access: Access::SHARED,
+                access: Access {
+                    through,
+                    kind: BorrowKind::Shared,
+                },
                 forward: None,
             },
         };
@@ -446,10 +469,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         let trim = self
             .cx
             .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
-        let arg = if self.types.expr_ty(receiver).is_ref() {
-            self.expr(receiver)?
-        } else {
-            self.string_receiver(receiver)?
+        let arg = match self.types.expr_ty(receiver).kind() {
+            ty::Ref(_, _, hir::Mutability::Not) => self.expr(receiver)?,
+            _ => self.string_receiver(receiver)?,
         };
         let expected = if trim {
             Kind::STR
@@ -506,10 +528,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             && self
                 .cx
                 .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
-            && matches!(
-                self.types.expr_ty(receiver).kind(),
-                ty::Ref(_, _, hir::Mutability::Not)
-            )
+            && self.types.expr_ty(receiver).is_ref()
         {
             if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
                 return Err((Call, e.span));

@@ -315,6 +315,15 @@ impl Edges {
     }
 }
 
+// Actual loans carried by the selected MIR operands, including
+// loans retained through a reborrow and private adjustments.
+pub(super) struct Delivery {
+    pub dest: Local,
+    pub call: Id,
+    pub output: usize,
+    pub trail: Vec<usize>,
+}
+
 impl<'tcx> Walk<'_, 'tcx> {
     // Every reference input contributes a demand at this terminator.
     // The actual carrier and the checked call constraint are independent
@@ -424,7 +433,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         edges: &mut Edges,
         i: usize,
         mid: usize,
-    ) -> Check<Option<(Local, Id, usize)>> {
+    ) -> Check<Option<Delivery>> {
         let b = &self.facts.body;
         let loc = self.path[i];
         let mir::TerminatorKind::Call {
@@ -538,7 +547,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             let region = edges.target(actual, mid, i)?;
             instance.bind(formal, region, i)?;
             required.here.push([actual, region]);
-            actuals.push((argument, region, origin));
+            actuals.push((argument, region, origin, carrier.map(|(local, _)| local)));
             self.evidence.formals.push(Formal {
                 call,
                 span: arg.span,
@@ -617,12 +626,25 @@ impl<'tcx> Walk<'_, 'tcx> {
         let mut needs = BTreeSet::<Id>::new();
         let mut leaves = BTreeSet::new();
         let mut selected = vec![];
+        let mut trail = Vec::new();
+        let mut seen = BTreeSet::new();
         if let Some(from) = output {
             let longer = edges.suppliers(&instance.private, from, mid);
             let permanent = edges.suppliers(&instance.private, 0, mid);
-            for (position, region, origin) in actuals {
+            for (position, region, origin, local) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
                     selected.push(position);
+                    if let Some(l) = local {
+                        // Two operands can keep the same earlier loan alive.
+                        // Preserve the order along each chain, once per issue.
+                        trail.extend(
+                            self.carriers[&l]
+                                .trail
+                                .iter()
+                                .copied()
+                                .filter(|k| seen.insert(*k)),
+                        );
+                    }
                     if let Input::From(k) = inputs[position] {
                         leaves.extend(h.shared.contributors(k));
                     }
@@ -640,7 +662,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         needs.insert(issue);
                     } else {
                         for &issue in origin.issues(&h.shared.results) {
-                            if !matches!(h.events[issue].action, Borrow { access, .. } if access.direct_shared())
+                            if !matches!(h.events[issue].action, Borrow { access, .. } if access.kind == BorrowKind::Shared)
                             {
                                 return Err(bad(i, "expected shared result input"));
                             }
@@ -661,7 +683,12 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         h.shared.results.insert(call, needs.into_iter().collect());
         h.shared.contributing.insert(call, leaves);
-        Ok(Some((destination.local, call, output)))
+        Ok(Some(Delivery {
+            dest: destination.local,
+            call,
+            output,
+            trail,
+        }))
     }
 }
 

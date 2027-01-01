@@ -40,6 +40,16 @@ use xml::{children, leaf, number, text, Element, Tag};
 
 type Px = i64;
 
+// A shared view through a mutable name keeps the referent
+// borrowed. The pointer variable and the referent are distinct.
+fn borrowed_name(label: &str, through: bool) -> String {
+    if through {
+        format!("what {label} points to")
+    } else {
+        label.to_owned()
+    }
+}
+
 // Always read from the exact normalized bytes that must appear
 // on the page, independently of either producer's token helper.
 fn fragment(file: &File, site: Site) -> Option<&str> {

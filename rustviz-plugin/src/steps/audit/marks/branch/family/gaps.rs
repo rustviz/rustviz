@@ -374,13 +374,7 @@ impl Arrivals<'_> {
                     break;
                 };
                 let (head, site) = &v.c.calls[&call];
-                let mut owners = vec![];
-                for i in &h.shared.results[&call] {
-                    let label = &f.bindings[h.shared.loans[i].owner].label;
-                    if !owners.contains(label) {
-                        owners.push(label.clone());
-                    }
-                }
+                let owners = h.result_owners(f, call)?;
                 if *site != prefix[0]
                     || owners != why.owners
                     || why.signature.as_ref().is_some_and(|x| x != head)

@@ -2166,6 +2166,7 @@ mod slices;
 mod temporary;
 mod trim;
 mod vectors;
+mod views;
 mod wholes;
 mod witnesses;
 

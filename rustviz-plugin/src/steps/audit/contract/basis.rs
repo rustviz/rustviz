@@ -80,6 +80,25 @@ impl<'a> Facts<'a> {
         })
     }
 
+    // Use the immediate input loans in event order. An earlier
+    // loan may also be necessary, but belongs to the reborrow.
+    pub fn result_owners(&self, f: &Function, call: Id) -> Result<Vec<String>> {
+        let mut names = vec![];
+        let mut seen = BTreeSet::new();
+        for &issue in self.issues(&Origin::Result(call))? {
+            let Action::Borrow { source, access, .. } = self.events[issue].action else {
+                bail!("missing result input")
+            };
+            if seen.insert((source.slot, access.through)) {
+                names.push(crate::steps::audit::borrowed_name(
+                    &f.bindings[source.slot].label,
+                    access.through,
+                ));
+            }
+        }
+        Ok(names)
+    }
+
     pub fn check(
         tcx: rustc_middle::ty::TyCtxt<'_>,
         def: rustc_hir::def_id::LocalDefId,

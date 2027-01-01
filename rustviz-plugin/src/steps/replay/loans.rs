@@ -1029,38 +1029,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                     c.trail.clone_from(&source.trail);
                     c.root = source.root;
                     self.install(h, i, dest, c, path, Source::Call)?;
-                } else if let Some((dest, call, output)) =
-                    self.call(tcx, h, &mut edges, i, point)?
+                } else if let Some(calls::Delivery {
+                    dest,
+                    call,
+                    output,
+                    trail,
+                }) = self.call(tcx, h, &mut edges, i, point)?
                 {
                     if !defs.contains(&(dest, point)) {
                         return Err(bad(i, "call definition"));
                     }
                     let region = self.region(dest, &regions)?;
                     let mut c = carrier(i, region, Origin::Result(call), Some(call));
-                    if matches!(
-                        *b.local_decls[dest].ty.kind(),
-                        ty::Ref(_, _, mir::Mutability::Mut)
-                    ) {
-                        // Borrowck keeps the private reborrow through the call.
-                        // Later uses require the public loan too, even after the
-                        // storage end of the private base.
-                        let [issue] = h.shared.results[&call][..] else {
-                            return Err(bad(i, "mutable result obligations"));
-                        };
-                        let argument = Local::from_usize(
-                            *self
-                                .evidence
-                                .arguments
-                                .get(&issue)
-                                .ok_or(bad(i, "missing mutable argument"))?,
-                        );
-                        c.trail.clone_from(&self.carriers[&argument].trail);
-                    } else {
-                        c.trail = h.shared.results[&call]
-                            .iter()
-                            .map(|k| self.evidence.issues[k].index)
-                            .collect();
-                    }
+                    c.trail = trail;
                     self.install(h, i, dest, c, vec![output, region], Source::Call)?;
                 }
                 continue;
@@ -1282,7 +1263,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             h.shared.returned = Some(k);
         }
-        relations::origins(self, input, &regions, &h.shared.results, h.shared.returned)?;
+        relations::origins(self, input, &regions, &h.shared)?;
         for c in self.carriers.values() {
             if let Origin::Issue(k) = c.origin {
                 let public = c

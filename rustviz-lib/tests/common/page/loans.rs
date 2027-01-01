@@ -389,11 +389,32 @@ impl<'a> Loans<'a> {
             "full_privilege_uninit" => (false, false),
             s => panic!("unknown line state {s}"),
         };
-        let requires_result = sentence.contains(&format!(" keeps {name} borrowed mutably"));
+        let via_pointer = sentence.contains(&format!(" keeps what {name} points to borrowed mutably"));
+        let requires_result = via_pointer || sentence.contains(&format!(" keeps {name} borrowed mutably"));
         if requires_result {
             let via = details.pieces[2 + usize::from(other.is_some())][0];
             let (call, owner) = &self.returns.calls[&via];
-            assert_eq!(owner.as_deref(), Some(name));
+            if via_pointer || owner.as_deref() != Some(name) {
+                // The result can be a view through a mutable reference.
+                // Follow the required input and its own borrowing arrows
+                // on this visit all the way to the protected owner.
+                let through = owner.as_deref()
+                    .and_then(|s| s.strip_prefix("what "))
+                    .and_then(|s| s.strip_suffix(" points to"))
+                    .expect("missing immediate owner");
+                assert!(self.returns.required.iter().any(|&(f, v, input, issue)| {
+                    visits.contains(&v)
+                        && self.returns.origins.get(f) == Some(&via)
+                        && issue.is_some_and(|i| !self.exclusive.contains(&i))
+                        && headers.get(input).is_some_and(|h| h.1 == through && h.4)
+                        && self.actual(source, input, std::iter::once(v), headers).path.iter().any(|site| {
+                            self.issues.get(slot).is_some_and(|loans| loans.iter().any(|loan| {
+                                self.exclusive.contains(loan) && source.bytes(*loan) == *site
+                            }))
+                        })
+                }), "missing chain to {name} in {sentence}");
+                assert_eq!(via_pointer, pointer);
+            }
             assert!(sentence.contains(&format!("By {call}’s signature, using ")));
         }
         let active_mut = requires_result

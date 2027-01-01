@@ -153,8 +153,15 @@ impl Application<'_> {
                     by: Holder::Element { .. },
                     ..
                 }),
-                Claim::AfterCopy { owner, still },
-            ) => (owner, still),
+                Claim::AfterCopy {
+                    owner,
+                    access,
+                    still,
+                },
+            ) => {
+                ensure!(*access == kind, "wrong loan at element copy");
+                (owner, still)
+            }
             (
                 history::End::Use(history::LastUse {
                     by: Holder::Argument { .. },

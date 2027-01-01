@@ -34,7 +34,20 @@ impl Loans<'_> {
                 }
                 Origin::Result(_) => {
                     ensure!(r.ancestor.is_none(), "result with mutable ancestor");
-                    Contract::conflict(h, r.origin, lost)?
+                    // Basis derived these losses from the ordered accesses
+                    // on this path, including the parents of the immediate
+                    // inputs. On a tie use the first issue in event order.
+                    let issue = r
+                        .conflicts
+                        .iter()
+                        .filter_map(|&(k, cause)| (cause == lost).then_some(k))
+                        .min()
+                        .context("no requirement on invalidated value")?;
+                    ensure!(
+                        h.issues(&r.origin)?.iter().any(|&k| self.keeps(k, issue)),
+                        "lost loan outside the result's inputs"
+                    );
+                    issue
                 }
                 Origin::Parameter(_) | Origin::Literal => bail!("expired external reference"),
             };

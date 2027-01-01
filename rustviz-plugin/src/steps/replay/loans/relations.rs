@@ -1,7 +1,7 @@
 //! Compare the input relations with the MIR and with the actual
 //! outlives graph used by the default borrow checker.
 use super::{bad, Check, PoloniusInput, Regions, Walk};
-use crate::steps::history::{Origin, Results};
+use crate::steps::history::{Origin, Shared};
 use rustc_borrowck::consumers::PoloniusLocationTable;
 use rustc_middle::{
     mir::{
@@ -387,8 +387,7 @@ pub(super) fn origins(
     w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
     regions: &Regions,
-    results: &Results,
-    returned: Option<usize>,
+    shared: &Shared,
 ) -> Check<()> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
@@ -432,7 +431,7 @@ pub(super) fn origins(
     // Their common component also reaches the earlier carriers.
     // The instruction walk checks generation, kills and the full
     // set at every point. Older carriers have a prefix of the path.
-    let outgoing = if let Some(k) = returned {
+    let outgoing = if let Some(k) = shared.returned {
         let output = &w.carriers[&mir::RETURN_PLACE];
         let [r, promise] = w
             .evidence
@@ -451,33 +450,35 @@ pub(super) fn origins(
     };
     for (&l, c) in &w.carriers {
         let actual = &reach[component(c.region)?.as_usize()];
-        // Compare the public obligations. A mutable result also
-        // carries each compiler reborrow of its one argument.
+        // The selected heads are the immediate requirements.
+        // Independently follow each head to the root, then include
+        // the private adjustments on every contributing loan.
         let mut public = c.trail.iter().filter_map(|k| w.issued.get(k));
         let supplied = match &c.origin {
             Origin::Issue(k) => public.next_back() == Some(k),
             Origin::Parameter(_) | Origin::Literal => public.next().is_none(),
             Origin::Result(_) => {
-                let required = c.origin.issues(results);
-                public.eq(required)
-                    && c.trail
-                        .iter()
-                        .copied()
-                        .eq(required.iter().flat_map(|issue| {
-                            let forwarded = w
-                                .evidence
-                                .forwarded
-                                .get(issue)
-                                .into_iter()
-                                .flatten()
-                                .map(|v| v.index);
-                            w.evidence
-                                .issues
-                                .get(issue)
-                                .into_iter()
-                                .map(|v| v.index)
-                                .chain(forwarded)
-                        }))
+                let required = shared.obligations(c.origin);
+                let expected = required
+                    .iter()
+                    .flat_map(|issue| {
+                        let forwarded = w
+                            .evidence
+                            .forwarded
+                            .get(issue)
+                            .into_iter()
+                            .flatten()
+                            .map(|v| v.index);
+                        w.evidence
+                            .issues
+                            .get(issue)
+                            .into_iter()
+                            .map(|v| v.index)
+                            .chain(forwarded)
+                    })
+                    .collect::<BTreeSet<_>>();
+                public.copied().collect::<BTreeSet<_>>() == required
+                    && c.trail.iter().copied().collect::<BTreeSet<_>>() == expected
             }
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();

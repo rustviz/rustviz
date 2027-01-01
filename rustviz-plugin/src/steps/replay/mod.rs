@@ -1389,8 +1389,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         };
                         Some(match self.events[k].action {
                             Borrow { source, access, .. }
-                                if access.direct_shared()
-                                    && self.outline.vars[source.slot].kind == Kind::STRING =>
+                                if access.kind == BorrowKind::Shared
+                                    && self.outline.vars[source.slot].kind
+                                        == if access.through {
+                                            Kind::Mutable(Ground::String)
+                                        } else {
+                                            Kind::STRING
+                                        } =>
                             {
                                 source.slot
                             }

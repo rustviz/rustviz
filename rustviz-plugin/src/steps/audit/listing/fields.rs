@@ -335,9 +335,19 @@ fn subscript<'tcx>(
             source,
             mode: Mode::Share,
             ..
-        }) if types.expr_ty(base).is_ref() => source,
+        }) if matches!(
+            types.expr_ty(base).kind(),
+            ty::Ref(_, _, hir::Mutability::Not)
+        ) =>
+        {
+            source
+        }
         Some(Action::Borrow { source, access, .. })
-            if access.direct_shared() && !types.expr_ty(base).is_ref() =>
+            if access.kind == crate::steps::words::BorrowKind::Shared
+                && match types.expr_ty(base).kind() {
+                    ty::Ref(_, _, m) => m.is_mut() && access.through,
+                    _ => !access.through,
+                } =>
         {
             source
         }

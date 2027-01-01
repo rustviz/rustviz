@@ -8,6 +8,70 @@ use crate::steps::{
 use history::Action::Call;
 
 #[test]
+fn a_shared_view_needs_both_loans_but_they_have_different_jobs() {
+    const CASE: &str = "76/through_a_name";
+    reject(
+        CASE,
+        "keep",
+        |h| {
+            let input = h.shared.results.get_mut(&6).unwrap();
+            assert_eq!(input, &[4]);
+            // The mutable borrow is earlier and necessary. It is not
+            // the immediate operand that supplied this call.
+            input[0] = 1;
+        },
+        "wrong issues required by a result",
+        None,
+    );
+    reject(
+        CASE,
+        "keep",
+        |h| {
+            assert_eq!(h.shared.loans.get_mut(&4).unwrap().parent.take(), Some(1));
+        },
+        "wrong loan ancestry",
+        None,
+    );
+    reject(
+        CASE,
+        "keep",
+        |h| {
+            let value = h.shared.references.get_mut(&7).unwrap();
+            assert_eq!(value.conflicts, [(1, Loss::Reservation(12))]);
+            // The reservation is on scores, even though first came
+            // from the call on list. Keep the date and change its cause.
+            value.conflicts[0].0 = 4;
+        },
+        "wrong reference or first obstacle",
+        None,
+    );
+}
+
+#[test]
+fn the_argument_lends_the_string_behind_the_pointer() {
+    wrong_words(
+        "76/without_spaces",
+        "announce",
+        |c| {
+            let Line::Invalid {
+                through,
+                via: Some(via),
+                ..
+            } = line(c, "short", |l| matches!(l, Line::Invalid { .. }))
+            else {
+                panic!()
+            };
+            assert_eq!(via.owners, ["what title points to"]);
+            assert!(*through);
+            *through = false;
+            via.owners[0] = "title".into();
+        },
+        "using short would keep title borrowed.",
+        "sentence contradicts the answer",
+    );
+}
+
+#[test]
 fn a_static_result_is_still_supplied_by_this_call() {
     reject(
         "35/literals",

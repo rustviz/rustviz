@@ -294,16 +294,27 @@ fn temporary(s: String) { String::as_str(&s.clone()); }
             ("spell", "Inside"),
             ("indirect", "Inside"),
             ("temp", "Outside"),
-            ("through_unique", "Outside"),
-            ("explicit_unique", "Outside"),
+            ("through_unique", "Inside"),
+            ("explicit_unique", "Inside"),
             ("temporary", "Outside")
         ]
     );
     assert_eq!(rows[0]["values"]["Ok"]["events"][3]["slice_of"], 0);
+    for row in &rows[3..=4] {
+        let h = &row["values"]["Ok"];
+        assert_eq!(
+            h["events"][1]["access"],
+            json!({"kind":"Shared","through":true})
+        );
+        assert_eq!(h["events"][3]["slice_of"], 0);
+        assert_eq!(h["shared"]["results"], json!({"3":[1]}));
+    }
     let p = output("page", "spelling", &file);
     let panel = p["timeline_panel"].as_str().unwrap();
     assert!(panel.contains("r is assigned an immutable reference into s."));
     assert!(panel.contains("s is borrowed immutably by r#as_str."));
+    assert!(panel.contains("r is assigned a slice of the String that p refers to."));
+    assert!(panel.contains("using r keeps what p points to borrowed."));
 }
 
 #[test]

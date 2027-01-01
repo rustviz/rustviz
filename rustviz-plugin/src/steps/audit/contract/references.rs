@@ -135,8 +135,11 @@ impl Contract {
                     } if reference(result) => (Origin::Result(k), path),
                     Action::Borrow { source, access, .. } => {
                         ensure!(
-                            mutable || access.direct_shared(),
-                            "result requires a direct shared loan"
+                            mutable
+                                || (access.kind == BorrowKind::Shared
+                                    && (!access.through
+                                        || f.bindings[source.slot].ty.is_mutable_reference())),
+                            "result needs a shared loan of the selected place"
                         );
                         let end = shared
                             .ends
@@ -204,14 +207,7 @@ impl Contract {
                     .eq(shared.results.get(&i).context("missing result")?),
                 "incomplete result requirements"
             );
-            let mut owners = vec![];
-            let mut seen = BTreeSet::new();
-            for issue in issues {
-                let slot = shared.loans[&issue].owner;
-                if seen.insert(slot) {
-                    owners.push(f.bindings[slot].label.clone());
-                }
-            }
+            let owners = h.result_owners(f, i)?;
             if matches!(to, Receipt::Caller) {
                 ensure!(owners.is_empty(), "local borrow escaped");
             }
@@ -240,13 +236,26 @@ impl Contract {
                     Action::Borrow { source, access, .. } => {
                         ensure!(
                             source.slot == slot
-                                && access.direct_shared()
-                                && binding.ty == Kind::STRING
+                                && access.kind == BorrowKind::Shared
+                                && binding.ty
+                                    == if access.through {
+                                        Kind::Mutable(Ground::String)
+                                    } else {
+                                        Kind::STRING
+                                    }
                                 && shared.results[&i] == [k]
-                                && owners.as_slice() == std::slice::from_ref(&binding.label),
+                                && owners
+                                    == [crate::steps::audit::borrowed_name(
+                                        &binding.label,
+                                        access.through
+                                    )],
                             "not the borrowed String"
                         );
-                        ResultForm::Into(binding.label.clone())
+                        if access.through {
+                            ResultForm::Through(binding.label.clone())
+                        } else {
+                            ResultForm::Into(binding.label.clone())
+                        }
                     }
                     Action::Read {
                         source,
@@ -463,54 +472,5 @@ impl Contract {
             },
             _ => bail!("no visible witness for the loan end"),
         })
-    }
-
-    // Determine the public head by the affected value, without
-    // consulting the conflict list supplied by replay.
-    pub(super) fn conflict(h: &Facts<'_>, origin: Origin, loss: Loss) -> Result<Id> {
-        let issues = h.issues(&origin)?;
-        // A mutable result has just one possible cause. The caller
-        // checks the precise access and its date against this loan,
-        // including a later read, reservation or shared borrow.
-        if let [only] = issues {
-            if matches!(h.events[*only].action, Action::Borrow { access, .. }
-                if access.kind == BorrowKind::Mutable && !access.through)
-            {
-                return Ok(*only);
-            }
-        }
-        for &issue in issues {
-            let loan = &h.shared.loans[&issue];
-            match loss {
-                Loss::Close(slot) if slot == loan.owner => return Ok(issue),
-                Loss::Borrow(k) => {
-                    if matches!(h.events[k].action, Action::Borrow { source, access, .. }
-                        if source.slot == loan.owner && access.kind == BorrowKind::Mutable)
-                    {
-                        return Ok(issue);
-                    }
-                }
-                Loss::Activation(k) => {
-                    if h.shared.ends.iter().any(|e| {
-                        matches!(e.last().map(|u|u.by), Some(Holder::Argument { call, .. }) if call == k)
-                            && matches!(h.events[e.issue].action, Action::Borrow { source, access, .. }
-                                if source.slot == loan.owner && access.kind == BorrowKind::Reserved)
-                    }) {
-                        return Ok(issue);
-                    }
-                }
-                Loss::Move(k) | Loss::Replace(k) => match h.events[k].action {
-                    Action::Read { receipt, .. } | Action::Drop { value: receipt, .. }
-                        if receipt == loan.receipt =>
-                    {
-                        return Ok(issue)
-                    }
-                    Action::Write { target, .. } if target.slot == loan.owner => return Ok(issue),
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
-        bail!("no requirement on invalidated value")
     }
 }

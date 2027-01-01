@@ -31,9 +31,12 @@ pub(super) fn result_owners(f: &Function, h: &History, call: Id) -> Vec<String> 
     let mut owners = vec![];
     for k in &h.shared.results[&call] {
         let owner = h.shared.loans[k].owner;
-        let label = &f.bindings[owner].label;
-        if !owners.contains(label) {
-            owners.push(label.clone());
+        let Borrow { access, .. } = h.events[*k].action else {
+            unreachable!()
+        };
+        let label = access.target(&f.bindings[owner].label);
+        if !owners.contains(&label) {
+            owners.push(label);
         }
     }
     owners
@@ -1487,6 +1490,7 @@ impl Book<'_> {
             Holder::Element { call } => (
                 Port::Function(call),
                 Claim::AfterCopy {
+                    access,
                     owner: label,
                     still,
                 },

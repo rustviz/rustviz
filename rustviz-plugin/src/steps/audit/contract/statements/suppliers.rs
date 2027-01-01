@@ -179,11 +179,14 @@ impl Wording<'_> {
         let mut seen = BTreeSet::new();
         let mut owners = vec![];
         for &k in required {
-            let Action::Borrow { source, .. } = self.h.events[k].action else {
+            let Action::Borrow { source, access, .. } = self.h.events[k].action else {
                 bail!("missing result loan")
             };
-            if seen.insert(source.slot) {
-                owners.push(self.f.bindings[source.slot].label.clone());
+            if seen.insert((source.slot, access.through)) {
+                owners.push(crate::steps::audit::borrowed_name(
+                    &self.f.bindings[source.slot].label,
+                    access.through,
+                ));
             }
         }
         let Action::Call { path, .. } = self.h.events[call].action else {

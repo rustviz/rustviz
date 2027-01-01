@@ -12,6 +12,8 @@ fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
 // same owner at one conflicting operation. Keep the original test
 // and isolate each further issue by changing only the competing
 // receivers. The helper supplies a fresh place of the same type.
+// Its lifetime is independent of the input borrow. A receiver
+// containing a local reference cannot be required to be 'static.
 fn isolated(
     source: &Source<'_>,
     offset: usize,
@@ -35,7 +37,7 @@ fn isolated(
         let owner = &source.text[at.clone()];
         assert_eq!(owner, &source.text[issue.clone()]);
         let place = format!(
-            "(*{{ fn {supply}<T: ?Sized>(_: &T) -> &'static T {{ loop {{}} }} {supply}(&{owner}) }})"
+            "(*{{ fn {supply}<'a, T: ?Sized>(_: &T) -> &'a T {{ loop {{}} }} {supply}(&{owner}) }})"
         );
         base.replace_range(at.clone(), &place);
         changes.push((at.end, place.len() - at.len()));

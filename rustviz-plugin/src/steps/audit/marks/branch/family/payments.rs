@@ -194,15 +194,8 @@ impl Family<'_> {
     pub(super) fn results(&mut self, f: &Function) -> Result<()> {
         let mut visits = BTreeMap::<usize, Vec<Vec<String>>>::new();
         for v in &self.visits {
-            for (&call, loans) in &v.history.shared.results {
-                let mut names = vec![];
-                for i in loans {
-                    let slot = v.history.shared.loans[i].owner;
-                    let label = &f.bindings[slot].label;
-                    if !names.contains(label) {
-                        names.push(label.clone());
-                    }
-                }
+            for &call in v.history.shared.results.keys() {
+                let names = v.history.result_owners(f, call)?;
                 visits
                     .entry(v.c.calls[&call].1.start)
                     .or_default()

@@ -101,8 +101,13 @@ impl Scan<'_> {
                         source,
                         access,
                         forward: None,
-                    } if *access == history::Access::SHARED
-                        && self.basis.f.bindings[source.slot].ty == Kind::STRING =>
+                    } if access.kind == crate::steps::words::BorrowKind::Shared
+                        && self.basis.f.bindings[source.slot].ty
+                            == if access.through {
+                                Kind::Mutable(Ground::String)
+                            } else {
+                                Kind::STRING
+                            } =>
                     {
                         source.slot
                     }

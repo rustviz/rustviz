@@ -93,12 +93,16 @@ impl Application<'_> {
         let mut seen = BTreeSet::new();
         let mut labels = owners.iter();
         for issue in h.issues(&Origin::Result(k))? {
-            let Action::Borrow { source, .. } = h.events[*issue].action else {
+            let Action::Borrow { source, access, .. } = h.events[*issue].action else {
                 bail!("no borrowed owner")
             };
-            if seen.insert(source.slot) {
+            if seen.insert((source.slot, access.through)) {
                 ensure!(
-                    labels.next() == Some(&self.f.bindings[source.slot].label),
+                    labels.next()
+                        == Some(&crate::steps::audit::borrowed_name(
+                            &self.f.bindings[source.slot].label,
+                            access.through
+                        )),
                     "missing or wrong result owner"
                 );
             }
@@ -112,9 +116,13 @@ impl Application<'_> {
             ResultForm::Mutable => matches!(result, Kind::Mutable(_)),
             ResultForm::Converted => converted,
             ResultForm::Into(x) => view.is_some_and(|b| *x == b.label && b.ty == Kind::STRING),
-            ResultForm::Through(x) => {
-                view.is_some_and(|b| *x == b.label && b.ty == Kind::Shared(Ground::String))
-            }
+            ResultForm::Through(x) => view.is_some_and(|b| {
+                *x == b.label
+                    && matches!(
+                        b.ty,
+                        Kind::Shared(Ground::String) | Kind::Mutable(Ground::String)
+                    )
+            }),
             ResultForm::Original => {
                 matches!(result, Kind::Shared(_)) && view.is_none() && !converted
             }

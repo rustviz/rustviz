@@ -313,6 +313,9 @@ fn losses(f: &Function, h: &History) -> Result<()> {
             }
         }
         conflicts.sort_by_key(|p| p.0);
+        // Several selected operands can reborrow one mutable
+        // pointer. Its original issue still has just one loss.
+        conflicts.dedup();
         ensure!(value.conflicts == conflicts, "wrong conflicts");
         let parent = first.and_then(|(_, issue, _)| {
             matches!(value.origin, Origin::Issue(head) if head != issue).then_some(issue)

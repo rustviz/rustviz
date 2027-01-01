@@ -568,6 +568,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // Match the origin link on a reference stroke to the arrow
     // that delivered the result, including when a later name is a copy.
     let mut string_inputs = BTreeSet::new();
+    let mut mutable_strings = BTreeSet::new();
     let mut slices = BTreeSet::new();
     let mut labels = BTreeSet::new();
     for mark in group
@@ -580,6 +581,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let d = caption(mark, source);
         if d.items[0].text.starts_with(&format!("{name}: &String,")) {
             string_inputs.insert(slot);
+        } else if d.items[0].text.starts_with(&format!("{name}: &mut String,")) {
+            mutable_strings.insert(slot);
         } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
             slices.insert(slot);
         }
@@ -703,8 +706,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             assert!(returns.slices.contains(slot));
             assert_eq!(d.pieces.len(), 3);
             assert!(group.children().any(|arrow| {
-                arrow.attribute("data-rv-event") == Some("copy")
-                    && string_inputs.contains(arrow.attribute("data-rv-var").unwrap())
+                let from = arrow.attribute("data-rv-var").unwrap_or("");
+                let shared = match arrow.attribute("data-rv-event") {
+                    Some("copy") => string_inputs.contains(from),
+                    Some("borrow") => mutable_strings.contains(from)
+                        && !exclusive_issues.contains(&caption(arrow, source).pieces[0][0]),
+                    _ => false,
+                };
+                shared
                     && arrow.attribute("data-rv-label") == Some(receiver)
                     && arrow.attribute("data-rv-to-label") == Some(call)
                     && arrow.attribute("data-rv-to") == mark.attribute("data-rv-var")

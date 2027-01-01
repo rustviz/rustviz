@@ -335,13 +335,12 @@ impl Reader<'_> {
                         self.take(" for ")?;
                         self.list(y)?;
                     } else if let Some(call) = &limit.signature {
-                        ensure!(
-                            limit.indirect && !limit.through && y.len() == 1,
-                            "invalid result obligation"
-                        );
+                        ensure!(limit.indirect && y.len() == 1, "invalid result obligation");
                         self.take(format!("By {call}’s signature, using "))?;
                         self.list(y)?;
-                        self.take(format!(" keeps {x} borrowed mutably"))?;
+                        self.take(" keeps ")?;
+                        self.target(x, limit.through)?;
+                        self.take(" borrowed mutably")?;
                     } else {
                         self.subject(x, limit.through)?;
                         self.take(if y.len() == 1 && !limit.indirect {
@@ -950,13 +949,13 @@ impl Reader<'_> {
                         && !joined
                         && !slice
                         && !c.slice_result
-                        && access.direct_shared(),
+                        && access.kind == BorrowKind::Shared,
                     "unexpected borrow for element"
                 );
                 self.take(call)?;
-                self.take(format!(
-                    " borrows {owner} immutably until Rust copies the element into "
-                ))?;
+                self.take(" borrows ")?;
+                self.target(owner, access.through)?;
+                self.take(" immutably until Rust copies the element into ")?;
                 self.take(name)?;
                 let BorrowDate::End(n) = c.until else {
                     bail!("delayed element copy")
@@ -965,7 +964,7 @@ impl Reader<'_> {
             }
             Receipt::Binding(x) | Receipt::Argument(x) => {
                 ensure!(!joined && still.is_none(), "borrow still required");
-                self.take(owner)?;
+                self.subject(owner, access.through)?;
                 if access.kind == BorrowKind::Mutable {
                     ensure!(
                         !slice && !c.slice_result && matches!(c.to, Receipt::Binding(_)),
@@ -995,7 +994,7 @@ impl Reader<'_> {
                 self.take(x)?;
                 self.borrow_date(c.until)?;
                 self.take(". While it’s borrowed, you can only read ")?;
-                self.take(owner)?;
+                self.target(owner, access.through)?;
                 self.take(" or borrow it immutably")
             }
             Receipt::Unused => {
@@ -1167,7 +1166,11 @@ impl Reader<'_> {
                     self.take(format!(", and here {spelling} means {by}"))?;
                 }
                 if let Some(why) = via {
-                    ensure!(!through, "indirect result conflict");
+                    ensure!(
+                        why.owners
+                            .contains(&crate::steps::audit::borrowed_name(owner, *through)),
+                        "result does not require this place"
+                    );
                     self.would_keep(why, name, old)?;
                 }
             }
@@ -1505,10 +1508,13 @@ impl Reader<'_> {
             } => {
                 use crate::steps::words::Readers;
                 ensure!(*joined || still.is_none(), "missing possible restriction");
-                ensure!(!as_slice || access.direct_shared(), "invalid slice operand");
+                ensure!(
+                    !as_slice || access.kind == BorrowKind::Shared,
+                    "invalid slice operand"
+                );
                 if let Some(c) = result {
                     ensure!(
-                        !access.through
+                        (!access.through || access.kind == BorrowKind::Shared)
                             && access.kind != BorrowKind::Reserved
                             && !closes
                             && !weakened
@@ -1609,9 +1615,13 @@ impl Reader<'_> {
                     }
                 }
             }
-            AfterCopy { owner, still } => {
+            AfterCopy {
+                owner,
+                access,
+                still,
+            } => {
                 self.take("Rust has copied the element, so ")?;
-                self.end(owner, Borrowing::SHARED, *still)?;
+                self.end(owner, *access, *still)?;
             }
             Returned {
                 call,

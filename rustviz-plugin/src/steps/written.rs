@@ -537,6 +537,23 @@ enum Supplier {
 }
 
 impl Reader<'_, '_> {
+    // A fresh shared issue has a dated edge of its own to the
+    // formal input. The place can be reached through a mutable
+    // reference. This is different from passing a mutable borrow.
+    fn shared_input(&self, e: &Expr) -> bool {
+        if self.supplier(e) == Supplier::Direct {
+            return true;
+        }
+        let base = match &e.form {
+            Form::Slice(inner) => inner,
+            _ => e,
+        };
+        matches!(&base.form, Form::Borrow { source, access, forward: None }
+            if access.through && access.kind == BorrowKind::Shared
+                && self.bindings[source.slot].ty.is_mutable_reference()
+                && matches!(base.ty, Kind::Shared(_)))
+    }
+
     fn supplier(&self, mut e: &Expr) -> Supplier {
         while e.ty.is_reference() {
             if e.ty.is_mutable_reference() {
@@ -1050,10 +1067,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
+                        // A discarded &v[i] also creates a private &*result
+                        // after the call. There is no receiver for that loan.
                         if matches!(
                             leaf.form,
                             Form::Borrow { .. } | Form::Share(_) | Form::Slice(_)
-                        ) {
+                        ) || matches!(leaf.form, Form::Call { path, .. }
+                        if self.file.snippet(path).starts_with('['))
+                        {
                             return Err((Expression, e.span));
                         }
                     }
@@ -1501,10 +1522,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 {
                     return Err((MutableSupplier, e.span));
                 }
-            } else if selected
-                .iter()
-                .any(|&i| self.supplier(&args[i]) == Supplier::ThroughMutable)
-            {
+            } else if selected.iter().any(|&i| !self.shared_input(&args[i])) {
                 return Err((MutableSupplier, e.span));
             }
             for arg in args {

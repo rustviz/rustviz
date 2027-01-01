@@ -467,7 +467,10 @@ impl Loans<'_> {
                                 bail!("invalid call")
                             };
                             ensure!(
-                                owners.contains(&f.bindings[o.owner].label),
+                                owners.contains(&crate::steps::audit::borrowed_name(
+                                    &f.bindings[o.owner].label,
+                                    o.through
+                                )),
                                 "missing invalidated owner"
                             );
                             // A conflict on an ancestor of a reborrow
@@ -634,7 +637,18 @@ impl Loans<'_> {
                                 };
                                 match c.via(supplier, &mut links)? {
                                     Some(call) if blocked && answer.demands.len() == 1 => {
-                                        ensure!(!access.through, "indirect result obligation");
+                                        // A shared result can keep an earlier mutable
+                                        // reborrow alive. A direct cause on the input
+                                        // itself could only be a mutable result here.
+                                        if access.through {
+                                            ensure!(
+                                                matches!(supplier, Origin::Result(_))
+                                                    && h.issues(&supplier)?.iter().any(|&head| {
+                                                        head != d.issue && self.keeps(head, d.issue)
+                                                    }),
+                                                "missing ancestor of result input"
+                                            );
+                                        }
                                         restriction.signature = Some(call);
                                         v.label.clone()
                                     }
@@ -946,13 +960,15 @@ impl Loans<'_> {
                         Holder::Element { call } => {
                             ensure!(
                                 call + 1 == l.after
-                                    && h.shared.results.get(&call).is_some_and(|v| v.contains(&k))
-                                    && access.direct_shared()
+                                    && h.shared.results.get(&call).is_some_and(|heads| heads
+                                        .iter()
+                                        .any(|&head| self.keeps(head, k)))
                                     && matches!(h.events[l.after].action,
                                         Action::Write { input: Input::From(j), .. } if call == j),
                                 "wrong end after element copy"
                             );
                             let claim = Claim::AfterCopy {
+                                access,
                                 owner: label,
                                 still,
                             };

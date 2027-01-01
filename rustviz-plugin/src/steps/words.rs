@@ -374,7 +374,7 @@ impl Borrowing {
             BorrowedPlace::Binding
         }
     }
-    fn target(self, owner: &str) -> String {
+    pub(super) fn target(self, owner: &str) -> String {
         self.place().label(owner)
     }
 }
@@ -757,6 +757,7 @@ pub enum Claim {
         still: Option<Remaining>,
     },
     AfterCopy {
+        access: Borrowing,
         owner: String,
         still: Option<Remaining>,
     },
@@ -1138,7 +1139,12 @@ impl Line {
                             )
                         } else if let Some(call) = &restriction.signature {
                             format!(
-                                "By {call}’s signature, using {by} keeps {what} borrowed mutably"
+                                "By {call}’s signature, using {by} keeps {} borrowed mutably",
+                                Borrowing {
+                                    through,
+                                    kind: *kind
+                                }
+                                .target(owner)
                             )
                         } else {
                             let how = if restriction.indirect || keep.len() > 1 {
@@ -1395,7 +1401,7 @@ impl Claim {
                     let sent = match to {
                     Receipt::Element(name) => {
                         let BorrowDate::End(line) = until else { unreachable!("element copy across a choice") };
-                        return format!("{call} borrows {owner} immutably until Rust copies the element into {name} on L{line}.");
+                        return format!("{call} borrows {} immutably until Rust copies the element into {name} on L{line}.",access.target(owner));
                     }
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
@@ -1422,7 +1428,9 @@ impl Claim {
                     if access.kind == BorrowKind::Mutable {
                         return format!("{owner} is borrowed mutably by {call}. {what} {sent}{date}.");
                     }
-                    return format!("{owner} is borrowed immutably{how} by {call}. {what} {sent}{date}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
+                    let what_is_borrowed = subject(owner, access.through);
+                    let target = access.target(owner);
+                    return format!("{what_is_borrowed} is borrowed immutably{how} by {call}. {what} {sent}{date}. While it’s borrowed, you can only read {target} or borrow it immutably.");
                 }
                 let target = access.target(owner);
                 if *weakened {
@@ -1464,9 +1472,9 @@ impl Claim {
                 }
                 text
             }
-            AfterCopy { owner, still } => format!(
+            AfterCopy { owner, access, still } => format!(
                 "Rust has copied the element, so {}",
-                end_of_borrow(owner, Borrowing::SHARED, *still)
+                end_of_borrow(owner, *access, *still)
             ),
             Returned {
                 call,
