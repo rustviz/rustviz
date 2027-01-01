@@ -2,7 +2,7 @@
 //! separately, by the operand at each selected position in replay.
 use super::*;
 mod claims;
-use crate::steps::words::{Continuation, Ground, Receipt, ResultForm};
+use crate::steps::words::{BorrowDate, Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {
     // Recover the disposition by looking for the consumer. The calls
@@ -142,18 +142,28 @@ impl Contract {
                             .ends
                             .iter()
                             .find(|end| end.issue == k)
-                            .context("untimed argument")?
-                            .last()
-                            .context("argument ends at branch entry")?
-                            .after;
+                            .context("untimed argument")?;
+                        let at = end.at(&h.turns);
                         ensure!(
-                            end < i || !matches!(to, Receipt::Unused),
+                            at.0 < i || !matches!(to, Receipt::Unused),
                             "discard prolonged a borrow"
                         );
+                        let (until, mark) = if let Some(t) =
+                            h.turns.iter().find(|t| t.start > i && t.start <= at.0)
+                        {
+                            let test = t.fork.test;
+                            (BorrowDate::AtChoice { line: test.first }, test)
+                        } else {
+                            let last = end.last().context("missing intervening test")?.after;
+                            (
+                                BorrowDate::End(h.events[last].row),
+                                Self::last_token(file, f, h, last)?,
+                            )
+                        };
                         let continuation = Continuation {
                             slice_result: shared.slices.contains(&i),
                             to: to.clone(),
-                            until: h.events[end].row,
+                            until,
                         };
                         let claim = Claim::CallBorrow {
                             joined: false,
@@ -170,7 +180,7 @@ impl Contract {
                         let word = Sentence::event(k, claim, source.token)
                             .to(Some(*path))
                             .to(target)
-                            .to(Some(Self::last_token(file, f, h, end)?));
+                            .to(Some(mark));
                         ensure!(
                             self.extended.insert(k, word).is_none(),
                             "shared argument site"

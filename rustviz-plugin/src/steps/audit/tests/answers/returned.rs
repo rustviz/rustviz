@@ -411,7 +411,7 @@ fn a_static_result_does_not_extend_the_input_borrow() {
             *result = Some(Continuation {
                 slice_result: false,
                 to: Receipt::Binding("a".into()),
-                until: 10,
+                until: crate::steps::words::BorrowDate::End(10),
             });
         },
         "Its result goes to a, so this borrow ends on L10.",
@@ -505,8 +505,9 @@ fn the_incoming_arrow_needs_the_last_use_through_the_result() {
                 panic!()
             };
             let c = result.as_mut().unwrap();
-            assert_eq!(c.until, 11);
-            c.until = 10;
+            use crate::steps::words::BorrowDate;
+            assert_eq!(c.until, BorrowDate::End(11));
+            c.until = BorrowDate::End(10);
         },
         "goes to current, so this borrow ends on L10.",
         "wrong adjustment or date through result",

@@ -450,13 +450,15 @@ impl States {
         }
         if b.ty.is_reference() {
             use crate::steps::words::Obstruction;
-            let mut groups = Vec::<(Obstruction, usize)>::new();
+            let mut groups = Vec::<(Obstruction, usize, Vec<Site>)>::new();
             let mut pieces = vec![];
+            let mut result = None;
             let count = 1 + rest.len();
             for i in std::iter::once(&*interval).chain(rest.iter()) {
                 let Claim::AtBreak(
                     Line::Invalid {
                         cause,
+                        via,
                         line,
                         owner,
                         through,
@@ -467,6 +469,9 @@ impl States {
                 else {
                     continue;
                 };
+                if let Some(supplier) = via {
+                    result.get_or_insert_with(|| supplier.clone());
+                }
                 for &site in &i.word.pieces {
                     if !pieces.contains(&site) {
                         pieces.push(site);
@@ -474,7 +479,7 @@ impl States {
                 }
                 let index = groups
                     .iter()
-                    .position(|(g, _)| g.owner == *owner && g.through == *through)
+                    .position(|(g, ..)| g.owner == *owner && g.through == *through)
                     .unwrap_or_else(|| {
                         groups.push((
                             Obstruction {
@@ -484,10 +489,20 @@ impl States {
                                 possible: false,
                             },
                             0,
+                            Vec::new(),
                         ));
                         groups.len() - 1
                     });
-                let (o, n) = &mut groups[index];
+                let (o, n, evidence) = &mut groups[index];
+                if via.is_some() {
+                    // Each base opens its own group, even when another
+                    // arm mentions its issue as a second input.
+                    for &s in &i.word.pieces[i.word.pieces.len() - 3..] {
+                        if !evidence.contains(&s) {
+                            evidence.push(s);
+                        }
+                    }
+                }
                 *n += 1;
                 let cause = cause.phrase_key();
                 if let Some((_, dates)) = o.causes.iter_mut().find(|(k, _)| k == cause) {
@@ -497,9 +512,15 @@ impl States {
                 }
             }
             if !groups.is_empty() {
+                if result.is_some() {
+                    pieces.retain(|s| !groups.iter().any(|(_, _, group)| group.contains(s)));
+                    for (_, _, evidence) in &groups {
+                        pieces.extend_from_slice(evidence);
+                    }
+                }
                 let obstacles = groups
                     .into_iter()
-                    .map(|(mut o, n)| {
+                    .map(|(mut o, n, _)| {
                         o.possible = n < count;
                         for (_, lines) in &mut o.causes {
                             lines.sort_unstable();
@@ -511,6 +532,7 @@ impl States {
                     .collect();
                 let claim = joined(Join::InvalidOnWays {
                     name: b.label.clone(),
+                    via: result,
                     obstacles,
                     moves: self.dates(),
                     empty: self.empty,

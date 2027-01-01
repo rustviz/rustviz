@@ -528,6 +528,7 @@ pub enum Notice {
     ChosenUse,
     ChosenLocal,
     ExistingReference,
+    ChosenResult,
     UnitArgument,
     FormatArgument,
     VectorRepeat,

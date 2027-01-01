@@ -189,15 +189,27 @@ impl Application<'_> {
                 .through_use
                 .get(&holder)
                 .context("missing end through result")?;
+            // Check the first test for which this operand is still
+            // required, from the independently dated uses of the result.
+            let test = h
+                .turns
+                .iter()
+                .find(|t| t.start > saved.call && (t.start, t.fork.test.end) <= end)
+                .map(|t| t.fork.test);
+            let (expected, last) = match test {
+                Some(site) => (BorrowDate::AtChoice { line: site.first }, site),
+                None => {
+                    ensure!(end.1 == usize::MAX, "result borrow lost on entry");
+                    (
+                        BorrowDate::End(h.date(end)?.0),
+                        Contract::last_token(self.file, self.f, h, end.0)?,
+                    )
+                }
+            };
             ensure!(
-                c.slice_result == h.shared.slices.contains(&saved.call)
-                    && c.until == h.date(end)?.0,
+                c.slice_result == h.shared.slices.contains(&saved.call) && c.until == expected,
                 "wrong adjustment or date through result"
             );
-            // The end can be an inspection at the target or the
-            // completion of the same call. One link then suffices.
-            ensure!(end.1 == usize::MAX, "result borrow lost on entry");
-            let last = Contract::last_token(self.file, self.f, h, end.0)?;
             let mut links = vec![source.token, path];
             links.extend(to);
             if !links.contains(&last) {

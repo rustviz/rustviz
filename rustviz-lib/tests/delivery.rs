@@ -759,6 +759,13 @@ fn accounting(
             assert!(gap(r, "r", 8) && !gap(r, "r", 13) && gap(r, "r", 18));
             assert!(r.gaps.iter().all(|g| g.name != "r" || g.row >= 8));
         }
+        "optional_print" => {
+            assert_eq!(
+                rv.inventory()[2].notice,
+                Some(rustviz_lib::Notice::ChosenResult)
+            );
+            assert!(gap(r, "t", 11) && !gap(r, "t", 12));
+        }
         "previous_address" => {
             assert!(!gap(r, "r", 10) && gap(r, "r", 11));
             assert_eq!(
@@ -3346,6 +3353,26 @@ fn moves_and_omissions_reach_the_library() {
             "choose_title",
             include_str!("../../rustviz-plugin/steps/62/choose_title.rs"),
             (1, 0, 0),
+        ),
+        (
+            "optional_print",
+            include_str!("../../rustviz-plugin/steps/63/optional_print.rs"),
+            (2, 0, 1),
+        ),
+        (
+            "one_heading",
+            include_str!("../../rustviz-plugin/steps/63/one_heading.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "after_change",
+            include_str!("../../rustviz-plugin/steps/63/after_change.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "fixed_caption",
+            include_str!("../../rustviz-plugin/steps/63/fixed_caption.rs"),
+            (2, 0, 0),
         ),
         (
             "two_positions",

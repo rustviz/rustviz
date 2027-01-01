@@ -810,7 +810,9 @@ impl Loans<'_> {
                         ensure!(
                             access.kind != BorrowKind::Reserved
                                 && reference.slot == r.slot
-                                && matches!(reference.origin, Origin::Issue(head) if self.keeps(head,k))
+                                && h.issues(&reference.origin)?
+                                    .iter()
+                                    .any(|&head| self.keeps(head, k))
                                 && r.receipt < t.start
                                 && !r.uses.is_empty()
                                 && r.uses.windows(2).all(|pair| pair[0].start < pair[1].start),

@@ -423,12 +423,21 @@ pub enum ResultForm {
     Converted,
 }
 
+/// The input arrow precedes any choice that can change its last use.
+/// In that case the separate end marks give the dates on each path.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum BorrowDate {
+    End(usize),
+    AtChoice { line: usize },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Continuation {
     /// The caller converts a returned &String before delivering it.
     pub slice_result: bool,
     pub to: Receipt,
-    pub until: usize,
+    pub until: BorrowDate,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -501,6 +510,20 @@ pub struct WouldKeep {
     pub owners: Vec<String>,
 }
 
+impl WouldKeep {
+    fn sentence(&self, name: &str, old: bool) -> String {
+        let what = if old { "that value" } else { name };
+        let prefix = match &self.signature {
+            Some(call) => format!(" By {call}’s signature, using"),
+            None => " Using".into(),
+        };
+        format!(
+            "{prefix} {what} would keep {} borrowed.",
+            conjunction(&self.owners)
+        )
+    }
+}
+
 /// One explanation at an insertion point. The accompanying
 /// permissions determine which edits the explanation can offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -565,6 +588,8 @@ pub enum Join {
     },
     InvalidOnWays {
         name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        via: Option<WouldKeep>,
         obstacles: Vec<Obstruction>,
         moves: Vec<usize>,
         empty: bool,
@@ -885,6 +910,7 @@ impl Join {
             }
             InvalidOnWays {
                 name,
+                via,
                 obstacles,
                 moves,
                 empty,
@@ -923,7 +949,14 @@ impl Join {
                 } else {
                     " here"
                 };
-                format!("{text}, {}{here}.", unavailable(name, allowed))
+                if let Some(why) = via {
+                    let old = allowed.offers_assignment();
+                    let suffix = if old { "’s old value" } else { here };
+                    let detail = why.sentence(name, old);
+                    format!("{text}, so you can’t use {name}{suffix}.{detail}")
+                } else {
+                    format!("{text}, {}{here}.", unavailable(name, allowed))
+                }
             }
             MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),
             MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),
@@ -1120,17 +1153,9 @@ impl Line {
                     ),
                 };
                 let old = via.is_some() && allowed.offers_assignment();
-                let detail = via.as_ref().map_or_else(String::new, |why| {
-                    let what = if old { "that value" } else { name };
-                    let prefix = match &why.signature {
-                        Some(call) => format!(" By {call}’s signature, using"),
-                        None => " Using".into(),
-                    };
-                    format!(
-                        "{prefix} {what} would keep {} borrowed.",
-                        conjunction(&why.owners)
-                    )
-                });
+                let detail = via
+                    .as_ref()
+                    .map_or_else(String::new, |why| why.sentence(name, old));
                 let mut sentence = format!("{change}, so you can’t use {name}");
                 if old {
                     sentence.push_str("’s old value");
@@ -1308,7 +1333,10 @@ impl Claim {
                 }) = result
                 {
                     let sent = match to {
-                        Receipt::Element(name) => return format!("{call} borrows {owner} immutably until Rust copies the element into {name} on L{until}."),
+                    Receipt::Element(name) => {
+                        let BorrowDate::End(line) = until else { unreachable!("element copy across a choice") };
+                        return format!("{call} borrows {owner} immutably until Rust copies the element into {name} on L{line}.");
+                    }
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
                         Receipt::Unused if *joined => {
@@ -1327,10 +1355,14 @@ impl Claim {
                     } else {
                         "Its result"
                     };
+                    let date = match until {
+                        BorrowDate::End(row) => format!(", so this borrow ends on L{row}"),
+                        BorrowDate::AtChoice { line } => format!(". The borrow is still active at the test on L{line}"),
+                    };
                     if access.kind == BorrowKind::Mutable {
-                        return format!("{owner} is borrowed mutably by {call}. {what} {sent}, so this borrow ends on L{until}.");
+                        return format!("{owner} is borrowed mutably by {call}. {what} {sent}{date}.");
                     }
-                    return format!("{owner} is borrowed immutably{how} by {call}. {what} {sent}, so this borrow ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
+                    return format!("{owner} is borrowed immutably{how} by {call}. {what} {sent}{date}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
                 }
                 let target = access.target(owner);
                 if *weakened {
@@ -1697,6 +1729,7 @@ pub enum Notice {
     ChosenUse,
     ChosenLocal,
     ExistingReference,
+    ChosenResult,
     UnitArgument,
     FormatArgument,
     VectorRepeat,
@@ -1759,6 +1792,7 @@ impl Notice {
             Self::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
             Self::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
             Self::ExistingReference => "an arm passes on an existing reference",
+Self::ChosenResult => "an arm of the choice supplies a reference returned by a call",
             Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Self::FormatArgument => "this version needs a variable name for each formatting argument",
             Self::VectorRepeat => "this version doesn’t show `vec![value; count]`",

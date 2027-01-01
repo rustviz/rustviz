@@ -191,6 +191,7 @@ fn joined(
         }
         Join::InvalidOnWays {
             name,
+            via,
             obstacles,
             moves,
             empty,
@@ -204,13 +205,19 @@ fn joined(
                 match line {
                     Line::Invalid {
                         name: r,
-                        via: None,
+                        via: why,
                         owner,
                         through,
                         cause,
                         line,
                         ..
-                    } if r == name => {
+                    } if r == name && why == via => {
+                        if let Some(result) = via {
+                            ensure!(
+                                !through && result.owners.contains(owner),
+                                "unrelated owner of a result"
+                            );
+                        }
                         let (count, witnesses) = evidence.entry((owner, *through)).or_default();
                         *count += 1;
                         let clause = match cause {

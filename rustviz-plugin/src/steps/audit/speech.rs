@@ -4,9 +4,9 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Continuation, Delivery, Exit, Ground,
-    Hidden, Join, Line, Pointee, Product, ReadFor, Receipt, Referent, Restriction, ResultForm,
-    Supply, To, WriteFrom,
+    Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, Change, Continuation, Delivery,
+    Exit, Ground, Hidden, Join, Line, Pointee, Product, ReadFor, Receipt, Referent, Restriction,
+    ResultForm, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -726,6 +726,25 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn would_keep(
+        &mut self,
+        why: &crate::steps::words::WouldKeep,
+        name: &str,
+        old: bool,
+    ) -> Result<()> {
+        if let Some(call) = &why.signature {
+            self.take(". By ")?;
+            self.take(call)?;
+            self.take("’s signature, using ")?;
+        } else {
+            self.take(". Using ")?;
+        }
+        self.take(if old { "that value" } else { name })?;
+        self.take(" would keep ")?;
+        self.list(&why.owners)?;
+        self.take(" borrowed")
+    }
+
     fn joined(&mut self, join: &Join, allowed: Permissions, hidden: bool) -> Result<()> {
         match join {
             Join::EitherOwner {
@@ -765,6 +784,7 @@ impl Reader<'_> {
             }
             Join::InvalidOnWays {
                 name,
+                via,
                 obstacles,
                 moves,
                 empty,
@@ -801,7 +821,13 @@ impl Reader<'_> {
                     }
                 }
                 self.take(format!(", so you can’t use {name}"))?;
-                if !hidden && !self.offer(" until you assign it a new value", allowed)? {
+                if let Some(why) = via {
+                    let old = self.offer("’s old value", allowed)?;
+                    if !hidden && !old {
+                        self.take(" here")?;
+                    }
+                    self.would_keep(why, name, old)?;
+                } else if !hidden && !self.offer(" until you assign it a new value", allowed)? {
                     self.take(" here")?;
                 }
             }
@@ -838,6 +864,20 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn borrow_date(&mut self, date: BorrowDate) -> Result<()> {
+        let line = match date {
+            BorrowDate::End(n) => {
+                self.take(", so this borrow ends on L")?;
+                n
+            }
+            BorrowDate::AtChoice { line } => {
+                self.take(". The borrow is still active at the test on L")?;
+                line
+            }
+        };
+        self.take(line.to_string())
+    }
+
     fn continuing(
         &mut self,
         c: &Continuation,
@@ -863,7 +903,10 @@ impl Reader<'_> {
                     " borrows {owner} immutably until Rust copies the element into "
                 ))?;
                 self.take(name)?;
-                self.take(format!(" on L{}", c.until))
+                let BorrowDate::End(n) = c.until else {
+                    bail!("delayed element copy")
+                };
+                self.take(format!(" on L{n}"))
             }
             Receipt::Binding(x) | Receipt::Argument(x) => {
                 ensure!(!joined && still.is_none(), "borrow still required");
@@ -877,8 +920,7 @@ impl Reader<'_> {
                         " is borrowed mutably by {call}. Its result goes to "
                     ))?;
                     self.take(x)?;
-                    self.take(", so this borrow ends on L")?;
-                    return self.take(c.until.to_string());
+                    return self.borrow_date(c.until);
                 }
                 self.take(" is borrowed immutably")?;
                 if slice {
@@ -896,8 +938,7 @@ impl Reader<'_> {
                     " is passed to "
                 })?;
                 self.take(x)?;
-                self.take(", so this borrow ends on L")?;
-                self.take(c.until.to_string())?;
+                self.borrow_date(c.until)?;
                 self.take(". While it’s borrowed, you can only read ")?;
                 self.take(owner)?;
                 self.take(" or borrow it immutably")
@@ -1072,17 +1113,7 @@ impl Reader<'_> {
                 }
                 if let Some(why) = via {
                     ensure!(!through, "indirect result conflict");
-                    if let Some(call) = &why.signature {
-                        self.take(". By ")?;
-                        self.take(call)?;
-                        self.take("’s signature, using ")?;
-                    } else {
-                        self.take(". Using ")?;
-                    }
-                    self.take(if old { "that value" } else { name })?;
-                    self.take(" would keep ")?;
-                    self.list(&why.owners)?;
-                    self.take(" borrowed")?;
+                    self.would_keep(why, name, old)?;
                 }
             }
         }
@@ -1660,6 +1691,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
         Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
         Notice::ExistingReference => "an arm passes on an existing reference",
+Notice::ChosenResult => "an arm of the choice supplies a reference returned by a call",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",

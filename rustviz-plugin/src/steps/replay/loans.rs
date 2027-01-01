@@ -1672,8 +1672,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         for (turn, visit) in self.visits.iter().enumerate() {
             let test = visit.first.checked_sub(1).ok_or(Error::Choices)?;
             for (&l, c) in &self.carriers {
-                if let (Some(id), Origin::Issue(_)) = (c.receipt, c.origin) {
-                    if c.live(test) && self.live.across(l, self.path[test]) {
+                if let Some(id) = c.receipt {
+                    if !c.origin.issues(&h.shared.results).is_empty()
+                        && c.live(test)
+                        && self.live.across(l, self.path[test])
+                    {
                         h.shared.carried.insert(id, turn);
                     }
                 }

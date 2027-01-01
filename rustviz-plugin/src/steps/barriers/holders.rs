@@ -156,6 +156,11 @@ impl<'tcx> Search<'_, 'tcx> {
                 if self.local(rhs).is_some() && self.types.expr_ty(rhs).is_ref() {
                     self.record(rhs.span, ExistingReference);
                     blocked = true
+                } else if matches!(rhs.kind, E::Call(..) | E::MethodCall(..))
+                    && self.types.expr_ty(rhs).is_ref()
+                {
+                    self.record(rhs.span, ChosenResult);
+                    blocked = true
                 } else if let E::AddrOf(hir::BorrowKind::Ref, _, place) = rhs.kind {
                     if self.local(place).is_some_and(|x| !self.inputs.contains(&x)) {
                         self.record(rhs.span, ChosenLocal);

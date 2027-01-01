@@ -77,6 +77,19 @@ fn distinguish_a_second_call_from_a_different_source() {
 }
 
 #[test]
+fn an_arm_returning_a_reference_links_the_call_on_that_arm() {
+    examples(
+        "63/optional_print",
+        include_str!("../63/optional_print.rs"),
+        &[
+            ("first", "", ""),
+            ("show", "", ""),
+            ("choose", "ChosenResult", "first(&a)"),
+        ],
+    );
+}
+
+#[test]
 fn an_inner_choice_can_still_be_in_result_position() {
     examples(
         "49/call_positions",

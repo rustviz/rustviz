@@ -42,6 +42,50 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
     });
 }
 
+#[test]
+fn a_result_needs_each_input_at_the_choice_and_on_every_arm() {
+    refused(
+        "63/one_heading",
+        "calendar",
+        |_, h| {
+            assert_eq!(h.shared.carried.remove(&11), Some(0));
+            None
+        },
+        "wrong needs at dispatch",
+    );
+    refused(
+        "63/one_heading",
+        "calendar",
+        |v, h| {
+            if v == 1 {
+                let [a, b] = h.shared.ends.as_mut_slice() else {
+                    panic!()
+                };
+                assert_eq!((a.issue, b.issue), (3, 6));
+                let End::Entry { departed, .. } = &mut b.point else {
+                    panic!()
+                };
+                let [last] = departed.as_mut_slice() else {
+                    panic!()
+                };
+                assert_eq!(last.uses.len(), 2);
+                last.uses.pop();
+            }
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        "63/one_heading",
+        "calendar",
+        |_, h| {
+            assert!(h.shared.contributing.get_mut(&10).unwrap().remove(&6));
+            None
+        },
+        "wrong operands contributing to result",
+    );
+}
+
 const SAMPLE: &str = "43/one_visit";
 
 #[test]

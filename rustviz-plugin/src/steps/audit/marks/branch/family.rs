@@ -384,10 +384,12 @@ impl Arrivals<'_> {
         let mut links = vec![];
         let mut dates = BTreeSet::new();
         let mut lifetime = false;
+        let mut result = None;
+        let mut by_base = BTreeMap::<_, Vec<Site>>::new();
         for &(bit, w) in &self.reasons {
             match line(w)? {
                 Line::Invalid {
-                    via: None,
+                    via,
                     name,
                     owner,
                     cause,
@@ -400,8 +402,16 @@ impl Arrivals<'_> {
                             && reference(&binding.ty)
                             && self.state == Access::None
                             && hidden == &self.winner
-                            && w.sites.len() == 4 + usize::from(self.winner.is_some()),
+                            && if via.is_some() {
+                                w.sites.len() >= 5 + usize::from(self.winner.is_some())
+                            } else {
+                                w.sites.len() == 4 + usize::from(self.winner.is_some())
+                            },
                         "wrong unusable reference"
+                    );
+                    ensure!(
+                        *result.get_or_insert(via) == via,
+                        "different sources for one result"
                     );
                     let key = (owner.as_str(), *through);
                     let (support, reasons) = conflicts.entry(key).or_insert_with(|| {
@@ -415,7 +425,22 @@ impl Arrivals<'_> {
                     } else {
                         reasons.push((k, BTreeSet::from([*line])));
                     }
-                    for &s in &w.sites {
+                    let first = if via.is_some() {
+                        let (prefix, proof) = w.sites.split_at(w.sites.len() - 3);
+                        let marks = by_base.entry(key).or_default();
+                        if marks.is_empty() {
+                            marks.extend_from_slice(proof);
+                        } else {
+                            ensure!(marks[..2] == proof[..2], "different issue at one base");
+                            if !marks.contains(&proof[2]) {
+                                marks.push(proof[2]);
+                            }
+                        }
+                        prefix
+                    } else {
+                        &w.sites[..]
+                    };
+                    for &s in first {
                         if !links.contains(&s) {
                             links.push(s);
                         }
@@ -454,6 +479,10 @@ impl Arrivals<'_> {
             ensure!(dates.is_empty(), "restriction in place of an obstacle");
             let mut obstacles = Vec::new();
             for (owner, through) in order {
+                if let Some(marks) = by_base.remove(&(owner, through)) {
+                    links.retain(|s| *s != marks[1]);
+                    links.extend(marks);
+                }
                 let (ways, mut reasons) = conflicts.remove(&(owner, through)).unwrap();
                 reasons.sort_by_key(|(_, rows)| rows.first().copied());
                 obstacles.push(crate::steps::words::Obstruction {
@@ -468,6 +497,7 @@ impl Arrivals<'_> {
             }
             let claim = self.joined(Join::InvalidOnWays {
                 name: binding.label.clone(),
+                via: result.cloned().flatten(),
                 obstacles,
                 empty: self.loss.empty != 0,
                 moves: self.loss.dates(),

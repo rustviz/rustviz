@@ -1655,15 +1655,57 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                     && issues.get(s).is_some_and(|sites| sites.contains(&issue[0]))
                             })
                         };
+                        // The result site and the other required issues
+                        // precede the declaration and issue of each base
+                        // that has a conflict on a reaching alternative.
+                        let at_result = results.get(&links[0]);
+                        if let Some((call, kept)) = at_result {
+                            let owners = kept.as_ref().expect("missing required owners");
+                            let old = !fixed && other.is_none();
+                            let value = if old { "that value" } else { label };
+                            let suffix = if old {
+                                "’s old value"
+                            } else if other.is_none() {
+                                " here"
+                            } else {
+                                ""
+                            };
+                            let prefix = using(call, links[0][0]);
+                            let expected = format!(", so you can’t use {label}{suffix}.{prefix} {value} would keep {owners} borrowed.");
+                            assert!(sentence.contains(&expected), "{sentence} {expected}");
+                            links = &links[1..];
+                            while !links.is_empty() && !pair(links) {
+                                let [issue] = links[0][..] else {
+                                    panic!("missing result loan")
+                                };
+                                assert!(issues.values().any(|list| list.contains(&issue)));
+                                let point = source.bytes(issue);
+                                assert!(!path.contains(&point));
+                                path.push(point);
+                                links = &links[1..];
+                            }
+                        } else {
+                            assert!(!sentence.contains(" would keep "));
+                        }
                         while !links.is_empty() {
                             assert!(pair(links), "{sentence} {links:?}");
                             let issue = links[1][0];
                             let issued = source.bytes(issue);
-                            assert!(path.contains(&issued), "{name} {sentence}");
                             let was_mutable = exclusive_issues.contains(&issue);
                             let phrase = clauses.next().expect("a reason on every named base");
-                            if branching && !was_mutable && !phrase.starts_with("What ") {
-                                assert_eq!(path, [issued.clone()]);
+                            if at_result.is_some() {
+                                assert!(!was_mutable && !path.contains(&issued));
+                                let (_, owner, ..) = headers
+                                    .values()
+                                    .find(|(_, _, t, ..)| *t == links[0][0])
+                                    .unwrap();
+                                assert!(phrase.starts_with(&format!("{owner} ")), "{phrase}");
+                                path.push(issued.clone());
+                            } else {
+                                assert!(path.contains(&issued), "{name} {sentence}");
+                                if !was_mutable && !phrase.starts_with("What ") {
+                                    assert_eq!(path, [issued.clone()]);
+                                }
                             }
                             links = &links[2..];
                             let n = (0..links.len())
@@ -1989,6 +2031,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     | Notice::ChosenUse
                     | Notice::ChosenLocal
                     | Notice::ExistingReference
+                    | Notice::ChosenResult
                     | Notice::UnitArgument
                     | Notice::FormatArgument
                     | Notice::VectorRepeat
@@ -2125,6 +2168,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::ChosenUse => "this version needs just one function call after the choice, taking only the chosen reference",
             Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
             Notice::ExistingReference => "an arm passes on an existing reference",
+Notice::ChosenResult => "an arm of the choice supplies a reference returned by a call",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Notice::FormatArgument => "this version needs a variable name for each formatting argument",
             Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",

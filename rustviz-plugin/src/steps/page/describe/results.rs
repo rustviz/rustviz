@@ -1,7 +1,7 @@
 //! One return supplies one value, even when several argument
 //! lifetimes reach it. Link each of the selected positions.
 use super::*;
-use crate::steps::words::{Continuation, Receipt, ResultForm};
+use crate::steps::words::{BorrowDate, Continuation, Receipt, ResultForm};
 
 // A call owns the signs on arrows into it. Prefer the last of
 // those arrows. If the only named operand was passed through a
@@ -111,7 +111,8 @@ impl Book<'_> {
         let (name, path) = &self.body.calls[&call];
         let mut links = vec![];
         let readers = self.readers(issue, call, &mut links);
-        let end = self.h.shared.ends[self.until[&issue]].last();
+        let release = &self.h.shared.ends[self.until[&issue]];
+        let end = release.last();
         let result = self
             .h
             .shared
@@ -120,13 +121,23 @@ impl Book<'_> {
             .filter(|ks| ks.contains(&issue))
             .map(|_| {
                 let (to, target) = self.receipt_of(call);
-                let end = end.expect("reference result on one path").after;
                 links.extend(target);
-                links.push(last_use(self.f, self.h, end));
+                let until = if let Some(turn) = self.h.turns.iter().find(|t| {
+                    call < t.start && (t.start, t.fork.test.end) <= release.at(&self.h.turns)
+                }) {
+                    links.push(turn.fork.test);
+                    BorrowDate::AtChoice {
+                        line: turn.fork.test.first,
+                    }
+                } else {
+                    let after = end.expect("no intervening dispatch").after;
+                    links.push(last_use(self.f, self.h, after));
+                    BorrowDate::End(self.h.events[after].row)
+                };
                 Continuation {
                     slice_result: self.h.shared.slices.contains(&call),
                     to,
-                    until: self.h.events[end].row,
+                    until,
                 }
             });
         let Borrow { access, .. } = self.h.events[issue].action else {

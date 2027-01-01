@@ -202,8 +202,13 @@ impl<'tcx> Index<'_, 'tcx> {
                         different_source = true;
                     }
                 }
-            } else if self.types.expr_ty(v).is_ref() && self.name(v).is_some() {
-                self.add(ExistingReference, v.span);
+            } else if self.types.expr_ty(v).is_ref() {
+                let reason = match v.kind {
+                    E::MethodCall(..) | E::Call(..) => ChosenResult,
+                    _ if self.name(v).is_some() => ExistingReference,
+                    _ => continue,
+                };
+                self.add(reason, v.span);
                 different_source = true;
             }
         }

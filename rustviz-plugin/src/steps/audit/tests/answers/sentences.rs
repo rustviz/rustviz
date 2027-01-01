@@ -16,37 +16,75 @@ pub(super) fn altered(
         evidence(tcx, &file, &mut records, Trace::Page);
         let r = records.iter().find(|r| r.name == name).unwrap();
         let mut m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
-        let [c] = m.contracts.as_mut_slice() else {
-            panic!()
-        };
-        let words = c
-            .columns
-            .iter_mut()
-            .flat_map(|c| &mut c.changes)
-            .flat_map(|c| &mut c.words)
-            .chain(c.free.values_mut().map(|s| &mut s.word))
-            .chain(
-                c.transfers
-                    .values_mut()
-                    .flat_map(|t| t.sign.iter_mut().chain([&mut t.word])),
-            );
-        let mut found = false;
-        for word in words.filter(|w| {
-            w.fact == selected
-                || matches!((w.fact,selected), (Fact::Direct(k,_),Fact::Event(j)) if k==j)
-        }) {
-            edit(word);
-            let shown = word.claim.say();
-            assert!(shown.contains(text), "{shown}");
-            speech::check(&word.claim, &shown).unwrap();
-            found = true;
+        assert!(!m.visits.is_empty());
+        assert_eq!(m.contracts.len(), m.visits.len());
+        for (c, h) in m.contracts.iter_mut().zip(&m.visits) {
+            let words = c
+                .columns
+                .iter_mut()
+                .flat_map(|c| &mut c.changes)
+                .flat_map(|c| &mut c.words)
+                .chain(c.free.values_mut().map(|s| &mut s.word))
+                .chain(
+                    c.transfers
+                        .values_mut()
+                        .flat_map(|t| t.sign.iter_mut().chain([&mut t.word])),
+                );
+            let mut found = false;
+            for word in words.filter(|w| {
+                w.fact == selected
+                    || matches!((w.fact,selected), (Fact::Direct(k,_),Fact::Event(j)) if k==j)
+            }) {
+                edit(word);
+                let shown = word.claim.say();
+                assert!(shown.contains(text), "{shown}");
+                speech::check(&word.claim, &shown).unwrap();
+                found = true;
+            }
+            assert!(found, "missing fact {selected:?} in {name} of {example}");
+            let err = c
+                .check_sentences(&file, m.f, h, &m.reads_through)
+                .unwrap_err();
+            assert!(format!("{err:#}").contains(why), "{err:#}");
         }
-        assert!(found, "missing fact {selected:?} in {name} of {example}");
-        let err = c
-            .check_sentences(&file, m.f, &m.visits[0], &m.reads_through)
-            .unwrap_err();
-        assert!(format!("{err:#}").contains(why), "{err:#}");
     });
+}
+
+#[test]
+fn a_definite_date_on_one_arm_cannot_be_printed_above_the_choice() {
+    use crate::steps::words::BorrowDate;
+    altered(
+        "63/optional_print",
+        "show",
+        Fact::Event(2),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            assert_eq!(c.until, BorrowDate::AtChoice { line: 9 });
+            c.until = BorrowDate::End(10);
+        },
+        "so this borrow ends on L10.",
+        "wrong adjustment or date through result",
+    );
+    reject_word_change(
+        "63/after_change",
+        "using text would keep left and right borrowed.",
+        "using text would keep left borrowed.",
+    );
+    reject_word_change(
+        "63/after_change",
+        "right may have been reassigned on L13",
+        "right was reassigned on L13",
+    );
+    reject_word_change(
+        "63/optional_print",
+        "The borrow is still active at the test on L9.",
+        "The borrow is still active at the test on L10.",
+    );
 }
 
 #[test]
