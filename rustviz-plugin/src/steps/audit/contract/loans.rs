@@ -56,28 +56,18 @@ impl Loans<'_> {
         let b = &f.bindings[slot];
         let r = h.shared.references.get(&receipt).context("no supplier")?;
         ensure!(r.slot == slot, "wrong reference receipt");
-        let target = match r.origin {
-            Origin::Parameter(s) => {
-                let (Kind::Shared(base) | Kind::Mutable(base)) = &f.bindings[s].ty else {
-                    bail!("not a reference input")
-                };
-                links.push(f.bindings[s].token);
-                Referent::External(base.clone())
-            }
-            Origin::Literal => Referent::Literal,
-            Origin::Issue(k) => {
-                let root = *self
-                    .h
-                    .paths
-                    .get(&k)
-                    .and_then(|path| path.first())
-                    .context("no issue")?;
-                let v = &f.bindings[h.shared.loans[&root].owner];
-                links.push(v.token);
-                match &v.ty {
-                    Kind::Mutable(base) => Referent::External(base.clone()),
-                    _ => Referent::Local(v.label.clone()),
+        let target = if r.origin == Origin::Literal {
+            Referent::Literal
+        } else {
+            let s = *h.targets.get(&receipt).context("missing address")?;
+            let v = &f.bindings[s];
+            links.push(v.token);
+            match &v.ty {
+                Kind::Shared(base) | Kind::Mutable(base) if s < f.parameters => {
+                    Referent::External(base.clone())
                 }
+                Kind::Value(_) => Referent::Local(v.label.clone()),
+                _ => bail!("reference lacks an incoming or local object"),
             }
         };
         Ok(if matches!(b.ty, Kind::Mutable(_)) {
@@ -231,7 +221,8 @@ impl Loans<'_> {
             bail!("invalid issue")
         };
         links.extend([owner.token, source.token]);
-        let (cause, date, through) = match lost {
+        let mut activation = None;
+        let (cause, site, through) = match lost {
             Loss::Move(k) => {
                 let Action::Read {
                     source,
@@ -242,11 +233,10 @@ impl Loans<'_> {
                     bail!("missing move")
                 };
                 ensure!(source.slot == x, "wrong move");
-                links.push(source.token);
-                (Why::Move, h.events[k].row, false)
+                (Why::Move, source.token, false)
             }
             Loss::Replace(k) => {
-                let (row, target) = c.assignment(h, k)?;
+                let (_, target) = c.assignment(h, k)?;
                 ensure!(target.slot == x, "wrong replacement");
                 let source = h.shared.loans[&issue].receipt;
                 let same = match h.events[k].action {
@@ -262,12 +252,11 @@ impl Loans<'_> {
                     _ => false,
                 };
                 ensure!(same, "wrong replaced value");
-                links.push(target.token);
                 let through = matches!(
                     h.events[k].action,
                     Action::Store { .. } | Action::DropThrough { .. }
                 );
-                (Why::Assignment, row, through)
+                (Why::Assignment, target.token, through)
             }
             Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
                 let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -291,12 +280,7 @@ impl Loans<'_> {
                     }
                     _ => bail!("compatible loans"),
                 };
-                // Read the date from the bytes of the
-                // conflicting name, even inside a template.
-                let line = file.lines.partition_point(|&p| p <= source.token.start);
-                ensure!(line == source.token.first, "wrong borrow link");
-                links.push(source.token);
-                (why, line, access.through)
+                (why, source.token, access.through)
             }
             Loss::Read(k) => {
                 let (Action::Read {
@@ -316,10 +300,9 @@ impl Loans<'_> {
                     initial.kind == BorrowKind::Mutable && source.slot == x && issue < k && k < cut,
                     "compatible read"
                 );
-                links.push(source.token);
                 (
                     Why::Read,
-                    h.events[k].row,
+                    source.token,
                     matches!(h.events[k].action, Action::Load { .. }),
                 )
             }
@@ -345,10 +328,9 @@ impl Loans<'_> {
                         && matches!(h.events[id-1].action,Action::Read{source,mode:Mode::Update,..} | Action::Load{source,implicit:true,..} if source==target),
                     "different compound store"
                 );
-                links.push(target.token);
                 (
                     Why::Update,
-                    h.events[k].row,
+                    target.token,
                     matches!(h.events[k].action, Action::Store { .. }),
                 )
             }
@@ -364,22 +346,29 @@ impl Loans<'_> {
                     "wrong activation"
                 );
                 let path = self.last_token(after)?;
-                links.push(path);
                 let Action::Borrow { source, access, .. } = h.events[reserved.issue].action else {
                     bail!("missing receiver");
                 };
                 let date = h.events[after].row;
                 let call = (path.first < date || source.token.first < date)
                     .then(|| c.calls[&call].0.clone());
-                (Why::Activation(call), date, access.through)
+                activation = Some(date);
+                (Why::Activation(call), path, access.through)
             }
             Loss::Close(s) => {
                 ensure!(s == x, "wrong end of storage");
-                links.push(end_token(file, owner.scope, "}")?);
-                (Why::End, owner.scope.last, false)
+                (Why::End, end_token(file, owner.scope, "}")?, false)
             }
         };
-        Ok((owner.label.clone(), cause, date, through))
+        let line = file.lines.partition_point(|&p| p <= site.start);
+        ensure!(line == site.first, "wrong conflict link");
+        links.push(site);
+        Ok((
+            owner.label.clone(),
+            cause,
+            activation.unwrap_or(line),
+            through,
+        ))
     }
 
     // The last demand can be later than the close of the pointer

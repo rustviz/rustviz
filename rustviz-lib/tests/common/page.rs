@@ -1,6 +1,8 @@
 //! Read the installed plugin's public result, including empty pages.
 //! These tests use only the two SVGs, public inventory and source.
 //! The stricter history-to-geometry comparison runs in the plugin.
+mod dates;
+
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, Function, Notice, Rustviz};
@@ -327,6 +329,7 @@ impl Source<'_> {
 
 struct Conflict {
     code: &'static str,
+    line: usize,
     issued: Bytes,
     lost: Bytes,
 }
@@ -416,11 +419,12 @@ impl Question<'_> {
                 if self.invalid.as_ref().is_some_and(|c| {
                     c.code == code
                         && matches_issue(&c.issued)
-                        && if end {
-                            secondary(&c.lost)
-                        } else {
-                            primary(&c.lost)
-                        }
+                        && spans.iter().any(|s| {
+                            s["is_primary"] == !end
+                                && covers(s, &c.lost)
+                                && s["line_start"].as_u64().unwrap() as usize <= c.line
+                                && c.line <= s["line_end"].as_u64().unwrap() as usize
+                        })
                 }) {
                     expired = true;
                 } else {
@@ -912,6 +916,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert!(path.contains(&issued), "{name} {sentence}");
                     invalid = Some(Conflict {
                         code,
+                        line: dates::conflict(source, sentence, loss[0]),
                         issued,
                         lost: source.bytes(loss[0]),
                     });

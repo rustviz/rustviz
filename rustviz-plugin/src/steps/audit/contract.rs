@@ -716,8 +716,8 @@ impl Contract {
         Ok(())
     }
 
-    // Recover the assignment that dates both the line and the
-    // explanation. A replacing drop must be on this very dot.
+    // Placement uses the dot. The sentence cites the target.
+    // A replacing drop must be on this very dot.
     fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
         let cause = h.events.get(k).context("missing cause of loss")?;
         let (slot, dropped) = match cause.action {

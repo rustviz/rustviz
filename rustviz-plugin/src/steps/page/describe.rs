@@ -141,22 +141,22 @@ impl Book<'_> {
             };
             (source.token, access.through)
         };
-        let conflict = |i: Id, kind| {
-            let (site, through) = address(i);
-            // The displayed arrow can belong to an entire format
-            // invocation. Cite the same operand we underline.
-            (kind, site.first, site, through)
-        };
+        // Cite the token we link, even when placement waits for
+        // an operand on a later row. Only activation names a
+        // separate boundary, the end of the argument list.
+        let at = |kind, (site, through): (Site, bool)| (kind, site.first, site, through);
         let (cause, row, site, through) = match loss {
-            Loss::Move(i) => (Change::Move, h.events[i].row, argument(h, i), false),
-            Loss::Replace(i) => {
-                let (site, through) = assignment(h, i);
-                (Change::Assignment, h.events[i].row, site, through)
-            }
-            Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope), false),
-            Loss::Borrow(i) => conflict(i, Change::Borrow),
-            Loss::SharedBorrow(i) => conflict(i, Change::SharedBorrow),
-            Loss::Reservation(i) => conflict(i, Change::Reservation),
+            Loss::Move(i) => at(Change::Move, (argument(h, i), false)),
+            Loss::Replace(i) => at(Change::Assignment, assignment(h, i)),
+            Loss::Update(i) => at(Change::Update, assignment(h, i)),
+            Loss::Read(i) => at(
+                Change::Read,
+                (argument(h, i), matches!(h.events[i].action, Load { .. })),
+            ),
+            Loss::Close(_) => at(Change::End, (last_byte(owner.scope), false)),
+            Loss::Borrow(i) => at(Change::Borrow, address(i)),
+            Loss::SharedBorrow(i) => at(Change::SharedBorrow, address(i)),
+            Loss::Reservation(i) => at(Change::Reservation, address(i)),
             Loss::Activation(i) => {
                 let (name, path) = &body.calls[&i];
                 let (_, end) = reservation(h, h.shared.loans[&k].owner, i);
@@ -169,19 +169,6 @@ impl Book<'_> {
                     *path,
                     through,
                 )
-            }
-            Loss::Read(i) => {
-                let input = &h.events[i];
-                (
-                    Change::Read,
-                    input.row,
-                    argument(h, i),
-                    matches!(input.action, Load { .. }),
-                )
-            }
-            Loss::Update(i) => {
-                let (site, through) = assignment(h, i);
-                (Change::Update, h.events[i].row, site, through)
             }
         };
         let (source, _) = address(k);
@@ -293,24 +280,17 @@ impl Book<'_> {
             match answer.state {
                 State::Full(receipt) if var.ty.is_reference() => {
                     let target = match h.shared.references[&receipt].origin {
-                        Origin::Issue(id) => {
-                            let root = h.shared.lineage(id).last().unwrap();
-                            let owner = &f.bindings[h.shared.loans[&root].owner];
+                        Origin::Literal => Referent::Literal,
+                        _ => {
+                            let owner = &f.bindings[h.shared.referent(receipt).expect("address")];
                             links.push(owner.token);
-                            if let Kind::Mutable(ty) = &owner.ty {
-                                Referent::External(ty.clone())
-                            } else {
-                                Referent::Local(owner.label.clone())
+                            match &owner.ty {
+                                Kind::Mutable(ty) | Kind::Shared(ty) => {
+                                    Referent::External(ty.clone())
+                                }
+                                Kind::Value(_) => Referent::Local(owner.label.clone()),
                             }
                         }
-                        Origin::Parameter(s) => {
-                            links.push(f.bindings[s].token);
-                            let (Kind::Shared(kind) | Kind::Mutable(kind)) = &var.ty else {
-                                unreachable!()
-                            };
-                            Referent::External(kind.clone())
-                        }
-                        Origin::Literal => Referent::Literal,
                     };
                     if var.ty.is_mutable_reference() {
                         Line::MutableReference(name, target)

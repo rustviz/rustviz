@@ -373,6 +373,29 @@ impl Shared {
         std::iter::successors(Some(head), |&k| self.loans[&k].parent)
     }
 
+    /// Follow moves even when the first public loan is through a
+    /// local pointer. Its address can still be an incoming parameter.
+    /// A string literal has no slot of its own.
+    pub fn referent(&self, mut receipt: Id) -> Option<Slot> {
+        loop {
+            let r = self.references.get(&receipt)?;
+            match r.origin {
+                Origin::Parameter(s) => return Some(s),
+                Origin::Literal => return None,
+                Origin::Issue(k) => {
+                    let loan = self.loans.get(&k)?;
+                    if !self.references.contains_key(&loan.receipt) {
+                        return Some(loan.owner);
+                    }
+                    if loan.receipt >= receipt {
+                        return None;
+                    }
+                    receipt = loan.receipt;
+                }
+            }
+        }
+    }
+
     pub fn kept(&self, operand: Waiting) -> impl Iterator<Item = Id> + '_ {
         std::iter::once(operand.issue)
             .chain(operand.through)

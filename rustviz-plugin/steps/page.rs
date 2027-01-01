@@ -8,6 +8,7 @@ mod calls;
 mod grouping;
 mod inside;
 mod key;
+mod lines;
 mod stops;
 mod strokes;
 

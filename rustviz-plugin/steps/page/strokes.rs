@@ -109,7 +109,7 @@ fn a_fact_can_be_about_a_demand_a_pending_assignment_or_a_departure() {
         (
             "39",
             "40",
-            "The borrow behind r can’t extend past this assignment on L39.",
+            "The borrow behind r can’t extend past this assignment on L37.",
         ),
         (
             "64",
