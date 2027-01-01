@@ -35,7 +35,7 @@ even a full join can have no hover, as on p above line 8 of
 [through](18/store_tracks.rs). A faded stroke gives no permission
 information. It can still locate a declaration's semicolon.
 
-At a break take the [reader's derivation](../src/steps/audit/contract/permissions.rs)
+At a break take the [reader's derivation](../src/steps/audit/contract/basis/permissions.rs)
 of the contents and the restrictions still needed. Call a value
 usable if present, still valid and free of an active exclusive
 restriction. This test precedes name lookup.

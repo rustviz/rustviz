@@ -46,7 +46,7 @@ impl Obligations {
         }
     }
 
-    fn index(&mut self, f: &Function, h: &History, c: &Contract) {
+    fn index(&mut self, f: &Function, h: &Facts<'_>) {
         let mut family = BTreeMap::new();
         let mut declaration = BTreeMap::new();
         for (s, b) in f.bindings.iter().enumerate() {
@@ -86,7 +86,7 @@ impl Obligations {
                 Origin::Literal => {}
             }
         }
-        for &(call, loan) in c.held.keys() {
+        for &(call, loan) in h.held.keys() {
             self.pair(Call(call), Name(h.shared.loans[&loan].owner));
         }
     }
@@ -162,7 +162,7 @@ impl Obligations {
 }
 
 impl Contract {
-    pub(super) fn excerpt(&mut self, file: &File, f: &Function, h: &History) {
+    pub(super) fn excerpt(&mut self, file: &File, f: &Function, h: &Facts<'_>) {
         let mut requested = BTreeSet::new();
         let mut obligations = Obligations::default();
         for s in 0..self.columns.len() {
@@ -179,7 +179,7 @@ impl Contract {
         if requested.is_empty() {
             return;
         }
-        obligations.index(f, h, self);
+        obligations.index(f, h);
         obligations.read(self);
         let forced = obligations.reachable(&obligations.keep);
         let eligible = obligations.reachable(&requested);

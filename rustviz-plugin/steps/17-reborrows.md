@@ -429,10 +429,10 @@ implicit inspection as a last use. The inspection precedes any
 ordinary access to that receipt, so an omitted inspection cannot
 hide a later written use.
 
-The page reader recovers parent links from the suppliers of the
-borrow events. It checks the open issues by their individual
-ends, requires each named and saved witness to reach the issue
-it claims to keep, and checks the cause of each disabled line.
+The [page reader](19-answers.md) recovers the suppliers, parent
+links, ends, every break and the exact lists of named and saved
+witnesses. It finds the first incompatible access on each chain
+even where the histories claim that the reference still works.
 Read the participants, permission, dates, affected dots, widths
 and endpoints separately. The ordinary track, compression and
 hover checks still apply. An additional size bound charges

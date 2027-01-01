@@ -8,7 +8,7 @@ use crate::steps::{
     words::{Assembly, Delivery, Product, Supply},
 };
 
-fn product(h: &History, id: Id) -> Result<Product> {
+fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
     let Action::Build {
         shape,
         fields,
@@ -29,7 +29,7 @@ fn product(h: &History, id: Id) -> Result<Product> {
 }
 
 impl Contract {
-    pub(super) fn constructions(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
+    pub(super) fn constructions(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let mut positions = BTreeMap::new();
         for (id, event) in h.events.iter().enumerate() {
             let Action::Build {
@@ -157,7 +157,7 @@ impl Contract {
         }
     }
 
-    pub(super) fn fields(&mut self, h: &History, id: Id, seen: &mut BTreeSet<Id>) -> Result<()> {
+    pub(super) fn fields(&mut self, h: &Facts<'_>, id: Id, seen: &mut BTreeSet<Id>) -> Result<()> {
         let Action::Build { shape, fields, .. } = &h.events[id].action else {
             bail!("no fields")
         };
@@ -208,7 +208,7 @@ impl Contract {
                             implicit: false,
                             ..
                         } => {
-                            let (p, _) = self.indirect.get(k).context("missing field access")?;
+                            let (p, _) = h.indirect.get(k).context("missing field access")?;
                             (
                                 source.token,
                                 Supply::Through(p.clone()),
@@ -283,7 +283,7 @@ impl Contract {
                 .to(Some(shape.head))
                 .to(binding)
                 .to(match fact {
-                    Fact::Event(k) => self.indirect.get(&k).and_then(|p| p.1),
+                    Fact::Event(k) => h.indirect.get(&k).and_then(|p| p.1),
                     _ => None,
                 });
             // Only the final visible delivery can share a height with
@@ -331,7 +331,7 @@ impl Contract {
         Ok(())
     }
 
-    pub(super) fn unused(&mut self, h: &History, id: Id) -> Result<()> {
+    pub(super) fn unused(&mut self, h: &Facts<'_>, id: Id) -> Result<()> {
         let port = self.subject(id)?;
         let e = &h.events[id];
         let Action::Build { shape, result, .. } = &e.action else {
@@ -350,7 +350,7 @@ impl Contract {
         Ok(())
     }
 
-    pub(super) fn deliver(&mut self, h: &History, id: Id, dest: Destination) -> Result<()> {
+    pub(super) fn deliver(&mut self, h: &Facts<'_>, id: Id, dest: Destination) -> Result<()> {
         let e = &h.events[id];
         let row = e.row;
         let Action::Build {
@@ -367,7 +367,7 @@ impl Contract {
             ensure!(
                 write > id
                     && h.events[write].row == row
-                    && self.receives(write, p.slot)? == *result,
+                    && self.receives(h, write, p.slot)? == *result,
                 "wrong result installation"
             );
             self.groups.insert(Fact::Event(write), Fact::Event(id));
@@ -423,10 +423,10 @@ impl Contract {
                 Delivery::Named(self.columns[s].label.clone()),
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
-            Destination::Binding(write, p, _) if self.indirect.contains_key(&write) => (
+            Destination::Binding(write, p, _) if h.indirect.contains_key(&write) => (
                 Subject::Slot(p.slot),
                 Some(p.token),
-                Delivery::Through(self.indirect[&write].0.clone()),
+                Delivery::Through(h.indirect[&write].0.clone()),
             ),
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
@@ -443,7 +443,7 @@ impl Contract {
             to: delivery,
         };
         let link = match dest {
-            Destination::Binding(write, ..) => self.indirect.get(&write).and_then(|p| p.1),
+            Destination::Binding(write, ..) => h.indirect.get(&write).and_then(|p| p.1),
             _ => None,
         };
         let word = Sentence::event(id, claim, shape.head).to(target).to(link);

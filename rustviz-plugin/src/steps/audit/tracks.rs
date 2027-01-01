@@ -64,7 +64,7 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(width: Px, h: &History, c: &Contract) -> Result<Self> {
+    pub fn new(width: Px, h: &Facts<'_>, c: &Contract) -> Result<Self> {
         let mut literals = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
@@ -159,7 +159,7 @@ impl Geometry {
 
     pub fn invalid(
         &self,
-        h: &History,
+        h: &Facts<'_>,
         reference: &history::Reference,
         loss: history::Loss,
     ) -> Result<Px> {

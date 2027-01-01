@@ -146,7 +146,7 @@ pub(super) fn finish(
     file: &File,
     outline: &Outline,
     events: Vec<Event>,
-    parts: Vec<usize>,
+    parts: &[usize],
 ) -> Check<History> {
     if parts.len() != events.len() || !parts.is_sorted() {
         return Err(Error::Order);

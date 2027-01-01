@@ -72,6 +72,10 @@ pub(super) struct Proof {
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
     pub(super) observed: History,
+    /// Byte position of each public operation in the MIR walk. Keep
+    /// the positions, including ties, independently of any edit cut.
+    #[serde(skip)]
+    pub(super) positions: Vec<usize>,
     /// Span of the actual constant installed in the return place.
     #[serde(skip)]
     pub(super) literal: Option<Site>,
@@ -993,7 +997,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.file,
             &self.outline,
             std::mem::take(&mut self.events),
-            std::mem::take(&mut self.parts),
+            &self.parts,
         )
     }
 }
@@ -1128,6 +1132,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             drops,
             loans,
             observed,
+            positions: self.parts,
             literal,
         })
     }

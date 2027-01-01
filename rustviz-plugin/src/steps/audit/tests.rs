@@ -2,6 +2,9 @@
 //! function. Each changed panel must still be well-formed XML.
 use super::super::{compiler_test::with_compiler, evidence, page, read, Trace};
 use super::*;
+use history::History;
+
+mod answers;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
@@ -950,11 +953,10 @@ fn recover_the_permissions_even_if_both_readings_change_the_same_answer() {
                 .unwrap()
                 .single()
                 .unwrap();
-            let e = Contract::derive(
+            let e = Facts::check(
                 &file,
                 r.written.as_ref().ok().expect("admitted through"),
-                &proof.observed,
-                proof.literal,
+                proof,
             )
             .err()
             .expect("accepted a changed permission");

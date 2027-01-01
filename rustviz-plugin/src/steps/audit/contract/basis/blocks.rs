@@ -1,0 +1,220 @@
+//! Find a place to start a statement by intersecting two sets of
+//! bytes. The lexer supplies starts of lines outside tokens. The
+//! typed syntax supplies the margins of complete items. Neither set
+//! alone suffices, even in a block which emits no instructions.
+use super::*;
+use written::{Enclosure, Expr, Form, Forwarding, Scope};
+
+pub(super) struct Break {
+    pub first: usize,
+    pub last: usize,
+    pub cut: Id,
+}
+
+#[derive(Default)]
+pub(super) struct Syntax {
+    pub closes: Vec<Close>,
+    pub discards: Vec<Site>,
+    pub breaks: Vec<Break>,
+    pub forwarded: BTreeMap<Id, Vec<Forward>>,
+}
+
+struct Scan<'a> {
+    basis: &'a Basis<'a>,
+    margins: Vec<(usize, usize)>,
+    operands: BTreeMap<usize, Id>,
+    result: Syntax,
+}
+
+impl Basis<'_> {
+    pub(super) fn syntax(&self, file: &File) -> Result<Syntax> {
+        ensure!(
+            self.positions.len() == self.events.len() && self.positions.is_sorted(),
+            "missing or unordered positions"
+        );
+        let mut operands = BTreeMap::new();
+        for (i, e) in self.events.iter().enumerate() {
+            if let Action::Borrow { source, .. } | Action::Read { source, .. } = e.action {
+                operands.insert(source.token.start, i);
+            }
+        }
+        let mut scan = Scan {
+            basis: self,
+            margins: vec![],
+            operands,
+            result: Syntax::default(),
+        };
+        scan.scope(&self.f.body, true)?;
+        scan.lines(file)?;
+        Ok(scan.result)
+    }
+}
+
+impl Scan<'_> {
+    fn lines(&mut self, file: &File) -> Result<()> {
+        // Inspect one token stream for the entire body, including
+        // nested blocks. The newline must belong to whitespace.
+        let body = self.basis.f.body.block;
+        let text = fragment(file, body).context("missing body")?;
+        self.margins.sort_unstable();
+        let mut margins = self.margins.iter().copied().peekable();
+        let mut end = body.start;
+        let mut row = body.first;
+        for token in tokenize(text, FrontmatterAllowed::No) {
+            end += token.len as usize;
+            while file.lines.get(row).is_some_and(|&p| p <= end) {
+                let p = file.lines[row];
+                row += 1;
+                if token.kind != K::Whitespace {
+                    continue;
+                }
+                while margins.next_if(|&(_, to)| to < p).is_some() {}
+                let Some(&(from, _)) = margins.peek() else {
+                    return Ok(());
+                };
+                if p <= from {
+                    continue;
+                }
+                let cut = self.basis.positions.partition_point(|&point| point < p);
+                if let Some(prev) = self.result.breaks.last_mut() {
+                    if prev.last + 1 == row && prev.cut == cut && file.lines[prev.last - 1] > from {
+                        prev.last = row;
+                        continue;
+                    }
+                }
+                self.result.breaks.push(Break {
+                    first: row,
+                    last: row,
+                    cut,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn scope(&mut self, scope: &Scope, outer: bool) -> Result<Option<Id>> {
+        let block = scope.block;
+        let f = self.basis.f;
+        let mut slots = if outer {
+            (0..f.parameters).collect()
+        } else {
+            Vec::new()
+        };
+        let mut statements = Vec::new();
+        let mut from = block.start + 1;
+        for s in &scope.statements {
+            self.margins.push((from, s.site.start));
+            statements.push(s.site);
+            from = s.site.end;
+            let expr = match &s.action {
+                written::Action::Let { slot, value } => {
+                    ensure!(
+                        f.bindings[*slot].declared == s.site,
+                        "different declaration extent"
+                    );
+                    slots.push(*slot);
+                    value.as_ref()
+                }
+                written::Action::Evaluate(e) => Some(e),
+            };
+            if let Some(e) = expr {
+                self.expression(e)?;
+                if matches!(s.action, written::Action::Evaluate(_))
+                    && (whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)))
+                {
+                    self.result.discards.push(s.site);
+                }
+            }
+        }
+        let mut terminal = false;
+        let mut result = None;
+        if let Some(e) = &scope.tail {
+            let site = match scope.enclosure.context("unlocated tail")? {
+                Enclosure::Terminal { statement, .. } => {
+                    terminal = true;
+                    statement
+                }
+                Enclosure::TailStatement(s) => s,
+            };
+            self.margins.push((from, site.start));
+            statements.push(site);
+            from = site.end;
+            result = self.expression(e)?;
+        }
+        // The final edit can terminate a unit tail with a semicolon.
+        // There is no reachable edit after an explicit return.
+        if !terminal && scope.tail.as_ref().is_none_or(|e| e.ty == Kind::UNIT) {
+            self.margins.push((from, block.end - 1));
+        }
+        ensure!(
+            slots.iter().all(|&s| f.bindings[s].scope == block),
+            "different declaration block"
+        );
+        let cut = self.basis.positions.partition_point(|&p| p < block.end);
+        self.result.closes.push(Close {
+            block,
+            statements,
+            cut,
+            slots,
+            outer,
+        });
+        if let Some(step) = scope.outgoing {
+            self.adjust(result, step, cut)?;
+        }
+        Ok(result)
+    }
+
+    // Only a single name, address or further block can supply a
+    // mutable pointer. Locate its private reborrows here. The one
+    // on the address is immediate, each enclosing one follows its
+    // own close (including any destruction there).
+    fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
+        match &e.form {
+            Form::Block(b) => return self.scope(b, false),
+            Form::Borrow {
+                source, forward, ..
+            } => {
+                let id = *self
+                    .operands
+                    .get(&source.token.start)
+                    .context("missing address")?;
+                ensure!(
+                    matches!(self.basis.events[id].action,Action::Borrow{source:p,..} if p==*source),
+                    "wrong address"
+                );
+                if let Some(step) = forward {
+                    self.adjust(Some(id), *step, id + 1)?;
+                }
+                return Ok(Some(id));
+            }
+            Form::Read(p) => return Ok(self.operands.get(&p.token.start).copied()),
+            Form::Build { fields, .. } => {
+                for field in fields {
+                    self.expression(&field.value)?;
+                }
+            }
+            Form::Calculate { args, .. } | Form::Call { args, .. } => {
+                for arg in args {
+                    self.expression(arg)?;
+                }
+            }
+            Form::Update { value, .. } | Form::Assign { value, .. } => {
+                self.expression(value)?;
+            }
+            Form::Share(_) | Form::Load(_) | Form::Literal(_) | Form::Format { .. } => {}
+        }
+        Ok(None)
+    }
+
+    fn adjust(&mut self, id: Option<Id>, step: Forwarding, cut: Id) -> Result<()> {
+        let id = id.context("missing adjusted operand")?;
+        ensure!(id < cut, "adjustment before operand");
+        let Forwarding { kind, storage } = step;
+        self.result
+            .forwarded
+            .entry(id)
+            .or_default()
+            .push(Forward { kind, storage, cut });
+        Ok(())
+    }
+}

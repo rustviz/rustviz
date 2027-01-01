@@ -193,7 +193,7 @@ impl Links {
             // the literal. Keep their exact underline ranges, but do
             // not expect an identifier span in a string token.
             let mut captures = BTreeSet::new();
-            for e in &m.h.events {
+            for e in m.h.events {
                 let history::Action::Call {
                     format: Some(shape),
                     args,

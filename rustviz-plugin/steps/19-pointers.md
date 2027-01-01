@@ -367,6 +367,10 @@ versions and the first reason for each unavailable value.
 
 ## D2 · What the reader of the page can check
 
+[Which answers come from the two readings?](19-answers.md)
+lists the premises and the derivations required before the
+first mark can be accepted.
+
 Work backwards from the consumers. A method needs one receiver
 operand at its resolved occurrence. Its incoming transfer
 identifies the source and the method. A shared pointer copy

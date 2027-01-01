@@ -142,7 +142,7 @@ fn dot(el: Element<'_>, x: Px, drop: bool, through: bool) -> Result<Px> {
 // Match whole changes, allowing adjacent changes to share a dot
 // on their common row. A replacement must accompany its receipt.
 fn dots(
-    history: &History,
+    history: &Facts<'_>,
     grid: &mut Grid,
     geo: &mut Geometry,
     slot: Slot,
@@ -625,7 +625,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
     let mut contents = group.children();
-    let mut geo = Geometry::new(width, member.h, contract)?;
+    let mut geo = Geometry::new(width, &member.h, contract)?;
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
     let mut columns = BTreeMap::new();
@@ -687,7 +687,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     let mut lines = vec![];
     for (slot, axis) in columns {
         let states = dots(
-            member.h,
+            &member.h,
             grid,
             &mut geo,
             slot,
@@ -708,7 +708,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
             .references
             .values()
             .find(|r| r.slot == slot)
-            .and_then(|r| r.lost.map(|lost| geo.invalid(member.h, r, lost)))
+            .and_then(|r| r.lost.map(|lost| geo.invalid(&member.h, r, lost)))
             .transpose()?;
         strokes(
             grid,
