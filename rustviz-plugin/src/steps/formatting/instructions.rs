@@ -3,6 +3,7 @@
 //! order. No fixed local or basic block number has a meaning.
 use super::{Format, Sink};
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
+use crate::steps::vectors::instructions::Program as Vectors;
 use crate::steps::{lowered, words::Ground, Check, File, Kind, Reason::*, Site};
 use rustc_hir::def_id::DefId;
 use rustc_middle::{
@@ -63,6 +64,7 @@ pub(crate) struct Expansion {
     pub arguments: Local,
     pub format: Format,
     pub sink: Location,
+    pub deliver: Location,
     pub output: Local,
 }
 
@@ -140,6 +142,7 @@ struct Reader<'a, 'tcx> {
     file: &'a File,
     body: &'a Body<'tcx>,
     before: &'a [Location],
+    macro_results: &'a BTreeMap<Location, Site>,
     inv: Invocation,
     tokens: Tokens,
     ctx: SyntaxContext,
@@ -348,26 +351,32 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             {
                 return None;
             }
-            let token = self.file.original_site(self.body.source_info(loc).span)?;
-            inputs.push((
-                position,
-                Address {
-                    local,
-                    source,
-                    token,
-                    before_call,
-                },
-            ));
+            let address = self.body.source_info(loc).span;
             if self.body.local_decls[source].is_user_variable()
                 || (1..=self.body.arg_count).contains(&source.index())
             {
+                let token = self.file.original_site(address)?;
+                inputs.push((
+                    position,
+                    Address {
+                        local,
+                        source,
+                        token,
+                        before_call,
+                    },
+                ));
                 continue;
             }
-
-            // A private Ref must immediately follow the production
-            // of its own result. The arithmetic decoder checks the
-            // complete group ending at a projected field-zero move.
-            let producer = *self.before.last()?;
+            // The last producer must supply this exact place.
+            // Candidate drops of moved inputs are still checked
+            // by replay. No retained event can intervene.
+            let producer = *self.before.iter().rev().find(|&&op| {
+                op != self.body.terminator_loc(op.block)
+                    || !matches!(
+                        self.body[op.block].terminator().kind,
+                        T::Drop { replace: false, .. }
+                    )
+            })?;
             let block = &self.body[producer.block];
             let dest = match block
                 .statements
@@ -375,7 +384,10 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 .map(|s| &s.kind)
             {
                 Some(S::Assign(a))
-                    if matches!(a.1, R::UnaryOp(..) | R::BinaryOp(..) | R::Use(O::Move(_))) =>
+                    if matches!(
+                        a.1,
+                        R::UnaryOp(..) | R::BinaryOp(..) | R::Use(O::Move(_)) | R::Aggregate(..)
+                    ) =>
                 {
                     a.0.as_local()?
                 }
@@ -390,11 +402,31 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 _ => return None,
             };
             let span = self.body.source_info(producer).span;
+            // For vec! the format address uses coordinates inside
+            // alloc. Only the producer supplies the invocation id.
+            if span.lo() != address.lo() || span.hi() != address.hi() {
+                return None;
+            }
+            let token = if let Some(&invocation) = self.macro_results.get(&producer) {
+                invocation
+            } else {
+                if span.from_expansion() {
+                    return None;
+                }
+                self.file.original_site(span)?
+            };
+            inputs.push((
+                position,
+                Address {
+                    local,
+                    source,
+                    token,
+                    before_call,
+                },
+            ));
             if source == mir::RETURN_PLACE
                 || kind.is_reference()
                 || dest != source
-                || span.from_expansion()
-                || self.file.original_site(span)? != token
                 || self
                     .temporaries
                     .insert(
@@ -416,7 +448,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 // The previous field must have exactly the generated
                 // address we encounter next in reverse order.
                 while let Some((&op, rest)) = self.before.split_last() {
-                    if self.body.source_info(op).span.from_expansion() {
+                    if self.body.source_info(op).span.ctxt() == self.ctx {
                         break;
                     }
                     self.before = rest;
@@ -559,6 +591,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             arguments: moved(packed)?,
             format,
             sink,
+            deliver,
             output: output.dest,
         };
         Some((expansion, issues))
@@ -572,12 +605,17 @@ impl Program {
         b: &Body<'tcx>,
         normal: &[usize],
         bangs: &mut BTreeSet<rustc_span::BytePos>,
-        other_storage: &BTreeSet<Location>,
+        vectors: &Vectors,
     ) -> Check<Self> {
         let mut program = Self::default();
         if bangs.is_empty() {
             return Ok(program);
         }
+        let mut macro_results: BTreeMap<_, _> = vectors
+            .calls
+            .iter()
+            .map(|(&loc, v)| (loc, v.site))
+            .collect();
         let mut ops = vec![];
         let mut path = vec![];
         for &number in normal {
@@ -617,6 +655,7 @@ impl Program {
                 file,
                 body: b,
                 before: &ops[..i],
+                macro_results: &macro_results,
                 inv,
                 tokens,
                 ctx: at.ctxt(),
@@ -678,9 +717,14 @@ impl Program {
                     return Err((Call, at));
                 }
             }
+            if expansion.result == Kind::STRING
+                && macro_results.insert(finish, expansion.site).is_some()
+            {
+                return Err((Call, at));
+            }
             program.calls.push(expansion);
         }
-        program.storage(b, &path, other_storage)?;
+        program.storage(b, &path, &vectors.support)?;
         Ok(program)
     }
 }
@@ -816,7 +860,7 @@ impl Program {
                         if value.whole {
                             pending.push((a.source, i, at.ctxt()));
                         }
-                        let site = b.source_info(value.producer).span;
+                        let site = b.source_info(value.producer).span.source_callsite();
                         if !live.contains(&a.source)
                             || consumed.insert(site.lo(), (site, at.ctxt())).is_some()
                         {

@@ -18,6 +18,23 @@ fn standard(tcx: TyCtxt<'_>, id: DefId, krate: &str, name: &str) -> bool {
 fn written(tcx: TyCtxt<'_>, mut parent: ExpnId) -> bool {
     while parent != ExpnId::root() {
         let data = parent.expn_data();
+        if data.parent != ExpnId::root() && data.call_site.ctxt().outer_expn() == data.parent {
+            let emitter = data.parent.expn_data();
+            let Some(outer) = emitter.macro_def_id else {
+                return false;
+            };
+            let Some(inner) = data.macro_def_id else {
+                return false;
+            };
+            let Some((_, _, _, newline)) = printing(tcx, outer) else {
+                return false;
+            };
+            if !emitter.call_site.ctxt().is_root() || !arguments(tcx, inner, newline) {
+                return false;
+            }
+            parent = emitter.parent;
+            continue;
+        }
         if !data.call_site.ctxt().is_root()
             || !data
                 .macro_def_id
@@ -58,22 +75,35 @@ pub(in crate::steps) struct Invocation {
     delegated: bool,
 }
 
+fn printing(tcx: TyCtxt<'_>, emitted: DefId) -> Option<(&'static str, &'static str, Sink, bool)> {
+    [
+        ("std", "print_macro", Sink::Out, false),
+        ("std", "eprint_macro", Sink::Error, false),
+        ("std", "println_macro", Sink::Out, true),
+        ("std", "eprintln_macro", Sink::Error, true),
+        ("alloc", "format_macro", Sink::String, false),
+    ]
+    .into_iter()
+    .find(|&(krate, item, _, _)| standard(tcx, emitted, krate, item))
+}
+
+fn arguments(tcx: TyCtxt<'_>, d: DefId, newline: bool) -> bool {
+    if newline {
+        !d.is_local()
+            && tcx.crate_name(d.krate).as_str() == "core"
+            && tcx.item_name(d).as_str() == "format_args_nl"
+    } else {
+        standard(tcx, d, "core", "format_args_macro")
+    }
+}
+
 impl Invocation {
     pub fn read(tcx: TyCtxt<'_>, at: Span) -> Check<Self> {
         let emitter = at.ctxt().outer_expn();
         let direct = emitter.expn_data();
         let err = (Expansion, at);
         let emitted = direct.macro_def_id.ok_or(err)?;
-        let (krate, stem, sink, newline) = [
-            ("std", "print_macro", Sink::Out, false),
-            ("std", "eprint_macro", Sink::Error, false),
-            ("std", "println_macro", Sink::Out, true),
-            ("std", "eprintln_macro", Sink::Error, true),
-            ("alloc", "format_macro", Sink::String, false),
-        ]
-        .into_iter()
-        .find(|&(krate, item, _, _)| standard(tcx, emitted, krate, item))
-        .ok_or(err)?;
+        let (krate, stem, sink, newline) = printing(tcx, emitted).ok_or(err)?;
         let delegated = !written(tcx, direct.parent);
         let (definition, span) = if delegated {
             // The only allowed second layer is the print/eprint
@@ -139,13 +169,7 @@ impl Invocation {
             return Err(err);
         }
         let d = args.macro_def_id.ok_or(err)?;
-        let ok = if self.newline {
-            !d.is_local()
-                && tcx.crate_name(d.krate).as_str() == "core"
-                && tcx.item_name(d).as_str() == "format_args_nl"
-        } else {
-            standard(tcx, d, "core", "format_args_macro")
-        };
+        let ok = arguments(tcx, d, self.newline);
         ok.then_some(at.ctxt()).ok_or(err)
     }
 }

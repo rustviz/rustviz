@@ -299,20 +299,23 @@ impl<'tcx> Walk<'_, 'tcx> {
         &self,
         h: &History,
         op: &Expansion,
-        step: usize,
+        steps: &BTreeMap<Location, usize>,
     ) -> Check<(Id, Id)> {
-        let boundary = self
-            .events(step)
+        let step = steps[&op.sink];
+        let id = self
+            .events(steps[&op.deliver])
             .next()
-            .ok_or(bad(step, "missing format boundary"))?;
-        let id = match h.events[boundary].action {
-            Complete { call } => call,
-            Call { .. } if op.addresses.is_empty() => boundary,
-            _ => return Err(bad(step, "missing sink")),
-        };
+            .ok_or(bad(step, "missing delivery"))?;
         if !matches!(h.events[id].action,Call{path,format:Some(_),..} if path==op.path) {
             return Err(bad(step, "wrong format result"));
         }
+        let boundary = if op.addresses.is_empty() {
+            id
+        } else {
+            self.events(step)
+                .find(|&i| matches!(h.events[i].action,Complete{call} if call==id))
+                .ok_or(bad(step, "missing format boundary"))?
+        };
         Ok((boundary, id))
     }
 
@@ -339,17 +342,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         let mut hidden = BTreeSet::new();
         for (id, op) in program.calls.iter().enumerate() {
             let &until = slots.steps.get(&op.sink).ok_or(bad(0, "missing sink"))?;
-            let (_, call) = self.format_boundary(h, op, until)?;
+            let (_, call) = self.format_boundary(h, op, &slots.steps)?;
             let Call { args, .. } = &h.events[call].action else {
                 unreachable!()
             };
-            if args.len() != op.addresses.len()
-                || args.is_empty() != op.pack.is_none()
-                || !args.is_empty()
-                    && !self
-                        .events(until)
-                        .any(|k| matches!(h.events[k].action,Complete{call:c} if c==call))
-            {
+            if args.len() != op.addresses.len() || args.is_empty() != op.pack.is_none() {
                 return Err(bad(until, "format operands"));
             }
             let inputs = args

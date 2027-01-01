@@ -746,7 +746,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let k = match value.input {
                         Input::Computed(k) if matches!(self.events[k].action, Compute { .. }) => k,
                         Input::From(k)
-                            if matches!(self.events[k].action, Call { format: None, .. }) =>
+                            if matches!(self.events[k].action, Call { .. } | Build { .. }) =>
                         {
                             k
                         }
@@ -814,9 +814,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     result: op.result.clone(),
                 };
                 let row = call.wait.max(call.finish);
-                if pending == 0 {
-                    self.record(call.point, row, action);
-                } else if self
+                if self
                     .format_result
                     .replace((call.point, row, action))
                     .is_some()
@@ -844,21 +842,16 @@ impl<'tcx> Machine<'_, 'tcx> {
                 );
             }
             Role::Deliver => {
-                if let Some((part, row, action)) = self.format_result.take() {
-                    self.record(part, row, action);
-                }
-                // must_use forwards the owned String. A printing block
-                // supplies unit after the inner sink returns.
-                let id = self.events.len().checked_sub(1).ok_or(Error::Order)?;
-                let e = &self.events[id];
-                if !matches!(e.action,Call{path,..} if path==op.path) {
+                let (part, row, action) = self.format_result.take().ok_or(Error::Order)?;
+                if !matches!(action,Call{path,..} if path==op.path) {
                     return Err(Error::Order);
                 }
+                let id = self.record(part, row, action);
                 self.store(
                     op.to.into(),
                     Value {
                         input: Input::From(id),
-                        row: Some(e.row),
+                        row: Some(row),
                         constant: None,
                     },
                     self.body.source_info(loc).span,

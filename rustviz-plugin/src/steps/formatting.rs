@@ -123,22 +123,28 @@ impl Invocation {
         ) {
             return Err((Expansion, span));
         }
-        let inner = mark.call_site.ctxt().outer_expn_data();
-        let d = inner.macro_def_id.ok_or((Expansion, span))?;
-        if d.is_local()
-            || inner.parent != self.emitter
-            || inner.call_site.ctxt().outer_expn() != self.emitter
-            || tcx.crate_name(d.krate).as_str() != "core"
-            || if self.newline {
-                tcx.item_name(d).as_str() != "format_args_nl"
-            } else {
-                !tcx.is_diagnostic_item(Symbol::intern("format_args_macro"), d)
-            }
-        {
+        if argument_parent(tcx, mark.call_site.ctxt().outer_expn()) != Some(self.emitter) {
             return Err((Expansion, span));
         }
         Ok(ctx)
     }
+}
+
+// The parent of a written macro in an argument is format_args,
+// whose own parent must be the corresponding standard emitter.
+pub(super) fn argument_parent(tcx: TyCtxt<'_>, id: ExpnId) -> Option<ExpnId> {
+    let inner = id.expn_data();
+    let d = inner.macro_def_id?;
+    let (_, _, newline) = standard(tcx, inner.parent, inner.call_site).ok()?;
+    let ok = if newline {
+        tcx.item_name(d).as_str() == "format_args_nl"
+    } else {
+        tcx.is_diagnostic_item(Symbol::intern("format_args_macro"), d)
+    };
+    (ok && !d.is_local()
+        && inner.call_site.ctxt().outer_expn() == inner.parent
+        && tcx.crate_name(d.krate).as_str() == "core")
+        .then_some(inner.parent)
 }
 
 pub(super) fn constructor(tcx: TyCtxt<'_>, d: DefId, record: bool) -> Option<Symbol> {

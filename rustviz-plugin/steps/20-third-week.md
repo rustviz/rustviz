@@ -21,3 +21,18 @@ The first four bracket programs use Vec with usize. The fifth
 selects part of a String. This split matters to the argument.
 There is no insertion or assignment at an index in this sample.
 The conversion group has two String and two slice receivers.
+
+## After comparing and formatting
+
+[Comparisons](20-comparisons.md) add three drawings.
+[Printing calculations](20-printed-values.md) adds two and
+printing a cloned String adds one. This brings the same sample
+from three to **nine**. The sample does not give extra credit
+for printing a list directly or for the two ways of printing
+a temporary Option in [print_books](20/print_books.rs).
+
+The four Vec bracket examples need the indexing branch.
+That branch already reads a borrowed element and a number
+assigned from an index. A calculation that uses an index
+needs the same returned reference to reach the load. The
+String range is a separate case on the indexing branch.

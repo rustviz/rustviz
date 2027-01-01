@@ -67,6 +67,11 @@ or [take it by value](steps/everyday.md), as in `item.unwrap_or(0)`.
 In [`println!("{}", v.len())`](steps/printing-calls.md) the borrow
 of v ends when `len` returns. Try changing v in the next argument,
 as in [`again`](steps/everyday/measure.rs).
+For [a calculation or a temporary](steps/20-printed-values.md),
+compare `println!("{}", book.len() + 1)`, `println!("{}", book.clone())`
+and [printing a list directly](steps/20/display_lists.rs).
+A [comparison](steps/20-comparisons.md) such as `first == second`
+borrows two Strings. Try moving both of them into a list afterwards.
 
 [Compare two functions named `drop`](steps/19/which_calls.rs).
 The standard `drop` gets an explanation. A call to the lesson's own

@@ -474,3 +474,46 @@ fn printing_borrows_the_result_and_drops_only_what_needs_it() {
         );
     }
 }
+
+#[test]
+fn printing_two_lists_requires_two_owners_and_both_loans() {
+    let rows = inside("20/display_lists");
+    let two = history(&rows, "two_lists");
+    let events = &two["events"];
+    assert_eq!(events[4]["site"], events[3]["site"]);
+    assert_eq!(events[7]["site"], events[6]["site"]);
+    assert_ne!(events[4]["site"], events[7]["site"]);
+    assert_eq!(events[11]["args"], json!([{"From":4},{"From":7}]));
+    assert_eq!(events[9]["value"], 6);
+    assert_eq!(events[10]["value"], 3);
+    for (n, issue, field) in [(0, 2, 4), (1, 5, 7)] {
+        assert_eq!(
+            two["shared"]["ends"][n],
+            json!({"issue":issue,"after":8,"by":{"Argument":{"operand":field,"call":11}}})
+        );
+    }
+    let nested = &history(&rows, "summary")["events"];
+    assert_eq!(nested[7]["op"], "EndTemporary");
+    assert_eq!(nested[7]["value"], 4);
+    assert_eq!(nested[8]["result"], "String");
+    assert_eq!(nested[9]["value"], 8);
+    assert_eq!(nested[11]["op"], "EndTemporary");
+    assert_eq!(nested[11]["value"], 8);
+    let src = include_str!("20/display_lists.rs");
+    let waiting = history(&rows, "waiting");
+    check_edit(
+        src,
+        waiting,
+        59,
+        0,
+        "exclusive",
+        "&mut book;",
+        &[("E0502", 59, 57)],
+    );
+    check_edit(src, waiting, 63, 0, "exclusive", "&mut book;", &[]);
+    let text = panel("20/display_lists");
+    assert!(text.contains("println! keeps book borrowed immutably. This borrow ends on L62."));
+    assert!(text.contains(
+        "println! borrows the temporary Vec&lt;&amp;String&gt;₂ immutably until it returns."
+    ));
+}

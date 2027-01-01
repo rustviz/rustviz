@@ -46,10 +46,26 @@ pub(super) fn visit_written_inputs<'tcx>(
     impl<'tcx, V: Visitor<'tcx, Result = ()>> Visitor<'tcx> for Roots<'_, V> {
         fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
             if e.span.from_expansion() {
+                // A direct macro operand has an expanded root of
+                // its own, even though its invocation was written.
+                if let E::AddrOf(_, _, arg) = e.kind {
+                    if arg.span.from_expansion()
+                        && !arg.span.ctxt().outer_expn_data().call_site.from_expansion()
+                        && matches!(arg.kind, E::Call(..))
+                    {
+                        self.0.visit_expr(arg);
+                        return;
+                    }
+                }
                 intravisit::walk_expr(self, e);
             } else if matches!(
                 e.kind,
-                E::Call(..) | E::MethodCall(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _)
+                E::Call(..)
+                    | E::MethodCall(..)
+                    | E::Binary(..)
+                    | E::Unary(hir::UnOp::Neg, _)
+                    | E::Tup(..)
+                    | E::Struct(..)
             ) {
                 self.0.visit_expr(e);
             }

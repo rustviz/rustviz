@@ -408,3 +408,19 @@ fn printing_closes_the_second_temporary_first() {
         Some("The temporary String₂ goes out of scope."),
     );
 }
+
+#[test]
+fn two_temporary_lists_keep_their_own_arguments() {
+    reject(
+        "20/display_lists",
+        "two_lists",
+        |h| {
+            let history::Action::Call { args, .. } = &mut h.events[11].action else {
+                panic!()
+            };
+            args.swap(0, 1);
+        },
+        "wrong format argument",
+        Some("println! borrows the temporary Vec&lt;&amp;String&gt;₂ immutably"),
+    );
+}

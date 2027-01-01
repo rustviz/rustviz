@@ -191,7 +191,13 @@ impl Scan<'_> {
                         FormatInput::Produced(x) => {
                             ensure!(
                                 (scalar(&x.ty) || whole(&x.ty))
-                                    && matches!(x.form, Form::Call { .. } | Form::Calculate { .. }),
+                                    && matches!(
+                                        x.form,
+                                        Form::Call { .. }
+                                            | Form::Calculate { .. }
+                                            | Form::Build { .. }
+                                            | Form::Format { .. }
+                                    ),
                                 "wrong format result"
                             );
                             let supplied = self.expression(x)?;

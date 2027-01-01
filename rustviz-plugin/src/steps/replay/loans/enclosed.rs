@@ -259,7 +259,7 @@ impl Walk<'_, '_> {
         // lifetime through the tuple and the formatting machinery.
         for op in &self.formats.calls {
             let until = steps[&op.sink];
-            let (boundary, call) = self.format_boundary(h, op, until)?;
+            let (boundary, call) = self.format_boundary(h, op, &steps)?;
             for (n, arg) in op.addresses.iter().enumerate() {
                 let Some(indices) = self.interior.get(&arg.source) else {
                     continue;

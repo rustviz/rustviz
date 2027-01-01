@@ -181,7 +181,7 @@ fn the_boundary_is_the_producer_and_the_result_type() {
             ("forward", "Inside"),
             ("changed", "Outside"),
             ("last", "Inside"),
-            ("nested", "Outside"),
+            ("nested", "Inside"),
         ]
     );
     assert_eq!(rows[7]["written"]["Err"]["reason"], "ChangedOperand");

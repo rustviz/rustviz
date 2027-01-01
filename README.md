@@ -296,7 +296,9 @@ execution. [Nested blocks and shadowing](rustviz-plugin/steps/8-scopes.md)
 give each declaration its own column. A direct final `return e;` is
 treated like the function's last expression. [Arithmetic and comparisons](rustviz-plugin/steps/9-operators.md)
 show where the result goes. A read used only in a calculation or
-comparison has no copy arrow. A compile error gives rustc's diagnostic.
+comparison has no copy arrow. [Comparing two Strings](rustviz-plugin/steps/20-comparisons.md)
+borrows both. You can still move them into a vector afterwards.
+A compile error gives rustc's diagnostic.
 
 [Shared references](rustviz-plugin/steps/10-shared.md) can be copied
 and [passed to a function](rustviz-plugin/steps/11-calls.md).
@@ -311,7 +313,10 @@ calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
 a literal template. In `println!("{x}")` the print call borrows x.
 In [`println!("{}", v.len())`](rustviz-plugin/steps/printing-calls.md)
 only `len` borrows v. The print call borrows the number it returns.
-A calculation such as `println!("{}", x + 1)` is outside this lesson.
+The same rule applies to a [calculation](rustviz-plugin/steps/20-printed-values.md)
+such as `println!("{}", x + 1)`. In `println!("{:?}", v.pop())`,
+follow the temporary Option from the return of pop to the end of
+printing. Only a type with drop glue gets a drop triangle.
 
 [Whole values](rustviz-plugin/steps/13-wholes.md) include tuples, the
 program's own structs and enums, `Option`, `Box` and `Vec`. You can move

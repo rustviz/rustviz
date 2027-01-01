@@ -15,6 +15,14 @@ pub(super) struct Invocation {
 // inside a vector has that vector as its parent, even inside a block.
 pub(super) fn written_parent(tcx: TyCtxt<'_>, mut id: ExpnId) -> bool {
     while id != ExpnId::root() {
+        if let Some(parent) = super::formatting::argument_parent(tcx, id) {
+            let invocation = parent.expn_data();
+            if invocation.call_site.from_expansion() {
+                return false;
+            }
+            id = invocation.parent;
+            continue;
+        }
         let m = id.expn_data();
         if m.call_site.from_expansion()
             || !m.macro_def_id.is_some_and(|d| {

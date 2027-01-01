@@ -784,7 +784,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
 
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
-    let formats = Formats::read(tcx, file, b, &normal, &mut bangs, &vectors.support)?;
+    let formats = Formats::read(tcx, file, b, &normal, &mut bangs, &vectors)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }

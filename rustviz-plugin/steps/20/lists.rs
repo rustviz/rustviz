@@ -99,3 +99,24 @@ fn names(name: &str) {
     let titles = vec!["The Sea", name, "By the Fire"];
     println!("{titles:?}");
 }
+
+fn compare_titles(first: String, second: String) {
+    let same = first == second;
+    let books = vec![first, second];
+    println!("{same} {:?}", books.len() + 1);
+}
+
+fn display_titles(a: String, b: String) {
+    println!("{:?} {:?}", vec![&a], vec![&b]);
+    let titles = vec![a, b];
+}
+
+fn show_last(a: String, b: String) {
+    let mut titles = vec![&a, &b];
+    println!("{:?}", titles.pop());
+    let books = vec![a, b];
+}
+
+fn next_edition(book: String) -> String {
+    format!("{} {}", book.clone(), book.len() + 1)
+}

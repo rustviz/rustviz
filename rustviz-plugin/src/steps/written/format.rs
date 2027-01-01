@@ -145,22 +145,21 @@ impl<'tcx> Reader<'_, 'tcx> {
             // for a pointer) or materializes a computed result.
             inputs.push(match arg.kind {
                 E::Path(..) => FormatInput::Variable(self.place(arg)?),
-                E::Call(..) | E::MethodCall(..) | E::Binary(..) | E::Unary(hir::UnOp::Neg, _)
-                    if !arg.span.from_expansion() =>
-                {
-                    // Recover only original expressions inside this
-                    // expansion. A second bang needs a separate proof.
-                    if self
-                        .bangs
-                        .range(arg.span.lo()..arg.span.hi())
-                        .next()
-                        .is_some()
-                    {
-                        return Err((Expansion, arg.span));
-                    }
+                E::Call(..)
+                | E::MethodCall(..)
+                | E::Binary(..)
+                | E::Unary(hir::UnOp::Neg, _)
+                | E::Tup(..)
+                | E::Struct(..) => {
                     let value = self.expr(arg, Use::Argument)?;
                     if value.ty.is_reference()
-                        || !matches!(value.form, Form::Call { .. } | Form::Calculate { .. })
+                        || !matches!(
+                            value.form,
+                            Form::Call { .. }
+                                | Form::Calculate { .. }
+                                | Form::Build { .. }
+                                | Form::Format { .. }
+                        )
                     {
                         return Err((Type, arg.span));
                     }
