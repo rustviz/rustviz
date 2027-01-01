@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::steps::style::keyword;
 
-fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
+fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port, usize)]) {
     let raw = xml(text);
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
@@ -15,10 +15,10 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
             let p = links[0].1;
             let code = links
                 .iter()
-                .map(|&(owner, port)| hash(owner, port))
+                .map(|&(owner, port, _)| hash(owner, port))
                 .collect::<Vec<_>>()
                 .join(" ");
-            let color = ink(p);
+            let color = links[0].2;
             let attrs = if let Port::Function(_) = p {
                 format!(r#"class="fn" data-hash="0" hash="{code}""#)
             } else {

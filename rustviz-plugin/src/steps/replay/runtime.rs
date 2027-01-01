@@ -9,7 +9,15 @@ use rustc_middle::{
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<VecDeque<BasicBlock>> {
+/// One earlier terminator may turn into several projected drops.
+/// Preserve their order and check it against the live children.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Group {
+    pub candidate: BasicBlock,
+    pub fields: Option<Vec<usize>>,
+}
+
+pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<VecDeque<Group>> {
     let mut body = original.clone();
     let mut labels = BTreeMap::new();
     for (bb, block) in original.basic_blocks.iter_enumerated() {
@@ -32,7 +40,8 @@ pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<Vec
     rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut body);
     let mut bb = mir::START_BLOCK;
     let mut seen = BTreeSet::new();
-    let mut kept = VecDeque::new();
+    let mut kept = VecDeque::<Group>::new();
+    let mut tagged = BTreeSet::new();
     loop {
         if body[bb].is_cleanup || !seen.insert(bb) {
             return Err(Error::RuntimePath);
@@ -46,17 +55,68 @@ pub(super) fn drops<'tcx>(tcx: TyCtxt<'tcx>, original: &Body<'tcx>) -> Check<Vec
                 ..
             } => target,
             T::Drop { place, target, .. } => {
-                let (source, expected) = labels
-                    .remove(&term.source_info.scope.index())
+                let &(source, expected) = labels
+                    .get(&term.source_info.scope.index())
                     .ok_or(Error::RuntimeDrop)?;
-                if place != expected {
-                    return Err(Error::RuntimeDrop);
+                if place == expected {
+                    if !tagged.insert(source) {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    kept.push_back(Group {
+                        candidate: source,
+                        fields: None,
+                    });
+                } else {
+                    let (index, _, _) =
+                        super::lowered::member(tcx, original, place).ok_or(Error::RuntimeDrop)?;
+                    if !expected.projection.is_empty() || expected.local != place.local {
+                        return Err(Error::RuntimeDrop);
+                    }
+                    if tagged.insert(source) {
+                        kept.push_back(Group {
+                            candidate: source,
+                            fields: Some(Vec::new()),
+                        });
+                    }
+                    let fields = kept
+                        .back_mut()
+                        .filter(|d| d.candidate == source)
+                        .and_then(|d| d.fields.as_mut())
+                        .ok_or(Error::RuntimeDrop)?;
+                    fields.push(index);
                 }
-                kept.push_back(source);
                 target
             }
-            T::Return => return Ok(kept),
+            T::Return => break,
             _ => return Err(Error::RuntimePath),
         };
     }
+    // Erasing the private labels after an expansion must leave
+    // exactly the ordinary elaboration, including cleanup edges.
+    if kept.iter().any(|d| d.fields.is_some()) {
+        let mut plain = original.clone();
+        rustc_mir_transform::run_analysis_to_runtime_passes(tcx, &mut plain);
+        if plain.basic_blocks.len() != body.basic_blocks.len()
+            || plain
+                .local_decls
+                .iter()
+                .map(|d| d.ty)
+                .ne(body.local_decls.iter().map(|d| d.ty))
+            || plain
+                .basic_blocks
+                .iter()
+                .zip(body.basic_blocks.iter())
+                .any(|(a, b)| {
+                    a.is_cleanup != b.is_cleanup
+                        || a.terminator().kind != b.terminator().kind
+                        || a.statements
+                            .iter()
+                            .map(|s| &s.kind)
+                            .ne(b.statements.iter().map(|s| &s.kind))
+                })
+        {
+            return Err(Error::RuntimeDrop);
+        }
+    }
+    Ok(kept)
 }

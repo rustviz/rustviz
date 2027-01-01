@@ -1,0 +1,164 @@
+//! Check a record stroke without trusting its neighbouring dots.
+//! At each measured height intersect the periods of occupancy of
+//! this path with *all* the loan intervals that cover it.
+use super::*;
+use history::{Action, BorrowKind, Mode};
+
+impl Geometry {
+    pub(in crate::steps::audit) fn states(
+        &self,
+        h: &Facts<'_>,
+        c: &Contract,
+        column: Slot,
+        states: &mut BTreeMap<Px, Option<Access>>,
+    ) -> Result<()> {
+        let subject = c.places.place(column);
+        let slot = subject.slot;
+        if !c.places.families.contains_key(&slot) {
+            return self.joined_loans(column, states);
+        }
+        let start = *self.begins.get(&slot).context("no family beginning")?;
+        let close = *self.closed.get(&slot).context("no family end")?;
+        let height = |id| {
+            self.order
+                .get(&(id, usize::MAX, 0))
+                .copied()
+                .context("missing record date")
+        };
+        let touches = |other: Option<usize>| {
+            other.is_none() || subject.field.is_none() || subject.field == other
+        };
+        let mut occupancy = BTreeMap::from([(start, false)]);
+        for (i, event) in h.events.iter().enumerate() {
+            match &event.action {
+                Action::Enter { slot: x } | Action::Empty { slot: x } if *x == slot => {
+                    occupancy.insert(height(i)?, matches!(event.action, Action::Enter { .. }));
+                }
+                Action::Write { target, .. } if target.slot == slot => {
+                    occupancy.insert(height(i)?, true);
+                }
+                Action::Read {
+                    source,
+                    mode: Mode::Move,
+                    field,
+                    ..
+                } if source.slot == slot && touches(field.as_ref().map(|s| s.index)) => {
+                    occupancy.insert(height(i)?, false);
+                }
+                _ => {}
+            }
+        }
+
+        let mut intervals = vec![];
+        let mut stops: BTreeSet<_> = occupancy.keys().chain(states.keys()).copied().collect();
+        stops.insert(close);
+        for (id, end) in h.shared.ends.iter().enumerate() {
+            let k = end.issue;
+            let p = h.shared.loans[&k].place();
+            if p.slot != slot || !touches(p.field) {
+                continue;
+            }
+            let Action::Borrow { access, .. } = h.events[k].action else {
+                bail!("missing loan")
+            };
+            let owner = c.places.column(p);
+            let a = self.axis(owner, k)?.1;
+            let b = if matches!(c.transfers.get(&k).map(|t|t.word.fact),
+                Some(Fact::Direct(i,n)) if i==k && n==id)
+            {
+                let last = end.after.checked_sub(1).context("missing final argument")?;
+                ensure!(
+                    self.joined
+                        .get(&last)
+                        .is_some_and(|by| by.contains_key(&owner)),
+                    "no joined issue at final argument"
+                );
+                height(last)?
+            } else {
+                self.axis(owner, self.release(id)?)?.1
+            };
+            ensure!(
+                start <= a && a <= b && b <= close,
+                "invalid measured loan interval"
+            );
+            stops.extend([a, b]);
+            intervals.push((a, b, access.kind == BorrowKind::Mutable));
+        }
+        states.clear();
+        for y in stops {
+            ensure!(start <= y && y <= close, "field outside parent");
+            if y == close {
+                states.insert(y, None);
+                continue;
+            }
+            let present = *occupancy.range(..=y).next_back().context("no occupancy")?.1;
+            let mut paint = if present {
+                c.columns[column].full
+            } else {
+                Access::None
+            };
+            for &(a, b, exclusive) in &intervals {
+                // A loan of an intact field can overlap a missing
+                // sibling. Taking the intersection never restores
+                // even a read to an incomplete root.
+                if a <= y && y < b {
+                    if exclusive {
+                        paint = Access::None
+                    } else if paint == Access::ReadWrite {
+                        paint = Access::Read
+                    }
+                }
+            }
+            states.insert(y, Some(paint));
+        }
+        Ok(())
+    }
+}
+
+impl Geometry {
+    /// Measure the rendered word. Even a column with no dot on
+    /// this horizontal still needs full clearance on either side.
+    pub(in crate::steps::audit) fn label(
+        &mut self,
+        el: Element<'_>,
+        name: &str,
+        y: Px,
+    ) -> Result<(Px, Px)> {
+        let mut tag = Tag::open(el, "text")?;
+        tag.expect("class", "label")?;
+        tag.expect("style", "font-size:12px")?;
+        tag.expect("text-anchor", "middle")?;
+        let x = tag.coord("x")?;
+        let half = 7 * name.width() as Px;
+        let (lo, hi) = (x - half, x + half);
+        ensure!(
+            tag.coord("y")? + 7 == y
+                && text(el)? == name
+                && self.columns.values().all(|&c| c + 10 < lo || c - 10 > hi),
+            "wrong field name or position"
+        );
+        tag.finish()?;
+        self.bounds.include(lo, hi);
+        Ok((lo, hi))
+    }
+
+    pub(in crate::steps::audit) fn dot_label(
+        &self,
+        slot: Slot,
+        group: &[Change],
+    ) -> Result<Option<String>> {
+        let mut found = None;
+        for c in group {
+            let k = match c.words[0].fact {
+                Fact::Event(i) => i,
+                Fact::Release(i) => self.release(i)?,
+                _ => continue,
+            };
+            if self.dots_only.contains(&k) && self.labels[&k].0 == slot {
+                ensure!(found.is_none() && group.len() == 1, "overlaid field label");
+                found = Some(self.labels[&k].1.clone());
+            }
+        }
+        Ok(found)
+    }
+}

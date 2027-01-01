@@ -1,0 +1,359 @@
+//! The explanation of an incomplete value, or of a restriction
+//! which reaches a parent or a child as well as the loan's subject.
+use super::*;
+use crate::steps::words::{HeldPlace, RecordLine};
+
+impl Book<'_> {
+    pub(super) fn record(
+        &self,
+        slot: Slot,
+        name: String,
+        a: &history::Answer,
+        hidden: Option<(String, String)>,
+        links: &mut Vec<Site>,
+    ) -> Line {
+        let owner = &self.f.bindings[slot];
+        let mut text = RecordLine {
+            name,
+            hidden,
+            missing: vec![],
+            readable: vec![],
+            movable: vec![],
+            refill: vec![],
+            loans: vec![],
+        };
+        if matches!(a.state, State::Partial(_)) {
+            for (m, child) in owner.members.iter().zip(&a.fields) {
+                let place = format!("{}.{}", owner.label, m.name);
+                if let State::Moved(k) = child.state {
+                    let Read {
+                        source,
+                        field: Some(s),
+                        ..
+                    } = &self.h.events[k].action
+                    else {
+                        unreachable!("a field transfer left the hole")
+                    };
+                    links.extend([source.token, s.token]);
+                    text.missing.push((place.clone(), self.h.events[k].row));
+                    if child.assign {
+                        text.refill.push(place.clone());
+                    }
+                }
+                if child.read {
+                    text.readable.push(place.clone());
+                }
+                if child.take == Some(true) {
+                    text.movable.push(place);
+                }
+            }
+        }
+        // A single holder can keep several issues. Partition before
+        // removing duplicate call names, or one field could disappear.
+        let mut by_issue = BTreeMap::<Id, Vec<Holder>>::new();
+        for d in &a.demands {
+            by_issue.entry(d.issue).or_default().push(d.by);
+        }
+        for (issue, by) in by_issue {
+            let Borrow {
+                access,
+                source,
+                field,
+                ..
+            } = &self.h.events[issue].action
+            else {
+                unreachable!()
+            };
+            links.push(source.token);
+            let place = if let Some(s) = field {
+                links.push(s.token);
+                format!("{}.{}", owner.label, owner.members[s.index].name)
+            } else {
+                owner.label.clone()
+            };
+            let mut indirect = false;
+            let mut holders = vec![];
+            let mut sent = std::collections::BTreeSet::new();
+            for who in by {
+                let (label, direct) = match who {
+                    Holder::Named { slot, receipt } => {
+                        let v = &self.f.bindings[slot];
+                        links.push(v.token);
+                        (
+                            v.label.clone(),
+                            v.ty.is_mutable_reference()
+                                && self.h.shared.references[&receipt].origin
+                                    == Origin::Issue(issue),
+                        )
+                    }
+                    Holder::Argument { operand, call } => {
+                        let (label, site) = &self.body.calls[&call];
+                        links.extend([argument(self.h, operand), *site]);
+                        if !sent.insert(call) {
+                            continue;
+                        }
+                        (
+                            label.clone(),
+                            operand == issue && !self.h.shared.weakens(operand),
+                        )
+                    }
+                    Holder::Storage { .. } => unreachable!(),
+                };
+                indirect |= access.kind == BorrowKind::Mutable && !direct;
+                holders.push(label);
+            }
+            let end = self.until[&issue];
+            links.push(last_use(self.f, self.h, end));
+            text.loans.push(HeldPlace {
+                place,
+                kind: access.kind,
+                holders,
+                indirect,
+                until: self.h.events[end].row,
+            });
+        }
+        Line::Record(Box::new(text))
+    }
+}
+
+impl Body {
+    pub(super) fn field_headings(&mut self, f: &Function, h: &History) {
+        for col in f.bindings.len()..self.groups.named() {
+            let at = self.groups.first(col).unwrap();
+            let (p, field) = h.events[at].action.selection().unwrap();
+            let b = &f.bindings[p.slot];
+            let label = format!("{}.{}", b.label, b.members[field.index].name);
+            let title = |fact, claim| {
+                Word::new(fact, claim, b.token)
+                    .also(p.token)
+                    .also(field.token)
+            };
+            let mut heading = vec![title(
+                Fact::Heading(col),
+                Claim::Heading(label.clone(), field.ty.clone()),
+            )];
+            if !b.mutable {
+                heading.push(title(
+                    Fact::Fixed(col),
+                    Claim::FixedField(b.label.clone(), label.clone()),
+                ));
+            }
+            let parent = &self.columns[p.slot];
+            self.columns.push(Column {
+                label,
+                heading,
+                scope: parent.scope.clone(),
+                invalid: None,
+                hidden: parent.hidden.clone(),
+                unsettled: parent.unsettled.clone(),
+            });
+            self.intervals.push(vec![]);
+        }
+    }
+}
+
+impl Book<'_> {
+    pub(super) fn field_intervals(
+        &mut self,
+        i: usize,
+        slot: Slot,
+        gap: &history::Gap,
+        parent: &history::Answer,
+    ) {
+        let Some(family) = self.body.groups.families.get(&slot) else {
+            return;
+        };
+        let b = &self.f.bindings[slot];
+        for &col in &family[1..] {
+            let sample = self.body.groups.first(col).unwrap();
+            let (p, field) = self.h.events[sample].action.selection().unwrap();
+            let answer = &parent.fields[field.index];
+            let name = self.body.columns[col].label.clone();
+            let mut links = vec![p.token, field.token];
+            let hidden = answer.hidden_by.map(|s| {
+                let other = &self.f.bindings[s];
+                links.push(other.token);
+                (b.spelling.clone(), other.label.clone())
+            });
+            let line = if matches!(parent.state, State::Empty | State::Moved(_)) {
+                let moved = if let State::Moved(k) = parent.state {
+                    if let Read { source, .. } = self.h.events[k].action {
+                        links.push(source.token);
+                    }
+                    Some(self.h.events[k].row)
+                } else {
+                    None
+                };
+                Line::MissingRoot {
+                    field: name,
+                    owner: b.label.clone(),
+                    moved,
+                    hidden,
+                }
+            } else if !answer.demands.is_empty() {
+                self.record(slot, name, answer, hidden, &mut links)
+            } else {
+                let when = match answer.state {
+                    State::Moved(k) => {
+                        let (p, f) = self.h.events[k].action.selection().unwrap();
+                        links.extend([p.token, f.token]);
+                        Some(self.h.events[k].row)
+                    }
+                    State::Full(_) => None,
+                    _ => unreachable!("installed parent"),
+                };
+                if let Some((spelling, by)) = hidden {
+                    Line::Shadow {
+                        name,
+                        spelling,
+                        by,
+                        value: when.map_or(Hidden::Full, Hidden::Moved),
+                    }
+                } else if let Some(line) = when {
+                    Line::Lost { name, line }
+                } else {
+                    Line::Full(name, field.ty.clone())
+                }
+            };
+            let claim = Claim::AtBreak(line, answer.permissions(slot, self.f.parameters));
+            let word = links
+                .into_iter()
+                .fold(Word::new(Fact::Gap(i, col), claim, b.token), Word::also);
+            let brush = self.brush(answer);
+            self.body.intervals[col].push(Interval {
+                first: gap.first,
+                last: gap.last,
+                brush,
+                word,
+            });
+        }
+    }
+    pub(super) fn brush(&self, answer: &history::Answer) -> Brush {
+        if answer.invalid.is_some() || answer.demands.iter().any(|d|
+            matches!(self.h.events[d.issue].action, Borrow { access, .. } if access.kind==BorrowKind::Mutable)) {
+            Brush::Missing
+        } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
+            Brush::Hidden
+        } else if answer.exclusive {
+            Brush::Full
+        } else if answer.read {
+            Brush::Double
+        } else {
+            Brush::Missing
+        }
+    }
+}
+
+impl Book<'_> {
+    pub(super) fn operand_name(&self, id: Id, slot: Slot) -> String {
+        if let Some((source, field)) = self.h.events[id].action.selection() {
+            format!("{}.{}", self.f.bindings[source.slot].label, field.spelling)
+        } else {
+            self.body.columns[slot].label.clone()
+        }
+    }
+
+    pub(super) fn link_field(&self, id: Id, word: Word) -> Word {
+        if let Some((_, f)) = self.h.events[id].action.selection() {
+            word.also(f.token)
+        } else {
+            word
+        }
+    }
+}
+
+impl Book<'_> {
+    fn portion_names(&self, slot: Slot, kept: &[history::Portion]) -> Vec<String> {
+        let b = &self.f.bindings[slot];
+        kept.iter()
+            .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
+            .collect()
+    }
+
+    pub(super) fn old_fields(&self, slot: Slot, drop: Id) -> Option<Vec<String>> {
+        let Drop { value, .. } = self.h.events[drop].action else {
+            return None;
+        };
+        let due = self.h.parts.drops.get(&drop)?;
+        self.h.events[value..drop]
+            .iter()
+            .any(|e| {
+                matches!(&e.action,Read{source,field:Some(_),mode:Mode::Move,..}
+            if source.slot==slot)
+            })
+            .then(|| self.portion_names(slot, due))
+    }
+
+    pub(super) fn partial_exit(&self, slot: Slot, drop: Option<Id>) -> Exit {
+        let b = &self.f.bindings[slot];
+        let left = self.h.parts.exit[&slot]
+            .iter()
+            .zip(&b.members)
+            .filter(|(s, _)| matches!(s, State::Full(_)))
+            .map(|(_, m)| format!("{}.{}", b.label, m.name))
+            .collect();
+        let drops = drop.map_or_else(Vec::new, |k| {
+            self.portion_names(slot, &self.h.parts.drops[&k])
+        });
+        Exit::Parts { left, drops }
+    }
+
+    // Only the outgoing dot makes a claim about the remainder.
+    // It has an operation date even when the row has no gap.
+    pub(super) fn remainders(&mut self) {
+        let mut owed = BTreeMap::new();
+        for (&id, kept) in &self.h.parts.remaining {
+            let (p, s) = self.h.events[id].action.selection().unwrap();
+            let col = self.body.groups.column(p.subject(Some(s)));
+            let claim = Claim::Remainder(
+                self.f.bindings[p.slot].label.clone(),
+                self.portion_names(p.slot, kept),
+            );
+            owed.insert(
+                (col, Fact::Event(id)),
+                Word::new(Fact::Remaining(id), claim, p.token).also(s.token),
+            );
+        }
+        for moment in &mut self.body.moments {
+            for dot in &mut moment.dots {
+                if let Some(word) = dot
+                    .words
+                    .iter()
+                    .find_map(|w| owed.remove(&(dot.slot, w.fact)))
+                {
+                    dot.words.push(word);
+                }
+            }
+        }
+        debug_assert!(owed.is_empty());
+    }
+}
+
+impl Book<'_> {
+    pub(super) fn field_labels(&mut self) {
+        let label = |fact: Fact| {
+            let k = match fact {
+                Fact::Event(k) | Fact::Direct(k, _) => k,
+                Fact::Release(i) => self.h.shared.ends[i].issue,
+                _ => return None,
+            };
+            let (p, s) = self.h.events[k].action.selection()?;
+            let col = self.body.groups.column(p.subject(Some(s)));
+            let owner = &self.f.bindings[p.slot].label;
+            (col == p.slot).then(|| (col, format!("{owner}.{}", s.spelling)))
+        };
+        for m in &mut self.body.moments {
+            if let Some(a) = &mut m.arrow {
+                a.field = label(a.word.fact);
+            } else {
+                for d in &mut m.dots {
+                    if let Some((col, name)) = label(d.words[0].fact) {
+                        if col == d.slot {
+                            d.label = Some(name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -513,7 +513,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "whole_limits",
             include_str!("../../rustviz-plugin/steps/13/whole_limits.rs"),
-            (3, 0, 12),
+            (4, 0, 11),
         ),
         (
             "constants",
@@ -873,7 +873,27 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (4, 0, 11),
+            (6, 0, 12),
+        ),
+        (
+            "parts_letters",
+            include_str!("../../rustviz-plugin/steps/61/letters.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "parts_people",
+            include_str!("../../rustviz-plugin/steps/61/people.rs"),
+            (10, 0, 0),
+        ),
+        (
+            "parts_records",
+            include_str!("../../rustviz-plugin/steps/61/records.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "parts_operands",
+            include_str!("../../rustviz-plugin/steps/61/operands.rs"),
+            (21, 0, 1),
         ),
         (
             "tokens",

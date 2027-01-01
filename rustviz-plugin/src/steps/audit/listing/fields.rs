@@ -180,21 +180,36 @@ fn selections(
                 }
             }
         }
-        if let Action::Borrow {
-            source,
-            field: Some(field),
-            access,
-            ..
-        } = &event.action
-        {
-            ensure!(
-                access.direct_shared()
-                    && fields
-                        .insert(field.token.start, (issue, source, field))
-                        .is_none(),
-                "duplicate or non-shared field address"
-            );
-        }
+        let (source, field, address) = match &event.action {
+            Action::Borrow {
+                source,
+                field: Some(field),
+                access,
+                ..
+            } => {
+                ensure!(access.direct_shared(), "non-shared field address");
+                (source, field, true)
+            }
+            Action::Read {
+                source,
+                field: Some(field),
+                mode,
+                ..
+            } => {
+                ensure!(
+                    matches!(mode, history::Mode::Move | history::Mode::Copy),
+                    "wrong field read"
+                );
+                (source, field, false)
+            }
+            _ => continue,
+        };
+        ensure!(
+            fields
+                .insert(field.token.start, (issue, source, field, address))
+                .is_none(),
+            "duplicate selection"
+        );
     }
     ensure!(
         fields.len() == observed.uses.len(),
@@ -214,24 +229,53 @@ fn selections(
             unreachable!()
         };
         let at = locate(ident.span).context("missing selector")?;
-        let (issue, source, field) = fields
+        let (issue, source, field, address) = fields
             .remove(&at.start)
             .context("missing field selection")?;
-        let (span, index) = observed
-            .operands
-            .get(&e.hir_id)
-            .context("field outside a direct format argument")?;
-        let inv = locate(*span).context("missing invocation")?;
-        ensure!(
-            matches!(
-                inputs.get(&issue), Some((path, pos))
-                    if pos == index && inv.start == path.start
-                        && path.end <= source.token.start && at.end <= inv.end
-            ),
-            "wrong format position for field"
-        );
+        if let Some((span, index)) = observed.operands.get(&e.hir_id) {
+            let inv = locate(*span).context("missing invocation")?;
+            ensure!(
+                address
+                    && matches!(
+                        inputs.get(&issue), Some((path, pos))
+                            if pos == index && inv.start == path.start
+                                && path.end <= source.token.start && at.end <= inv.end
+                    ),
+                "wrong format position for field"
+            );
+        } else {
+            let explicit = match tcx.parent_hir_node(e.hir_id) {
+                hir::Node::Expr(parent) => match parent.kind {
+                    E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x) => {
+                        !parent.span.from_expansion() && x.hir_id == e.hir_id
+                    }
+                    E::AddrOf(..) => bail!("invalid field borrow"),
+                    E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
+                        bail!("field store")
+                    }
+                    _ => false,
+                },
+                _ => false,
+            };
+            ensure!(
+                explicit == address
+                    && !inputs.contains_key(&issue)
+                    && !f
+                        .bindings
+                        .get(source.slot)
+                        .context("absent owner")?
+                        .members
+                        .is_empty(),
+                "wrong source use of field"
+            );
+        }
         let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
             bail!("no field base")
+        };
+        // The expression span may include parentheses around the
+        // owner. Only the sole path segment names the binding.
+        let [segment] = path.segments else {
+            bail!("qualified local path")
         };
         let hir::def::Res::Local(id) = path.res else {
             bail!("field of a non-local")
@@ -270,7 +314,8 @@ fn selections(
             .token;
         ensure!(
             locate(binding.span) == Some(binding_token)
-                && locate(base.span) == Some(source.token)
+                && base.span.contains(segment.ident.span)
+                && locate(segment.ident.span) == Some(source.token)
                 && source.token.end < at.start
                 && at == field.token
                 && source.token.end - source.token.start + 1 + at.end - at.start
@@ -287,7 +332,7 @@ fn selections(
             "wrong field identity, spelling or type"
         );
     }
-    ensure!(fields.is_empty(), "unspent field address");
+    ensure!(fields.is_empty(), "unspent field selection");
     Ok(())
 }
 

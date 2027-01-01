@@ -17,6 +17,7 @@ mod expansion;
 pub(crate) mod facts;
 mod file;
 mod formatting;
+mod groups;
 mod history;
 pub(crate) mod inputs;
 mod lowered;

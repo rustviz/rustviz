@@ -27,7 +27,10 @@ impl Book<'_> {
         let root = &self.f.bindings[self.h.shared.contents[&id].root];
         Pointee {
             pointer: self.f.bindings[slot].label.clone(),
-            owner: (!root.ty.is_reference()).then(|| root.label.clone()),
+            owner: (!root.ty.is_reference()).then(|| match self.h.shared.contents[&id].field {
+                Some(i) => format!("{}.{}", root.label, root.members[i].name),
+                None => root.label.clone(),
+            }),
         }
     }
 

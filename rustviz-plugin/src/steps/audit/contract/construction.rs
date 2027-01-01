@@ -216,27 +216,26 @@ impl Contract {
                                 false,
                             )
                         }
-                        Action::Read { source, mode, .. } => {
-                            let b = &self.columns[source.slot];
-                            let by_move = takes(&b.kind);
+                        Action::Read {
+                            source,
+                            mode,
+                            field,
+                            ..
+                        } => {
+                            let (col, name, ty) = self.operand(*source, field.as_ref());
+                            let by_move = takes(&ty);
                             ensure!(
-                                !reference(&b.kind)
+                                !reference(&ty)
                                     && matches!(mode, Mode::Copy | Mode::Move)
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
                             );
-                            let name = b.label.clone();
                             let supply = if by_move {
                                 Supply::Move(name)
                             } else {
                                 Supply::Copy(name)
                             };
-                            (
-                                source.token,
-                                supply,
-                                Some(Subject::Slot(source.slot)),
-                                by_move,
-                            )
+                            (source.token, supply, Some(Subject::Slot(col)), by_move)
                         }
                         Action::Call { path, result, .. } => {
                             let port = Subject::Call(*k);
@@ -279,6 +278,10 @@ impl Contract {
                 },
             };
             let word = Sentence::at(fact, claim, origin)
+                .to(match fact {
+                    Fact::Event(k) => h.events[k].action.selection().map(|(_, s)| s.token),
+                    _ => None,
+                })
                 .to(field.label)
                 .to(Some(shape.head))
                 .to(binding)
@@ -431,7 +434,10 @@ impl Contract {
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {
-                    Some(_) => Delivery::Replace(name),
+                    Some(d) => match self.replacing.get(&d) {
+                        Some(fields) => Delivery::ReplaceParts(name, fields.clone()),
+                        None => Delivery::Replace(name),
+                    },
                     None => Delivery::Named(name),
                 };
                 (Subject::Slot(p.slot), Some(p.token), d)

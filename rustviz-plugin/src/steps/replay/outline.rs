@@ -519,7 +519,11 @@ impl Outline {
         let mut places = HashSet::new();
         for address in syntax.addresses {
             places.insert(address.hir_id);
-            borrows.push_back(place(address)?.place);
+            let base = match address.kind {
+                E::Field(base, _) => base,
+                _ => address,
+            };
+            borrows.push_back(place(base)?.place);
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();

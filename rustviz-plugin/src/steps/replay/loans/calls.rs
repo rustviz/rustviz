@@ -134,7 +134,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                     ty::Ref(_, _, mir::Mutability::Mut)
                 ) {
                     let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
-                    self.writes.entry(call).or_default().push(root);
+                    if root.field.is_some() {
+                        return Err(bad(i, "mutable grant of a field"));
+                    }
+                    self.writes.entry(call).or_default().push(root.slot);
                 }
                 self.evidence.formals.push(Formal {
                     call,
@@ -157,6 +160,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Read {
                         source,
                         mode: Mode::Copy | Mode::Share,
+                        field: None,
                         receipt,
                     } if h
                         .shared

@@ -180,16 +180,32 @@ impl Scan<'_> {
             Form::Block(b) => return self.scope(b, false),
             Form::Borrow {
                 source,
+                field,
                 access,
                 forward,
             } => {
-                let id = self.address(*source, None, *access, source.token.first)?;
+                let id = self.address(*source, field.as_ref(), *access, source.token.first)?;
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
                 return Ok(Some(id));
             }
-            Form::Read(p) => return Ok(self.operands.get(&(p.slot, p.token.start)).copied()),
+            Form::Read { source, field } => {
+                let at = self
+                    .operands
+                    .get(&(source.slot, source.token.start))
+                    .copied();
+                if let Some(member) = field {
+                    let i = at.context("missing field operand")?;
+                    ensure!(
+                        matches!(&self.basis.events[i].action,
+                            Action::Read {source: actual, field: Some(selection), ..}
+                                if actual == source && selection == member),
+                        "wrong field operand"
+                    );
+                }
+                return Ok(at);
+            }
             Form::Build { fields, .. } => {
                 for field in fields {
                     self.expression(&field.value)?;

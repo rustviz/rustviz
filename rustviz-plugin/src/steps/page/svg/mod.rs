@@ -2,6 +2,7 @@
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
 use std::fmt::Write;
+use unicode_width::UnicodeWidthStr;
 
 mod code;
 
@@ -13,10 +14,14 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
     let mut links: Links = BTreeMap::new();
     for fig in &scene.figures {
         for &(s, p) in &fig.body.tokens {
-            links
-                .entry((s.start, s.end))
-                .or_default()
-                .push((fig.body.owner, p));
+            links.entry((s.start, s.end)).or_default().push((
+                fig.body.owner,
+                p,
+                match p {
+                    Port::Column(s) => ink(Port::Column(fig.body.groups.place(s).slot)),
+                    _ => ink(p),
+                },
+            ));
         }
     }
     let (source, first) = code::panel(file, scene, &css, &links);
@@ -177,7 +182,7 @@ impl Details {
     }
 }
 
-type Links = BTreeMap<(usize, usize), Vec<(u32, Port)>>;
+type Links = BTreeMap<(usize, usize), Vec<(u32, Port, usize)>>;
 
 struct Artist<'a> {
     links: &'a Links,
@@ -222,8 +227,9 @@ impl Artist<'_> {
         let color = match p {
             Port::Function(i) => {
                 let site = self.fig.body.calls[&i].1;
-                ink(self.links[&(site.start, site.end)][0].1)
+                self.links[&(site.start, site.end)][0].2
             }
+            Port::Column(s) => ink(Port::Column(self.fig.body.groups.place(s).slot)),
             _ => ink(p),
         };
         format!(
@@ -233,7 +239,23 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
-        for (slot, column) in fig.body.columns.iter().enumerate() {
+        // Ink behind the actual targets. Neither shape enlarges a
+        // header's box or intercepts an interaction on another mark.
+        for &Bracket {
+            owner,
+            left,
+            right,
+            end,
+        } in &fig.brackets
+        {
+            let x = left;
+            let y = fig.header - 22;
+            let color = ink(Port::Column(owner));
+            let subject = hash(fig.body.owner, Port::Column(owner));
+            write!(self.out,r#"<rect data-rv-family="{subject}" pointer-events="none" x="{x}" y="{y}" width="{}" height="{}" rx="9" fill="var(--rv-c{color})" opacity="0.07"/><path pointer-events="none" d="M {} {} v -5 H {} v 5" stroke="var(--rv-c{color})" stroke-width="1.5" fill="none"/>"#, right-left, end+12-y, left+12, y+11,right-12).unwrap();
+        }
+        for slot in fig.body.groups.order(fig.body.columns.len()) {
+            let column = &fig.body.columns[slot];
             if fig.body.omitted.contains(&slot) {
                 continue;
             }
@@ -357,7 +379,14 @@ impl Artist<'_> {
             let (cx, cy) = (x + 10, y - 10);
             write!(self.out,r#"<path d="M {cx} {} v 8 M {} {} l 7 4 M {} {} l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>"#,cy-4,cx-3,cy-2,cx-3,cy+2).unwrap();
         }
+        if let Some(name) = &d.item.label {
+            self.field_name(name, x - 11 - 7 * name.width(), y);
+        }
         self.out.push_str("</g>");
+    }
+
+    fn field_name(&mut self, name: &str, cx: usize, y: usize) {
+        write!(self.out,r#"<text class="label" style="font-size:12px" text-anchor="middle" x="{cx}" y="{}">{}</text>"#,y-7,xml(name)).unwrap();
     }
 
     fn sign(&mut self, s: &At<Sign>) {
@@ -406,9 +435,19 @@ impl Artist<'_> {
             .atan2((x as f64) - (u as f64))
             .to_degrees();
         write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/>"#).unwrap();
-        if let Some(name) = arrow.field() {
-            let cx = usize::midpoint(a.item.start, a.item.end) + 6;
-            write!(self.out,r#"<text class="label" style="font-size:12px" text-anchor="middle" x="{cx}" y="{}">{}</text>"#,a.y-7,xml(name)).unwrap();
+        if let Some((slot, name)) = &arrow.field {
+            let (origin, toward, margin) = if arrow.from == Port::Column(*slot) {
+                (a.item.start, a.item.end, 11)
+            } else {
+                (a.item.end, a.item.start, 21)
+            };
+            let advance = margin + 7 * name.width();
+            let x = if toward < origin {
+                origin - advance
+            } else {
+                origin + advance
+            };
+            self.field_name(name, x, a.y);
         }
         self.out.push_str("</g>");
     }

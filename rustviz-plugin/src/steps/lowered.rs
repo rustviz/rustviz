@@ -349,6 +349,49 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
+/// Require one projection of a public binding. An overflow pair
+/// and a generated format tuple have private fields of their own.
+pub(super) fn member<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+) -> Option<(usize, DefId, Ty<'tcx>)> {
+    let [mir::PlaceElem::Field(i, projected)] = p.projection.as_ref() else {
+        return None;
+    };
+    let d = b.local_decls.get(p.local)?;
+    if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
+        return None;
+    }
+    let ty::Adt(def, args) = *d.ty.kind() else {
+        return None;
+    };
+    if !def.is_struct() || !def.did().is_local() || def.non_enum_variant().ctor.is_some() {
+        return None;
+    }
+    let field = def.non_enum_variant().fields.get(*i)?;
+    let t = field.ty(tcx, args);
+    (t == *projected && !t.is_ref()).then_some((i.index(), field.did, t))
+}
+
+pub(super) fn selection<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    file: &File,
+    p: Place<'tcx>,
+    token: Site,
+    at: Span,
+) -> Option<super::history::Selection> {
+    let (index, definition, t) = member(tcx, b, p)?;
+    Some(super::history::Selection {
+        definition: definition.index.as_u32(),
+        index,
+        token,
+        spelling: file.original_text(token)?.to_owned(),
+        ty: classify(tcx, file, t, at).ok()?,
+    })
+}
+
 // Exactly the place used by one value access. Reborrows through
 // anonymous pointers have a separate discipline in borrowing.
 pub(super) fn place_type<'tcx>(b: &Body<'tcx>, p: Place<'tcx>, write: bool) -> Option<Ty<'tcx>> {
@@ -375,6 +418,13 @@ fn operand<'tcx>(
     at: Span,
 ) -> Check<()> {
     match o {
+        Operand::Copy(p) | Operand::Move(p) if member(tcx, b, *p).is_some() => {
+            let (_, _, t) = member(tcx, b, *p).ok_or((Projection, at))?;
+            if classify(tcx, file, t, at)?.moves() != matches!(o, Operand::Move(_)) {
+                return Err((UnsupportedOperand, at));
+            }
+            Ok(())
+        }
         Operand::Copy(p) if !p.projection.is_empty() => {
             let t = place_type(b, *p, false).ok_or((Projection, at))?;
             if classify(tcx, file, t, at)?.moves() {
@@ -417,7 +467,11 @@ fn statement<'tcx>(
                 // The separate arithmetic pass must consume every
                 // operation and every projected result on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
-                Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
+                Rvalue::Use(Operand::Move(p))
+                    if !cleanup && !p.projection.is_empty() && member(tcx, b, *p).is_none() =>
+                {
+                    Ok(())
+                }
                 Rvalue::Use(o) => {
                     operand(tcx, file, b, o, at)?;
                     if o.ty(&b.local_decls, tcx) != result && !result.is_ref() {
@@ -673,7 +727,7 @@ fn instructions<'tcx>(
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(b, dst, kind, p, s.source_info.span, &mut receivers)?;
+                    borrowing::check(tcx, b, dst, kind, p, s.source_info.span, &mut receivers)?;
                 }
             }
         }

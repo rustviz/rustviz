@@ -166,6 +166,11 @@ impl Contract {
         let mut requested = BTreeSet::new();
         let mut obligations = Obligations::default();
         for s in 0..self.columns.len() {
+            let root = self.places.place(s).slot;
+            if s != root {
+                obligations.pair(Name(s), Name(root));
+                continue;
+            }
             if s >= f.parameters
                 && f.bindings
                     .get(s)
@@ -184,7 +189,7 @@ impl Contract {
         let forced = obligations.reachable(&obligations.keep);
         let eligible = obligations.reachable(&requested);
         let retain = |k: Fact| forced.contains(&k) || !eligible.contains(&k);
-        self.omitted = (0..f.bindings.len())
+        self.omitted = (0..self.places.named())
             .filter(|&s| !retain(Name(s)))
             .collect();
         for (s, b) in f.bindings.iter().enumerate() {

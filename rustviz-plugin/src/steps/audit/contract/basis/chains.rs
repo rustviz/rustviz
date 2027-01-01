@@ -12,6 +12,7 @@ pub(super) struct Sources {
     pub last: BTreeMap<Id, Id>,
     pub changes: Vec<Vec<(Id, State)>>,
     pub exit: Vec<State>,
+    pub displaced: BTreeMap<Id, Id>,
     pub retired: BTreeMap<Slot, Id>,
 }
 
@@ -37,12 +38,16 @@ impl Basis<'_> {
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         let mut last = BTreeMap::new();
         let mut retired = BTreeMap::new();
+        let mut destruction = BTreeMap::new();
+        let mut displaced = BTreeMap::new();
         for (id, Event { row: _, action }) in self.events.iter().enumerate() {
             // Require the actual receipt on every use, including an
             // unnamed inspection. A destructor is not an extra use.
-            let mut require = |slot: Slot, receipt: Id| -> Result<()> {
+            let mut require = |slot: Slot, receipt: Id, selected: bool| -> Result<()> {
                 ensure!(
-                    matches!(changes[slot].last(), Some((_,State::Full(k))) if *k == receipt),
+                    matches!(changes[slot].last(), Some((_,State::Full(k))) if *k == receipt)
+                        || selected
+                            && matches!(changes[slot].last(), Some((_,State::Partial(k))) if *k == receipt),
                     "wrong reaching receipt"
                 );
                 last.insert(receipt, id);
@@ -53,17 +58,46 @@ impl Basis<'_> {
             let (slot, state) = match *action {
                 Enter { slot } => (slot, State::Full(id)),
                 Empty { slot } => (slot, State::Empty),
-                Write { target, input: _ } => (target.slot, State::Full(id)),
+                Write { target, input: _ } => {
+                    let slot = target.slot;
+                    if let Some(&(_, state @ (State::Full(value) | State::Partial(value)))) =
+                        changes[slot].last()
+                    {
+                        // A replacement first touches the old value at
+                        // its destruction, or at the store if none is
+                        // due. For a partial value members() proves
+                        // the exact bill, down to its last child.
+                        let paid = destruction.remove(&value);
+                        if let State::Full(_) = state {
+                            ensure!(
+                                paid.is_some() == drops(&f.bindings[slot].ty),
+                                "wrong destruction at replacement"
+                            );
+                        } else {
+                            ensure!(!f.bindings[slot].members.is_empty(), "partial scalar");
+                        }
+                        displaced.insert(paid.unwrap_or(id), value);
+                    }
+                    (slot, State::Full(id))
+                }
                 Read {
                     source,
                     receipt,
                     ref mode,
+                    ref field,
                 } => {
-                    require(source.slot, receipt)?;
+                    require(source.slot, receipt, field.is_some())?;
                     if *mode != Mode::Move {
                         continue;
                     }
-                    (source.slot, State::Moved(id))
+                    (
+                        source.slot,
+                        if field.is_some() {
+                            State::Partial(receipt)
+                        } else {
+                            State::Moved(id)
+                        },
+                    )
                 }
                 Load {
                     source,
@@ -81,7 +115,7 @@ impl Basis<'_> {
                     target: source,
                     receipt,
                 } => {
-                    require(source.slot, receipt)?;
+                    require(source.slot, receipt, false)?;
                     continue;
                 }
                 Borrow {
@@ -97,7 +131,7 @@ impl Basis<'_> {
                         "wrong field access"
                     );
                     let owner = source.slot;
-                    require(owner, receipt)?;
+                    require(owner, receipt, field.is_some())?;
                     let parent = if access.through {
                         ensure!(
                             matches!(f.bindings[owner].ty, Kind::Mutable(_)),
@@ -125,6 +159,7 @@ impl Basis<'_> {
                         id,
                         Loan {
                             owner,
+                            field: field.as_ref().map(|s| s.index),
                             receipt,
                             parent,
                         },
@@ -136,7 +171,7 @@ impl Basis<'_> {
                         references.contains_key(&receipt),
                         "inspection of non-reference"
                     );
-                    require(slot, receipt)?;
+                    require(slot, receipt, false)?;
                     continue;
                 }
                 Retire { slot } => {
@@ -148,9 +183,21 @@ impl Basis<'_> {
                     cause: Cause::Replace(slot) | Cause::Exit(slot),
                 } => {
                     ensure!(
-                        matches!(changes[slot].last(), Some((_,State::Full(k))) if *k==value),
+                        matches!(changes[slot].last(), Some((_,State::Full(k) | State::Partial(k))) if *k==value),
                         "wrong departing receipt"
                     );
+                    if matches!(
+                        action,
+                        Drop {
+                            cause: Cause::Replace(_),
+                            ..
+                        }
+                    ) {
+                        ensure!(
+                            destruction.insert(value, id).is_none(),
+                            "repeated destruction"
+                        );
+                    }
                     continue;
                 }
                 Complete { call } => {
@@ -229,6 +276,7 @@ impl Basis<'_> {
             }
             changes[slot].push((id, state));
         }
+        ensure!(destruction.is_empty(), "destruction without replacement");
         let exit = changes
             .iter()
             .map(|v| v.last().map(|p| p.1).context("missing declaration"))
@@ -240,6 +288,7 @@ impl Basis<'_> {
             last,
             changes,
             exit,
+            displaced,
             retired,
         })
     }
@@ -335,6 +384,7 @@ impl Basis<'_> {
                         source,
                         receipt,
                         mode: Mode::Move | Mode::Copy | Mode::Share,
+                        field: _,
                     } => (source, receipt, false),
                     _ => continue,
                 };

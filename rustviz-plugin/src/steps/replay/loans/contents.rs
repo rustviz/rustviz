@@ -8,9 +8,11 @@ impl Walk<'_, '_> {
     pub(super) fn contents(&self, h: &mut History) -> Check<()> {
         let mut live = BTreeMap::new();
         for (id, event) in h.events.iter().enumerate() {
-            let reaching = |root: Slot| -> Check<Contents> {
+            let reaching = |place: Subject| -> Check<Contents> {
+                let root = place.slot;
                 Ok(Contents {
                     root,
+                    field: place.field,
                     since: *live.get(&root).ok_or(bad(id, "no reaching contents"))?,
                 })
             };
@@ -42,7 +44,10 @@ impl Walk<'_, '_> {
                     let root = pointer.root.ok_or(bad(id, "no referent"))?;
                     h.shared.contents.insert(id, reaching(root)?);
                     if matches!(event.action, Store { .. }) {
-                        live.insert(root, id);
+                        if root.field.is_some() {
+                            return Err(bad(id, "write through shared field reference"));
+                        }
+                        live.insert(root.slot, id);
                     }
                 }
                 Call { .. } => {
@@ -50,6 +55,7 @@ impl Walk<'_, '_> {
                         let inputs = places
                             .iter()
                             .copied()
+                            .map(Subject::root)
                             .map(reaching)
                             .collect::<Check<Vec<_>>>()?;
                         for place in places {
@@ -69,7 +75,11 @@ impl Walk<'_, '_> {
                     value: receipt,
                     cause: Cause::Exit(slot) | Cause::Replace(slot),
                 } if !self.outline.vars[slot].kind.is_reference() => {
-                    let c = reaching(slot)?;
+                    let place = match &event.action {
+                        Read { field: Some(f), .. } => Subject::member(slot, f.index),
+                        _ => Subject::root(slot),
+                    };
+                    let c = reaching(place)?;
                     if c.since != receipt {
                         h.shared.contents.insert(id, c);
                     }
@@ -77,6 +87,7 @@ impl Walk<'_, '_> {
                         event.action,
                         Read {
                             mode: Mode::Move,
+                            field: None,
                             ..
                         } | Drop { .. }
                     ) {

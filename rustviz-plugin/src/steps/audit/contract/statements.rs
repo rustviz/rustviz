@@ -11,16 +11,29 @@ impl Contract {
     pub(in crate::steps::audit) fn statements(&self, f: &Function, h: &Facts<'_>) -> Result<()> {
         let mut columns: Vec<_> = self.columns.iter().map(|c| c.intervals.iter()).collect();
         for (i, gap) in h.gaps.iter().enumerate() {
-            for (&s, a) in gap.active.iter().zip(&gap.slots) {
-                let interval = columns[s].next().context("missing statement answer")?;
-                ensure!(
-                    interval.word.fact == Fact::Gap(i, s)
-                        && (interval.first, interval.last) == (gap.first, gap.last),
-                    "wrong statement or column"
-                );
-                interval.assertions(f, h, s, a).with_context(|| {
-                    format!("words for {} on L{}", f.bindings[s].label, gap.first)
-                })?;
+            for (&root, parent) in gap.active.iter().zip(&gap.slots) {
+                let family = self
+                    .places
+                    .families
+                    .get(&root)
+                    .map_or(std::slice::from_ref(&root), Vec::as_slice);
+                for &s in family {
+                    let p = self.places.place(s);
+                    let a = match p.field {
+                        Some(k) => &parent.fields[k],
+                        None => parent,
+                    };
+                    let col = &self.columns[s];
+                    let interval = columns[s].next().context("missing statement answer")?;
+                    ensure!(
+                        interval.word.fact == Fact::Gap(i, s)
+                            && (interval.first, interval.last) == (gap.first, gap.last),
+                        "wrong statement or column"
+                    );
+                    interval
+                        .assertions(f, h, p, col, parent, a)
+                        .with_context(|| format!("words for {} on L{}", col.label, gap.first))?;
+                }
             }
         }
         ensure!(
@@ -38,23 +51,43 @@ fn points_to(f: &Function, h: &Facts<'_>, a: &Answer, target: &Referent) -> bool
     let State::Full(receipt) = a.state else {
         return false;
     };
-    let root = h.targets.get(&receipt).map(|&s| (s, &f.bindings[s]));
+    let root = h.targets.get(&receipt).map(|&s| (s, &f.bindings[s.slot]));
     match (target, root) {
         (Referent::Literal, None) => h
             .shared
             .references
             .get(&receipt)
             .is_some_and(|r| r.origin == Origin::Literal),
-        (Referent::Local(name), Some((_, b))) => !reference(&b.ty) && &b.label == name,
+        (Referent::Local(name), Some((place, b))) => {
+            !reference(&b.ty)
+                && match place.field {
+                    None => &b.label == name,
+                    Some(i) => b
+                        .members
+                        .get(i)
+                        .is_some_and(|m| name == &format!("{}.{}", b.label, m.name)),
+                }
+        }
         (Referent::External(t), Some((s, b))) => {
-            s < f.parameters && matches!(&b.ty, Kind::Mutable(u) | Kind::Shared(u) if t == u)
+            s.slot < f.parameters
+                && s.field.is_none()
+                && matches!(&b.ty, Kind::Mutable(u) | Kind::Shared(u) if t == u)
         }
         _ => false,
     }
 }
 
 impl Interval {
-    fn assertions(&self, f: &Function, h: &Facts<'_>, s: Slot, a: &Answer) -> Result<()> {
+    fn assertions(
+        &self,
+        f: &Function,
+        h: &Facts<'_>,
+        p: history::Subject,
+        col: &Column,
+        parent: &Answer,
+        a: &Answer,
+    ) -> Result<()> {
+        let s = p.slot;
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
         };
@@ -91,12 +124,98 @@ impl Interval {
             && !a.exclusive
             && a.take != Some(true)
             && a.through.is_none_or(|t| !t.read && !t.write);
-        let label = &b.label;
+        let label = &col.label;
         let valid = match line {
+            Line::MissingRoot {
+                field,
+                owner,
+                moved,
+                hidden,
+            } => {
+                let absent = match (parent.state, moved) {
+                    (State::Empty, None) => true,
+                    (State::Moved(k), Some(line)) => *line == h.events[k].row,
+                    _ => false,
+                };
+                p.field.is_some()
+                    && owner == &b.label
+                    && field == label
+                    && absent
+                    && a.state == parent.state
+                    && free
+                    && no_use
+                    && !a.assign
+                    && selected(hidden)
+            }
+            Line::Record(r) => {
+                let partial = matches!(a.state, State::Partial(_));
+                let mut missing = r.missing.iter();
+                let mut readable = r.readable.iter();
+                let mut movable = r.movable.iter();
+                let mut refill = r.refill.iter();
+                if partial {
+                    ensure!(
+                        no_use && a.fields.len() == b.members.len(),
+                        "wrong partial value"
+                    );
+                    for (m, child) in b.members.iter().zip(&a.fields) {
+                        let place = format!("{}.{}", b.label, m.name);
+                        if let State::Moved(k) = child.state {
+                            ensure!(
+                                missing.next() == Some(&(place.clone(), h.events[k].row)),
+                                "wrong hole"
+                            );
+                            if child.assign {
+                                ensure!(refill.next() == Some(&place), "wrong refill");
+                            }
+                        }
+                        if child.read {
+                            ensure!(readable.next() == Some(&place), "wrong readable field");
+                        }
+                        if child.take == Some(true) {
+                            ensure!(movable.next() == Some(&place), "wrong take");
+                        }
+                    }
+                }
+                let due: BTreeSet<_> = a.demands.iter().map(|d| d.issue).collect();
+                for (&issue, loan) in due.iter().zip(&r.loans) {
+                    let p = h.shared.loans[&issue].place();
+                    let subject = match p.field {
+                        None => b.label.clone(),
+                        Some(i) => format!("{}.{}", b.label, b.members[i].name),
+                    };
+                    let date = a
+                        .demands
+                        .iter()
+                        .filter(|d| d.issue == issue)
+                        .map(|d| h.through_use[&d.by])
+                        .max()
+                        .context("no keeper")?;
+                    ensure!(
+                        p.slot == s
+                            && loan.place == subject
+                            && !loan.holders.is_empty()
+                            && h.events[date].row == loan.until,
+                        "loan on another place"
+                    );
+                }
+                r.name == *label
+                    && selected(&r.hidden)
+                    && a.invalid.is_none()
+                    && !a.exclusive
+                    && a.take != Some(true)
+                    && partial == !r.missing.is_empty()
+                    && (partial || full && !due.is_empty() && !a.assign)
+                    && due.len() == r.loans.len()
+                    && missing.next().is_none()
+                    && readable.next().is_none()
+                    && movable.next().is_none()
+                    && refill.next().is_none()
+            }
             Line::Empty(x) => {
                 x == label && free && hidden.is_none() && a.state == State::Empty && no_use
             }
-            Line::Full(x, t) => x == label && free && available && t == &b.ty && !reference(t),
+            Line::Full(x, t) => x == label && free && available && t == &col.kind && !reference(t),
             Line::Reference(x, target) => {
                 x == label
                     && free
@@ -176,11 +295,17 @@ impl Interval {
                             && access.kind == BorrowKind::Shared
                             && member.as_deref() == field.as_ref().map(|s| s.spelling.as_str())
                     }
-                    (Why::Move, Some(Loss::Move(_)))
-                    | (Why::Assignment, Some(Loss::Replace(_)))
+                    (Why::Move(member), Some(Loss::Move(k)))
+                    | (Why::Read(member), Some(Loss::Read(k))) => {
+                        let token = h.events[k].action.selection().map(|(_, s)| s);
+                        member.as_deref() == token.map(|s| s.spelling.as_str())
+                            && token.is_none_or(|s| {
+                                h.shared.loans[&issue].field.is_none_or(|n| n == s.index)
+                            })
+                    }
+                    (Why::Assignment, Some(Loss::Replace(_)))
                     | (Why::End, Some(Loss::Close(_)))
                     | (Why::Update, Some(Loss::Update(_)))
-                    | (Why::Read, Some(Loss::Read(_)))
                     | (Why::Reservation, Some(Loss::Reservation(_)))
                     | (Why::Borrow, Some(Loss::Borrow(_)))
                     | (Why::Activation(_), Some(Loss::Activation(_))) => true,

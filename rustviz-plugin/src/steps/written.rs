@@ -201,12 +201,19 @@ pub(super) enum Form {
         value: Box<Expr>,
     },
     Literal(Site),
-    Read(Place),
+    Read {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
     Share(Place),
     Load(Place),
     Borrow {
         #[serde(flatten)]
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -725,6 +732,74 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(base)
     }
 
+    fn selection(&self, e: &hir::Expr<'tcx>) -> Check<(Place, Selection)> {
+        let E::Field(base, name) = e.kind else {
+            unreachable!()
+        };
+        let why = || self.field_limit(e);
+        self.plain(e)?;
+        if !self.types.expr_adjustments(base).is_empty()
+            || !matches!(base.kind, E::Path(hir::QPath::Resolved(_, p)) if matches!(p.res, Res::Local(_)))
+        {
+            return Err(why());
+        }
+        let source = self.place(base)?;
+        let ty::Adt(def, args) = *self.types.expr_ty(base).kind() else {
+            return Err(why());
+        };
+        if !def.is_struct()
+            || !def.did().is_local()
+            || name.name.as_str().starts_with(|c: char| c.is_ascii_digit())
+        {
+            return Err(why());
+        }
+        let index = self.types.field_index(e.hir_id);
+        let member = def
+            .non_enum_variant()
+            .fields
+            .get(index)
+            .ok_or((Projection, e.span))?;
+        let actual = self.types.expr_ty(e);
+        if member.name != name.name || member.ty(self.cx, args) != actual {
+            return Err((Projection, e.span));
+        }
+        let ty = kind(
+            self.cx,
+            self.file,
+            self.types.hir_owner.def_id,
+            actual,
+            e.span,
+        )?;
+        if ty.is_reference() {
+            return Err((Type, e.span));
+        }
+        let token = self.file.written(name.span)?;
+        let measured = self.file.snippet(source.token).len() + 1 + self.file.snippet(token).len();
+        if measured > Selection::MAX_BYTES {
+            return Err((SelectionLimit(measured), e.span));
+        }
+        Ok((
+            source,
+            Selection {
+                definition: member.did.index.as_u32(),
+                index: index.index(),
+                token,
+                spelling: self.file.snippet(token).to_owned(),
+                ty,
+            },
+        ))
+    }
+
+    /// A new take or a saved loan needs separate field answers at
+    /// later breaks. The final addresses of a print alone do not.
+    fn field(&self, e: &hir::Expr<'tcx>) -> Check<(Place, Selection)> {
+        let (source, field) = self.selection(e)?;
+        if self.bindings[source.slot].members.is_empty() {
+            return Err((FieldUse(FieldLimit::Packed), e.span));
+        }
+        Ok((source, field))
+    }
+
     fn field_limit(&self, e: &hir::Expr<'tcx>) -> (super::Reason, Span) {
         let E::Field(base, name) = e.kind else {
             return (Projection, e.span);
@@ -752,7 +827,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                     E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
                         FieldLimit::Store
                     }
-                    E::AddrOf(hir::BorrowKind::Ref, ..) if !parent.span.from_expansion() => {
+                    E::MethodCall(_, receiver, ..) if receiver.hir_id == e.hir_id => {
+                        FieldLimit::Method
+                    }
+                    E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, _)
+                        if !parent.span.from_expansion() =>
+                    {
                         FieldLimit::Borrow
                     }
                     E::AddrOf(..) if parent.span.from_expansion() => return (Projection, e.span),
@@ -1269,9 +1349,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
-        if matches!(e.kind, E::Field(..)) {
-            return Err(self.field_limit(e));
-        }
         if matches!(e.kind, E::Struct(_, _, hir::StructTailExpr::Base(_))) {
             return Err((FieldUse(FieldLimit::Update), e.span));
         }
@@ -1289,10 +1366,15 @@ impl<'tcx> Reader<'_, 'tcx> {
             {
                 self.construction(e, ungrouped)?
             }
-            E::Path(_) => {
-                let place = self.place(e)?;
+            E::Field(..) | E::Path(_) => {
+                let (place, field) = if matches!(e.kind, E::Field(..)) {
+                    let (owner, field) = self.field(e)?;
+                    (owner, Some(field))
+                } else {
+                    (self.place(e)?, None)
+                };
                 if usage == Use::Arithmetic {
-                    if self.exposed.contains(&place.slot) {
+                    if field.is_some() || self.exposed.contains(&place.slot) {
                         self.charge(place.token);
                     }
                     self.pending
@@ -1300,7 +1382,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 } else {
                     self.charge(place.token);
                 }
-                Form::Read(place)
+                Form::Read {
+                    source: place,
+                    field,
+                }
             }
             E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
                 let place = self.dereference(e, false)?;

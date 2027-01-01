@@ -3,32 +3,33 @@
 //! the address was handed on and an earlier name has gone away.
 use super::*;
 use chains::Sources;
+use history::Subject;
 use written::Place;
 
 pub(super) struct Objects {
     pub contents: BTreeMap<Id, Contents>,
     pub writable: BTreeMap<Id, Vec<Contents>>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
-    pub targets: BTreeMap<Id, Slot>,
+    pub targets: BTreeMap<Id, Subject>,
 }
 
 impl Sources {
     // A root issue can itself be through an incoming pointer.
     // Follow any moves of that pointer back to the parameter.
-    fn address(&self, receipt: Id) -> Result<Slot> {
+    fn address(&self, receipt: Id) -> Result<Subject> {
         let origin = self
             .references
             .get(&receipt)
             .context("untraceable pointer")?
             .origin;
         match origin {
-            Origin::Parameter(slot) => Ok(slot),
+            Origin::Parameter(slot) => Ok(Subject::root(slot)),
             Origin::Literal => bail!("no object for a literal"),
             Origin::Issue(head) => {
                 let root = &self.loans[&self.paths[&head][0]];
                 match self.references.get(&root.receipt).map(|r| r.origin) {
-                    None => Ok(root.owner),
-                    Some(Origin::Parameter(slot)) => Ok(slot),
+                    None => Ok(root.place()),
+                    Some(Origin::Parameter(slot)) => Ok(Subject::root(slot)),
                     _ => bail!("missing root of pointer"),
                 }
             }
@@ -58,9 +59,13 @@ impl Basis<'_> {
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
         for (id, e) in self.events.iter().enumerate() {
-            let current = |root: Slot| -> Result<Contents> {
-                let since = latest[root].context("no current contents")?;
-                Ok(Contents { root, since })
+            let current = |place: Subject| -> Result<Contents> {
+                let since = latest[place.slot].context("no current contents")?;
+                Ok(Contents {
+                    root: place.slot,
+                    field: place.field,
+                    since,
+                })
             };
             let mut need = None;
             match &e.action {
@@ -83,7 +88,7 @@ impl Basis<'_> {
                 } => {
                     let v = &f.bindings[source.slot];
                     let root = address(*receipt)?;
-                    let owner = &f.bindings[root];
+                    let owner = &f.bindings[root.slot];
                     let ty = match &v.ty {
                         Kind::Mutable(t) => Kind::Value(t.clone()),
                         Kind::Shared(t) if matches!(e.action, Load { .. }) => {
@@ -91,7 +96,24 @@ impl Basis<'_> {
                         }
                         _ => bail!("access without permission"),
                     };
-                    let label = if reference(&owner.ty) {
+                    let label = if let Some(index) = root.field {
+                        ensure!(matches!(e.action, Load { .. }), "store to a shared field");
+                        let Origin::Issue(issued) = sources.references[receipt].origin else {
+                            bail!("missing field borrow")
+                        };
+                        let Borrow {
+                            field: Some(selection),
+                            ..
+                        } = &self.events[issued].action
+                        else {
+                            bail!("missing referent")
+                        };
+                        ensure!(
+                            ty == selection.ty && index == selection.index,
+                            "different field referent"
+                        );
+                        Some(format!("{}.{}", owner.label, owner.members[index].name))
+                    } else if reference(&owner.ty) {
                         // A path can reach a pointer slot as its
                         // root only at an external input above.
                         None
@@ -136,7 +158,7 @@ impl Basis<'_> {
                     );
                     need = Some(current(root)?);
                     if matches!(e.action, Store { .. }) {
-                        latest[root] = Some(id)
+                        latest[root.slot] = Some(id)
                     }
                 }
                 Read {
@@ -148,17 +170,23 @@ impl Basis<'_> {
                     value: receipt,
                     cause: Cause::Exit(slot) | Cause::Replace(slot),
                 } => {
-                    let from = current(*slot)?;
+                    let place = match &e.action {
+                        Read { source, field, .. } => source.subject(field.as_ref()),
+                        _ => Subject::root(*slot),
+                    };
+                    let from = current(place)?;
                     if from.since != *receipt {
                         need = Some(from)
                     }
-                    if !matches!(
-                        e.action,
-                        Read {
-                            mode: Mode::Copy | Mode::Update,
-                            ..
-                        }
-                    ) {
+                    if place.field.is_none()
+                        && !matches!(
+                            e.action,
+                            Read {
+                                mode: Mode::Copy | Mode::Update,
+                                ..
+                            }
+                        )
+                    {
                         latest[*slot] = None
                     }
                 }
@@ -183,18 +211,20 @@ impl Basis<'_> {
                                 if access.through {
                                     address(receipt)?
                                 } else {
-                                    source.slot
+                                    Subject::root(source.slot)
                                 }
                             }
                             Read {
                                 source,
                                 receipt,
                                 mode: Mode::Move,
+                                field: None,
                             } if matches!(f.bindings[source.slot].ty, Kind::Mutable(_)) => {
                                 address(receipt)?
                             }
                             _ => continue,
                         };
+                        ensure!(root.field.is_none(), "mutable argument from a shared field");
                         grants.push(current(root)?);
                     }
                     if !grants.is_empty() {

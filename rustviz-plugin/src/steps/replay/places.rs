@@ -13,7 +13,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 struct Root {
     path: MovePathIndex,
-    full: Option<Id>,
+    // The parent's own bit can be clear of uninitializations
+    // while a tracked child is missing.
+    installation: Option<Id>,
+    children: Vec<Option<MovePathIndex>>,
+    missing: Vec<bool>,
     installed: Option<InitIndex>,
 }
 
@@ -44,8 +48,32 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
             .rev_lookup
             .find_local(var.local)
             .ok_or(Error::Binding)?;
-        if data.move_paths[path].first_child.is_some() {
-            return Err(Error::Binding);
+        let mut children = vec![None; var.members.len()];
+        let mut child = data.move_paths[path].first_child;
+        while let Some(k) = child {
+            let node = &data.move_paths[k];
+            let (index, _, _) =
+                super::lowered::member(m.tcx, b, node.place).ok_or(Error::Binding)?;
+            if node.place.local != var.local
+                || node.parent != Some(path)
+                || node.first_child.is_some()
+                || !data.init_path_map[k].is_empty()
+                || children
+                    .get_mut(index)
+                    .ok_or(Error::Binding)?
+                    .replace(k)
+                    .is_some()
+            {
+                return Err(Error::Binding);
+            }
+            for &moved in &data.path_map[k] {
+                if let Some(&point) = after.get(&data.moves[moved].source) {
+                    if !takes.insert((point, slot, Some(index))) {
+                        return Err(Error::Order);
+                    }
+                }
+            }
+            child = node.next_sibling;
         }
         for &index in &data.init_path_map[path] {
             let point = match data.inits[index].location {
@@ -64,14 +92,16 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
         }
         for &index in &data.path_map[path] {
             if let Some(&point) = after.get(&data.moves[index].source) {
-                if !takes.insert((point, slot)) {
+                if !takes.insert((point, slot, None)) {
                     return Err(Error::Order);
                 }
             }
         }
         roots.push(Root {
             path,
-            full: None,
+            installation: None,
+            missing: vec![false; children.len()],
+            children,
             installed: None,
         });
     }
@@ -88,14 +118,14 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 if let StatementKind::StorageDead(local) = s.kind {
                     if let Some(slot) = m.outline.named(local) {
                         let root = &mut roots[slot];
-                        if !takes.remove(&(step, slot))
+                        if !takes.remove(&(step, slot, None))
                             || data.init_path_map[root.path]
                                 .iter()
                                 .any(|&k| ever.get().contains(k))
                         {
                             return Err(bad(slot));
                         }
-                        root.full = None;
+                        root.installation = None;
                         root.installed = None;
                     }
                 }
@@ -108,36 +138,68 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     target: super::Place { slot, .. },
                     ..
                 } => {
-                    roots[slot].full = Some(id);
+                    roots[slot].installation = Some(id);
+                    roots[slot].missing.fill(false);
                     roots[slot].installed =
                         Some(installs.remove(&(step, slot)).ok_or_else(|| bad(slot))?);
                 }
                 Read {
                     source,
                     receipt,
+                    ref field,
                     mode: Mode::Move,
                 } => {
-                    if roots[source.slot].full.take() != Some(receipt)
-                        || !takes.remove(&(step, source.slot))
+                    let root = &mut roots[source.slot];
+                    let index = field.as_ref().map(|s| s.index);
+                    if root.installation != Some(receipt)
+                        || !takes.remove(&(step, source.slot, index))
                     {
                         return Err(bad(source.slot));
+                    }
+                    if let Some(i) = index {
+                        if std::mem::replace(&mut root.missing[i], true) {
+                            return Err(bad(source.slot));
+                        }
+                    } else {
+                        if root.missing.contains(&true) {
+                            return Err(bad(source.slot));
+                        }
+                        root.installation = None;
                     }
                 }
                 Drop {
                     value,
                     cause: Cause::Exit(slot) | Cause::Replace(slot),
                 } => {
-                    if roots[slot].full.take() != Some(value) {
+                    if roots[slot].installation.take() != Some(value) {
                         return Err(bad(slot));
                     }
                 }
                 Read {
-                    source, receipt, ..
+                    source,
+                    receipt,
+                    ref field,
+                    ..
                 }
                 | Borrow {
-                    source, receipt, ..
+                    source,
+                    receipt,
+                    ref field,
+                    ..
+                } => {
+                    let root = &roots[source.slot];
+                    if root.installation != Some(receipt)
+                        || match field {
+                            Some(member) if !root.children.is_empty() => {
+                                root.missing.get(member.index) != Some(&false)
+                            }
+                            _ => root.missing.contains(&true),
+                        }
+                    {
+                        return Err(bad(source.slot));
+                    }
                 }
-                | Load {
+                Load {
                     source, receipt, ..
                 }
                 | Store {
@@ -149,7 +211,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     target: source,
                     receipt,
                 } => {
-                    if roots[source.slot].full != Some(receipt) {
+                    if roots[source.slot].installation != Some(receipt) {
                         return Err(bad(source.slot));
                     }
                 }
@@ -157,11 +219,42 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 _ => {}
             }
         }
+        // A scheduled Drop also clears the checking graph when the
+        // last child needing glue has moved and no runtime Drop remains.
+        if let Some(loc) = step.checked_sub(1).map(|i| m.path[i]) {
+            if loc == b.terminator_loc(loc.block) {
+                if let rustc_middle::mir::TerminatorKind::Drop { place, .. } =
+                    b[loc.block].terminator().kind
+                {
+                    if let Some(slot) = place.as_local().and_then(|l| m.outline.named(l)) {
+                        let root = &mut roots[slot];
+                        if root.installation.take().is_some()
+                            && (root.missing.is_empty()
+                                || m.outline.vars[slot]
+                                    .members
+                                    .iter()
+                                    .zip(&root.missing)
+                                    .any(|(member, &gone)| member.drops() && !gone))
+                        {
+                            return Err(bad(slot));
+                        }
+                    }
+                }
+            }
+        }
         for (slot, root) in roots.iter().enumerate() {
+            // If no child path exists, a separate move was impossible.
+            // In that case only the parent's own bit reaches this child.
+            for (index, path) in root.children.iter().enumerate() {
+                let expected = root.installation.is_none() || root.missing[index];
+                if expected != uninit.get().contains(path.unwrap_or(root.path)) {
+                    return Err(bad(slot));
+                }
+            }
             // All normal inits must be accounted for. After the first,
             // the latest one is a witness even after a move. Only
             // StorageDead clears the set for this root on a chain.
-            if uninit.get().contains(root.path) != root.full.is_none()
+            if uninit.get().contains(root.path) != root.installation.is_none()
                 || root.installed.is_some_and(|k| !ever.get().contains(k))
                 || (step == 0
                     && root.installed.is_none()

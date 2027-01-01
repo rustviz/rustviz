@@ -51,6 +51,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         &mut self,
         e: &hir::Expr<'tcx>,
         source: Place,
+        field: Option<Selection>,
         access: Access,
         forward: Option<Forwarding>,
     ) -> Check<Expr> {
@@ -74,6 +75,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             Form::Borrow {
                 source,
+                field,
                 access,
                 forward,
             }
@@ -150,6 +152,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     return self.lent(
                         e,
                         base,
+                        None,
                         Access {
                             kind,
                             through: true,
@@ -162,10 +165,26 @@ impl<'tcx> Reader<'_, 'tcx> {
                     site: self.file.written(e.span)?,
                     ungrouped: self.file.ungrouped(e)?,
                     ty: raw,
-                    form: Form::Read(base),
+                    form: Form::Read {
+                        source: base,
+                        field: None,
+                    },
                 })
             }
             E::AddrOf(hir::BorrowKind::Ref, m, target) => {
+                if matches!(target.kind, E::Field(..)) && !m.is_mut() {
+                    let (base, field) = self.field(target)?;
+                    return self.lent(
+                        e,
+                        base,
+                        Some(field),
+                        Access {
+                            kind: BorrowKind::Shared,
+                            through: false,
+                        },
+                        None,
+                    );
+                }
                 let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
                     self.plain(target)?;
                     (self.dereference(target, m.is_mut())?, true)
@@ -188,7 +207,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.exposed.insert(base.slot);
                     self.changes[base.slot] += 1;
                 }
-                self.lent(e, base, Access { kind, through }, forward)
+                self.lent(e, base, None, Access { kind, through }, forward)
             }
             _ => Err((Expression, e.span)),
         }
@@ -223,7 +242,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             kind: mode,
             through: self.bindings[source.slot].ty.is_reference(),
         };
-        self.lent(e, source, access, None)
+        self.lent(e, source, None, access, None)
     }
 
     pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: &Kind) -> Check<Form> {

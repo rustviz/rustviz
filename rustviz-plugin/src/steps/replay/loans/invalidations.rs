@@ -2,7 +2,7 @@
 //! Start from rustc's invalidations, including those of loans not
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
-use super::{bad, Check, Kind, PoloniusInput, Walk};
+use super::{bad, covers, Check, Kind, PoloniusInput, Walk};
 use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
@@ -86,8 +86,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                 .is_none_or(|w| w.index != index)
                 || self.points[issue] != start + 1
                 || place.local != base.local
-                || !matches!(place.projection.as_ref(), [] | [mir::ProjectionElem::Deref])
-                || place.projection.is_empty() == base.kind.is_reference()
+                || !match place.projection.as_ref() {
+                    [] => loan.field.is_none() && !base.kind.is_reference(),
+                    [mir::ProjectionElem::Deref] => {
+                        loan.field.is_none() && base.kind.is_reference()
+                    }
+                    [mir::ProjectionElem::Field(i, _)] => {
+                        loan.field == Some(i.index()) && base.members.get(i.index()).is_some()
+                    }
+                    _ => false,
+                }
             {
                 return Err(bad(issue, "wrong conflict supplier"));
             }
@@ -118,7 +126,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .get(&table.start_index(call))
                     .ok_or(bad(step, "activation off path"))?;
                 if count != 1
-                    || later.borrowed_place() != place
+                    || !covers(later.borrowed_place(), place)
                     || later
                         .assigned_place()
                         .as_local()
@@ -130,9 +138,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
             };
             let Some((at, count)) = at else {
-                // Return invalidates every loan of a whole local.
+                // Return invalidates every direct loan of a local.
                 // A loan through a pointer can have no later conflict.
-                if place.projection.is_empty() {
+                if !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref]) {
                     return Err(bad(issue, "no invalidation through return"));
                 }
                 continue;
@@ -165,7 +173,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         if self.dead.get(&var.local).is_some_and(|&end| step >= end) {
             return Err(bad(step, "invalidation after storage end"));
         }
-        let direct = place.projection.is_empty();
+        let direct = !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref]);
         let mut drop = None;
         if let Some(s) = block.statements.get(loc.statement_index) {
             if let StatementKind::StorageDead(local) = s.kind {
@@ -193,8 +201,39 @@ impl<'tcx> Walk<'_, 'tcx> {
                     place: dropped,
                     replace,
                     ..
-                } if dropped == place => drop = Some(replace),
+                } if covers(dropped, place) => drop = Some(replace),
                 _ => {}
+            }
+        }
+        // The checking graph can end the field's life at a whole
+        // Drop that disappears in elaboration. Account for the
+        // invalidation even though there is no triangle to draw.
+        if let Some(replacing) = drop {
+            if loan.field.is_some() && self.events(step).is_empty() {
+                let k = self.events(step).start;
+                let remaining = h
+                    .parts
+                    .remaining
+                    .range(..k)
+                    .rev()
+                    .find_map(|(&i, kept)| {
+                        matches!(h.events[i].action,
+                        Action::Read { source, receipt, .. }
+                            if source.slot == owner && receipt == loan.receipt)
+                        .then_some(kept)
+                    })
+                    .ok_or(bad(step, "missing partial value"))?;
+                if count != 1 || remaining.iter().any(|p| var.members[p.index].drops()) {
+                    return Err(bad(step, "unexplained disappearance of a drop"));
+                }
+                if !replacing {
+                    return Ok(at(k, Loss::Close(owner)));
+                }
+                if matches!(h.events.get(k).map(|e|&e.action),Some(Action::Write{target,..}) if target.slot==owner)
+                {
+                    return Ok(at(k, Loss::Replace(k)));
+                }
+                return Err(bad(step, "missing replacement of an empty remainder"));
             }
         }
         // Account for every access at this point. If an operand
@@ -207,22 +246,30 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Action::Read {
                     source,
                     ref mode,
+                    ref field,
                     receipt,
-                } if source.slot == owner && receipt == loan.receipt => match mode {
-                    Mode::Move => Loss::Move(j),
-                    Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
-                    Mode::Update if exclusive => {
-                        // The compiler point is the read. Its public
-                        // explanation is on the dot of the store.
-                        if !matches!(h.events.get(j+2).map(|e| &e.action),
+                } if source.slot == owner
+                    && receipt == loan.receipt
+                    && !field
+                        .as_ref()
+                        .is_some_and(|f| loan.field.is_some_and(|i| i != f.index)) =>
+                {
+                    match mode {
+                        Mode::Move => Loss::Move(j),
+                        Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
+                        Mode::Update if exclusive => {
+                            // The compiler point is the read. Its public
+                            // explanation is on the dot of the store.
+                            if !matches!(h.events.get(j+2).map(|e| &e.action),
                             Some(Action::Write{target,input:Input::Computed(c),..}) if *c==j+1 && *target==source)
-                        {
-                            return Err(bad(step, "unpaired update"));
+                            {
+                                return Err(bad(step, "unpaired update"));
+                            }
+                            Loss::Update(j + 2)
                         }
-                        Loss::Update(j + 2)
+                        _ => continue,
                     }
-                    _ => continue,
-                },
+                }
                 Action::Borrow {
                     source, receipt, ..
                 } if source.slot == owner && receipt == loan.receipt => {
@@ -250,7 +297,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Action::Call { .. } => {
                     let set = &self.facts.borrow_set;
                     if !set.activation_map().get(&loc).is_some_and(|active| {
-                        active.iter().any(|&i| set[i].borrowed_place() == place)
+                        active
+                            .iter()
+                            .any(|&i| covers(set[i].borrowed_place(), place))
                     }) {
                         continue;
                     }

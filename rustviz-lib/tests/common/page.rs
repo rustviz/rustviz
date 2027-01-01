@@ -1,6 +1,7 @@
 //! Read the installed plugin's public result, including empty pages.
 //! These tests use only the two SVGs, public inventory and source.
 //! The stricter history-to-geometry comparison runs in the plugin.
+mod fields;
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
 use rustviz_lib::{Decision, FieldLimit, Function, Notice, Rustviz};
@@ -338,6 +339,7 @@ struct Question<'a> {
     active: Vec<Bytes>,
     invalid: Option<Conflict>,
     moved_pointer: bool,
+    missing: Vec<Bytes>,
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
@@ -373,6 +375,7 @@ impl Question<'_> {
         assert_eq!(errors.is_empty(), allowed, "{}", context());
         let mut expired = false;
         let mut spent = false;
+        let mut partial = false;
         let mut loan = false;
         for err in &errors {
             let code = err["code"]["code"].as_str().unwrap_or("");
@@ -447,6 +450,10 @@ impl Question<'_> {
                 assert!(primary(&inserted), "{}", context());
                 match code {
                     "E0382" if self.moved_pointer => spent = true,
+                    "E0382" if !self.missing.is_empty() => {
+                        assert!(self.missing.iter().any(secondary), "{}", context());
+                        partial = true;
+                    }
                     "E0381" | "E0382"
                         if !self.read && self.invalid.is_none() && !self.moved_pointer => {}
                     "E0596" if mutable && self.fixed && !pointed => {}
@@ -470,7 +477,12 @@ impl Question<'_> {
         }
         assert_eq!(spent, self.moved_pointer, "{}", context());
         assert_eq!(expired, self.invalid.is_some(), "{}", context());
-        if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
+        assert_eq!(partial, !self.missing.is_empty(), "{}", context());
+        // A shared borrow of a partial whole fails for the hole.
+        // It need not conflict with a shared borrower of a sibling.
+        if (mutable && (!self.fixed || pointed) || (!self.read && self.missing.is_empty()))
+            && !self.active.is_empty()
+        {
             assert!(loan, "{}", context());
         }
     }
@@ -481,7 +493,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
-    let mut field_issues = BTreeMap::new();
+    let places = fields::Places::read(group, source);
     // Follow only transfers that install a reference. Its supplying
     // transfer is unique even when the same slot has several outgoing
     // transfers, or the source has already closed.
@@ -521,21 +533,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to").unwrap();
         let evidence = caption(mark, source);
         let site = evidence.pieces[0][0];
-        if let Some(label) = mark.children().find(|n| n.has_tag_name("text")) {
-            assert_eq!(event, "borrow");
-            let [field] = evidence.pieces[1][..] else {
-                panic!("a selector is one source token")
-            };
-            let name = mark.attribute("data-rv-label").unwrap();
-            let subject = format!("{name}.{}", source.token(field));
-            assert_eq!(label.text(), Some(subject.as_str()));
-            let item = &evidence.items[0];
-            assert!(item
-                .text
-                .contains(&format!(" borrows {subject} immutably until it returns.")));
-            assert!(item.pieces.contains(&1) && item.pieces.contains(&2));
-            assert!(field_issues.insert(site, (field, subject)).is_none());
-        }
         if pointers.contains(to)
             && !evidence.items[0].fact["Event"]
                 .as_u64()
@@ -559,7 +556,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             Some("2") => {}
             _ => panic!("wrong borrow width"),
         }
-        issues.entry(from).or_default().push(site);
+        for place in places.affected(from) {
+            issues.entry(place).or_default().push(site);
+        }
     }
     // A receipt across a block close has two dots instead of an
     // arrow. Pair the source occurrence, declaration and brace before
@@ -643,6 +642,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     let load = format!("let {fresh} = *");
     let mut visible_names = BTreeSet::new();
+    let mut visible_fields = BTreeSet::new();
     let mut winners = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let mut ends = BTreeSet::new();
@@ -789,17 +789,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert_eq!(details.items.len(), 1);
                 assert_eq!(
                     details.items[0].text,
-                    format!("{name} comes into scope after the ; on L{b}.")
+                    format!(
+                        "{} comes into scope after the ; on L{b}.",
+                        name.split('.').next().unwrap()
+                    )
                 );
             }
             "line" => {
                 let &(heading, label, token, reference, pointer, fixed) =
                     headers.get(slot).expect("stroke with no binding");
-                let spelling = source.token(token);
+                let field = places.fields.get(slot);
+                let mut spelling = source.token(token);
+                if let Some(part) = field {
+                    assert_eq!(details.pieces[1], [part.base]);
+                    assert_eq!(details.pieces[2], [part.member]);
+                    spelling.push('.');
+                    spelling.push_str(&source.token(part.member));
+                }
+                let prefix = if field.is_some() { 3 } else { 1 };
                 assert_eq!(details.pieces[0], [token]);
                 let sentence = &details.items[0].text;
-                let other = if sentence.contains(" here ") && sentence.contains(" means ") {
-                    let [by] = details.pieces[1][..] else {
+                let other = if (sentence.contains(" here ") || sentence.contains("Here "))
+                    && sentence.contains(" means ")
+                {
+                    let [by] = details.pieces[prefix][..] else {
                         panic!("long shadow link")
                     };
                     assert!(token < by);
@@ -807,6 +820,21 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
+                // The whole can be unavailable at the very same time
+                // that a surviving field has a live borrower.
+                let mut missing = vec![];
+                let incomplete = sentence.contains(&format!("You can’t use {name} as a whole."));
+                if incomplete {
+                    for (site, (part, subject)) in &places.selected {
+                        if sentence.contains(&format!("{subject} moved on L"))
+                            && details.pieces.contains(&vec![*site])
+                        {
+                            assert!(details.pieces.contains(&vec![*part]));
+                            missing.push(source.bytes(*site).start..source.bytes(*part).end);
+                        }
+                    }
+                    assert!(!missing.is_empty(), "{sentence}");
+                }
                 let mut active = vec![];
                 let mut invalid = None;
                 let moved_pointer = pointer
@@ -841,23 +869,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     );
                 } else if reference && sentence.contains(", so you can’t use ") {
                     let base = 2 + usize::from(other.is_some());
-                    let [issue, loss, rest @ ..] = &details.pieces[base..] else {
-                        panic!("no conflict")
-                    };
-                    let mut lost = source.bytes(loss[0]);
-                    if let Some((field, subject)) = field_issues.get(&loss[0]) {
-                        // The same occurrence as the labelled arrow.
-                        // Require a primary diagnostic across the whole
-                        // field expression, even if it spans lines.
-                        assert_eq!(rest, &[vec![*field]]);
-                        assert!(sentence.starts_with(&format!(
-                            "{subject} was borrowed immutably on L{},",
-                            loss[0][0]
-                        )));
-                        lost.end = source.bytes(*field).end;
-                    } else {
-                        assert!(rest.is_empty());
+                    let issue = &details.pieces[base];
+                    let mut offset = base + 1;
+                    if let Some((field, _)) = places.selected.get(&issue[0]) {
+                        assert_eq!(details.pieces[offset], [*field]);
+                        offset += 1;
                     }
+                    let lost = places.lost(source, &details.pieces[offset..], sentence);
                     let was_mutable = exclusive_issues.contains(&issue[0]);
                     let code = if sentence.contains(" moved on L") {
                         "E0505"
@@ -893,8 +911,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert!(matches!(details.pieces.len(), 1 | 2));
                     assert!(sentence.ends_with(&format!("You can read or write through {label}.")));
                 } else if reference && sentence.contains(" is an immutable reference to ") {
-                    assert!(matches!(details.pieces.len(), 1 | 2));
-                } else {
+                    if details.pieces.len() == 4 {
+                        let (key, place) = &places.selected[&details.pieces[2][0]];
+                        assert_eq!(details.pieces[3], [*key]);
+                        assert!(sentence.contains(&format!("reference to {place}.")));
+                    } else {
+                        assert!(matches!(details.pieces.len(), 1 | 2));
+                    }
+                } else if let Some(part) = field {
+                    let n = prefix + usize::from(other.is_some());
+                    let rest = &details.pieces[n..];
+                    match rest {
+                        [] => (),
+                        [by] => assert!(
+                            sentence.contains(" moved on L")
+                                && source.token(by[0]) == source.token(token)
+                        ),
+                        [site, key] => {
+                            assert_eq!(source.token(key[0]), part.name);
+                            assert_eq!(source.token(site[0]), source.token(token));
+                            assert!(sentence.contains(" moved on L"));
+                        }
+                        _ => panic!("unexplained field links {sentence}"),
+                    }
+                } else if !incomplete {
                     assert_eq!(details.pieces.len(), 1 + usize::from(other.is_some()));
                 }
                 assert_eq!(label, name);
@@ -910,7 +950,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     s => panic!("unknown line state {s}"),
                 };
                 if !active.is_empty() && other.is_none() {
-                    assert_eq!(read, !active_mut);
+                    assert_eq!(read, !active_mut && !incomplete);
                     assert!(!exclusive);
                 }
                 if invalid.is_some() {
@@ -928,6 +968,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     invalid,
                     path,
                     moved_pointer,
+                    missing,
                 };
                 // Check every break offered by the line.
                 for row in a..b {
@@ -948,7 +989,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         winners.insert((row, winner));
                         continue;
                     }
-                    assert!(visible_names.insert((row, token)));
+                    if let Some(field) = field {
+                        assert!(visible_fields.insert((row, token, field.name)));
+                    } else {
+                        assert!(visible_names.insert((row, token)));
+                    }
                     if oracle {
                         question.check(source, row, "let _ = &");
                         question.check(source, row, "let _ = &mut ");
@@ -977,6 +1022,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             }
             _ => panic!("unrecognized mark {kind}"),
         }
+    }
+    // The intervals of a child and its owner may start at
+    // different heights and be painted in either order.
+    for (row, token, field) in visible_fields {
+        assert!(
+            visible_names.contains(&(row, token)),
+            "on L{row} field {field} has no visible owner at {token:?}"
+        );
     }
     assert!(
         winners.is_subset(&visible_names),
@@ -1110,7 +1163,9 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
             Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
             Notice::Field(FieldLimit::Store) => "an assignment writes a field",
-            Notice::Field(FieldLimit::Borrow) => "there’s an explicit borrow of a field",
+            Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
+            Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
+            Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
             Notice::Field(FieldLimit::Use) => {
                 "a field is used outside a direct print or format argument"
             }

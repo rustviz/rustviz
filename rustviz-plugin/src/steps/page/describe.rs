@@ -1,7 +1,9 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
+mod bends;
 mod construction;
 mod indirect;
+mod parts;
 
 use super::{model::*, *};
 use crate::steps::words::{
@@ -136,7 +138,14 @@ impl Book<'_> {
             links.push(selected.token);
             (var.spelling.clone(), selected.label.clone())
         });
-        let line = if let Some(loss) = answer.invalid {
+        let line = if matches!(answer.state, State::Partial(_))
+            || answer
+                .demands
+                .iter()
+                .any(|d| h.shared.loans[&d.issue].field.is_some())
+        {
+            self.record(slot, name, answer, hidden, &mut links)
+        } else if let Some(loss) = answer.invalid {
             let State::Full(receipt) = answer.state else {
                 unreachable!()
             };
@@ -160,7 +169,15 @@ impl Book<'_> {
             };
             let mut selection = None;
             let (cause, row, site, through) = match loss {
-                Loss::Move(i) => (Change::Move, h.events[i].row, argument(h, i), false),
+                Loss::Move(i) => {
+                    selection = h.events[i].action.selection().map(|(_, s)| s);
+                    (
+                        Change::Move(selection.map(|s| s.spelling.clone())),
+                        h.events[i].row,
+                        argument(h, i),
+                        false,
+                    )
+                }
                 Loss::Replace(i) => {
                     let (site, through) = assignment(h, i);
                     (Change::Assignment, h.events[i].row, site, through)
@@ -193,8 +210,9 @@ impl Book<'_> {
                 }
                 Loss::Read(i) => {
                     let input = &h.events[i];
+                    selection = input.action.selection().map(|(_, s)| s);
                     (
-                        Change::Read,
+                        Change::Read(selection.map(|s| s.spelling.clone())),
                         input.row,
                         argument(h, i),
                         matches!(input.action, Load { .. }),
@@ -206,7 +224,9 @@ impl Book<'_> {
                 }
             };
             let (source, _) = address(k);
-            links.extend([owner.token, source, site]);
+            links.extend([owner.token, source]);
+            links.extend(h.events[k].action.selection().map(|(_, s)| s.token));
+            links.push(site);
             links.extend(selection.map(|f| f.token));
             Line::Invalid {
                 through,
@@ -277,6 +297,7 @@ impl Book<'_> {
             }
         } else if let Some((spelling, by)) = hidden {
             let value = match answer.state {
+                State::Partial(_) => unreachable!("separate explanation of the parts"),
                 State::Full(_) => Hidden::Full,
                 State::Empty => Hidden::Empty,
                 State::Moved(id) => Hidden::Moved(h.events[id].row),
@@ -295,7 +316,13 @@ impl Book<'_> {
                             let root = h.shared.lineage(id).last().unwrap();
                             let owner = &f.bindings[h.shared.loans[&root].owner];
                             links.push(owner.token);
-                            if let Kind::Mutable(ty) = &owner.ty {
+                            if let Some((p, s)) = h.events[root].action.selection() {
+                                links.extend([p.token, s.token]);
+                                Referent::Local(format!(
+                                    "{}.{}",
+                                    owner.label, owner.members[s.index].name
+                                ))
+                            } else if let Kind::Mutable(ty) = &owner.ty {
                                 Referent::External(ty.clone())
                             } else {
                                 Referent::Local(owner.label.clone())
@@ -316,6 +343,7 @@ impl Book<'_> {
                         Line::Reference(name, target)
                     }
                 }
+                State::Partial(_) => unreachable!("separate explanation of the parts"),
                 State::Full(_) => Line::Full(name, var.ty.clone()),
                 State::Empty => Line::Empty(name),
                 State::Moved(id) => Line::Lost {
@@ -451,7 +479,9 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         owner,
         top: heading.first,
         bottom: f.body.block.last,
+        groups: crate::steps::groups::Groups::new(f, &h.events, &h.gaps, &h.parts),
         columns: vec![],
+        bends: BTreeMap::new(),
         omitted: Default::default(),
         tokens: vec![],
         calls: BTreeMap::new(),
@@ -507,6 +537,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         b.tokens.push((var.token, Port::Column(slot)));
     }
 
+    b.field_headings(f, h);
     // A consumer occurs after the operation that supplies it, sometimes
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
@@ -535,11 +566,9 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 });
                 if !capture {
                     b.tokens.push((source.token, Port::Column(source.slot)));
-                    if let Borrow {
-                        field: Some(field), ..
-                    } = &e.action
-                    {
-                        b.tokens.push((field.token, Port::Column(source.slot)));
+                    if let Some((p, field)) = e.action.selection() {
+                        let s = b.groups.column(p.subject(Some(field)));
+                        b.tokens.push((field.token, Port::Column(s)));
                     }
                 }
             }
@@ -590,7 +619,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 let slot = b.columns.len();
                 let label = temporary(
                     h.supplied(f, *value).expect("discarded operand"),
-                    slot - f.bindings.len() + 1,
+                    slot - b.groups.named() + 1,
                 );
                 to[*value] = Destination::Temporary(slot);
                 b.columns.push(Column {
@@ -633,18 +662,9 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
     };
     for (i, gap) in h.gaps.iter().enumerate() {
         for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
+            book.field_intervals(i, slot, gap, answer);
             let word = book.explanation(i, slot, answer);
-            let brush = if answer.invalid.is_some() || answer.demands.iter().any(|d| matches!(h.events[d.issue].action, Borrow { access, .. } if access.kind==BorrowKind::Mutable)) {
-                Brush::Missing
-            } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
-                Brush::Hidden
-            } else if answer.exclusive {
-                Brush::Full
-            } else if answer.read {
-                Brush::Double
-            } else {
-                Brush::Missing
-            };
+            let brush = book.brush(answer);
             book.body.intervals[slot].push(Interval {
                 first: gap.first,
                 last: gap.last,
@@ -655,6 +675,9 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
     }
     book.events(&dropped);
     book.group_results();
+    book.remainders();
+    book.field_labels();
+    book.bends();
     book.body
 }
 
@@ -662,7 +685,9 @@ impl Book<'_> {
     fn named(&self, slot: Slot, word: Word, after: Brush) -> Dot {
         Dot {
             slot,
+            label: None,
             installs: false,
+            own_track: false,
             through: false,
             words: vec![word],
             drop: None,
@@ -728,14 +753,18 @@ impl Book<'_> {
             if !matches!(
                 dot.words[0].claim,
                 Claim::Finish {
-                    to: crate::steps::words::Delivery::Replace(_),
+                    to: crate::steps::words::Delivery::Replace(_)
+                        | crate::steps::words::Delivery::ReplaceParts(..),
                     ..
                 }
             ) {
-                let old = Claim::Replaced(
-                    self.body.columns[slot].label.clone(),
-                    self.f.bindings[slot].ty.clone(),
-                );
+                let old = match self.old_fields(slot, prev) {
+                    Some(fields) => Claim::ReplacedParts(fields),
+                    None => Claim::Replaced(
+                        self.body.columns[slot].label.clone(),
+                        self.f.bindings[slot].ty.clone(),
+                    ),
+                };
                 dot.words
                     .insert(0, Word::new(Fact::Event(prev), old, target.token));
             }
@@ -771,6 +800,7 @@ impl Book<'_> {
             })
             .collect();
         let arrow = Some(Arrow {
+            field: None,
             from,
             to,
             moved,
@@ -931,7 +961,7 @@ impl Book<'_> {
             else {
                 unreachable!()
             };
-            *remains = still;
+            *remains = still.clone();
             *joined = true;
             word.fact = both;
         }
@@ -1037,26 +1067,40 @@ impl Book<'_> {
 
     fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
-        let owner = self.h.shared.loans[&issue].owner;
+        let loan = &self.h.shared.loans[&issue];
+        let root = loan.owner;
+        let owner = self.body.groups.column(loan.place());
         let after = self.access(owner, (end.after, Some(rank)));
         let direct = matches!(end.by, Holder::Argument { operand, .. } if operand == issue);
         // Test the state after the whole operation. Two arrows on
         // separate tracks can end at the very same return.
         // Name the place that stays borrowed from the remaining
         // issue, independently of the place being released.
-        let still = self.h.shared.ends.iter().find_map(|other| {
+        let mut still = None;
+        let mut names = BTreeMap::new();
+        for other in &self.h.shared.ends {
             if other.issue > end.after || other.after <= end.after {
-                return None;
+                continue;
             }
-            let Borrow { source, access, .. } = self.h.events[other.issue].action else {
+            let waiting = &self.h.shared.loans[&other.issue];
+            if waiting.owner != root {
+                continue;
+            }
+            let Borrow { access, .. } = self.h.events[other.issue].action else {
                 unreachable!("end without an issue")
             };
-            (source.slot == owner).then(|| access.place())
-        });
-        if direct && self.join_return(id, end, owner, after, still) {
+            still = Some(access.place());
+            names
+                .entry(waiting.field)
+                .or_insert_with(|| self.operand_name(other.issue, root));
+        }
+        if !names.is_empty() && (loan.field.is_some() || names.keys().any(Option::is_some)) {
+            still = Some(BorrowedPlace::Named(names.into_values().collect()));
+        }
+        if direct && self.join_return(id, end, owner, after, still.clone()) {
             return;
         }
-        let label = self.body.columns[owner].label.clone();
+        let label = self.operand_name(issue, owner);
         let Borrow { source, access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
@@ -1088,6 +1132,7 @@ impl Book<'_> {
             last_use(self.f, self.h, end.after),
         )
         .also(source.token);
+        word = self.link_field(issue, word);
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
                 if w.call == call && self.h.shared.kept(*w).any(|k| k == issue) {
@@ -1130,19 +1175,20 @@ impl Book<'_> {
         let receiver = self.to[id];
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
-                if self
-                    .h
-                    .shared
-                    .references
-                    .values()
-                    .any(|r| r.lost == Some(Loss::Read(id)))
+                if self.h.events[id].action.selection().is_some()
+                    || self
+                        .h
+                        .shared
+                        .references
+                        .values()
+                        .any(|r| r.lost == Some(Loss::Read(id)))
                 {
                     let word = Word::new(
                         Fact::Event(id),
-                        Claim::Read(self.f.bindings[s].label.clone()),
+                        Claim::Read(self.operand_name(id, s)),
                         token,
                     );
-                    let dot = self.named(s, word, self.access(s, (id, None)));
+                    let dot = self.named(s, self.link_field(id, word), self.access(s, (id, None)));
                     self.body.moments.push(Moment::dots(row, vec![dot]));
                 }
             }
@@ -1159,13 +1205,17 @@ impl Book<'_> {
         if let Destination::Unused = receiver {
             match from {
                 Port::Column(slot) => {
-                    let name = self.body.columns[slot].label.clone();
+                    let name = self.operand_name(id, slot);
                     let (claim, after) = if moved {
                         (Claim::UnusedMove(name), Brush::Missing)
                     } else {
                         (Claim::UnusedCopy(name), self.access(slot, (id, None)))
                     };
-                    let dot = self.named(slot, Word::new(Fact::Event(id), claim, token), after);
+                    let dot = self.named(
+                        slot,
+                        self.link_field(id, Word::new(Fact::Event(id), claim, token)),
+                        after,
+                    );
                     self.body.moments.push(Moment::dots(row, vec![dot]));
                 }
                 Port::Function(i) if ty.marked_result() => {
@@ -1201,7 +1251,7 @@ impl Book<'_> {
             (Some((w, p)), _) => {
                 let src = match from {
                     Port::Column(s) if load => WriteFrom::Through(self.pointed(id, s)),
-                    Port::Column(s) => WriteFrom::Binding(self.body.columns[s].label.clone()),
+                    Port::Column(s) => WriteFrom::Binding(self.operand_name(id, s)),
                     Port::Function(i) => WriteFrom::Call(self.body.calls[&i].0.clone()),
                     _ => unreachable!(),
                 };
@@ -1211,7 +1261,7 @@ impl Book<'_> {
                 Claim::IndirectCopy(self.pointed(id, s), ReadFor::Transfer(to))
             }
             (None, Port::Column(s)) => {
-                let name = self.body.columns[s].label.clone();
+                let name = self.operand_name(id, s);
                 if moved {
                     Claim::Move(name, to)
                 } else if let (
@@ -1235,7 +1285,7 @@ impl Book<'_> {
             },
             _ => unreachable!("only reads and calls supply a pending result"),
         };
-        let mut word = Word::new(Fact::Event(id), claim, token);
+        let mut word = self.link_field(id, Word::new(Fact::Event(id), claim, token));
         if let Some(site) = site {
             word = word.also(site);
         }
@@ -1361,6 +1411,7 @@ impl Book<'_> {
                 for &slot in &end.slots {
                     let reason = match h.exit[slot] {
                         State::Moved(k) => Exit::Moved(h.events[k].row),
+                        State::Partial(_) => self.partial_exit(slot, dropped[slot]),
                         _ if dropped[slot].is_some() => Exit::Dropped,
                         _ => Exit::Plain,
                     };
@@ -1371,7 +1422,9 @@ impl Book<'_> {
                     );
                     dots.push(Dot {
                         slot,
+                        label: None,
                         installs: false,
+                        own_track: false,
                         through: false,
                         words: std::iter::once(Word::new(
                             Fact::End(slot),
@@ -1384,7 +1437,24 @@ impl Book<'_> {
                         after: None,
                     });
                 }
-                self.body.moments.push(Moment::dots(end.block.last, dots));
+                // After a partial move the question is precisely which
+                // values die, and when. Give each actual destruction
+                // its own height. Names without one close together.
+                if !h.parts.remaining.is_empty() {
+                    dots.sort_by_key(|d| d.drop.unwrap_or(usize::MAX));
+                    for d in &mut dots {
+                        d.own_track = true;
+                    }
+                    let count = dots.partition_point(|d| d.drop.is_some());
+                    for d in dots.drain(..count) {
+                        self.body
+                            .moments
+                            .push(Moment::dots(end.block.last, vec![d]));
+                    }
+                }
+                if !dots.is_empty() {
+                    self.body.moments.push(Moment::dots(end.block.last, dots));
+                }
             }
             while let Some((_, _, build, field)) = constants.next_if(|&(cut, _, _, _)| cut == id) {
                 self.contribute(build, field);
@@ -1431,16 +1501,22 @@ impl Book<'_> {
                     field,
                     ..
                 } => {
+                    let col = self.body.groups.column(source.subject(field.as_ref()));
+                    let subject = self.operand_name(id, col);
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
                         let mut links = Vec::new();
                         let readers = h.shared.at_reservation.get(&id).map(|earlier| {
                             let mut distinct = std::collections::BTreeSet::new();
                             let mut holders = Vec::new();
+                            let mut targets = vec![];
+                            let mut projected = false;
                             for receipt in earlier {
                                 let r = &h.shared.references[receipt];
                                 if let Origin::Issue(k) = r.origin {
                                     distinct.insert(k);
+                                    targets.push(self.operand_name(k, source.slot));
+                                    projected |= h.shared.loans[&k].field.is_some();
                                 }
                                 let b = &f.bindings[r.slot];
                                 links.push(b.token);
@@ -1449,13 +1525,12 @@ impl Book<'_> {
                             Readers {
                                 holders,
                                 loans: distinct.len(),
+                                targets: projected.then_some(targets),
                             }
                         });
                         let claim =
                             Claim::CallBorrow {
-                                field: field.as_ref().map(|s| {
-                                    format!("{}.{}", f.bindings[source.slot].label, s.spelling)
-                                }),
+                                field: field.as_ref().map(|_| subject.clone()),
                                 readers,
                                 access: *access,
                                 closes: h.shared.ends.iter().any(|e| {
@@ -1475,14 +1550,10 @@ impl Book<'_> {
                         for link in links {
                             word = word.also(link);
                         }
-                        let dot = self.named(
-                            source.slot,
-                            word.clone(),
-                            self.access(source.slot, (id, None)),
-                        );
+                        let dot = self.named(col, word.clone(), self.access(col, (id, None)));
                         self.transfer(
                             row,
-                            Port::Column(source.slot),
+                            Port::Column(col),
                             Port::Function(call),
                             false,
                             word,
@@ -1498,20 +1569,18 @@ impl Book<'_> {
                         weakened: access.kind == BorrowKind::Mutable
                             && !f.bindings[p.slot].ty.is_mutable_reference(),
                         name: f.bindings[p.slot].label.clone(),
-                        owner: f.bindings[source.slot].label.clone(),
+                        owner: subject,
                     };
-                    let word = Word::new(fact, claim, source.token).also(p.token);
+                    let word = self
+                        .link_field(id, Word::new(fact, claim, source.token))
+                        .also(p.token);
                     let dots = vec![
-                        self.named(
-                            source.slot,
-                            word.clone(),
-                            self.access(source.slot, (id, None)),
-                        ),
+                        self.named(col, word.clone(), self.access(col, (id, None))),
                         self.receipt(write, p, word.clone()),
                     ];
                     self.transfer(
                         row,
-                        Port::Column(source.slot),
+                        Port::Column(col),
                         Port::Column(p.slot),
                         false,
                         word,
@@ -1535,12 +1604,15 @@ impl Book<'_> {
                     input: input @ (Input::Constant | Input::Computed(_)),
                     ..
                 } => self.store_result(id, *target, input),
-                Read { source, .. } => {
+                Read { source, field, .. } => {
+                    let col = self.body.groups.column(source.subject(field.as_ref()));
                     self.supply(
                         id,
-                        Port::Column(source.slot),
+                        Port::Column(col),
                         source.token,
-                        &f.bindings[source.slot].ty,
+                        field
+                            .as_ref()
+                            .map_or(&f.bindings[source.slot].ty, |f| &f.ty),
                     );
                     continue;
                 }
@@ -1579,14 +1651,16 @@ impl Book<'_> {
                     };
                     let end = Claim::TemporaryEnd(
                         h.supplied(f, *value).unwrap().clone(),
-                        slot - f.bindings.len() + 1,
+                        slot - self.body.groups.named() + 1,
                     );
                     let token = discarded
                         .next()
                         .expect("each discarded value ends at a statement");
                     Dot {
                         slot,
+                        label: None,
                         installs: false,
+                        own_track: false,
                         through: false,
                         words: vec![Word::new(fact, end, token)],
                         drop: Some(id),

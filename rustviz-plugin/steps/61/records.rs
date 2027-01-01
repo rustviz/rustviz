@@ -35,3 +35,12 @@ struct Packet {
 fn packet(p: Packet) {
     let q = p;
 }
+
+struct Point {
+    x: String,
+    y: i32,
+}
+
+fn select(p: Point) -> String {
+    p.x
+}

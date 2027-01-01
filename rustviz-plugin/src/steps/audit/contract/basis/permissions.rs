@@ -10,6 +10,7 @@ impl Basis<'_> {
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
+        children: &[Vec<members::Child>],
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break { first, last, cut } in breaks {
@@ -75,16 +76,23 @@ impl Basis<'_> {
                     let Action::Borrow {
                         access,
                         receipt,
-                        field: None,
+                        ref field,
                         ..
                     } = self.events[d.issue].action
                     else {
                         bail!("missing issue at break");
                     };
-                    ensure!(
-                        Some(receipt) == full && invalid.is_none(),
-                        "loan on an unavailable value"
-                    );
+                    let held = match field {
+                        None => Some(receipt) == full,
+                        Some(selection) => {
+                            children[slot]
+                                .get(selection.index)
+                                .context("keeper on a missing member")?
+                                .before(cut)?
+                                == State::Full(receipt)
+                        }
+                    };
+                    ensure!(held && invalid.is_none(), "loan on an unavailable value");
                     blocked |= access.kind == BorrowKind::Mutable;
                     direct |= !access.through;
                 }
@@ -97,7 +105,54 @@ impl Basis<'_> {
                 // A fixed binding may get its first value only if it
                 // never gets one elsewhere. A move leaves a moved slot.
                 let assign = visible && !direct && (b.mutable || s.exit[slot] == State::Empty);
+                // The demand above belongs to the root, even when
+                // the root is partial. For a child re-read the
+                // issuance itself. An address of a sibling cannot
+                // block this child. A root address always reaches it.
+                let mut fields = Vec::new();
+                for (index, child) in children[slot].iter().enumerate() {
+                    let member = &b.members[index];
+                    let here = child.before(cut)?;
+                    let mut relevant = Vec::new();
+                    let mut readable = visible && member.visible && matches!(here, State::Full(_));
+                    for d in &demands {
+                        let Action::Borrow {
+                            ref field, access, ..
+                        } = self.events[d.issue].action
+                        else {
+                            bail!("missing field issue")
+                        };
+                        if field.as_ref().is_some_and(|s| s.index != index) {
+                            continue;
+                        }
+                        relevant.push(*d);
+                        if access.kind == BorrowKind::Mutable {
+                            readable = false;
+                        }
+                    }
+                    let free = relevant.is_empty();
+                    let take = member.moves().then(|| {
+                        readable && free && matches!(here,State::Full(k) if !child.needed(k,cut))
+                    });
+                    fields.push(Answer {
+                        fields: vec![],
+                        state: here,
+                        demands: relevant,
+                        hidden_by: (!visible).then_some(current),
+                        invalid: None,
+                        read: readable,
+                        exclusive: readable && b.mutable && free,
+                        through: None,
+                        take,
+                        assign: visible
+                            && member.visible
+                            && free
+                            && b.mutable
+                            && matches!(state, State::Full(_) | State::Partial(_)),
+                    });
+                }
                 slots.push(Answer {
+                    fields,
                     state,
                     demands,
                     hidden_by: (!visible).then_some(current),

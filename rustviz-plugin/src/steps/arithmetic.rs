@@ -395,7 +395,11 @@ pub(super) fn read<'tcx>(
                     d.path = &d.path[g.len..];
                     continue;
                 }
-                R::Use(O::Move(p)) if !p.projection.is_empty() => return Err(invalid),
+                R::Use(O::Move(p))
+                    if !p.projection.is_empty() && lowered::member(tcx, body, *p).is_none() =>
+                {
+                    return Err(invalid)
+                }
                 _ => {}
             }
         } else if d.test(0).is_some() {

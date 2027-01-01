@@ -36,6 +36,7 @@ fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
                 .gaps
                 .iter()
                 .flat_map(|g| &g.slots)
+                .flat_map(|a| std::iter::once(a).chain(&a.fields))
                 .fold(h.events.len(), |n, answer| {
                     n.saturating_add(1).saturating_add(answer.demands.len())
                 });
@@ -88,7 +89,13 @@ fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) 
             ensure!(g.active.len() == g.slots.len(), "missing gap answer");
             price = price.saturating_add(g.active.len());
             for a in &g.slots {
-                price = price.saturating_add(a.demands.len());
+                price = price
+                    .saturating_add(a.demands.len())
+                    .saturating_add(a.fields.len());
+                for member in &a.fields {
+                    ensure!(member.fields.is_empty(), "nested answer");
+                    price = price.saturating_add(member.demands.len());
+                }
             }
         }
         let rank = (price, r.owner);

@@ -25,6 +25,14 @@ use rustc_mir_dataflow::Analysis;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+/// A whole access includes a field of the same local. The old
+/// rule for an indirect place remains equality of the projection.
+fn covers<'tcx>(operation: mir::Place<'tcx>, borrowed: mir::Place<'tcx>) -> bool {
+    operation == borrowed
+        || (operation.as_local() == Some(borrowed.local)
+            && matches!(borrowed.projection.as_ref(), [mir::PlaceElem::Field(..)]))
+}
+
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Evidence {
     /// Each public end in order, including successor transitions.
@@ -151,7 +159,7 @@ impl Regions {
 struct Carrier {
     /// Origin of the contents, propagated only along actual MIR
     /// places. Literal strings have no named place.
-    root: Option<Slot>,
+    root: Option<Subject>,
     /// Every tracked ancestor in issuance order, including private
     /// reborrows. Origin names the most recent public supplier.
     trail: Vec<usize>,
@@ -285,7 +293,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         let mut ids = self.events(step).filter(|&id| {
             matches!(h.events[id].action,
-                Read{source,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
+                Read{source,field:None,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
                 && (*m==mode || (mode==Mode::Share && *m==Mode::Copy)))
         });
         let k = ids.next().ok_or(bad(step, "pointer transfer"))?;
@@ -347,16 +355,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         let Rvalue::Ref(r, actual, place) = &a.1 else {
             return Err(bad(i, "reserve kind"));
         };
-        // The only projected owner here is a named format operand.
-        // Do not teach the ordinary Ref reader to ignore projections.
+        // Read the complete borrowed place once more at reserve.
         let (access, selected) = match place.projection.as_ref() {
-            [mir::PlaceElem::Field(field, _)]
-                if *actual == mir::BorrowKind::Shared
-                    && matches!(
-                        self.formats.steps.get(&loc),
-                        Some((_, crate::steps::formatting::instructions::Role::Address(_)))
-                    ) =>
-            {
+            [mir::PlaceElem::Field(field, _)] if *actual == mir::BorrowKind::Shared => {
                 let ty::Adt(def, _) = *b.local_decls[place.local].ty.kind() else {
                     return Err(bad(i, "field owner"));
                 };
@@ -495,6 +496,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 k,
                 Loan {
                     owner: source.slot,
+                    field: selected.map(|(_, index)| index),
                     receipt,
                     parent,
                 },
@@ -571,7 +573,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let Rvalue::Ref(r, _, p) = a.1 else {
                     return None;
                 };
-                if p.projection.is_empty() {
+                if !matches!(p.projection.as_ref(), [mir::PlaceElem::Deref]) {
                     return None;
                 }
                 let ty::ReVar(v) = r.kind() else {
@@ -616,7 +618,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             self.carriers.insert(
                 l,
                 Carrier {
-                    root: Some(slot),
+                    root: Some(Subject::root(slot)),
                     trail: vec![],
                     receipt: Some(receipt),
                     operand: None,
@@ -719,15 +721,20 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                 }
                 Rvalue::Ref(_, _, p) => {
-                    let owner = self
-                        .outline
-                        .named(p.as_local().ok_or(Error::Operand)?)
-                        .ok_or(Error::Binding)?;
+                    let owner = self.outline.named(p.local).ok_or(Error::Binding)?;
                     let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
                         return Err(bad(i, "missing public issue"));
                     };
                     trail.push(index);
-                    (Origin::Issue(k), region, Some(owner), Some(k))
+                    let target = match p.projection.as_ref() {
+                        [] => Subject::root(owner),
+                        [mir::PlaceElem::Field(i, _)] => Subject::member(owner, i.index()),
+                        _ => return Err(bad(i, "unexpected direct address")),
+                    };
+                    if h.shared.loans[&k].place() != target {
+                        return Err(bad(i, "wrong referent"));
+                    }
+                    (Origin::Issue(k), region, Some(target), Some(k))
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
@@ -1192,15 +1199,29 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .location_map()
                             .get_index(index)
                             .ok_or(bad(lo, "loan at gap"))?;
-                        if matches!(
+                        let component = match loan.borrowed_place().projection.as_ref() {
+                            [] => None,
+                            [mir::PlaceElem::Field(i, _)] => {
+                                if self.formats.steps.contains_key(&loan.reserve_location())
+                                    || i.index() >= a.fields.len()
+                                {
+                                    return Err(bad(
+                                        lo,
+                                        "unexpected field address at statement break",
+                                    ));
+                                }
+                                Some(i.index())
+                            }
+                            [mir::PlaceElem::Deref] if a.fields.is_empty() => None,
+                            _ => return Err(bad(lo, "invalid borrowed path at break")),
+                        };
+                        if !matches!(
                             loan.borrowed_place().projection.as_ref(),
-                            [mir::PlaceElem::Field(..)]
+                            [mir::PlaceElem::Deref]
                         ) {
-                            return Err(bad(lo, "field loan at statement break"));
-                        }
-                        if loan.borrowed_place().projection.is_empty() {
                             a.assign = false;
                         }
+                        let mut exclusive = false;
                         if matches!(loan.kind(), mir::BorrowKind::Mut { .. }) {
                             // Even immediately before the call, a reservation
                             // has not activated yet.
@@ -1215,6 +1236,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 }
                             } else {
                                 a.read = false;
+                                exclusive = true;
+                            }
+                        }
+                        for (i, child) in a.fields.iter_mut().enumerate() {
+                            if component.is_some_and(|index| index != i) {
+                                continue;
+                            }
+                            child.demands.push(*demand);
+                            child.read &= !exclusive;
+                            child.assign = false;
+                            child.exclusive = false;
+                            if let Some(t) = &mut child.take {
+                                *t = false;
                             }
                         }
                     }

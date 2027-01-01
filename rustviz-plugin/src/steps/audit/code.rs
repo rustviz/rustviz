@@ -169,7 +169,7 @@ fn read_line<'a>(
 // a path. A single spelling can have several module instantiations.
 #[derive(Default)]
 struct Links {
-    by_start: BTreeMap<usize, Vec<(u32, Subject)>>,
+    by_start: BTreeMap<usize, Vec<(u32, Subject, usize)>>,
 }
 
 impl Links {
@@ -180,11 +180,14 @@ impl Links {
                 if matches!(subject, Subject::Slot(s) if m.contract.omitted.contains(&s)) {
                     return;
                 }
-                links
-                    .by_start
-                    .entry(at)
-                    .or_default()
-                    .push((m.owner, subject));
+                links.by_start.entry(at).or_default().push((
+                    m.owner,
+                    subject,
+                    match subject {
+                        Subject::Slot(s) => Subject::Slot(m.contract.places.place(s).slot).color(),
+                        _ => subject.color(),
+                    },
+                ));
             };
             for (i, b) in m.f.bindings.iter().enumerate() {
                 add(b.token.start, Subject::Slot(i));
@@ -241,13 +244,25 @@ impl Links {
                     }
                     | Load { implicit: true, .. } => {}
                     Borrow { .. } if captures.contains(&id) => {}
-                    Borrow {
+                    Read {
+                        source,
+                        field: Some(ref field),
+                        ..
+                    }
+                    | Borrow {
                         source,
                         field: Some(ref field),
                         ..
                     } => {
                         add(source.token.start, Subject::Slot(source.slot));
-                        add(field.token.start, Subject::Slot(source.slot))
+                        add(
+                            field.token.start,
+                            Subject::Slot(
+                                m.contract
+                                    .places
+                                    .column(history::Subject::member(source.slot, field.index)),
+                            ),
+                        )
                     }
                     Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
                         add(source.token.start, Subject::Slot(source.slot))
@@ -331,10 +346,10 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
                 if let Some(names) = &subjects {
                     let keys = names
                         .iter()
-                        .map(|&(owner, p)| p.key(owner))
+                        .map(|&(owner, p, _)| p.key(owner))
                         .collect::<Vec<_>>()
                         .join(" ");
-                    tag.expect("style", ink(names[0].1.color()))?;
+                    tag.expect("style", ink(names[0].2))?;
                     if class == "fn" {
                         tag.expect("hash", keys)?;
                         tag.expect("data-hash", "0")?;

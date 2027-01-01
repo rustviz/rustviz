@@ -266,6 +266,47 @@ impl File {
         self.original.src.as_ref()?.get(site.start..site.end)
     }
 
+    /// Read a field operand at an instruction. Rustc retains
+    /// parentheses and, for a shared address, the leading ampersand.
+    pub fn projected(&self, span: Span, address: bool) -> Option<(Site, Site)> {
+        if span.from_expansion() {
+            return None;
+        }
+        let text = self.original_text(self.original_site(span)?)?;
+        let mut at = span.lo();
+        let mut tokens = vec![];
+        for t in tokenize(text, FrontmatterAllowed::No) {
+            let here = span.with_lo(at).with_hi(at + BytePos(t.len));
+            at = here.hi();
+            match t.kind {
+                K::Whitespace
+                | K::LineComment { .. }
+                | K::BlockComment { .. }
+                | K::OpenParen
+                | K::CloseParen => continue,
+                K::And if address && tokens.is_empty() => {
+                    tokens.push((K::And, self.original_site(here)?))
+                }
+                K::Ident | K::RawIdent | K::Dot => tokens.push((t.kind, self.original_site(here)?)),
+                _ => return None,
+            }
+            if tokens.len() > 4 {
+                return None;
+            }
+        }
+        let tail = if address {
+            tokens.strip_prefix(&[(K::And, tokens.first()?.1)])?
+        } else {
+            &tokens
+        };
+        match tail {
+            [(K::Ident | K::RawIdent, base), (K::Dot, _), (K::Ident | K::RawIdent, member)] => {
+                Some((*base, *member))
+            }
+            _ => None,
+        }
+    }
+
     // Read the actual MIR operand. Its enclosing parentheses have been
     // kept in the span. For an identifier or a literal we need just the
     // first meaningful token. For a callee retain the whole path.

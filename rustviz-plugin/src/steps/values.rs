@@ -47,11 +47,14 @@ struct Cut {
     at: usize,
     active: Vec<Slot>,
     states: Vec<State>,
+    fields: Vec<Vec<State>>,
 }
 
 struct Frame<'a> {
     f: &'a Function,
     slots: Vec<State>,
+    fields: Vec<Vec<State>>,
+    parts: Parts,
     active: Vec<Slot>,
     closes: Vec<Close>,
     events: Vec<Event>,
@@ -72,6 +75,11 @@ impl Frame<'_> {
             at: self.events.len(),
             active: self.active.clone(),
             states: self.active.iter().map(|&slot| self.slots[slot]).collect(),
+            fields: self
+                .active
+                .iter()
+                .map(|&slot| self.fields[slot].clone())
+                .collect(),
         });
     }
 
@@ -95,23 +103,59 @@ impl Frame<'_> {
         }
     }
 
-    fn read(&mut self, source: Place, mode: Mode) -> Check<Pending> {
-        let slot = source.slot;
-        let State::Full(receipt) = self.slots[slot] else {
-            return Err(Error::MissingReceipt(slot));
+    fn present(&self, place: Subject) -> Check<Id> {
+        let state = match place.field {
+            None => self.slots[place.slot],
+            Some(index) => *self.fields[place.slot]
+                .get(index)
+                .ok_or(Error::MissingReceipt(place.slot))?,
         };
+        if let State::Full(receipt) = state {
+            Ok(receipt)
+        } else {
+            Err(Error::MissingReceipt(place.slot))
+        }
+    }
+
+    fn contents(&self, slot: Slot) -> impl Iterator<Item = Portion> + '_ {
+        self.fields[slot]
+            .iter()
+            .enumerate()
+            .filter_map(|(index, &state)| {
+                if let State::Full(receipt) = state {
+                    Some(Portion { index, receipt })
+                } else {
+                    None
+                }
+            })
+    }
+
+    fn read(&mut self, source: Place, field: Option<&Selection>, mode: Mode) -> Check<Pending> {
+        let place = source.subject(field);
+        let slot = source.slot;
+        let receipt = self.present(place)?;
         let row = source.token.first;
         let moved = mode == Mode::Move;
         let id = self.emit(
             row,
             Read {
                 source,
+                field: field.cloned(),
                 receipt,
                 mode,
             },
         );
         if moved {
-            self.slots[slot] = State::Moved(id);
+            let hole = State::Moved(id);
+            if let Some(index) = place.field {
+                self.slots[slot] = State::Partial(receipt);
+                self.fields[slot][index] = hole;
+                let kept = self.contents(slot).collect();
+                self.parts.remaining.insert(id, kept);
+            } else {
+                self.slots[slot] = hole;
+                self.fields[slot].fill(hole);
+            }
         }
         Ok(Pending {
             input: Input::From(id),
@@ -120,18 +164,28 @@ impl Frame<'_> {
     }
 
     fn destroy(&mut self, slot: Slot, row: usize, cause: Cause) {
-        if self.f.bindings[slot].ty.needs_drop() {
-            if let State::Full(value) = self.slots[slot] {
+        let b = &self.f.bindings[slot];
+        let (State::Full(value) | State::Partial(value)) = self.slots[slot] else {
+            return;
+        };
+        if b.members.is_empty() {
+            if b.ty.needs_drop() {
                 self.emit(row, Drop { value, cause });
             }
+            return;
+        }
+        let due: Vec<_> = self
+            .contents(slot)
+            .filter(|piece| b.members[piece.index].drops())
+            .collect();
+        if !due.is_empty() {
+            let at = self.emit(row, Drop { value, cause });
+            self.parts.drops.insert(at, due);
         }
     }
 
     fn receipt(&self, slot: Slot) -> Check<Id> {
-        match self.slots[slot] {
-            State::Full(id) => Ok(id),
-            _ => Err(Error::MissingReceipt(slot)),
-        }
+        self.present(Subject::root(slot))
     }
 
     // Evaluate the entire RHS first. It may have taken the named
@@ -183,6 +237,7 @@ impl Frame<'_> {
             }
             let id = self.emit(row, Write { target, input });
             self.slots[target.slot] = State::Full(id);
+            self.fields[target.slot].fill(State::Full(id));
         }
         Ok(())
     }
@@ -312,6 +367,7 @@ impl Frame<'_> {
                 row,
                 Read {
                     source: target.place,
+                    field: None,
                     receipt,
                     mode: Mode::Update,
                 },
@@ -355,11 +411,14 @@ impl Frame<'_> {
                 input: Input::Constant,
                 row: None,
             }),
-            Form::Read(place) => {
+            Form::Read {
+                source: place,
+                field,
+            } => {
                 let mode = if e.ty.moves() { Mode::Move } else { Mode::Copy };
-                self.read(*place, mode)
+                self.read(*place, field.as_ref(), mode)
             }
-            Form::Share(place) => self.read(*place, Mode::Share),
+            Form::Share(place) => self.read(*place, None, Mode::Share),
             Form::Load(place) => {
                 // In *(r) the base is still being supplied until ')'.
                 // A surrounding pair in (*r) encloses a finished copy.
@@ -372,12 +431,11 @@ impl Frame<'_> {
             }
             Form::Borrow {
                 source: place,
+                field,
                 access,
                 forward,
             } => {
-                let State::Full(receipt) = self.slots[place.slot] else {
-                    return Err(Error::MissingReceipt(place.slot));
-                };
+                let receipt = self.present(place.subject(field.as_ref()))?;
                 let row = place.token.first;
                 if access.kind == BorrowKind::Reserved {
                     self.observe(Observation::Reservation(place.slot));
@@ -386,7 +444,7 @@ impl Frame<'_> {
                     row,
                     Borrow {
                         source: *place,
-                        field: None,
+                        field: field.clone(),
                         receipt,
                         access: *access,
                     },
@@ -420,7 +478,11 @@ impl Frame<'_> {
                 for (arg, row) in FormatInput::scheduled(args, finish) {
                     let input = match arg {
                         FormatInput::Address { source, field } => {
-                            let receipt = self.receipt(source.slot)?;
+                            let receipt = if self.f.bindings[source.slot].members.is_empty() {
+                                self.receipt(source.slot)?
+                            } else {
+                                self.present(source.subject(field.as_ref()))?
+                            };
                             Input::From(self.emit(
                                 row,
                                 Borrow {
@@ -689,6 +751,12 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
     let mut frame = Frame {
         f,
         slots: vec![State::Empty; f.bindings.len()],
+        fields: f
+            .bindings
+            .iter()
+            .map(|b| vec![State::Empty; b.members.len()])
+            .collect(),
+        parts: Parts::default(),
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
@@ -698,12 +766,20 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
     for slot in 0..f.parameters {
         let id = frame.emit(f.bindings[slot].token.first, Enter { slot });
         frame.slots[slot] = State::Full(id);
+        frame.fields[slot].fill(State::Full(id));
     }
     frame.scope(&f.body, &f.result, Destination::Caller, true)?;
     let mut shared = carriers::predict(f, &frame.events, &frame.closes)?;
     shared.forwarded = frame.forwarded;
     carriers::contents(f, &frame.events, &mut shared)?;
+    frame.parts.exit = frame
+        .fields
+        .into_iter()
+        .enumerate()
+        .filter(|(_, states)| !states.is_empty())
+        .collect();
     Ok(Paths::straight(History {
+        parts: frame.parts,
         gaps: answer(f, &frame.events, frame.cuts, &mut shared)?,
         shared,
         exit: frame.slots,
@@ -721,18 +797,34 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
         Store,
     }
     let mut next = vec![None; f.bindings.len()];
+    let mut later: Vec<_> = f
+        .bindings
+        .iter()
+        .map(|b| vec![None; b.members.len()])
+        .collect();
     let mut end = events.len();
     let mut gaps = Vec::with_capacity(cuts.len());
     for cut in cuts.into_iter().rev() {
         for event in events[cut.at..end].iter().rev() {
             match &event.action {
-                Read { source, .. }
-                | Borrow { source, .. }
-                | Load { source, .. }
+                Read { source, field, .. } | Borrow { source, field, .. } => {
+                    next[source.slot] = Some(Next::Demand);
+                    if let Some(f) = field {
+                        if let Some(item) = later[source.slot].get_mut(f.index) {
+                            *item = Some(Next::Demand);
+                        }
+                    } else {
+                        later[source.slot].fill(Some(Next::Demand));
+                    }
+                }
+                Load { source, .. }
                 | Store { target: source, .. }
                 | DropThrough { target: source, .. } => next[source.slot] = Some(Next::Demand),
                 Inspect { slot, .. } => next[*slot] = Some(Next::Demand),
-                Write { target, .. } => next[target.slot] = Some(Next::Store),
+                Write { target, .. } => {
+                    next[target.slot] = Some(Next::Store);
+                    later[target.slot].fill(Some(Next::Store));
+                }
                 Enter { .. }
                 | Retire { .. }
                 | Empty { .. }
@@ -816,8 +908,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
         let slots = cut
             .active
             .iter()
-            .zip(cut.states)
-            .map(|(&slot, state)| {
+            .zip(cut.states.into_iter().zip(cut.fields))
+            .map(|(&slot, (state, children))| {
                 let binding = &f.bindings[slot];
                 let current = meanings[&binding.name];
                 let visible = current == slot;
@@ -855,7 +947,44 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                 // Replacing a pointer itself is shallow. A borrow of
                 // *r blocks moving r but permits giving r a new value.
                 let slot_free = demands.iter().all(|d| access(d).through);
+                // A hole in a sibling does not obstruct this place.
+                // A missing parent prevents a field assignment even
+                // if every other answer is the same as at a partial root.
+                let installed = matches!(state, State::Full(_) | State::Partial(_));
+                let fields = children
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, child)| {
+                        let member = &binding.members[i];
+                        let usable = visible && member.visible;
+                        let place = Subject::member(slot, i);
+                        let held: Vec<_> = demands
+                            .iter()
+                            .copied()
+                            .filter(|d| shared.loans[&d.issue].place().overlaps(place))
+                            .collect();
+                        let read = usable
+                            && matches!(child, State::Full(_))
+                            && held.iter().all(|d| access(d).kind != BorrowKind::Mutable);
+                        let free = held.is_empty();
+                        Answer {
+                            state: child,
+                            fields: vec![],
+                            hidden_by: (!visible).then_some(current),
+                            demands: held,
+                            invalid: None,
+                            read,
+                            exclusive: read && free && binding.mutable,
+                            through: None,
+                            take: member
+                                .moves()
+                                .then_some(read && free && later[slot][i] != Some(Next::Demand)),
+                            assign: installed && usable && free && binding.mutable,
+                        }
+                    })
+                    .collect();
                 Answer {
+                    fields,
                     through,
                     invalid,
                     demands,

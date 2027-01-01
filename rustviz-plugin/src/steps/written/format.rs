@@ -89,64 +89,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(pack)
     }
 
-    fn selected(&self, e: H<'tcx>) -> Check<FormatInput> {
-        let E::Field(base, name) = e.kind else {
-            unreachable!()
-        };
-        let why = || self.field_limit(e);
-        self.plain(e)?;
-        if !self.types.expr_adjustments(base).is_empty()
-            || !matches!(base.kind, E::Path(hir::QPath::Resolved(_, p)) if matches!(p.res, Res::Local(_)))
-        {
-            return Err(why());
-        }
-        let source = self.place(base)?;
-        let ty::Adt(def, args) = *self.types.expr_ty(base).kind() else {
-            return Err(why());
-        };
-        if !def.is_struct()
-            || !def.did().is_local()
-            || name.name.as_str().starts_with(|c: char| c.is_ascii_digit())
-        {
-            return Err(why());
-        }
-        let index = self.types.field_index(e.hir_id);
-        let member = def
-            .non_enum_variant()
-            .fields
-            .get(index)
-            .ok_or((Projection, e.span))?;
-        let actual = self.types.expr_ty(e);
-        if member.name != name.name || member.ty(self.cx, args) != actual {
-            return Err((Projection, e.span));
-        }
-        let ty = kind(
-            self.cx,
-            self.file,
-            self.types.hir_owner.def_id,
-            actual,
-            e.span,
-        )?;
-        if ty.is_reference() {
-            return Err((Type, e.span));
-        }
-        let token = self.file.written(name.span)?;
-        let measured = self.file.snippet(source.token).len() + 1 + self.file.snippet(token).len();
-        if measured > Selection::MAX_BYTES {
-            return Err((SelectionLimit(measured), e.span));
-        }
-        Ok(FormatInput::Address {
-            source,
-            field: Some(Selection {
-                definition: member.did.index.as_u32(),
-                index: index.index(),
-                token,
-                spelling: self.file.snippet(token).to_owned(),
-                ty,
-            }),
-        })
-    }
-
     fn package(
         &mut self,
         pack: H<'tcx>,
@@ -208,7 +150,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 },
                 E::Field(..) if !arg.span.from_expansion() => {
                     selection = Some(arg.span);
-                    self.selected(arg)?
+                    let (source, field) = self.selection(arg)?;
+                    FormatInput::Address {
+                        source,
+                        field: Some(field),
+                    }
                 }
                 E::Call(..) | E::MethodCall(..) if !arg.span.from_expansion() => {
                     if let Some(at) = selection {

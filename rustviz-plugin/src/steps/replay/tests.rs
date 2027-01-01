@@ -12,6 +12,7 @@ fn discarded() -> History {
     };
     let source = Place { slot: 0, token };
     History {
+        parts: Default::default(),
         shared: Shared::default(),
         events: vec![
             Event {
@@ -22,6 +23,7 @@ fn discarded() -> History {
                 row: 2,
                 action: Read {
                     source,
+                    field: None,
                     receipt: 0,
                     mode: Mode::Move,
                 },
@@ -41,6 +43,7 @@ fn discarded() -> History {
                 cut: 1,
                 active: vec![0],
                 slots: vec![Answer {
+                    fields: vec![],
                     through: None,
                     demands: vec![],
                     invalid: None,
@@ -58,6 +61,7 @@ fn discarded() -> History {
                 cut: 3,
                 active: vec![0],
                 slots: vec![Answer {
+                    fields: vec![],
                     through: None,
                     demands: vec![],
                     invalid: None,

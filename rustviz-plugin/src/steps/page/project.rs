@@ -50,9 +50,12 @@ impl Groups {
         use Fact::*;
         match f {
             Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
-            Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
-                self.events + i
-            }
+            Event(i)
+            | Remaining(i)
+            | Element(i, _)
+            | ResultType(i)
+            | Function(i)
+            | Direct(i, _) => self.events + i,
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
         }
     }
@@ -186,7 +189,9 @@ pub(super) fn excerpt(file: &File, f: &Function, h: &History, b: &mut Body) {
         }
     }
     for s in 0..events {
-        if requested.binary_search(&s).is_err() {
+        let root = b.groups.place(s).slot;
+        g.join(s, root);
+        if requested.binary_search(&root).is_err() {
             g.join(s, fixed);
         }
     }

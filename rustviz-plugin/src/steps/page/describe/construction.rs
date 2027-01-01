@@ -164,15 +164,21 @@ impl Book<'_> {
                         Some(Port::Column(source.slot)),
                         false,
                     ),
-                    Read { source, mode, .. } => {
-                        let name = self.f.bindings[source.slot].label.clone();
+                    Read {
+                        source,
+                        mode,
+                        field,
+                        ..
+                    } => {
+                        let col = self.body.groups.column(source.subject(field.as_ref()));
+                        let name = self.operand_name(*k, col);
                         let moved = *mode == Mode::Move;
                         let supply = if moved {
                             Supply::Move(name)
                         } else {
                             Supply::Copy(name)
                         };
-                        (source.token, supply, Some(Port::Column(source.slot)), moved)
+                        (source.token, supply, Some(Port::Column(col)), moved)
                     }
                     Call { path, result, .. } => (
                         *path,
@@ -204,6 +210,9 @@ impl Book<'_> {
             assembly,
         };
         let mut word = Word::new(fact, claim, origin);
+        if let Fact::Event(k) = fact {
+            word = self.link_field(k, word);
+        }
         if let Some(label) = field.label {
             word = word.also(label)
         }
@@ -280,7 +289,10 @@ impl Book<'_> {
                 Delivery::Through(self.pointed(write, p.slot))
             }
             Destination::Store(write, p) => match self.replaced(write) {
-                Some(_) => Delivery::Replace(named(p.slot)),
+                Some(drop) => match self.old_fields(p.slot, drop) {
+                    Some(fields) => Delivery::ReplaceParts(named(p.slot), fields),
+                    None => Delivery::Replace(named(p.slot)),
+                },
                 None => Delivery::Named(named(p.slot)),
             },
             Destination::Argument(i) => Delivery::Call(self.body.calls[&i].0.clone()),

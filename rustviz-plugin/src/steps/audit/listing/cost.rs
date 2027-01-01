@@ -42,7 +42,9 @@ impl Rows {
 
     fn term(&mut self, e: &Expr, arithmetic: bool) {
         match &e.form {
-            Form::Read(p) if !arithmetic || self.exposed.contains(&p.slot) => {
+            Form::Read { source: p, field }
+                if field.is_some() || !arithmetic || self.exposed.contains(&p.slot) =>
+            {
                 self.add(p.token.first, 1)
             }
             Form::Load(p) | Form::Share(p) => self.add(p.token.first, 1),
@@ -50,6 +52,7 @@ impl Rows {
                 source,
                 access,
                 forward,
+                ..
             } => {
                 self.add(source.token.first, 1);
                 if !access.through
@@ -59,7 +62,7 @@ impl Rows {
                     self.exposed.insert(source.slot);
                 }
             }
-            Form::Read(_) | Form::Literal(_) => {}
+            Form::Read { .. } | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
             Form::Assign { target, value } | Form::Update { target, value, .. } => {
                 if target.through {

@@ -9,6 +9,7 @@ mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
+mod parts;
 mod statements;
 
 use super::super::{
@@ -91,7 +92,7 @@ pub(super) struct Column {
     // The row of a change's dot and that of the change, if they
     // differ. Nothing in between has an answer to show.
     pub unsettled: Vec<(usize, usize)>,
-    full: Access,
+    pub full: Access,
 }
 
 impl Column {
@@ -105,21 +106,28 @@ impl Column {
         });
     }
 
-    fn install(&mut self, order: Id, row: usize, word: Sentence, drop: Option<(Id, Site)>) {
+    fn install(
+        &mut self,
+        order: Id,
+        row: usize,
+        word: Sentence,
+        drop: Option<(Id, Site, Option<Vec<String>>)>,
+    ) {
         let mut words = vec![];
-        if let Some((id, token)) = drop {
-            words.push(Sentence::event(
-                id,
-                Claim::Replaced(self.label.clone(), self.kind.clone()),
-                token,
-            ));
-        }
+        let destruction = drop.map(|(id, token, fields)| {
+            let claim = match fields {
+                Some(names) => Claim::ReplacedParts(names),
+                None => Claim::Replaced(self.label.clone(), self.kind.clone()),
+            };
+            words.push(Sentence::event(id, claim, token));
+            id
+        });
         words.push(word);
         self.changes.push(Change {
             order,
             row,
             words,
-            destruction: drop.map(|(d, _)| d),
+            destruction,
             after: Some(self.full),
         });
     }
@@ -152,6 +160,8 @@ pub(super) struct Diamond {
 
 #[derive(Default)]
 pub(super) struct Contract {
+    pub places: crate::steps::groups::Groups,
+    replacing: BTreeMap<Id, Vec<String>>,
     pub columns: Vec<Column>,
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
@@ -200,7 +210,9 @@ fn whole(ty: &Kind) -> bool {
 
 fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&'a Kind> {
     Ok(match &events.get(id).context("unknown producer")?.action {
-        Action::Read { source, .. } => &f.bindings[source.slot].ty,
+        Action::Read { source, field, .. } => field
+            .as_ref()
+            .map_or(&f.bindings[source.slot].ty, |s| &s.ty),
         Action::Call { result, .. }
         | Action::Build { result, .. }
         | Action::Load { result, .. } => result,
@@ -427,17 +439,27 @@ impl Contract {
         let row = e.row;
         let (from, origin, moves) = match e.action {
             Action::Read {
-                source, ref mode, ..
+                source,
+                ref field,
+                ref mode,
+                ..
             } => {
+                let (col, _, ty) = self.operand(source, field.as_ref());
                 let by_move = *mode == Mode::Move;
                 ensure!(
-                    *mode != Mode::Update && by_move == takes(&self.columns[source.slot].kind),
+                    *mode != Mode::Update && by_move == takes(&ty),
                     "wrong read mode"
                 );
-                (Slot(source.slot), source.token, by_move)
+                (Slot(col), source.token, by_move)
             }
-            Action::Borrow { source, .. }
-            | Action::Load {
+            Action::Borrow {
+                source, ref field, ..
+            } => (
+                Slot(self.places.column(source.subject(field.as_ref()))),
+                source.token,
+                false,
+            ),
+            Action::Load {
                 source,
                 implicit: false,
                 ..
@@ -458,31 +480,20 @@ impl Contract {
         } else {
             To::Named(self.name(dest).into())
         };
-        let who = self.name(from).to_owned();
-        let field = match &e.action {
-            Action::Borrow {
-                field: Some(s),
-                access,
-                ..
-            } => {
-                let Call(i) = dest else {
-                    bail!("field address outside a call")
-                };
-                ensure!(
-                    access.direct_shared()
-                        && matches!(
-                            h.events[i].action,
-                            Action::Call {
-                                format: Some(_),
-                                ..
-                            }
-                        ),
-                    "field address outside formatting"
-                );
-                Some(s)
-            }
-            _ => None,
+        let selection = e.action.selection();
+        let field = selection.map(|(_, s)| s);
+        let who = match selection {
+            Some((p, s)) => self.operand(p, Some(s)).1,
+            None => self.name(from).to_owned(),
         };
+        if let Action::Borrow {
+            field: Some(_),
+            access,
+            ..
+        } = &e.action
+        {
+            ensure!(access.direct_shared(), "non-shared field loan");
+        }
         let indirect = match to {
             Destination::Binding(write, place, drop) => {
                 if matches!(e.action, Action::Load { direct: None, .. })
@@ -503,9 +514,10 @@ impl Contract {
                     (result.clone(), WriteFrom::Through(q.clone()))
                 }
                 (Action::Call { result, .. }, Call(_)) => (result.clone(), WriteFrom::Call(who)),
-                (Action::Read { .. }, Slot(s)) => {
-                    (self.columns[s].kind.clone(), WriteFrom::Binding(who))
-                }
+                (Action::Read { .. }, Slot(s)) => (
+                    field.map_or(&self.columns[s].kind, |f| &f.ty).clone(),
+                    WriteFrom::Binding(who),
+                ),
                 _ => bail!("unsupported indirect input"),
             };
             ensure!(takes(&ty) == moves, "wrong transfer to pointee");
@@ -576,7 +588,7 @@ impl Contract {
                             "argument loan outlives or misses its call"
                         );
                         Claim::CallBorrow {
-                            field: field.map(|s| format!("{}.{}", who, s.spelling)),
+                            field: field.map(|_| who.clone()),
                             readers: None,
                             closes,
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
@@ -585,7 +597,8 @@ impl Contract {
                             access,
                             joined: false,
                             still: None,
-                            owner: who,
+                            owner: selection
+                                .map_or(who, |(p, _)| self.columns[p.slot].label.clone()),
                             call: self.name(dest).into(),
                         }
                     }
@@ -703,7 +716,7 @@ impl Contract {
                         write,
                         row,
                         word.clone(),
-                        drop.map(|d| (d, p.token)),
+                        drop.map(|d| (d, p.token, self.replacing.get(&d).cloned())),
                     );
                 }
             }
@@ -878,6 +891,60 @@ impl Contract {
         let dead = end.map(|row| (row, body.block.last));
         for (slot, b) in f.bindings.iter().enumerate() {
             let mut rows = Vec::from_iter(dead);
+            if let Some(family) = self.places.families.get(&slot) {
+                // These dates belong to the one lexical binding. An
+                // initializer may keep a field address until its final
+                // inspection. An assignment after any take may fill a hole.
+                let mut installed = None;
+                for (i, e) in h.events.iter().enumerate() {
+                    match e.action {
+                        Action::Enter { slot: s } if s == slot => {
+                            rows.push((e.row, b.scope.first));
+                            installed = Some(i);
+                        }
+                        Action::Write { target, .. } if target.slot == slot => {
+                            if installed.is_none() {
+                                rows.push((e.row, finish(target.token)?));
+                            }
+                            installed = Some(i);
+                        }
+                        Action::Read {
+                            source,
+                            mode: Mode::Move,
+                            ..
+                        } if source.slot == slot => installed = None,
+                        Action::Borrow { source, .. } if source.slot == slot && b.mutable => {
+                            rows.push((source.token.first, e.row))
+                        }
+                        _ => {}
+                    }
+                }
+                for end in &h.shared.ends {
+                    if h.shared.loans[&end.issue].owner != slot {
+                        continue;
+                    }
+                    if !b.mutable
+                        && !matches!(h.events[end.issue].action,
+                        Action::Borrow{access,..} if access.kind==BorrowKind::Mutable)
+                    {
+                        continue;
+                    }
+                    let last = &h.events[end.after];
+                    match last.action {
+                        Action::Inspect { slot, .. } => {
+                            rows.push((last.row, f.bindings[slot].declared.last))
+                        }
+                        Action::Write { target, .. } | Action::Store { target, .. } => {
+                            rows.push((last.row, finish(target.token)?))
+                        }
+                        _ => {}
+                    }
+                }
+                for &s in family {
+                    self.columns[s].unsettled = rows.clone();
+                }
+                continue;
+            }
             let mut before = Access::None;
             let mut seen = 0;
             for change in &self.columns[slot].changes {
@@ -924,7 +991,8 @@ impl Contract {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             bail!("missing shared address")
                         };
-                        let dot = self.columns[source.slot]
+                        let column = self.places.column(h.shared.loans[&k].place());
+                        let dot = self.columns[column]
                             .changes
                             .iter()
                             .find(|c| c.order == k)
@@ -960,8 +1028,13 @@ impl Contract {
     pub fn derive(file: &File, f: &Function, h: &Facts<'_>) -> Result<Self> {
         use Action::*;
         let mut literal = h.literal;
-        let mut c = Self::default();
+        let mut c = Self {
+            places: crate::steps::groups::Groups::new(f, h.events, &h.gaps, &h.parts),
+            ..Self::default()
+        };
         c.declarations(file, f)?;
+        c.field_headings(f, h)?;
+        c.replacements(f, h)?;
         c.constructions(file, f, h)?;
         let mut discards = h.discards.iter();
         let mut seen = BTreeSet::new();
@@ -1013,20 +1086,21 @@ impl Contract {
                                         mode: Mode::Copy,
                                         ..
                                     } => {
-                                        if h.shared
-                                            .references
-                                            .values()
-                                            .any(|r| r.lost == Some(Loss::Read(k)))
+                                        let field = h.events[k].action.selection().map(|(_, s)| s);
+                                        let (s, name, ty) = c.operand(source, field);
+                                        if field.is_some()
+                                            || h.shared
+                                                .references
+                                                .values()
+                                                .any(|r| r.lost == Some(Loss::Read(k)))
                                         {
-                                            let col = &mut c.columns[source.slot];
-                                            let word = Sentence::event(
-                                                k,
-                                                Claim::Read(col.label.clone()),
-                                                source.token,
-                                            );
+                                            let col = &mut c.columns[s];
+                                            let word =
+                                                Sentence::event(k, Claim::Read(name), source.token)
+                                                    .to(field.map(|f| f.token));
                                             col.add(k, h.events[k].row, word, col.full);
                                         }
-                                        f.bindings[source.slot].ty.clone()
+                                        ty
                                     }
                                     Read {
                                         source,
@@ -1186,18 +1260,28 @@ impl Contract {
                     ensure!(row == at.last, "wrong end of unused value");
                     let e = &h.events[id];
                     match &e.action {
-                        Read { source, mode, .. } => {
-                            let col = &mut c.columns[source.slot];
+                        Read {
+                            source,
+                            mode,
+                            field,
+                            ..
+                        } => {
+                            let (s, name, _) = c.operand(*source, field.as_ref());
+                            let col = &mut c.columns[s];
                             let (claim, after) = match mode {
                                 Mode::Move if takes(kind) => {
-                                    (Claim::UnusedMove(col.label.clone()), Access::None)
+                                    (Claim::UnusedMove(name), Access::None)
                                 }
-                                Mode::Copy if !takes(kind) => {
-                                    (Claim::UnusedCopy(col.label.clone()), col.full)
-                                }
+                                Mode::Copy if !takes(kind) => (Claim::UnusedCopy(name), col.full),
                                 _ => bail!("wrong unused transfer"),
                             };
-                            col.add(id, e.row, Sentence::event(id, claim, source.token), after);
+                            col.add(
+                                id,
+                                e.row,
+                                Sentence::event(id, claim, source.token)
+                                    .to(field.as_ref().map(|s| s.token)),
+                                after,
+                            );
                         }
                         Call { path, .. } => {
                             let word = Sentence::event(
@@ -1228,7 +1312,7 @@ impl Contract {
                     }
                     Cause::Discard => {
                         let s = c.columns.len();
-                        let n = s + 1 - f.bindings.len();
+                        let n = s + 1 - c.places.named();
                         let kind = supply(f, h.events, *value)?;
                         ensure!(drops(kind), "drop without glue");
                         c.columns.push(Column {
@@ -1306,14 +1390,16 @@ impl Contract {
                     mode: Mode::Copy,
                     ..
                 } => {
-                    let b = &f.bindings[source.slot];
+                    let field = e.action.selection().map(|(_, s)| s);
+                    let (s, name, ty) = c.operand(*source, field);
                     ensure!(
-                        scalar(&b.ty) || matches!(b.ty, Kind::Shared(_)),
+                        scalar(&ty) || matches!(ty, Kind::Shared(_)),
                         "missing whole discard"
                     );
-                    let copy = Claim::UnusedCopy(b.label.clone());
-                    let col = &mut c.columns[source.slot];
-                    col.add(id, e.row, Sentence::event(id, copy, source.token), col.full);
+                    let col = &mut c.columns[s];
+                    let word = Sentence::event(id, Claim::UnusedCopy(name), source.token)
+                        .to(field.map(|s| s.token));
+                    col.add(id, e.row, word, col.full);
                 }
                 Load {
                     implicit: false,
@@ -1328,6 +1414,7 @@ impl Contract {
                 _ => {}
             }
         }
+        c.remainders(f, h)?;
         let mut survivors = c.loans(file, f, h)?;
         ensure!(discards.next().is_none(), "missing discard");
         for end in &h.closes {
@@ -1336,6 +1423,7 @@ impl Contract {
                 let b = &f.bindings[s];
                 ensure!(b.scope == end.block, "wrong closing brace");
                 let (why, destruction) = match (h.exit[s], exit[s]) {
+                    (State::Partial(receipt), d) => c.partial_exit(f, h, s, receipt, d)?,
                     (State::Moved(id), None) => (Exit::Moved(h.events[id].row), None),
                     (State::Full(k), Some((id, value))) if drops(&b.ty) && k == value => {
                         (Exit::Dropped, Some(id))

@@ -228,6 +228,10 @@ impl To {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
+    Parts {
+        left: Vec<String>,
+        drops: Vec<String>,
+    },
     Dropped,
     Moved(usize),
 }
@@ -248,13 +252,13 @@ pub enum Referent {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Change {
-    Move,
+    Move(Option<String>),
     Assignment,
     End,
     Borrow,
     /// Name the call when the end of its arguments is on a later row.
     Activation(Option<String>),
-    Read,
+    Read(Option<String>),
     Update,
     /// A field can prevent another use of a reference to the
     /// whole. Name it on the conflicting access only.
@@ -280,16 +284,26 @@ pub struct Borrowing {
 
 /// Two loans on the same column can concern different places.
 /// In particular, the formatter borrows r while push waits on *r.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum BorrowedPlace {
     Binding,
     Referent,
+    Named(Vec<String>),
 }
 
 impl BorrowedPlace {
-    fn label(self, owner: &str) -> String {
+    fn remains(&self, owner: &str) -> String {
+        let verb = if matches!(self,Self::Named(list) if list.len()>1) {
+            "are"
+        } else {
+            "is"
+        };
+        format!("{} {verb} still borrowed", self.label(owner))
+    }
+    fn label(&self, owner: &str) -> String {
         match self {
             Self::Binding => owner.into(),
+            Self::Named(objects) => names(objects),
             Self::Referent => format!("what {owner} points to"),
         }
     }
@@ -385,6 +399,7 @@ pub enum Delivery {
     Through(Pointee),
     Named(String),
     Replace(String),
+    ReplaceParts(String, Vec<String>),
     Call(String),
     Caller,
     Unused,
@@ -440,13 +455,46 @@ pub enum WriteFrom {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Readers {
     pub holders: Vec<String>,
+    /// In holder order when at least one loan selects a field.
+    pub targets: Option<Vec<String>>,
     pub loans: usize,
+}
+
+/// A loan still restricting a record or one of its fields. One
+/// issue can have several keepers with different final uses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct HeldPlace {
+    pub place: String,
+    pub kind: BorrowKind,
+    pub holders: Vec<String>,
+    pub indirect: bool,
+    pub until: usize,
+}
+
+/// The whole can be unavailable even though another field can
+/// still be read. Each list answers a separate question.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RecordLine {
+    pub name: String,
+    pub missing: Vec<(String, usize)>,
+    pub readable: Vec<String>,
+    pub movable: Vec<String>,
+    pub refill: Vec<String>,
+    pub loans: Vec<HeldPlace>,
+    pub hidden: Option<(String, String)>,
 }
 
 /// One explanation at an insertion point. The accompanying
 /// permissions determine which edits the explanation can offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Line {
+    Record(Box<RecordLine>),
+    MissingRoot {
+        field: String,
+        owner: String,
+        moved: Option<usize>,
+        hidden: Option<(String, String)>,
+    },
     Empty(String),
     Reference(String, Referent),
     MutableReference(String, Referent),
@@ -508,8 +556,7 @@ pub enum Claim {
         owner: String,
     },
     CallBorrow {
-        /// The qualified subject of this address. A surviving loan
-        /// after printing still has the whole owner as its subject.
+        /// The qualified subject of this particular address.
         field: Option<String>,
         access: Borrowing,
         readers: Option<Readers>,
@@ -533,6 +580,8 @@ pub enum Claim {
         waiting: Vec<String>,
     },
     Read(String),
+    Remainder(String, Vec<String>),
+    ReplacedParts(Vec<String>),
     Release {
         access: Borrowing,
         still: Option<BorrowedPlace>,
@@ -542,6 +591,7 @@ pub enum Claim {
     },
     Heading(String, Kind),
     Fixed(String),
+    FixedField(String, String),
     FixedReference(String),
     Scope(String, usize),
     Parameter(String, Kind),
@@ -596,7 +646,7 @@ fn names(list: &[String]) -> String {
     }
 }
 
-fn end_of_borrow(owner: &str, access: Borrowing, still: Option<BorrowedPlace>) -> String {
+fn end_of_borrow(owner: &str, access: Borrowing, still: &Option<BorrowedPlace>) -> String {
     let target = access.target(owner);
     let kind = if access.kind == BorrowKind::Shared {
         "immutable"
@@ -605,16 +655,96 @@ fn end_of_borrow(owner: &str, access: Borrowing, still: Option<BorrowedPlace>) -
     };
     let mut end = format!("this {kind} borrow of {target} ends here");
     if let Some(place) = still {
-        end.push_str(&format!(", but {} is still borrowed", place.label(owner)));
+        end.push_str(&format!(", but {}", place.remains(owner)));
     }
     end.push('.');
     end
+}
+
+fn drop_fields(fields: &[String], when: &str) -> String {
+    let how = if fields.len() == 1 { "is" } else { "are" };
+    let order = if fields.len() == 1 {
+        ""
+    } else {
+        ", in that order"
+    };
+    format!("{} {how} dropped {when}{order}.", names(fields))
+}
+
+impl RecordLine {
+    fn say(&self, allowed: Permissions) -> String {
+        let mut sentences = vec![];
+        let name = &self.name;
+        if let Some((old, here)) = &self.hidden {
+            sentences.push(format!("Here {old} means {here}."));
+        }
+        for (field, row) in &self.missing {
+            sentences.push(format!("{field} moved on L{row}."));
+        }
+        if !self.missing.is_empty() {
+            sentences.push(format!("You can’t use {name} as a whole."));
+            if !self.readable.is_empty() {
+                sentences.push(format!("You can still read {}.", names(&self.readable)));
+            }
+        }
+        for loan in &self.loans {
+            let who = names(&loan.holders);
+            let HeldPlace {
+                place, kind, until, ..
+            } = loan;
+            let words = match kind {
+                BorrowKind::Shared => format!("{place} is borrowed immutably by {who}"),
+                BorrowKind::Mutable if loan.indirect || loan.holders.len() > 1 => {
+                    format!("{place} is still borrowed mutably through {who}")
+                }
+                BorrowKind::Mutable => format!("{place} is borrowed mutably by {who}"),
+                BorrowKind::Reserved => format!("{who} has reserved a mutable borrow of {place}"),
+            };
+            sentences.push(format!("{words}. This borrow ends on L{until}."));
+        }
+        if self.missing.is_empty() && self.hidden.is_none() {
+            if allowed.read() {
+                sentences.push(format!(
+                    "You can read {name}, but you can’t borrow it mutably here."
+                ));
+            } else {
+                sentences.push(format!("You can’t use {name} here."));
+            }
+        }
+        if !self.movable.is_empty() {
+            sentences.push(format!("You can also move {}.", names(&self.movable)));
+        }
+        if !self.refill.is_empty() {
+            sentences.push(format!("You can assign to {}.", names(&self.refill)));
+        }
+        if allowed.offers_assignment() {
+            sentences.push(format!("You can give {name} a new value."));
+        }
+        sentences.join(" ")
+    }
 }
 
 impl Line {
     fn say(&self, allowed: Permissions) -> String {
         use Line::*;
         match self {
+            Record(r) => r.say(allowed),
+            MissingRoot {
+                field,
+                owner,
+                moved,
+                hidden,
+            } => {
+                let why = match moved {
+                    Some(row) => format!("{owner} moved on L{row}"),
+                    None => format!("{owner} has no value yet"),
+                };
+                let mut text = format!("{why}, so you can’t use {field}.");
+                if let Some((old, here)) = hidden {
+                    text.push_str(&format!(" Here {old} means {here}."));
+                }
+                text
+            }
             Empty(x) => format!("{x} has no value yet."),
             Reference(name, referent) | MutableReference(name, referent) => {
                 let object = match referent {
@@ -713,18 +843,20 @@ impl Line {
                 hidden,
             } => {
                 let change = match cause {
-                    Change::Move => "moved",
+                    Change::Move(_) => "moved",
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
                     Change::Borrow | Change::Activation(_) | Change::Reservation => {
                         "was borrowed mutably"
                     }
-                    Change::Read => "was read",
+                    Change::Read(_) => "was read",
                     Change::SharedBorrow(_) => "was borrowed immutably",
                     Change::Update => "was updated",
                 };
                 let subject = match cause {
-                    Change::SharedBorrow(Some(field)) => format!("{owner}.{field}"),
+                    Change::Move(Some(field))
+                    | Change::Read(Some(field))
+                    | Change::SharedBorrow(Some(field)) => format!("{owner}.{field}"),
                     _ => subject(owner, *through),
                 };
                 let mut sentence = format!("{subject} {change}");
@@ -826,6 +958,7 @@ impl Claim {
                         p.receive(&format!("◇{number} {verb}"), ty.needs_drop())
                     }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
+                    Delivery::ReplaceParts(x,fields)=>format!("◇{number} moves into {x}. {}",drop_fields(fields,"first")),
                     Delivery::Replace(x) => {
                         format!("◇{number} moves into {x}. The old value of {x} is dropped first.")
                     }
@@ -852,6 +985,7 @@ impl Claim {
             }
             Scope(x, row) => format!("{x} comes into scope after the ; on L{row}."),
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
+            FixedField(owner,place) => format!("{owner} isn’t mut, so you can’t assign to {place} or borrow it mutably."),
             FixedReference(x) => format!(
                 "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."
             ),
@@ -908,7 +1042,14 @@ impl Claim {
                             2 => "both immutable borrows end".to_owned(),
                             n => format!("all {n} immutable borrows end"),
                         };
-                        text.push_str(&format!(" That’s allowed while {who} {verb} {target}, because {finish} before {call} uses its mutable borrow."));
+                        if let Some(targets)=&earlier.targets {
+                            for (holder,place) in earlier.holders.iter().zip(targets) {
+                                text.push_str(&format!(" {holder} borrows {place} immutably."));
+                            }
+                            text.push_str(&format!(" That’s allowed because {finish} before {call} uses its mutable borrow."));
+                        } else {
+                            text.push_str(&format!(" That’s allowed while {who} {verb} {target}, because {finish} before {call} uses its mutable borrow."));
+                        }
                     } else {
                         text.push_str(" The reservation still allows reads.");
                     }
@@ -916,7 +1057,7 @@ impl Claim {
                 }
                 let mut text = format!("{call} {} until it returns.", access.action(field.as_deref().unwrap_or(owner)));
                 if let Some(place) = still {
-                    text.push_str(&format!(" After that, {} is still borrowed.", place.label(owner)));
+                    text.push_str(&format!(" After that, {}.", place.remains(owner)));
                 }
                 text
             }
@@ -928,7 +1069,7 @@ impl Claim {
             } => {
                 let target = access.target(owner);
                 match access.kind {
-                    BorrowKind::Shared | BorrowKind::Mutable => format!("{call} has returned, so {}", end_of_borrow(owner, *access, *still)),
+                    BorrowKind::Shared | BorrowKind::Mutable => format!("{call} has returned, so {}", end_of_borrow(owner, *access, still)),
                     BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
                 }
             }
@@ -957,7 +1098,7 @@ impl Claim {
                 still,
             } => format!(
                 "{last} isn’t used after L{line}, so {}",
-                end_of_borrow(owner, *access, *still)
+                end_of_borrow(owner, *access, still)
             ),
             Empty(x) => format!("{x} has no value yet."),
             Assigned(x, Kind::STR) => {
@@ -989,12 +1130,26 @@ impl Claim {
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
+            Remainder(x,fields)=>match fields.as_slice() {
+                []=>format!("No fields remain in {x}."),
+                [one]=>format!("{one} stays in {x}."),
+                _=>format!("{} stay in {x}.",names(fields)),
+            },
+            ReplacedParts(fields)=>drop_fields(fields,"here"),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
             Leaves(x, ty, why) => {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
+                    Exit::Parts {left,drops}=>{
+                        if !drops.is_empty() {format!("{end} {}",drop_fields(drops,"here"))}
+                        else { match left.as_slice() {
+                            []=>format!("{end} All its fields have moved."),
+                            [one]=>format!("{end} {one} needs no drop."),
+                            _=>format!("{end} {} need no drop.",names(left)),
+                        }}
+                    }
                     Exit::Dropped if *ty == Kind::STRING => {
                         format!("{end} The String it owns is dropped here.")
                     }
@@ -1048,6 +1203,8 @@ pub enum FieldLimit {
     Temporary,
     Store,
     Borrow,
+    Packed,
+    Method,
     Use,
     BeforeCall,
 }
@@ -1089,7 +1246,9 @@ impl Notice {
             Self::Field(FieldLimit::Through) => "a field access needs a dereference",
             Self::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
             Self::Field(FieldLimit::Store) => "an assignment writes a field",
-            Self::Field(FieldLimit::Borrow) => "there’s an explicit borrow of a field",
+            Self::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
+            Self::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
+            Self::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
             Self::Field(FieldLimit::Use) => {
                 "a field is used outside a direct print or format argument"
             }
@@ -1141,6 +1300,7 @@ pub(super) mod examples {
     fn example(line: Line, read: bool, assign: bool) -> Claim {
         use super::super::answer::{Answer, State, Through};
         let answer = Answer {
+            fields: vec![],
             state: State::Full(0),
             hidden_by: None,
             demands: vec![],
@@ -1291,7 +1451,10 @@ mod tests {
             })
             .say()
         };
-        assert_eq!(expired(Change::Move), "x moved on L9, so you can’t use r.");
+        assert_eq!(
+            expired(Change::Move(None)),
+            "x moved on L9, so you can’t use r."
+        );
         assert_eq!(
             expired(Change::Assignment),
             "x was reassigned on L9, so you can’t use r."
@@ -1306,7 +1469,7 @@ mod tests {
                 name: "r₁".into(),
                 owner: x(),
                 line: 9,
-                cause: Change::Move,
+                cause: Change::Move(None),
                 hidden: Some((r(), "r₂".into()))
             })
             .say(),

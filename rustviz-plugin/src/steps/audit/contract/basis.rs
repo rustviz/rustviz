@@ -15,6 +15,7 @@ mod blocks;
 mod chains;
 mod conflicts;
 mod contents;
+mod members;
 mod permissions;
 
 struct Basis<'a> {
@@ -36,6 +37,9 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub closes: Vec<Close>,
     pub discards: Vec<Site>,
     pub exit: Vec<State>,
+    pub parts: history::Parts,
+    /// First conflicting action of a direct replacement -> old receipt.
+    pub displaced: BTreeMap<Id, Id>,
     // Root first. The last issue is the one that supplied the operand.
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
@@ -44,7 +48,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     /// A keeper gets one date across *all* its columns.
     pub through_use: BTreeMap<Holder, Id>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
-    pub targets: BTreeMap<Id, Slot>,
+    pub targets: BTreeMap<Id, history::Subject>,
     last: BTreeMap<Id, Id>,
 }
 
@@ -58,6 +62,7 @@ impl<'a> Facts<'a> {
             gaps,
             closes,
             exit,
+            parts,
         } = &proof.observed;
         let basis = Basis {
             f,
@@ -69,6 +74,10 @@ impl<'a> Facts<'a> {
         ensure!(facts.discards == f.discards, "wrong discard statements");
         ensure!(facts.closes == *closes, "wrong block close");
         ensure!(facts.exit == *exit, "wrong exit state");
+        ensure!(
+            facts.parts == *parts,
+            "wrong remainder, field drop or field exit"
+        );
         if facts.shared != *shared {
             let got = &facts.shared;
             let reason = if got.references != shared.references {
@@ -132,7 +141,8 @@ impl<'a> Basis<'a> {
             keepers,
         } = self.coverage(&sources)?;
         let through_use = self.through_use(&sources, &arguments)?;
-        let gaps = self.gaps(&breaks, &sources, &keepers)?;
+        let (children, parts) = self.members()?;
+        let gaps = self.gaps(&breaks, &sources, &keepers, &children)?;
         let at_reservation = self.reservations(&sources, &ends, &arguments)?;
         let chains::Sources {
             references,
@@ -140,6 +150,7 @@ impl<'a> Basis<'a> {
             paths,
             last,
             exit,
+            displaced,
             ..
         } = sources;
         Ok(Facts {
@@ -149,6 +160,8 @@ impl<'a> Basis<'a> {
             discards,
             closes,
             exit,
+            displaced,
+            parts,
             paths,
             held,
             through_use,

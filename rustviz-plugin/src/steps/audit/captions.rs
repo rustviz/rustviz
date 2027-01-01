@@ -8,6 +8,7 @@ pub(super) enum Fact {
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
+    Remaining(Id),
     Element(Id, usize),
     ResultType(Id),
     /// Issue and loan end, both checked against the observed call.

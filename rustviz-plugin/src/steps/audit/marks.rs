@@ -58,6 +58,7 @@ impl<'a> Mark<'a> {
         self.tag.expect("data-rv-label", c.name(p))?;
         let color = match p {
             Subject::Call(i) => g.call_colors[&c.calls[&i].1.start],
+            Subject::Slot(s) => Subject::Slot(c.places.place(s).slot).color(),
             _ => p.color(),
         };
         self.tag.expect("style", ink(color))?;
@@ -91,7 +92,14 @@ fn heading(el: Element<'_>, y: Px, name: &str) -> Result<Px> {
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: bool, through: bool) -> Result<Px> {
+fn dot(
+    el: Element<'_>,
+    x: Px,
+    drop: bool,
+    through: bool,
+    geo: &mut Geometry,
+    label: Option<String>,
+) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -135,6 +143,10 @@ fn dot(el: Element<'_>, x: Px, drop: bool, through: bool) -> Result<Px> {
             ],
         )?;
     }
+    if let Some(name) = label {
+        let (_, hi) = geo.label(marks.next().context("missing field label")?, &name, y)?;
+        ensure!(hi + 11 == x, "displaced field label");
+    }
     ensure!(marks.next().is_none(), "extra shape on dot");
     Ok(y)
 }
@@ -168,7 +180,7 @@ fn dots(
                 ensure!(
                     !matches!(change.words[0].fact, Fact::Release(_))
                         && matches!(history.events[change.order].action,
-                        history::Action::Read { source, .. }|history::Action::Borrow{source,..} if source.slot == slot),
+                        history::Action::Read { source, .. }|history::Action::Borrow{source,..} if source.slot == geo.binding(slot)),
                     "write on an occupied dot"
                 );
             }
@@ -205,7 +217,8 @@ fn dots(
             }
         });
         ensure!(!through || group.len() == 1, "combined indirect accesses");
-        let y = dot(mark.el, x, drop.is_some(), through)?;
+        let label = geo.dot_label(slot, group)?;
+        let y = dot(mark.el, x, drop.is_some(), through, geo, label)?;
         grid.use_track(row, y)?;
         geo.dot(slot, y, group)?;
         ensure!(y > previous, "dots out of order");
@@ -618,6 +631,58 @@ fn signs(
     Ok(())
 }
 
+// The bracket is itself a statement about which columns
+// belong together. Measure it against the headings and the
+// owner's closing dot, with its gutter inside the allotted room.
+fn bracket(
+    geo: &Geometry,
+    c: &Contract,
+    y: Px,
+    owner: u32,
+    family: &[Slot],
+    shade: Element<'_>,
+    brace: Element<'_>,
+) -> Result<()> {
+    let first = family[0];
+    let last = family[family.len() - 1];
+    let side = |s: Slot| (8 * c.columns[s].label.width() as Px).max(42);
+    let left = geo.columns[&first] - side(first);
+    let right = geo.columns[&last] + side(last);
+    let top = y - 27;
+    let bottom = geo.closed.get(&first).context("unclosed group")? + 12;
+    let subject = Subject::Slot(first);
+    let paint = format!("var(--rv-c{})", subject.color());
+    leaf(
+        shade,
+        "rect",
+        &[
+            ("data-rv-family", &subject.key(owner)),
+            ("pointer-events", "none"),
+            ("x", &left.to_string()),
+            ("y", &top.to_string()),
+            ("width", &(right - left).to_string()),
+            ("height", &(bottom - top).to_string()),
+            ("rx", "9"),
+            ("fill", &paint),
+            ("opacity", "0.07"),
+        ],
+    )?;
+    leaf(
+        brace,
+        "path",
+        &[
+            ("pointer-events", "none"),
+            (
+                "d",
+                &format!("M {} {} v -5 H {} v 5", left + 12, y - 16, right - 12),
+            ),
+            ("stroke", &paint),
+            ("stroke-width", "1.5"),
+            ("fill", "none"),
+        ],
+    )
+}
+
 fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> Result<Bounds> {
     let owner = member.owner;
     let contract = &member.contract;
@@ -629,7 +694,22 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     let mut serial = 0;
     let y = grid.first(member.top) - 36 + 5;
     let mut columns = BTreeMap::new();
-    for (s, col) in contract.columns.iter().enumerate() {
+    let mut frames = vec![];
+    for (&root, family) in &contract.places.families {
+        if family.len() > 1 && !contract.omitted.contains(&root) {
+            ensure!(
+                family.iter().all(|s| !contract.omitted.contains(s)),
+                "missing group member"
+            );
+            frames.push((
+                family,
+                contents.next().context("missing group background")?,
+                contents.next().context("missing bracket")?,
+            ));
+        }
+    }
+    for s in contract.places.order(contract.columns.len()) {
+        let col = &contract.columns[s];
         if contract.omitted.contains(&s) {
             continue;
         }
@@ -697,11 +777,14 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
         .with_context(|| format!("dots of column {slot}"))?;
         lines.push((slot, states, axis.strokes));
     }
+    for (family, shade, brace) in frames {
+        bracket(&geo, contract, y, owner, family, shade, brace)?;
+    }
     // A self-transfer dates the move at the arrow and the write
     // at the dot. Either date may be required by another column.
     arrows(grid, &mut geo, owner, contract, routes)?;
     for (slot, mut states, paths) in lines {
-        geo.joined_loans(slot, &mut states)?;
+        geo.states(&member.h, contract, slot, &mut states)?;
         let invalid = member
             .h
             .shared

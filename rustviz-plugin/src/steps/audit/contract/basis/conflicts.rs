@@ -11,10 +11,12 @@ use history::Action::*;
 type When = (Id, usize);
 type Hit = (When, Loss);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct Next {
     exclusive: Option<Hit>,
     shared: Option<Hit>,
+    // A shared issue on a field sees only its own or a root write.
+    children: Vec<Option<Hit>>,
 }
 
 impl Next {
@@ -24,6 +26,20 @@ impl Next {
     fn write(&mut self, at: Id, why: Loss) {
         self.read(at, why);
         self.shared = self.exclusive;
+        self.children.fill(self.shared);
+    }
+    fn take(&mut self, at: Id, field: Option<&history::Selection>) -> Result<()> {
+        if let Some(f) = field {
+            self.read(at, Loss::Move(at));
+            self.shared = self.exclusive;
+            *self
+                .children
+                .get_mut(f.index)
+                .context("move of absent child")? = self.shared;
+        } else {
+            self.write(at, Loss::Move(at));
+        }
+        Ok(())
     }
 }
 
@@ -42,11 +58,24 @@ impl Basis<'_> {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .context("missing closing brace")?;
-        let mut next = vec![Next::default(); end.len()];
+        let mut next: Vec<_> = self
+            .f
+            .bindings
+            .iter()
+            .map(|b| Next {
+                children: vec![None; b.members.len()],
+                ..Next::default()
+            })
+            .collect();
         let mut first = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate().rev() {
             match e.action {
-                Borrow { source, access, .. } => {
+                Borrow {
+                    source,
+                    access,
+                    ref field,
+                    ..
+                } => {
                     let x = source.slot;
                     let n = &mut next[x];
                     // Query *before* recording this issue as a future
@@ -54,6 +83,10 @@ impl Basis<'_> {
                     // alone never prevents a further use of its child.
                     let later = if access.kind == BorrowKind::Mutable {
                         n.exclusive
+                    } else if let Some(f) = field {
+                        // A packed member can occur only as a print
+                        // operand with no saved reference.
+                        n.children.get(f.index).copied().unwrap_or(n.shared)
                     } else {
                         n.shared
                     };
@@ -71,8 +104,9 @@ impl Basis<'_> {
                 Read {
                     source,
                     mode: Mode::Move,
+                    ref field,
                     ..
-                } => next[source.slot].write(i, Loss::Move(i)),
+                } => next[source.slot].take(i, field.as_ref())?,
                 Read {
                     source,
                     mode: Mode::Copy | Mode::Share,

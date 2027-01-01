@@ -50,3 +50,17 @@ fn lost(mut user: User) {
     let x = user.age;
     let n = 0;
 }
+
+fn replace_without_drop(mut user: Person, other: Person) {
+    let r = &user.age;
+    let n = user.name;
+    user = other;
+    let k = 0;
+}
+
+fn replace_with_drop(mut user: User, other: User) {
+    let r = &user.age;
+    let n = user.name;
+    user = other;
+    let k = 0;
+}

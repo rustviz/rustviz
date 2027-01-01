@@ -19,6 +19,32 @@ pub(super) struct History {
     pub closes: Vec<Close>,
     /// Each slot just before destruction in its own frame.
     pub exit: Vec<State>,
+    #[serde(skip_serializing_if = "Parts::empty")]
+    pub parts: Parts,
+}
+
+/// One field of a particular installation. Two members backed by
+/// the same Enter or Write are still distinct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Portion {
+    pub index: usize,
+    pub receipt: Id,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub(super) struct Parts {
+    /// At the outgoing transfer, even if the next event is on this row.
+    pub remaining: std::collections::BTreeMap<Id, Vec<Portion>>,
+    /// One ordered list per actual destruction of a named record.
+    pub drops: std::collections::BTreeMap<Id, Vec<Portion>>,
+    /// Children by binding number just before leaving its scope.
+    pub exit: std::collections::BTreeMap<Slot, Vec<State>>,
+}
+
+impl Parts {
+    fn empty(&self) -> bool {
+        self.exit.is_empty() && self.remaining.is_empty() && self.drops.is_empty()
+    }
 }
 
 impl History {
@@ -26,7 +52,10 @@ impl History {
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
-            Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
+            Action::Read { source, field, .. } => Some(match field {
+                Some(member) => &member.ty,
+                None => &f.bindings.get(source.slot)?.ty,
+            }),
             Action::Call { result, .. }
             | Action::Build { result, .. }
             | Action::Load { result, .. } => Some(result),
@@ -98,6 +127,33 @@ pub(super) enum Constructor {
     Variant { index: usize, name: String },
 }
 
+/// Stable addresses use the declaration index. A token identifies
+/// one occurrence, including an explicit second use of the same field.
+/// A root is a prefix of every immediate field of the same binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(super) struct Subject {
+    pub slot: Slot,
+    pub field: Option<usize>,
+}
+
+impl Subject {
+    pub fn root(slot: Slot) -> Self {
+        Self { slot, field: None }
+    }
+
+    pub fn member(slot: Slot, index: usize) -> Self {
+        Self {
+            slot,
+            field: Some(index),
+        }
+    }
+
+    pub fn overlaps(self, other: Self) -> bool {
+        self.slot == other.slot
+            && (self.field.is_none() || other.field.is_none() || self.field == other.field)
+    }
+}
+
 /// Immediate named children, in declaration order, including those
 /// with no occurrence in the body and those without a MIR move path.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -113,6 +169,14 @@ impl Member {
     /// allowing for two raw identifiers and the subscript.
     pub const BYTES: usize = 4096;
     pub const OVERHEAD: usize = 16;
+
+    pub fn moves(&self) -> bool {
+        self.transfer != super::words::Transfer::Copy
+    }
+
+    pub fn drops(&self) -> bool {
+        self.transfer == super::words::Transfer::MoveWithDrop
+    }
 }
 
 /// A projection out of one particular struct. The two occurrences
@@ -125,6 +189,33 @@ pub(super) struct Selection {
     pub token: Site,
     pub spelling: String,
     pub ty: Kind,
+}
+
+impl Action {
+    pub fn selection(&self) -> Option<(Place, &Selection)> {
+        match self {
+            Self::Read {
+                source,
+                field: Some(f),
+                ..
+            }
+            | Self::Borrow {
+                source,
+                field: Some(f),
+                ..
+            } => Some((*source, f)),
+            _ => None,
+        }
+    }
+}
+
+impl Place {
+    pub fn subject(self, field: Option<&Selection>) -> Subject {
+        Subject {
+            slot: self.slot,
+            field: field.map(|s| s.index),
+        }
+    }
 }
 
 impl Selection {
@@ -203,6 +294,8 @@ pub(super) enum Action {
     },
     Read {
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         mode: Mode,
     },
@@ -320,7 +413,7 @@ pub(super) enum Input {
     Computed(Id),
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Cause {
     Replace(Slot),
     Exit(Slot),
@@ -385,6 +478,8 @@ pub(super) struct Shared {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Contents {
     pub root: Slot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<usize>,
     pub since: Id,
 }
 
@@ -480,9 +575,20 @@ pub(super) struct Forward {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Loan {
     pub owner: Slot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<usize>,
     pub receipt: Id,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Id>,
+}
+
+impl Loan {
+    pub fn place(&self) -> Subject {
+        Subject {
+            slot: self.owner,
+            field: self.field,
+        }
+    }
 }
 
 /// The restriction on the place ends at `after`. Normally this is

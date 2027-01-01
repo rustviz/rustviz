@@ -43,6 +43,10 @@ fn book_corpus() {
                 .contains("some_string moves to the caller."));
         }
         let expected = match id {
+            "c4_14_partial_move_field" => Some((
+                "p.name moves into n.",
+                "You can’t use p as a whole. You can still read p.age.",
+            )),
             "c5_01_struct_field_read" => Some((
                 "println! borrows user1.username immutably until it returns.",
                 "println! borrows user1.email immutably until it returns.",

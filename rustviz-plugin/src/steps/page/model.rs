@@ -9,6 +9,7 @@ pub(super) enum Fact {
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
+    Remaining(Id),
     Element(Id, usize),
     ResultType(Id),
     /// Direct argument and its end at the same mark.
@@ -67,8 +68,10 @@ pub(super) enum Brush {
 
 pub(super) struct Dot {
     pub slot: Slot,
+    pub label: Option<String>,
     // A new value must not merge into the previous dot.
     pub installs: bool,
+    pub own_track: bool,
     // This dot is an access to the contents, not a transfer of
     // the pointer kept in this column.
     pub through: bool,
@@ -87,6 +90,7 @@ pub(super) enum Port {
 }
 
 pub(super) struct Arrow {
+    pub field: Option<(Slot, String)>,
     pub from: Port,
     pub to: Port,
     pub moved: bool,
@@ -97,10 +101,7 @@ pub(super) struct Arrow {
 
 impl Arrow {
     pub fn field(&self) -> Option<&str> {
-        match &self.word.claim {
-            Claim::CallBorrow { field, .. } => field.as_deref(),
-            _ => None,
-        }
+        self.field.as_ref().map(|(_, s)| s.as_str())
     }
 
     pub fn loan(&self) -> Option<Borrowing> {
@@ -171,6 +172,8 @@ pub(super) struct Body {
     pub owner: u32,
     pub top: usize,
     pub bottom: usize,
+    pub groups: crate::steps::groups::Groups,
+    pub bends: BTreeMap<Slot, Vec<(Fact, Brush)>>,
     pub columns: Vec<Column>,
     // The remaining columns retain their original slot numbers.
     pub omitted: std::collections::BTreeSet<Slot>,

@@ -346,27 +346,18 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let operand = self.file.original_site(self.body.source_info(loc).span)?;
             let (token, field, target) = match place.projection.as_ref() {
                 [] => (operand, None, self.ty(source)),
-                [P::Field(i, projected)] if named && !before_call => {
-                    let ty::Adt(def, args) = *self.ty(source).kind() else {
-                        return None;
-                    };
-                    if !def.did().is_local() || !def.is_struct() || projected.is_ref() {
-                        return None;
-                    }
-                    let declared = def.non_enum_variant().fields.get(*i)?;
-                    let actual = declared.ty(self.tcx, args);
-                    if !self.same(actual, *projected) {
-                        return None;
-                    }
+                [P::Field(..)] if named && !before_call => {
                     let (root, token) = self.tokens.selection(operand)?;
-                    let field = Selection {
-                        definition: declared.did.index.as_u32(),
-                        index: i.index(),
+                    let field = lowered::selection(
+                        self.tcx,
+                        self.body,
+                        self.file,
+                        place,
                         token,
-                        spelling: self.file.original_text(token)?.into(),
-                        ty: lowered::classify(self.tcx, self.file, actual, self.inv.span).ok()?,
-                    };
-                    (root, Some(field), actual)
+                        self.inv.span,
+                    )?;
+                    let target = place.ty(&self.body.local_decls, self.tcx).ty;
+                    (root, Some(field), target)
                 }
                 _ => return None,
             };

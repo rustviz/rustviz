@@ -536,6 +536,8 @@ pub enum FieldLimit {
     Temporary,
     Store,
     Borrow,
+    Packed,
+    Method,
     Use,
     BeforeCall,
 }

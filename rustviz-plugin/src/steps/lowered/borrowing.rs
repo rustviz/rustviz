@@ -1,5 +1,5 @@
-//! Only direct borrows of named whole values and builtin pointer
-//! dereferences. A method takes Self itself or a fresh borrow of it.
+//! Borrow a binding, one of its fields, or a builtin dereference.
+//! A method takes Self itself or a fresh borrow of it.
 use super::*;
 use crate::steps::history::{Access, BorrowKind};
 
@@ -16,6 +16,7 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
     };
     let through = match p.projection.as_ref() {
         [] => false,
+        [mir::ProjectionElem::Field(..)] if kind == BorrowKind::Shared => false,
         [mir::ProjectionElem::Deref] => true,
         _ => return Err((Projection, at)),
     };
@@ -32,6 +33,7 @@ pub(super) struct Receiver {
 // A receiver needs a fresh Ref of a named place or of a temporary
 // holding just such a Ref. A reservation must go straight to a call.
 pub(super) fn check<'tcx>(
+    tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     dst: mir::Local,
     kind: mir::BorrowKind,
@@ -53,6 +55,11 @@ pub(super) fn check<'tcx>(
             return Err((Projection, at));
         };
         if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
+            return Err((Projection, at));
+        }
+    } else if !p.projection.is_empty() {
+        let (_, _, inner) = member(tcx, b, p).ok_or((Projection, at))?;
+        if !named || inner != target || mode.kind != BorrowKind::Shared {
             return Err((Projection, at));
         }
     } else if !named || decl.ty.is_ref() || target != decl.ty {
