@@ -20,7 +20,7 @@ pub(super) fn transfers<'tcx>(
     raw: &PoloniusInput,
 ) -> Check<BTreeMap<Local, usize>> {
     let mut positions = BTreeMap::new();
-    if w.addresses.locals.is_empty() {
+    if w.temporaries.addresses.locals.is_empty() {
         return Ok(positions);
     }
     let table = w.facts.location_table.as_ref().ok_or(bad(0, "locations"))?;
@@ -31,7 +31,7 @@ pub(super) fn transfers<'tcx>(
         .collect();
     let b = &w.facts.body;
     let ty = |l: Local| b.local_decls[l].ty;
-    for (&local, &base) in &w.addresses.locals {
+    for (&local, &base) in &w.temporaries.addresses.locals {
         let c = w.carriers.get(&local).ok_or(bad(0, "outer address"))?;
         let i = c.first - 1;
         let loc = w.path[i];
@@ -47,11 +47,11 @@ pub(super) fn transfers<'tcx>(
             Rvalue::Ref(_, _, p) if p.as_local().is_some() && p.as_local() == base => {
                 w.carriers.get(&p.local).map(|pointer| pointer.region)
             }
-            Rvalue::Ref(_, _, p) if w.addresses.locals.get(&p.local) == Some(&base) => {
+            Rvalue::Ref(_, _, p) if w.temporaries.addresses.locals.get(&p.local) == Some(&base) => {
                 inner(ty(p.local))
             }
             Rvalue::Use(Operand::Constant(value))
-                if w.addresses.promotions.contains(&loc) && base.is_none() =>
+                if w.temporaries.addresses.promotions.contains(&loc) && base.is_none() =>
             {
                 inner(value.const_.ty())
             }

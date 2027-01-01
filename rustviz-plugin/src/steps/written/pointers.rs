@@ -106,7 +106,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         if let E::AddrOf(hir::BorrowKind::Ref, m, target) = x.kind {
             views.insert(i, View::SavedPointer);
-            return self.address(x, m, target, reborrow.filter(|_| m.is_mut()), ty);
+            return self.argument_address(x, m, target, reborrow.filter(|_| m.is_mut()), ty);
         }
         if let E::Block(block, None) = x.kind {
             if reborrow.is_some() {

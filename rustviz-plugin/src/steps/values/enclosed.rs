@@ -266,7 +266,8 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                 value.cells.push(flow.fresh(false));
                 value.skip = 1;
                 for &from in &values[*k].cells {
-                    let both = from.invariant || access.kind != BorrowKind::Shared;
+                    let both =
+                        from.invariant || access.kind != BorrowKind::Shared && !shared.weakens(id);
                     let to = flow.fresh(both);
                     flow.edge(from, to, both);
                     value.cells.push(to);

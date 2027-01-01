@@ -20,7 +20,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         match self.view(e, None, i, views)? {
             Some(input) => Ok(input),
-            None => self.expr(e, Use::Argument),
+            None => self.borrowed_argument(e),
         }
     }
 
@@ -98,28 +98,25 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             (Kind::Shared(t), BorrowKind::Shared)
         };
-        let base = if let E::AddrOf(hir::BorrowKind::Ref, m, x) = e.kind {
+        if let E::AddrOf(hir::BorrowKind::Ref, m, x) = e.kind {
             source(tcx, e.hir_id, e.span)?;
-            if m.is_mut()
-                || mutable
+            if mutable && !m.is_mut()
                 || self.types.expr_ty(x) != owner
                 || !self.types.expr_adjustments(x).is_empty()
             {
                 return Err(bad);
             }
-            x
-        } else {
-            e
-        };
-        if base.span.from_expansion()
-            || matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Binary(..))
-        {
-            return self.lend_temporary(base, ty, mode).map(Some);
+            return self
+                .argument_address(e, m, x, m.is_mut().then_some(mode), ty)
+                .map(Some);
         }
-        source(tcx, base.hir_id, base.span)?;
-        let p = match base.kind {
-            E::Unary(hir::UnOp::Deref, _) => self.dereference(base, mutable)?,
-            _ => self.local(base)?,
+        if self.produced(e) {
+            return self.lend_temporary(e, ty, mode, None).map(Some);
+        }
+        source(tcx, e.hir_id, e.span)?;
+        let p = match e.kind {
+            E::Unary(hir::UnOp::Deref, _) => self.dereference(e, mutable)?,
+            _ => self.local(e)?,
         };
         let access = Access {
             kind: mode,

@@ -11,7 +11,6 @@ pub(in crate::steps) struct Program {
     pub calls: BTreeMap<Location, (Local, Local)>,
     pub arguments: BTreeMap<Location, Views>,
     pub reborrows: BTreeSet<Location>,
-    pub inputs: BTreeSet<Location>,
     pub private: BTreeMap<Local, Local>,
     pub storage: BTreeSet<Location>,
 }
@@ -127,7 +126,6 @@ impl Program {
                     } else {
                         BorrowKind::Shared
                     }
-                || !out.inputs.insert(given)
             {
                 return Err(bad);
             }

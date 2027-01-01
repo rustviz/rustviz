@@ -319,6 +319,9 @@ impl Reader<'_> {
             self.take("What ")?;
             self.take(owner)?;
             self.take(" points to")
+        } else if owner.starts_with("the temporary ") {
+            self.take("The ")?;
+            self.take(&owner[4..])
         } else {
             self.take(owner)
         }

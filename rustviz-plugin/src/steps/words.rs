@@ -684,6 +684,8 @@ fn unavailable(name: &str, allowed: Permissions) -> String {
 fn subject(owner: &str, through: bool) -> String {
     if through {
         format!("What {owner} points to")
+    } else if let Some(rest) = owner.strip_prefix("the temporary ") {
+        format!("The temporary {rest}")
     } else {
         owner.to_owned()
     }

@@ -94,6 +94,11 @@ impl Basis<'_> {
         if types.iter().chain(&shapes).all(|t| t.width() == t.outer) {
             return Ok(BTreeMap::new());
         }
+        let shared = |id| {
+            forwarded
+                .get(&id)
+                .is_some_and(|a| a.iter().any(|step| step.kind == BorrowKind::Shared))
+        };
         let mut graph = Inverse::default();
         let mut consumers = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate() {
@@ -101,7 +106,7 @@ impl Basis<'_> {
                 Lend { value, access, .. } => {
                     let mut invariant = vec![false];
                     for (n, &cell) in shapes[*value].invariant.iter().enumerate() {
-                        let both = cell || access.kind != BorrowKind::Shared;
+                        let both = cell || access.kind != BorrowKind::Shared && !shared(i);
                         graph.connect(Operand(i, n + 1), Operand(*value, n), both);
                         invariant.push(both);
                     }
@@ -113,10 +118,7 @@ impl Basis<'_> {
                 Borrow { source, access, .. } => {
                     let slot = source.slot;
                     let base = &types[slot];
-                    let grant = access.kind != BorrowKind::Shared
-                        && !forwarded
-                            .get(&i)
-                            .is_some_and(|a| a.iter().any(|step| step.kind == BorrowKind::Shared));
+                    let grant = access.kind != BorrowKind::Shared && !shared(i);
                     let prefix = 1 + if access.through { 0 } else { base.outer };
                     let mut out = Shape {
                         outer: prefix,

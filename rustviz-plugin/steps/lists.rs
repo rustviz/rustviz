@@ -932,3 +932,90 @@ fn two_operands_can_refer_to_one_ticket_but_occupy_different_slots() {
         ],
     );
 }
+
+#[test]
+fn a_list_lent_to_a_call_survives_until_the_call_returns() {
+    let rows = inside("20/showing_books");
+    let shown = history(&rows, "show_books");
+    let events = &shown["events"];
+    assert_eq!(events[4]["op"], "Build");
+    assert_eq!(events[5]["op"], "Lend");
+    assert_eq!(events[5]["value"], 4);
+    assert_eq!(events[6]["call"], 7);
+    assert_eq!(events[7]["args"], json!([{"From":5}]));
+    assert_eq!(events[8]["op"], "EndTemporary");
+    assert_eq!(events[8]["value"], 4);
+    assert_eq!(events[8]["dropped"], true);
+    let appending = rows.iter().find(|r| r["name"] == "add_books").unwrap();
+    let activations = appending["proof"]["Ok"]["loans"]["activations"]
+        .as_object()
+        .unwrap();
+    assert_eq!(activations.len(), 2);
+    assert_eq!(activations["0"], activations["2"]);
+    assert_eq!(
+        appending["values"]["Ok"]["shared"]["forwarded"]["7"],
+        json!([{"kind":"Reserved","cut":8}])
+    );
+    let joined = history(&rows, "gather");
+    // The temporary drops at 12. Both loans survive into len.
+    for issue in [2, 7] {
+        let end = joined["shared"]["ends"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["issue"] == issue)
+            .unwrap();
+        assert_eq!(end["after"], 14);
+        assert_eq!(end["by"]["Argument"]["call"], 15);
+    }
+    let counted = history(&rows, "count_and_print");
+    assert_eq!(counted["events"][9]["op"], "EndTemporary");
+    assert_eq!(
+        counted["events"][9]["end"],
+        counted["shared"]["forwarded"]["5"][0]["storage"]["end"]
+    );
+    let later = history(&rows, "count_later");
+    let gap = later["gaps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["cut"] == 6)
+        .unwrap();
+    for slot in [0, 1] {
+        assert_eq!(
+            gap["slots"][slot]["demands"][0]["by"],
+            json!({"Argument":{"operand":5,"call":15}})
+        );
+    }
+    let more = inside("20/borrowing_lists");
+    let reversed = history(&more, "reverse");
+    let chain = &reversed["shared"]["forwarded"]["5"];
+    assert_eq!(chain[0]["kind"], "Mutable");
+    assert_eq!(chain[1]["kind"], "Reserved");
+    let together = history(&more, "compare_lists");
+    for (end, owner) in [(11, 6), (12, 3)] {
+        assert_eq!(together["events"][end]["op"], "EndTemporary");
+        assert_eq!(together["events"][end]["value"], owner);
+    }
+    check_arrows(
+        &panel("20/showing_books"),
+        &[
+            (
+                "show borrows the temporary Vec<String> immutably until it returns.",
+                "2",
+                Some("5 3"),
+                3,
+            ),
+            (
+                "append borrows the temporary Vec<String> mutably until it returns.",
+                "4",
+                Some("5 3"),
+                1,
+            ),
+        ],
+    );
+    check_arrows(&panel("20/borrowing_lists"),&[
+        ("count receives an immutable reference. The temporary Vec<String> is borrowed mutably until count returns.","4",Some("5 3"),1),
+        ("reverse borrows the temporary Vec<String> mutably until it returns.","4",Some("5 3"),1),
+    ]);
+}

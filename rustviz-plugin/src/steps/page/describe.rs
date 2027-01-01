@@ -1644,7 +1644,7 @@ impl Book<'_> {
                                 .ends
                                 .iter()
                                 .any(|e| e.issue == id && !matches!(h.events[e.after].action,Complete{call:c} if c==call)),
-                            weakened: access.kind==BorrowKind::Mutable && h.shared_input(call,id),
+                            weakened: access.kind == BorrowKind::Mutable && h.shared_input(call, id),
                             joined: false,
                             still: None,
                             call: name.clone(),

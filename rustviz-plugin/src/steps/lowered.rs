@@ -916,28 +916,27 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         // use a projection of an overflow pair.
         if named || !d.ty.is_never() {
             let source = temporaries.views.private.get(&l).copied().unwrap_or(l);
-            let kind = if temporaries.addresses.locals.contains_key(&l) {
-                // Only the outer shared pointer is transferred. Its
-                // independent check also validates the inner type.
-                let ty::Ref(_, inner, m) = *d.ty.kind() else {
+            // No public Kind has two outer pointers. Check both
+            // types, and the properties of the actual private local.
+            let env = ty::TypingEnv::post_analysis(tcx, id);
+            let erased = tcx.erase_and_anonymize_regions(d.ty);
+            if temporaries.addresses.locals.contains_key(&l) {
+                let ty::Ref(_, inner, mir::Mutability::Not) = *d.ty.kind() else {
                     return Err((Type, at));
                 };
-                if named || m.is_mut() || !inner.is_ref() {
+                if named
+                    || !classify(tcx, file, inner, at)?.is_reference()
+                    || erased.needs_drop(tcx, env)
+                    || !tcx.type_is_copy_modulo_regions(env, erased)
+                {
                     return Err((Type, at));
                 }
-                let (Kind::Shared(g) | Kind::Mutable(g)) = classify(tcx, file, inner, at)? else {
-                    return Err((Type, at));
-                };
-                Kind::Shared(g)
-            } else {
-                classify(tcx, file, b.local_decls[source].ty, at)?
-            };
+                continue;
+            }
+            let kind = classify(tcx, file, b.local_decls[source].ty, at)?;
             // A classification cannot excuse itself from these checks.
             // Ask for every public declaration, including scalar, tuple,
             // reference, return and scratch types.
-            let env = ty::TypingEnv::post_analysis(tcx, id);
-            // MIR regions are local indices and must not enter incremental query keys.
-            let erased = tcx.erase_and_anonymize_regions(d.ty);
             let aggregate = d.ty.is_adt() || matches!(d.ty.kind(),ty::Tuple(ts) if !ts.is_empty());
             if erased.needs_drop(tcx, env) != kind.needs_drop()
                 || tcx.type_is_copy_modulo_regions(env, erased) == kind.moves()

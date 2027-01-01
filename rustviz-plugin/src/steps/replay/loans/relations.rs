@@ -147,7 +147,7 @@ pub(super) fn origins<'tcx>(
     }
     let inner = super::pointers::transfers(w, tcx, raw)?;
     for (&l, &r) in &inner {
-        let expected = w.addresses.locals[&l]
+        let expected = w.temporaries.addresses.locals[&l]
             .and_then(|source| w.carriers.get(&source))
             .into_iter()
             .flat_map(|pointer| pointer.trail.iter().copied())
@@ -182,11 +182,15 @@ pub(super) fn origins<'tcx>(
         // Each extra dependency must already be required by this
         // local's interior and by the actual input's interior.
         let redundant = |issue: &usize| {
-            w.views.private.get(&local).is_some_and(|input| {
-                [input, &local]
-                    .iter()
-                    .all(|l| result.get(*l).is_some_and(|set| set.contains(issue)))
-            })
+            w.temporaries
+                .views
+                .private
+                .get(&local)
+                .is_some_and(|input| {
+                    [input, &local]
+                        .iter()
+                        .all(|l| result.get(*l).is_some_and(|set| set.contains(issue)))
+                })
         };
         if supplier != expected
             || address.len() != c.trail.len()

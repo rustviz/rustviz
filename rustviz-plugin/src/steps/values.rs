@@ -401,7 +401,20 @@ impl Frame<'_> {
                 let mode = if e.ty.moves() { Mode::Move } else { Mode::Copy };
                 self.read(*place, mode)
             }
-            Form::Lend { value, access } => self.lend(value, *access),
+            Form::Lend {
+                value,
+                access,
+                forward,
+            } => {
+                let pending = self.lend(value, *access)?;
+                if let Some(step) = forward {
+                    let Input::From(id) = pending.input else {
+                        return Err(Error::MissingResult);
+                    };
+                    self.forward(id, *step);
+                }
+                Ok(pending)
+            }
             Form::Share(place) => self.read(*place, Mode::Share),
             Form::Load(place) => {
                 // In *(r) the base is still being supplied until ')'.

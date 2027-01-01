@@ -157,7 +157,7 @@ pub(super) fn inspect(
         };
         if let Some(head) = callee {
             if let Some((_, &(path, row, call))) = returns.range(head.start..head.end).next() {
-                views::check(tcx, types, e, call, &proof.observed, &locate)?;
+                views::check(tcx, file, types, e, call, &proof.observed, &locate)?;
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"

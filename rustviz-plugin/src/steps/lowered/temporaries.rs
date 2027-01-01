@@ -146,27 +146,54 @@ impl Program {
             };
             out.borrows.insert(address, (producer, site));
 
-            // A written & can have a longer span. A private reborrow
-            // in that case must be the input of an accounted conversion.
-            let &[start, set, send, stop] = uses.0.get(&pointer).ok_or(bad)?.as_slice() else {
-                return Err(bad);
+            // A written address can be reborrowed exactly once before
+            // the receiving call. Require the whole use interval of
+            // both pointers. A Deref conversion checks its own suffix.
+            let argument = |local: Local, send: Location| {
+                out.addresses.saved.get(&send) == Some(&local)
+                    || b.terminator_loc(send.block) == send
+                        && matches!(&b[send.block].terminator().kind,T::Call{args,..}
+                    if args.iter().any(|a|matches!(a.node,Operand::Move(p) if p.as_local()==Some(local))))
             };
-            let converted = out.views.inputs.contains(&send)
-                && matches!(stmt(send),Some(S::Assign(a)) if matches!(a.1,Rvalue::Ref(_,mir::BorrowKind::Shared,p)
-                    if p.local==pointer && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])));
-            let direct = b.terminator_loc(send.block) == send
-                && matches!(&b[send.block].terminator().kind,T::Call{args,..}
-                    if args.iter().any(|a|matches!(a.node,Operand::Move(p) if p.as_local()==Some(pointer))));
-            if set != address
-                || !matches!(stmt(start),Some(S::StorageLive(l)) if *l==pointer)
-                || !matches!(stmt(stop),Some(S::StorageDead(l)) if *l==pointer)
-                || b.source_info(start).span != at
-                || b.local_decls[pointer].source_info.span != at
-                || !(direct && span == at || converted && at.contains(span.source_callsite()))
-            {
+            let mut pass = |local: Local, defined: Location| -> Check<Location> {
+                let &[start, set, send, stop] = uses.0.get(&local).ok_or(bad)?.as_slice() else {
+                    return Err(bad);
+                };
+                if set != defined
+                    || !private(local)
+                    || !matches!(stmt(start),Some(S::StorageLive(l)) if *l==local)
+                    || !matches!(stmt(stop),Some(S::StorageDead(l)) if *l==local)
+                    || b.source_info(start).span != at
+                    || b.local_decls[local].source_info.span != at
+                {
+                    return Err(bad);
+                }
+                out.support.extend([start, stop]);
+                Ok(send)
+            };
+            let send = pass(pointer, address)?;
+            if argument(pointer, send) {
+                if !at.contains(span.source_callsite()) && span != at {
+                    return Err(bad);
+                }
+            } else if let Some(S::Assign(next)) = stmt(send) {
+                let Rvalue::Ref(_, _, p) = next.1 else {
+                    return Err(bad);
+                };
+                let local = next.0.as_local().ok_or(bad)?;
+                if p.local != pointer
+                    || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                    || !at.contains(span.source_callsite())
+                    || b.source_info(send).span != at
+                    || !out.pointers.insert(local)
+                    || !argument(local, pass(local, send)?)
+                {
+                    return Err(bad);
+                }
+            } else {
                 return Err(bad);
             }
-            out.support.extend([live, start, stop]);
+            out.support.insert(live);
             let (close, dead) = match suffix {
                 &[drop, dead]
                     if ty.needs_drop()

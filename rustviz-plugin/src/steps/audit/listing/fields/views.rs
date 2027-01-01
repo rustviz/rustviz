@@ -2,6 +2,7 @@
 //! the unadjusted HIR type. No order or position comes from the
 //! instructions which deliver the pointer.
 mod pointers;
+mod temporaries;
 use super::*;
 use history::View;
 use rustc_middle::ty::adjustment::{
@@ -11,6 +12,7 @@ use rustc_span::sym;
 
 pub(super) fn check<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     types: &ty::TypeckResults<'tcx>,
     e: &hir::Expr<'tcx>,
     call: &Action,
@@ -39,6 +41,7 @@ pub(super) fn check<'tcx>(
     ensure!(args.len() == inputs.len(), "missing call operand");
     let mut actual = BTreeMap::new();
     for (i, expr) in inputs.into_iter().enumerate() {
+        temporaries::check(tcx, file, types, expr, &args[i], h, locate)?;
         let steps = types.expr_adjustments(expr);
         if let ty::Ref(_, pointer, mir_mutability) = *types.expr_ty_adjusted(expr).kind() {
             if pointer.is_ref() && !mir_mutability.is_mut() {

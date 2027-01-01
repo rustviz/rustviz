@@ -208,3 +208,24 @@ fn earlier_title(a: String, b: String) {
     println!("{first}");
     let next = a;
 }
+
+fn show(books: &Vec<String>) {
+    println!("{books:?}");
+}
+
+fn show_books(a: String, b: String) {
+    show(&vec![a, b]);
+}
+
+fn count_titles(books: &Vec<&String>) -> usize {
+    books.len()
+}
+
+fn lend_titles(a: String, b: String) {
+    let count = count_titles(&vec![&a, &b]);
+    let titles = vec![a, b];
+}
+
+fn add_books(mut books: Vec<String>, a: String, b: String) {
+    books.append(&mut vec![a, b]);
+}

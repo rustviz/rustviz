@@ -433,3 +433,75 @@ fn a_comparison_borrows_the_right_slot_and_uses_the_written_constant() {
         );
     });
 }
+
+#[test]
+fn a_private_reborrow_is_still_required_for_a_temporary() {
+    use crate::steps::written;
+    with_compiler("20/borrowing_lists", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        let original = draw().timeline_panel;
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (before, after) in [
+            (
+                "count receives an immutable reference.",
+                "count receives a mutable reference.",
+            ),
+            (
+                "The temporary Vec&lt;String&gt; is borrowed mutably until count returns.",
+                "The temporary Vec&lt;String&gt; is borrowed immutably until count returns.",
+            ),
+            (
+                "divide borrows the temporary Vec&lt;String&gt;₂",
+                "divide borrows the temporary Vec&lt;String&gt;",
+            ),
+            (
+                "The temporary Vec&lt;String&gt;₂ goes out of scope.",
+                "The temporary Vec&lt;String&gt; goes out of scope.",
+            ),
+        ] {
+            let mut changed = draw();
+            assert!(changed.timeline_panel.contains(before), "{before}");
+            changed.timeline_panel = changed.timeline_panel.replace(before, after);
+            Document::parse(&changed.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, changed).is_err());
+        }
+        // Keep the reservation of the slice. Omit the reborrow
+        // which supplied DerefMut. The visible marks stay put.
+        let r = records.iter_mut().find(|r| r.name == "reverse").unwrap();
+        let written::Action::Evaluate(value) =
+            &mut r.written.as_mut().ok().unwrap().body.statements[0].action
+        else {
+            panic!()
+        };
+        let written::Form::Call { args, .. } = &mut value.form else {
+            panic!()
+        };
+        let written::Form::Lend { forward, .. } = &mut args[0].form else {
+            panic!()
+        };
+        assert!(forward.take().is_some());
+        for h in [
+            r.values.as_mut().unwrap().as_mut().unwrap().single_mut(),
+            &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed,
+        ] {
+            let chain = h.shared.forwarded.get_mut(&5).unwrap();
+            assert_eq!(chain.remove(0).kind, history::BorrowKind::Mutable);
+        }
+        let changed = page::render(&file, &records);
+        assert_eq!(original, changed.timeline_panel);
+        let err = publish(tcx, &file, &records, changed).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong forwarded temporary loan"),
+            "{err:#}"
+        );
+    });
+}

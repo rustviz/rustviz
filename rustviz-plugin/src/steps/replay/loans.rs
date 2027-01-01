@@ -211,8 +211,7 @@ struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
-    views: &'a crate::steps::lowered::views::Program,
-    addresses: &'a crate::steps::lowered::pointers::Program,
+    temporaries: &'a crate::steps::lowered::temporaries::Program,
     packed: Vec<format::Held>,
     path: &'a [Location],
     points: &'a [usize],
@@ -260,8 +259,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         killed: BTreeMap::new(),
         outline: &m.outline,
         formats: &m.program.formats,
-        views: &m.program.temporaries.views,
-        addresses: &m.program.temporaries.addresses,
+        temporaries: &m.program.temporaries,
         packed: vec![],
         path: &m.path,
         points: &m.points,
@@ -332,11 +330,16 @@ impl<'tcx> Walk<'_, 'tcx> {
 
     fn storage_end(&self, loc: Location) -> Check<crate::steps::Site> {
         let span = self.facts.body.source_info(loc).span;
-        if span.from_expansion() && self.formats.support.contains(&loc) {
-            // The format walk identified the private reference
-            // and required this expansion's sink before its death.
-            // Use the closing delimiter for this hidden boundary.
+        if span.from_expansion()
+            && (self.formats.support.contains(&loc) || self.temporaries.support.contains(&loc))
+        {
+            // The private pointer may belong to a nested call.
+            // Its verified storage can end in the enclosing format.
+            // Only that invocation supplies a student boundary.
             let invocation = super::site(self.file, span.source_callsite())?;
+            if !self.formats.calls.iter().any(|f| f.site == invocation) {
+                return Err(Error::Source);
+            }
             let last = invocation.end.checked_sub(1).ok_or(Error::Source)?;
             return self.file.range(last, invocation.end).ok_or(Error::Source);
         }
@@ -406,7 +409,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if !access.direct_shared() {
                     return Err(bad(i, "private format borrow"));
                 }
-            } else if let Some(&slot) = self.addresses.saved.get(&loc) {
+            } else if let Some(&slot) = self.temporaries.addresses.saved.get(&loc) {
                 if !access.direct_shared()
                     || place.as_local() != Some(slot)
                     || self.outline.named(slot).is_some()
@@ -661,7 +664,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         for (i, &loc) in self.path.iter().enumerate() {
-            if let Some(&(source, dest)) = self.views.calls.get(&loc) {
+            if let Some(&(source, dest)) = self.temporaries.views.calls.get(&loc) {
                 let point = table.mid_index(loc).as_usize();
                 if uses.get(&source) != Some(&(i, i)) || !defs.contains(&(dest, point)) {
                     return Err(bad(i, "view argument and result"));
@@ -745,7 +748,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         )
                     }
                 }
-                Rvalue::Ref(_, _, p) if self.addresses.saved.contains_key(&loc) => {
+                Rvalue::Ref(_, _, p) if self.temporaries.addresses.saved.contains_key(&loc) => {
                     let (index, region, None) = self.reserve(h, i, &issues)? else {
                         return Err(bad(i, "public outer address"));
                     };
@@ -774,7 +777,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let ty::ReVar(v) = r.kind() else {
                         return Err(bad(i, "literal region"));
                     };
-                    if !t.is_str() && !self.addresses.promotions.contains(&loc) {
+                    if !t.is_str() && !self.temporaries.addresses.promotions.contains(&loc) {
                         return Err(bad(i, "literal type"));
                     }
                     (Some(Origin::Literal), v.as_usize(), None, None)

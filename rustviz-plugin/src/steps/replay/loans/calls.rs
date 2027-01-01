@@ -210,7 +210,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                 });
                 // A private pointer slot has its own shared issue.
                 // The visible input is the value stored in the slot.
-                let base = self.addresses.locals.get(&p.local).copied().flatten();
+                let base = self
+                    .temporaries
+                    .addresses
+                    .locals
+                    .get(&p.local)
+                    .copied()
+                    .flatten();
                 let c = if let Some(slot) = base.filter(|l| self.outline.named(*l).is_none()) {
                     let w = self
                         .evidence

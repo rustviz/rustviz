@@ -186,6 +186,8 @@ pub(super) enum Form {
     Lend {
         value: Box<Expr>,
         access: Access,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forward: Option<Forwarding>,
     },
     Build {
         shape: Shape,

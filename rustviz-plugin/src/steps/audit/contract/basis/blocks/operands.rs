@@ -228,23 +228,33 @@ impl Scan<'_> {
                 );
                 for (index, arg) in args.iter().enumerate() {
                     let view = views.get(&index);
-                    let input = if let Form::Lend { value, access } = &arg.form {
+                    let input = if let Form::Lend {
+                        value,
+                        access,
+                        forward,
+                    } = &arg.form
+                    {
                         let Kind::Value(v) = &value.ty else {
                             bail!("pointer as temporary")
                         };
+                        let given = forward.map(|f| f.kind).unwrap_or(access.kind);
                         ensure!(
-                            matches!((&arg.ty, access.kind),
-                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved | BorrowKind::Mutable) if t==v)
-                                && (index == 0
-                                    || view.is_some()
-                                    || (index == 1
-                                        && args.len() == 2
-                                        && args[0].site.end <= path.start
-                                        && path.end <= arg.site.start
-                                        && access.kind == BorrowKind::Shared)),
-                            "wrong temporary receiver"
+                            forward.is_none() || access.kind == BorrowKind::Mutable,
+                            "private loan without a mutable base"
                         );
-                        self.owner(value, *access, arg.site)?
+                        ensure!(
+                            matches!((&arg.ty, given),
+                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved | BorrowKind::Mutable) if t==v),
+                            "wrong temporary argument"
+                        );
+                        let input = self.owner(value, *access, arg.site)?;
+                        if let Some(step) = forward {
+                            let Input::From(k) = input else {
+                                bail!("untraceable temporary")
+                            };
+                            self.adjust(k, *step, k + 1)?;
+                        }
+                        input
                     } else {
                         self.expression(arg)?
                     };
