@@ -935,6 +935,21 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 7),
         ),
         (
+            "paths_atlas",
+            include_str!("../../rustviz-plugin/steps/74/atlas.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "paths_labels",
+            include_str!("../../rustviz-plugin/steps/74/labels.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "paths_outside",
+            include_str!("../../rustviz-plugin/steps/74/outside_path.rs"),
+            (3, 0, 4),
+        ),
+        (
             "paths_post",
             include_str!("../../rustviz-plugin/steps/74/post.rs"),
             (7, 0, 0),

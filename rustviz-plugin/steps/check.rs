@@ -2102,6 +2102,7 @@ mod exclusive;
 mod field_loans;
 mod methods;
 mod parts;
+mod paths;
 mod pointers;
 mod reborrows;
 mod stores;

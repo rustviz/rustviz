@@ -51,6 +51,13 @@ fn record_answers_from_operations_and_definitions_alone() {
         "73/routes",
         "73/scores",
         "73/subjects",
+        "74/atlas",
+        "74/outside_path",
+        "74/district",
+        "74/labels",
+        "74/post",
+        "74/prefix",
+        "74/refill",
         "61/letters",
         "61/people",
         "61/records",
@@ -422,6 +429,26 @@ fn identical_routes_from_both_readers_must_still_follow_each_selection() {
             );
         })
     };
+    // A missing parent may be reinstalled. Its absent children
+    // cannot. After separate moves the answer at that depth flips.
+    reject("74/refill", "last", |h| {
+        let field = &mut h.gaps[1].slots[0].fields[1];
+        assert!(!field.assign);
+        field.assign = true;
+    });
+    reject("74/refill", "separate", |h| {
+        let field = &mut h.gaps[2].slots[0].fields[1];
+        assert!(field.assign);
+        field.assign = false;
+    });
+    reject("74/refill", "other_side", |h| {
+        let parts = h.parts.drops.get_mut(&12).unwrap();
+        assert_eq!(parts[0].receipt, 7);
+        parts[0].receipt = 0;
+    });
+    reject("74/post", "finish", |h| {
+        h.parts.drops.get_mut(&7).unwrap().swap(0, 1);
+    });
     // Same root and issue, different address.
     reject("73/inspecting", "viewed", |h| {
         assert_eq!(h.shared.targets.get_mut(&5).unwrap().path.pop(), Some(1));
@@ -540,4 +567,50 @@ fn field_sentences_keep_all_the_surviving_subjects() {
             );
         }
     });
+}
+
+#[test]
+fn the_last_definition_alone_cannot_identify_a_field_path() {
+    with_compiler("74/district", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        for edit in 0..3 {
+            let r = records.iter_mut().find(|r| r.name == "distance").unwrap();
+            let damage = |h: &mut History| {
+                let (a, b) = h.events.split_at_mut(2);
+                let history::Action::Read {
+                    field: Some(left), ..
+                } = &mut a[1].action
+                else {
+                    panic!()
+                };
+                let history::Action::Read {
+                    field: Some(right), ..
+                } = &mut b[0].action
+                else {
+                    panic!()
+                };
+                assert_eq!(left.definition, right.definition);
+                assert_eq!(left.path.last(), right.path.last());
+                assert_ne!(left.path[0], right.path[0]);
+                match edit {
+                    0 => std::mem::swap(&mut left.path, &mut right.path),
+                    1 => std::mem::swap(&mut left.prefix, &mut right.prefix),
+                    _ => std::mem::swap(&mut left.index, &mut right.index),
+                }
+            };
+            both(r, damage);
+            let err = listing::inspect(tcx, &file, &records).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong field identity"),
+                "{err:#}"
+            );
+            both(
+                records.iter_mut().find(|r| r.name == "distance").unwrap(),
+                damage,
+            );
+        }
+        listing::inspect(tcx, &file, &records).unwrap();
+    })
 }

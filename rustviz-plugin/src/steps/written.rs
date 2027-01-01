@@ -976,7 +976,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             spelling.push_str(self.file.snippet(token));
             let measured = self.file.snippet(source.token).len() + 1 + spelling.len();
             if measured > Selection::MAX_BYTES {
-                return Err((SelectionLimit(measured), e.span));
+                return Err((SelectionLimit(measured), link.span));
             }
             prefix.push(token);
         }

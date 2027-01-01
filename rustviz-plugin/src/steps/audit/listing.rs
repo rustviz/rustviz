@@ -579,17 +579,27 @@ fn expression(
                 (Reason::DropCall, E::Call(f, _)) => self.drop_call(f),
                 (Reason::VectorElements, _) => self.vector_elements(e),
                 (Reason::FieldUse(why), _) => self.field(why, e),
-                (Reason::SelectionLimit(n), E::Field(base, field)) if self.at(e) => {
-                    let base = match base.kind {
-                        E::Unary(hir::UnOp::Deref, ptr) => ptr,
-                        _ => base,
-                    };
+                (Reason::SelectionLimit(n), E::Field(mut base, field)) if self.at(e) => {
+                    // The indicated link is the first excess.
+                    // Recover the widths of all earlier components
+                    // from their own tokens, without comments or parens.
+                    let size = |span| (self.locate)(span).map(|s| s.end - s.start);
+                    let mut prefix = 0;
+                    while let E::Field(inner, name) = base.kind {
+                        let Some(width) = size(name.span) else { return };
+                        prefix += 1 + width;
+                        base = inner;
+                    }
+                    if let E::Unary(hir::UnOp::Deref, ptr) = base.kind {
+                        base = ptr;
+                    }
                     let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
                         return;
                     };
-                    let size = |span| (self.locate)(span).map(|s| s.end - s.start);
                     let owner = path.segments.last().and_then(|s| size(s.ident.span));
-                    matches!((owner,size(field.span)),(Some(a),Some(b)) if a+b+1==n)
+                    matches!((owner,size(field.span)),(Some(a),Some(b))
+                        if (prefix == 0 || a + prefix <= history::Selection::MAX_BYTES)
+                            && a + prefix + b + 1 == n)
                 }
                 (Reason::If, E::If(..)) => self.at(e) && self.keyword("if"),
                 (
