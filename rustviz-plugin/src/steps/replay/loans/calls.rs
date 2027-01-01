@@ -56,6 +56,93 @@ pub(super) fn terminal_edges(raw: &PoloniusInput) -> BTreeMap<usize, (usize, usi
 }
 
 impl<'tcx> Walk<'_, 'tcx> {
+    /// A late input is live at the call even when the argument's
+    /// own last use gives precisely the same set of loan bits. Read
+    /// the independently bound regions from the instantiated FnDef.
+    /// Spend the terminal edges in that order, including literals.
+    pub(super) fn formal_seeds(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        h: &History,
+    ) -> Check<BTreeMap<usize, Vec<mir::Local>>> {
+        let b = &self.facts.body;
+        let mut actual = self.evidence.formals.iter();
+        let mut seeds = BTreeMap::<usize, Vec<mir::Local>>::new();
+        for (i, &loc) in self.path.iter().enumerate() {
+            let Some(call) = self
+                .events(i)
+                .find(|&j| matches!(h.events[j].action, Call { format: None, .. }))
+            else {
+                continue;
+            };
+            let block = &b[loc.block];
+            let mir::TerminatorKind::Call { func, args, .. } = &block.terminator().kind else {
+                return Err(bad(i, "missing call"));
+            };
+            let ty::FnDef(id, params) = *func.ty(&b.local_decls, tcx).kind() else {
+                return Err(bad(i, "missing signature"));
+            };
+            let sig = tcx
+                .fn_sig(id)
+                .instantiate(tcx, params)
+                .skip_norm_wip()
+                .skip_binder();
+            if sig.inputs().len() != args.len() || loc.statement_index != block.statements.len() {
+                return Err(bad(i, "wrong signature"));
+            }
+            let mut bound = BTreeSet::new();
+            for (k, (&t, arg)) in sig.inputs().iter().zip(args).enumerate() {
+                let ty::Ref(r, pointee, mutability) = *t.kind() else {
+                    continue;
+                };
+                // A constructor taking a literal through an early
+                // generic argument introduces no late lifetime here.
+                let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), var) = r.kind() else {
+                    continue;
+                };
+                let operand = arg
+                    .node
+                    .place()
+                    .and_then(|place| place.as_local())
+                    .ok_or(bad(i, "formal argument"))?;
+                let f = actual.next().ok_or(bad(i, "missing formal demand"))?;
+                if !bound.insert(var.var)
+                    || f.call != call
+                    || f.at != position(loc)
+                    || f.argument != k
+                    || f.local != operand.index()
+                    || !matches!(*b.local_decls[operand].ty.kind(),ty::Ref(_,p,m) if p==pointee && m==mutability)
+                    || !self.carriers.at(operand, i).is_some_and(|c| c.live(i))
+                {
+                    return Err(bad(i, "wrong formal demand"));
+                }
+                let graph = self.facts.region_inference_context.constraint_sccs();
+                let component = |r| {
+                    graph
+                        .scc_indices()
+                        .get(ty::RegionVid::from_usize(r))
+                        .copied()
+                        .ok_or(bad(i, "unknown input lifetime"))
+                };
+                let from = component(
+                    self.carriers
+                        .at(operand, i)
+                        .ok_or(bad(i, "missing input"))?
+                        .region,
+                )?;
+                let to = component(f.region)?;
+                if !graph.successors(from).contains(&to) || !graph.successors(to).is_empty() {
+                    return Err(bad(i, "nonterminal input lifetime"));
+                }
+                seeds.entry(i).or_default().push(operand);
+            }
+        }
+        if actual.next().is_some() {
+            return Err(bad(0, "extra formal demand"));
+        }
+        Ok(seeds)
+    }
+
     // The compiler can save a copy (or a reborrow) of r, then
     // destroy r's storage while preparing a later argument. Identify
     // the actual operand by position and its last use at the terminator.
@@ -117,7 +204,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 };
                 let c = self
                     .carriers
-                    .get(&p.local)
+                    .at(p.local, i)
                     .ok_or(bad(i, "argument carrier"))?;
                 if !p.projection.is_empty()
                     || self.outline.named(p.local).is_some()
@@ -165,28 +252,33 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
                     _ => return Err(bad(i, "argument supplier")),
                 }
+                if let Some(indices) = self.origins.get(&p.local) {
+                    self.last_operand.record(call, operand, indices);
+                    if self
+                        .saved
+                        .insert(p.local, Holder::Argument { operand, call })
+                        .is_some()
+                    {
+                        return Err(bad(i, "reused operand"));
+                    }
+                }
                 let Origin::Issue(issue) = c.origin else {
                     continue;
                 };
-                if self
-                    .saved
-                    .insert(p.local, Holder::Argument { operand, call })
+                if h.shared
+                    .arguments
+                    .insert(
+                        operand,
+                        Waiting {
+                            issue,
+                            call,
+                            through: None,
+                        },
+                    )
                     .is_some()
-                    || h.shared
-                        .arguments
-                        .insert(
-                            operand,
-                            Waiting {
-                                issue,
-                                call,
-                                through: None,
-                            },
-                        )
-                        .is_some()
                 {
                     return Err(bad(i, "reused argument"));
                 }
-                self.last_operand.record(call, operand, &c.trail);
                 self.evidence.arguments.insert(operand, p.local.index());
             }
         }

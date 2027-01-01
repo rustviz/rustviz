@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     history::BorrowKind,
-    lowered::{self, Chain},
+    lowered::{self, Program},
     written::{Action, Expr, Form, Scope},
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
@@ -50,6 +50,25 @@ impl Rows {
 
     fn term(&mut self, e: &Expr, arithmetic: bool) {
         match &e.form {
+            Form::Mention { source, body, .. } => {
+                self.add(source.token.first, 1);
+                self.term(body, false);
+            }
+            Form::Choose {
+                test,
+                negated,
+                arms,
+                ..
+            } => {
+                self.add(negated.unwrap_or(test.site).first, 1);
+                self.term(test, false);
+                for a in arms {
+                    if let Some(b) = &a.body {
+                        self.term(b, false)
+                    }
+                }
+                self.add(e.ungrouped.last, 1);
+            }
             Form::Read(p) if !arithmetic || self.exposed.contains(&p.slot) => {
                 self.add(p.token.first, 1)
             }
@@ -127,9 +146,19 @@ impl<'tcx> Visitor<'tcx> for Uses {
     }
 }
 
-fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain, inline: usize) -> Result<Decision> {
+fn machine(
+    tcx: TyCtxt<'_>,
+    record: &Record,
+    program: Option<&Program>,
+    ways: usize,
+    inline: usize,
+) -> Result<Decision> {
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, record.def);
     let body = &facts.body;
+    ensure!(
+        ways == routes::arrivals(body)?,
+        "different number of returning walks"
+    );
     let mut counts = Uses(vec![0; body.local_decls.len()]);
     let mut locations = body.basic_blocks.len();
     for (id, block) in body.basic_blocks.iter_enumerated() {
@@ -197,24 +226,51 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain, inline: usize) -> Re
             }
         }
     }
+    // Count the definitions of each carrier, including entry.
+    // The grid already pays for the first of these. This charge
+    // is independent of which definitions any one path visits.
+    let mut writes = vec![0usize; body.local_decls.len()];
+    for step in body.basic_blocks.iter().flat_map(|b| &b.statements) {
+        let mir::StatementKind::Assign(pair) = &step.kind else {
+            continue;
+        };
+        if pair.0.projection.is_empty() {
+            let count = &mut writes[pair.0.local.index()];
+            *count = count.saturating_add(1);
+        }
+    }
+    let mut width = bases.saturating_add(middle);
+    for (local, decl) in body.local_decls.iter_enumerated() {
+        if decl.ty.is_ref() {
+            let paid = usize::from(local.index() == 0 || local.index() > body.arg_count);
+            width = width.saturating_add(writes[local.index()].saturating_sub(paid));
+        }
+    }
+    let ancestry_width = carriers.saturating_mul(width);
     let height = rows.saturating_add(inline).max(locations);
-    let ancestry_width = carriers.saturating_mul(bases.saturating_add(middle));
-    let ancestry_cells = height.saturating_mul(ancestry_width);
-    ensure!(
-        chain.size
-            == lowered::Size {
-                locals,
-                locations,
-                rows,
-                occurrences: uses,
-                path_cells,
-                loan_cells,
-                ancestry_width,
-            },
-        "MIR cost differs"
-    );
-    let a = height.saturating_mul(locals.max(1));
-    let b = usize::max(uses, locations).saturating_mul(uses);
+    if let Some(chain) = program {
+        ensure!(
+            chain.size
+                == lowered::Size {
+                    ways,
+                    locals,
+                    locations,
+                    rows,
+                    occurrences: uses,
+                    path_cells,
+                    loan_cells,
+                    ancestry_width,
+                },
+            "MIR cost differs"
+        );
+    }
+    let a = height.saturating_mul(locals.max(1)).saturating_mul(ways);
+    let b = usize::max(uses, locations)
+        .saturating_mul(uses)
+        .saturating_mul(ways);
+    let path_cells = path_cells.saturating_mul(ways);
+    let loan_cells = loan_cells.saturating_mul(ways);
+    let ancestry_cells = ancestry_width.saturating_mul(height).saturating_mul(ways);
     Ok(if a > 1_200_000 {
         Decision::TooLarge {
             dimension: "grid",
@@ -359,6 +415,24 @@ pub(super) fn inspect(
     let expected = match (&r.written, &r.lowered) {
         (Err(e), _) => match e.reason {
             Reason::MissingSource => Decision::Unchecked,
+            Reason::Budget {
+                dimension,
+                measured,
+                limit,
+                ..
+            } => {
+                let extent = routes::Extent::of(tcx, r);
+                ensure!(
+                    extent.excess() == Some(e.reason)
+                        && e.site == locate(tcx.hir_body_owned_by(r.def).value.span),
+                    "unwitnessed source bound"
+                );
+                Decision::TooLarge {
+                    dimension,
+                    measured,
+                    limit,
+                }
+            }
             Reason::TypeLimit(measured, limit) => {
                 types(tcx, file, r, measured, limit, locate)?;
                 Decision::TooLarge {
@@ -369,13 +443,46 @@ pub(super) fn inspect(
             }
             _ => Decision::Outside,
         },
+        (Ok(f), Err(e)) if matches!(e.reason, Reason::Budget{ways,..}if ways==f.ways) => {
+            let Reason::Budget {
+                ways,
+                dimension,
+                measured,
+                limit,
+            } = e.reason
+            else {
+                unreachable!()
+            };
+            let extent = routes::Extent::of(tcx, r);
+            ensure!(
+                extent.excess().is_none() && extent.ways == ways && ways > 1,
+                "unexpected early MIR bound"
+            );
+            let exact = machine(tcx, r, None, ways, 0)?;
+            ensure!(
+                exact
+                    == Decision::TooLarge {
+                        dimension,
+                        measured,
+                        limit
+                    },
+                "wrong early MIR bound"
+            );
+            exact
+        }
         (Ok(_), Err(_)) => Decision::Unchecked,
         (Ok(f), Ok(chain)) => {
             let cost = Rows::measure(f);
             ensure!(cost.inline == f.inline, "different number of inline edits");
             let row = cost.busiest();
             ensure!(row == f.busiest, "different number of transfers");
-            let same = f.parameters == chain.parameters
+            let extent = routes::Extent::of(tcx, r);
+            ensure!(
+                extent.excess().is_none() && extent.ways == f.ways,
+                "missing source bound"
+            );
+            let same = extent.ways == chain.normal.len()
+                && f.parameters == chain.parameters
                 && f.result == chain.result
                 && f.bindings.len() == chain.roots.len()
                 && chain
@@ -403,7 +510,7 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, chain, cost.inline)?
+                machine(tcx, r, Some(chain), extent.ways, cost.inline)?
             }
         }
     };

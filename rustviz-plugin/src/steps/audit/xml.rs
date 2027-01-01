@@ -8,6 +8,7 @@ pub(super) type Element<'a> = Node<'a, 'a>;
 const SVG: &str = "http://www.w3.org/2000/svg";
 const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
+#[derive(Clone)]
 pub(super) struct Tag<'a> {
     el: Element<'a>,
     used: usize,

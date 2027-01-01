@@ -41,17 +41,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             };
             let ty = self.types.expr_ty(e);
             let owner = self.types.hir_owner.def_id;
-            let env = ty::TypingEnv::non_body_analysis(self.cx, owner);
-            let bits = self
-                .cx
-                .at(e.span)
-                .lit_to_const(ty::LitToConstInput {
-                    lit,
-                    ty: Some(ty),
-                    neg,
-                })
-                .and_then(|n| n.try_to_bits(self.cx, env))
-                .ok_or((Expression, e.span))?;
+            let bits = self.bits(lit, ty, neg, e.span)?;
             let ty = kind(self.cx, self.file, owner, ty, e.span)?;
             break (
                 site,

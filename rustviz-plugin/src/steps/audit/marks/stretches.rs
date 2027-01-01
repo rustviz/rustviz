@@ -18,7 +18,7 @@ impl<'a> Inside<'a> {
         // Replay *all* transitions, even when a move and a new
         // receipt on the same variable share a dot. Read the last
         // in evaluation order at any given height.
-        for (i, event) in body.h.events.iter().enumerate() {
+        for (i, event) in body.visits[0].events.iter().enumerate() {
             let owner = match event.action {
                 Action::Enter { slot } | Action::Empty { slot } => slot,
                 Action::Read {
@@ -34,8 +34,8 @@ impl<'a> Inside<'a> {
             }
         }
         let mut loans = Vec::new();
-        for (i, end) in body.h.shared.ends.iter().enumerate() {
-            if body.h.shared.loans[&end.issue].owner == slot {
+        for (i, end) in body.visits[0].shared.ends.iter().enumerate() {
+            if body.visits[0].shared.loans[&end.issue].owner == slot {
                 let (from, to) = geo.loan(slot, i, end)?;
                 loans.push((from, to, end.issue));
             }
@@ -49,7 +49,7 @@ impl<'a> Inside<'a> {
     }
 
     pub(super) fn fact(&self, grid: &Grid, a: Px, b: Px, invalid: Option<Px>) -> Result<Sentence> {
-        let (h, f, c) = (&self.body.h, self.body.f, &self.body.contract);
+        let (h, f, c) = (&self.body.visits[0], self.body.f, &self.body.contracts[0]);
         let s = self.slot;
         let col = &c.columns[s];
         let word = |id, what, at| {
@@ -96,7 +96,7 @@ impl<'a> Inside<'a> {
         if invalid.is_some_and(|y| y <= a) {
             return c
                 .conflicts
-                .get(&s)
+                .get(&before_b.context("loss before receipt")?.1)
                 .cloned()
                 .context("no conflict at this height");
         }

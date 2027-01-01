@@ -23,6 +23,10 @@ pub struct Answer {
     pub demands: Vec<Demand>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid: Option<Loss>,
+    /// This edit fails even though lookup, the actual suppliers
+    /// and all the current restrictions would permit a read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interference: Option<Box<Interference>>,
     pub read: bool,
     pub exclusive: bool,
     /// Copy types use the read question instead.
@@ -32,6 +36,20 @@ pub struct Answer {
     /// and of the permission to replace the reference in the slot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Through>,
+}
+
+/// One witness for the proposed use, common to all its arrivals.
+/// Event numbers here belong to the witness visit. It need not
+/// contain the proposed operation. No conflict means the extended
+/// loan would conflict with the operation itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Interference {
+    pub visit: usize,
+    pub issue: Id,
+    pub owner: Slot,
+    pub through: bool,
+    pub from: usize,
+    pub conflict: Option<(Loss, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -58,6 +76,15 @@ pub enum Loss {
     Update(Id),
 }
 
+/// The last requirement can be a use on this visit or a
+/// continuation that ceases to be possible at dispatch.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(untagged)]
+pub enum Requirement {
+    Use(Id),
+    Entrance { turn: usize },
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Holder {
     Named {
@@ -68,12 +95,31 @@ pub enum Holder {
         operand: Id,
         call: Id,
     },
+    /// The slot's lifetime requires this issue through an inclusion
+    /// elsewhere in the function. There need not be a current value.
+    /// A saved operand can outlast its source.
+    Lifetime {
+        slot: Slot,
+        receipt: Option<Id>,
+        argument: Option<(Id, Id)>,
+    },
+    /// The lifetime of an input parameter is required through
+    /// return. Replacing its value cannot shorten that lifetime.
+    Parameter {
+        slot: Slot,
+    },
+    /// Overwriting a pointer ends the restriction on its previous
+    /// dereference. A derived reference can still need the object.
+    Replaced {
+        slot: Slot,
+        last: Requirement,
+    },
     /// Death of the base can end the *restriction* on it before
     /// a derived reference's last use. No receipt is read here.
     Storage {
         slot: Slot,
         /// Later demand through a surviving descendant or saved operand.
-        last: Id,
+        last: Requirement,
     },
 }
 
@@ -83,22 +129,35 @@ pub struct Demand {
     pub by: Holder,
 }
 
+/// A caller can impose a lifetime we cannot meet with a fresh
+/// local. Omitting an invitation then makes no negative claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+enum Assignment {
+    Offered,
+    Refused,
+    Silent,
+}
+
 /// Evidence carried by the words at a line. There is no constructor
 /// from a declaration or a flag, and no default. The page reader
 /// also checks the evidence against the answer *at this line*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Permissions {
-    offer: bool,
+    assignment: Assignment,
     read: bool,
     through: Option<Through>,
 }
 
 impl Answer {
-    pub fn permissions(&self, slot: Slot, parameters: usize) -> Permissions {
+    pub fn permissions(&self, caller_bound: bool) -> Permissions {
         Permissions {
-            // A fresh short-lived borrow generally won't meet the
-            // incoming lifetime. Don't invite this particular edit.
-            offer: self.assign && !(slot < parameters && self.through.is_some()),
+            assignment: if !self.assign {
+                Assignment::Refused
+            } else if caller_bound {
+                Assignment::Silent
+            } else {
+                Assignment::Offered
+            },
             read: self.read,
             through: self.through,
         }
@@ -107,7 +166,10 @@ impl Answer {
 
 impl Permissions {
     pub fn offers_assignment(self) -> bool {
-        self.offer
+        self.assignment == Assignment::Offered
+    }
+    pub fn refuses_assignment(self) -> bool {
+        self.assignment == Assignment::Refused
     }
     pub fn read(self) -> bool {
         self.read

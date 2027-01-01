@@ -25,8 +25,25 @@ fn trace(mode: &str, example: &str) -> Vec<Value> {
     trace_path(mode, example, &source)
 }
 
+mod arguments;
+mod branches;
+mod conditions;
 mod delivery;
+mod direct;
+mod empty;
+mod ends;
+mod entrances;
+mod matching;
+mod mentions;
 mod page;
+mod paired;
+mod printing;
+mod receipts;
+mod results;
+mod stored;
+mod suppliers;
+mod temporaries;
+mod tested;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
     let Value::Array(rows) = output(mode, example, source) else {
@@ -362,7 +379,7 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
         ledger(&rows),
         [
             ("reference", "Inside"),
-            ("branch", "Outside"),
+            ("branch", "Inside"),
             ("again", "Inside"),
             ("block", "Inside"),
             ("erased", "Outside"),
@@ -729,6 +746,10 @@ fn checked(file: &str) -> Vec<Value> {
     for r in &rows {
         if r["decision"] == "Inside" {
             let proof = &r["proof"]["Ok"];
+            if proof.is_array() {
+                branches::family(r);
+                continue;
+            }
             if !proof.is_object() {
                 errors.push(format!(
                     "{} {:?} {:?}",
@@ -1352,8 +1373,8 @@ fn shared_inputs_and_literals_have_no_local_loan() {
             ("incoming", "Inside"),
             ("literals", "Inside"),
             ("later", "Inside"),
-            ("second", "Outside"),
-            ("twice", "Outside")
+            ("second", "Inside"),
+            ("twice", "Inside")
         ]
     );
     for body in &bodies[..2] {
@@ -1377,11 +1398,25 @@ fn shared_inputs_and_literals_have_no_local_loan() {
         .as_object()
         .unwrap()
         .values()
-        .any(|r| r.as_array().unwrap().len() >= 3));
+        .any(|r| r.as_array().unwrap().len() == 1 && r[0].as_array().unwrap().len() >= 3));
     for body in &bodies[3..] {
-        for check in ["written", "lowered"] {
-            assert_eq!(body[check]["Err"]["reason"], "SecondReference");
-        }
+        let flows = body["proof"]["Ok"]["loans"]["flows"].as_object().unwrap();
+        assert_eq!(
+            flows
+                .values()
+                .filter(|v| v.as_array().unwrap().len() == 2)
+                .count(),
+            1
+        );
+        let refs = body["values"]["Ok"]["shared"]["references"]
+            .as_object()
+            .unwrap();
+        assert_eq!(refs.len(), 2);
+        let mut values = refs.values();
+        assert_eq!(
+            values.next().unwrap()["slot"],
+            values.next().unwrap()["slot"]
+        );
     }
 }
 

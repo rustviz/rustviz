@@ -11,8 +11,8 @@ fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sente
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         let r = records.iter_mut().find(|r| r.name == name).unwrap();
         let a = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
-        let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
-        let b = &mut proof.observed;
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let b = &mut proof.single_mut().observed;
         edit(a);
         edit(b);
         assert_eq!(a, b);
@@ -152,7 +152,7 @@ fn the_supplier_and_the_final_demand_are_obligations_even_between_breaks() {
         "before",
         |h| {
             // Installation and inspection are on one line with no gap.
-            let end = &mut h.shared.ends[0];
+            let end = h.shared.ends[0].last_mut();
             assert_eq!(end.after, 6);
             end.after = 5;
         },
@@ -184,16 +184,10 @@ fn wrong_words(
         evidence(tcx, &file, &mut records, Trace::Page);
         let r = records.iter().find(|r| r.name == function).unwrap();
         let f = r.written.as_ref().ok().unwrap();
-        let proof = r
-            .proof
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .single()
-            .unwrap();
-        let h = Facts::check(&file, f, proof).unwrap();
-        let mut c = Contract::derive(&file, f, &h).unwrap();
+        let mut member = Member::derive(&file, &Grid::new(&file), r).unwrap();
+        let h = member.visits.pop().unwrap();
+        let mut c = member.contracts.pop().unwrap();
+        assert!(member.visits.is_empty() && member.contracts.is_empty());
         change(&mut c);
         let claim = c
             .columns
@@ -251,12 +245,15 @@ fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
         "19/last_use",
         "across",
         |h| {
-            let end = &mut h.shared.ends[0];
+            let end = h.shared.ends[0].last_mut();
             let Holder::Storage { last, .. } = &mut end.by else {
                 panic!()
             };
-            assert!(end.after < *last);
-            *last = end.after;
+            let crate::steps::answer::Requirement::Use(k) = last else {
+                panic!()
+            };
+            assert!(end.after < *k);
+            *k = end.after;
         },
         "wrong last demand",
         Some("This borrow ends on L8."),
@@ -269,8 +266,8 @@ fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
             let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut word.claim else {
                 panic!()
             };
-            assert_eq!(*until, 9);
-            *until = 8;
+            assert_eq!(*until, [9]);
+            until[0] = 8;
         },
         "What r points to is borrowed mutably by q. This borrow ends on L8.",
         "sentence contradicts the answer",

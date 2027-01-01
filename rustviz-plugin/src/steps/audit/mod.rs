@@ -16,9 +16,11 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod barriers;
 mod capacity;
 pub(super) use capacity::{deliver, DoesNotFit};
 mod captions;
+mod choices;
 mod code;
 mod contract;
 mod listing;
@@ -103,12 +105,95 @@ struct Member<'a> {
     owner: u32,
     top: usize,
     f: &'a Function,
-    h: Facts<'a>,
-    contract: Contract,
+    visits: Vec<Facts<'a>>,
+    // The latest source token for a read of each name, including
+    // uses on visits other than the one being described.
+    reads_through: Vec<usize>,
+    // Exact written operand and binding required by at least
+    // one independently reconstructed first conflict.
+    required_reads: BTreeMap<(usize, usize), Slot>,
+    end_order: BTreeMap<usize, usize>,
+    contracts: Vec<Contract>,
+    forks: BTreeMap<usize, marks::Fork>,
+}
+
+impl<'a> Member<'a> {
+    fn derive(file: &Listing, grid: &Grid, r: &'a Record) -> Result<Self> {
+        let f = r.written.as_ref().ok().context("missing function")?;
+        // The artist reads the source proposal. Derive this
+        // contract from the independently reconstructed walk.
+        let histories = r
+            .proof
+            .as_ref()
+            .and_then(|v| v.as_ref().ok())
+            .context("missing replay")?;
+        ensure!(histories.len() == f.ways, "wrong number of visits");
+        let visits = Facts::check(file, f, histories)?;
+        let mut reads_through = vec![0; f.bindings.len()];
+        let mut required_reads = BTreeMap::new();
+        for h in &visits {
+            for r in h.shared.references.values() {
+                let Some(history::Loss::Read(k)) = r.lost else {
+                    continue;
+                };
+                if let history::Action::Read {
+                    source,
+                    mode: history::Mode::Copy,
+                    ..
+                } = h.events[k].action
+                {
+                    let token = (source.token.start, source.token.end);
+                    ensure!(
+                        required_reads
+                            .insert(token, source.slot)
+                            .is_none_or(|old| old == source.slot),
+                        "different bindings for one calculated read"
+                    );
+                }
+            }
+            for event in h.events {
+                if let history::Action::Read { source, .. }
+                | history::Action::Borrow { source, .. }
+                | history::Action::Mention { source, .. }
+                | history::Action::Load { source, .. }
+                | history::Action::Store { target: source, .. }
+                | history::Action::DropThrough { target: source, .. } = event.action
+                {
+                    let through = &mut reads_through[source.slot];
+                    *through = (*through).max(source.token.first);
+                }
+            }
+        }
+        let mut member = Member {
+            owner: r.owner,
+            top: r.heading.first,
+            f,
+            end_order: Contract::end_order(&visits)?,
+            visits,
+            reads_through,
+            required_reads,
+            contracts: vec![],
+            forks: BTreeMap::new(),
+        };
+        let places = results(file, grid, f, &member.visits)?;
+        let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
+        let tests = subjects(file, grid, &member, first)?;
+        let products = Contract::products(file, &member)?;
+        for (h, c) in member.visits.iter().zip(products) {
+            let contract = c
+                .derive(file, &member, h, grid, &places, &tests)
+                .with_context(|| format!("history {}", r.owner))?;
+            member.contracts.push(contract);
+        }
+        member.forks = marks::forks(&member, &places, &tests, first)?;
+        contract::excerpt(file, &mut member);
+        Ok(member)
+    }
 }
 
 fn members<'a>(
     file: &Listing,
+    grid: &Grid,
     records: &'a [Record],
     page: &Page<'_>,
     limits: &BTreeMap<u32, Decision>,
@@ -150,29 +235,7 @@ fn members<'a>(
         );
         let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let f = r.written.as_ref().ok().context("missing function")?;
-                // The artist reads the source proposal. Derive this
-                // contract from the independently reconstructed walk.
-                let proof = r
-                    .proof
-                    .as_ref()
-                    .and_then(|v| v.as_ref().ok())
-                    .and_then(|proofs| proofs.single())
-                    .context("expected single replay")?;
-                let (h, contract) = drawing::one(r.owner, || {
-                    let h = Facts::check(file, f, proof)
-                        .with_context(|| format!("answers {}", r.owner))?;
-                    let contract = Contract::derive(file, f, &h)
-                        .with_context(|| format!("history {}", r.owner))?;
-                    Ok((h, contract))
-                })?;
-                bodies.push(Member {
-                    owner: r.owner,
-                    top: r.heading.first,
-                    f,
-                    h,
-                    contract,
-                });
+                bodies.push(drawing::one(r.owner, || Member::derive(file, grid, r))?);
                 (true, None)
             }
             Decision::Author { .. } => (false, None),
@@ -187,7 +250,11 @@ fn members<'a>(
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),
         };
         ensure!(
-            (entry.drawn, entry.notice) == (drawn, why),
+            (entry.drawn, entry.notice) == (drawn, why)
+                && entry.notice_site
+                    == r.obstacle
+                        .filter(|_| decision == Decision::Outside)
+                        .map(|o| o.site),
             "wrong disposition for {}",
             r.name
         );
@@ -230,8 +297,8 @@ fn inspect(
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
-    let bodies = members(file, records, &page, limits)?;
     let mut grid = Grid::new(file);
+    let bodies = members(file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {
@@ -248,9 +315,24 @@ fn inspect(
         height,
     )
     .context("source panel")?;
+    let requests = bodies
+        .iter()
+        .flat_map(|m| m.contracts[0].requests.iter().copied());
+    // A binding of a failed drawing has no column left to skip.
+    // Use the original declarations, never the abandoned contract.
+    let absent = records
+        .iter()
+        .filter(|r| r.decision == Decision::InternalError)
+        .filter_map(|r| r.written.as_ref().ok())
+        .flat_map(|f| f.bindings.iter().skip(f.parameters))
+        .map(|b| b.declared.first)
+        .filter(|row| file.author.skip.contains(row))
+        .map(|row| (row, true));
+    let author_warnings = file.author.warnings(requests.chain(absent));
     let measured = marks::inspect(
+        file,
         &Document::parse(&page.timeline_panel)?,
-        &bodies,
+        bodies,
         &mut grid,
         height,
     )
@@ -264,26 +346,13 @@ fn inspect(
         inventory,
     } = page;
     ensure!(written == measured, "timeline group sizes");
-    let requests = bodies
-        .iter()
-        .flat_map(|m| m.contract.requests.iter().copied());
-    // A binding of a failed drawing has no column left to skip.
-    // Use the original declarations, never the abandoned contract.
-    let absent = records
-        .iter()
-        .filter(|r| r.decision == Decision::InternalError)
-        .filter_map(|r| r.written.as_ref().ok())
-        .flat_map(|f| f.bindings.iter().skip(f.parameters))
-        .map(|b| b.declared.first)
-        .filter(|row| file.author.skip.contains(row))
-        .map(|row| (row, true));
     let text = serde_json::to_string(&Verified {
         code_panel,
         timeline_panel,
         height,
         notes,
         inventory,
-        author_warnings: file.author.warnings(requests.chain(absent)),
+        author_warnings,
     })?;
     Ok(Checked {
         text,

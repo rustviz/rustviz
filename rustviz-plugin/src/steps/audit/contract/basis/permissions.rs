@@ -7,6 +7,7 @@ use chains::{Need, Sources};
 impl Basis<'_> {
     pub(super) fn gaps(
         &self,
+        file: &File,
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
@@ -26,7 +27,7 @@ impl Basis<'_> {
                     Some(p) => b.declared.end <= p && p < b.scope.end,
                     None => b.declared.last < first && first <= b.scope.last,
                 };
-                if live {
+                if live && !s.changes[slot].is_empty() {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }
@@ -38,14 +39,18 @@ impl Basis<'_> {
                 demand,
             } in keepers
             {
-                if !(from < cut && cut <= until) {
+                if !(from < cut && (cut, inline.unwrap_or(file.lines[first - 1])) <= until) {
                     continue;
                 }
                 let x = s.loans[&demand.issue].owner;
-                if s.retired.get(&x).is_some_and(|&at| at < cut) {
-                    continue;
-                }
-                if let Holder::Named { slot, .. } = demand.by {
+                if let Holder::Named { slot, .. }
+                | Holder::Parameter { slot }
+                | Holder::Lifetime {
+                    slot,
+                    argument: None,
+                    ..
+                } = demand.by
+                {
                     ensure!(active.binary_search(&slot).is_ok(), "inactive keeper");
                 }
                 waiting.entry(x).or_default().push(demand);
@@ -99,7 +104,7 @@ impl Basis<'_> {
                 let write = read && demands.is_empty();
                 let through = matches!(b.ty, Kind::Mutable(_)).then_some(Through { read, write });
                 let take = takes(&b.ty).then(|| {
-                    write && full.is_some_and(|id| s.last.get(&id).is_none_or(|&at| at < cut))
+                    write && full.is_some_and(|id| s.value_last.get(&id).is_none_or(|&at| at < cut))
                 });
                 // A fixed binding may get its first value only if it
                 // never gets one elsewhere. A move leaves a moved slot.
@@ -109,6 +114,7 @@ impl Basis<'_> {
                     demands,
                     hidden_by: (!visible).then_some(current),
                     invalid,
+                    interference: None,
                     read,
                     exclusive: write && b.mutable,
                     through,
@@ -135,9 +141,11 @@ impl Basis<'_> {
     pub(super) fn reservations(
         &self,
         s: &Sources,
+        turns: &[history::Turn],
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
-    ) -> Result<BTreeMap<Id, Vec<Id>>> {
+        keepers: &[Need],
+    ) -> Result<BTreeMap<Id, Vec<Demand>>> {
         let f = self.f;
         let mut expected = BTreeMap::new();
         for (&id, loan) in &s.loans {
@@ -155,7 +163,7 @@ impl Basis<'_> {
             );
             let mut earlier = BTreeMap::new();
             for end in ends {
-                if end.issue >= id || end.after < id {
+                if end.issue >= id || end.at(turns) < family::operation(id) {
                     continue;
                 }
                 let prior = &s.loans[&end.issue];
@@ -169,39 +177,55 @@ impl Basis<'_> {
                     "wrong loan at reservation"
                 );
                 ensure!(
-                    id < end.after && end.after < use_at,
+                    end.last().is_some_and(|u| id < u.after && u.after < use_at),
                     "reservation must outlast the shared borrow"
                 );
-                earlier.insert(end.issue, end.after);
+                earlier.insert(
+                    end.issue,
+                    end.last().context("choice inside reservation")?.after,
+                );
             }
             let mut seen = BTreeSet::new();
-            let mut by_slot = BTreeMap::new();
-            for (&receipt, r) in s.references.range(..id) {
-                let Origin::Issue(issue) = r.origin else {
-                    continue;
-                };
-                let Some(at) = s.last.get(&receipt).copied() else {
-                    continue;
-                };
-                if at <= id || s.loans[&issue].owner != loan.owner {
+            let mut readers = vec![];
+            for n in keepers {
+                let Demand { issue, by } = n.demand;
+                if n.from >= id
+                    || n.until < family::operation(id)
+                    || s.loans[&issue].owner != loan.owner
+                {
                     continue;
                 }
+                let (slot, receipt) = match by {
+                    Holder::Named { slot, receipt } => {
+                        ensure!(
+                            s.references[&receipt].origin == Origin::Issue(issue),
+                            "not a direct reader"
+                        );
+                        (slot, receipt)
+                    }
+                    Holder::Lifetime {
+                        slot,
+                        receipt: Some(r),
+                        argument: None,
+                    } => (slot, r),
+                    _ => bail!("missing holder at reservation"),
+                };
+                let at = s.last.get(&receipt).context("no read after reservation")?;
                 ensure!(
-                    earlier.get(&issue).is_some_and(|&end| at <= end)
-                        && matches!(f.bindings[r.slot].ty, Kind::Shared(_))
-                        && by_slot.insert(r.slot, receipt).is_none(),
+                    earlier.get(&issue).is_some_and(|end| id < *at && at <= end)
+                        && matches!(f.bindings[slot].ty, Kind::Shared(_)),
                     "wrong reader at reservation"
                 );
+                readers.push(n.demand);
                 seen.insert(issue);
             }
             ensure!(
                 seen.iter().eq(earlier.keys()),
                 "loan without a reader at reservation"
             );
-            if by_slot.is_empty() {
-                continue;
+            if !readers.is_empty() {
+                expected.insert(id, readers);
             }
-            expected.insert(id, by_slot.into_values().collect());
         }
         Ok(expected)
     }

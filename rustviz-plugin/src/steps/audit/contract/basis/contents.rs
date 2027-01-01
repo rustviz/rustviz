@@ -8,7 +8,6 @@ use written::Place;
 pub(super) struct Objects {
     pub contents: BTreeMap<Id, Contents>,
     pub writable: BTreeMap<Id, Vec<Contents>>,
-    pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     pub targets: BTreeMap<Id, Slot>,
 }
 
@@ -47,7 +46,6 @@ impl Basis<'_> {
         let mut latest = vec![None; f.bindings.len()];
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
-        let mut indirect = BTreeMap::new();
         // The object named beside a reference and the one reached
         // through it in a later operation must be the same.
         let mut targets = BTreeMap::new();
@@ -91,14 +89,11 @@ impl Basis<'_> {
                         }
                         _ => bail!("access without permission"),
                     };
-                    let label = if reference(&owner.ty) {
-                        // A path can reach a pointer slot as its
-                        // root only at an external input above.
-                        None
-                    } else {
+                    if !reference(&owner.ty) {
                         ensure!(ty == owner.ty, "different referent types");
-                        Some(owner.label.clone())
-                    };
+                    } else {
+                        ensure!(root < f.parameters, "unidentified external input");
+                    }
                     match &e.action {
                         Load { result, direct, .. } => {
                             ensure!(!takes(&ty) && *result == ty, "indirect move");
@@ -124,16 +119,6 @@ impl Basis<'_> {
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
-                    indirect.insert(
-                        id,
-                        (
-                            Pointee {
-                                pointer: v.label.clone(),
-                                owner: label,
-                            },
-                            (!reference(&owner.ty)).then_some(owner.token),
-                        ),
-                    );
                     need = Some(current(root)?);
                     if matches!(e.action, Store { .. }) {
                         latest[root] = Some(id)
@@ -155,7 +140,7 @@ impl Basis<'_> {
                     if !matches!(
                         e.action,
                         Read {
-                            mode: Mode::Copy | Mode::Update,
+                            mode: Mode::Copy | Mode::Update | Mode::Discriminant,
                             ..
                         }
                     ) {
@@ -215,8 +200,123 @@ impl Basis<'_> {
         Ok(Objects {
             contents,
             writable,
-            indirect,
             targets,
         })
     }
+}
+
+// A written dereference has one set of possible objects, even when
+// the address received depends on the route. Retain the individual
+// objects up to the point where their evidence has been checked.
+pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
+    use Action::*;
+    let key = |p: Place| (p.token.start, p.token.end, p.slot);
+    let mut owners = BTreeMap::<_, BTreeSet<Slot>>::new();
+    let mut intervening = BTreeSet::new();
+    let mut separate = BTreeSet::new();
+    for v in &*visits {
+        for end in &v.shared.ends {
+            if let Some(last) = end.last() {
+                if let Read { source, .. } | Load { source, .. } | Borrow { source, .. } =
+                    v.events[last.after].action
+                {
+                    intervening.insert(key(source));
+                }
+            }
+        }
+        for (i, e) in v.events.iter().enumerate() {
+            if let Load {
+                source, receipt, ..
+            }
+            | Store {
+                target: source,
+                receipt,
+                ..
+            }
+            | DropThrough {
+                target: source,
+                receipt,
+            } = e.action
+            {
+                let root = v.targets[&receipt];
+                ensure!(
+                    v.shared.contents[&i].root == root,
+                    "different object on this visit"
+                );
+                owners.entry(key(source)).or_default().insert(root);
+            }
+            if let Store {
+                target,
+                input: Input::From(k),
+                ..
+            }
+            | Write {
+                target,
+                input: Input::From(k),
+            } = e.action
+            {
+                if let Load {
+                    source,
+                    receipt,
+                    direct: None,
+                    ..
+                } = v.events[k].action
+                {
+                    let same = match e.action {
+                        Store { .. } => source.slot == target.slot,
+                        _ => v.targets[&receipt] == target.slot,
+                    };
+                    if same {
+                        separate.insert(key(source));
+                    }
+                }
+            }
+        }
+    }
+    for v in visits {
+        for (i, e) in v.events.iter().enumerate() {
+            if let Read { source, .. } | Load { source, .. } | Borrow { source, .. } = e.action {
+                if intervening.contains(&key(source)) {
+                    v.barriers.insert(i);
+                }
+            }
+            let (Load { source, .. }
+            | Store { target: source, .. }
+            | DropThrough { target: source, .. }) = e.action
+            else {
+                continue;
+            };
+            if matches!(e.action, Load { direct: None, .. })
+                && (v.barriers.contains(&i) || separate.contains(&key(source)))
+            {
+                v.saved.insert(i);
+            }
+            let mut links = vec![];
+            let roots = &owners[&key(source)];
+            let mut object = Pointee {
+                pointer: f.bindings[source.slot].label.clone(),
+                owner: None,
+                alternatives: vec![],
+            };
+            for &s in roots {
+                use crate::steps::words::Referent;
+                let b = &f.bindings[s];
+                if roots.len() > 1 {
+                    links.push(b.token);
+                    object.alternatives.push(match &b.ty {
+                        Kind::Value(_) => Referent::Local(b.label.clone()),
+                        Kind::Shared(t) | Kind::Mutable(t) if s < f.parameters => {
+                            Referent::External(t.clone(), b.label.clone())
+                        }
+                        _ => bail!("unidentified incoming object"),
+                    });
+                } else if !reference(&b.ty) {
+                    links.push(b.token);
+                    object.owner = Some(b.label.clone());
+                }
+            }
+            v.indirect.insert(i, (object, links));
+        }
+    }
+    Ok(())
 }

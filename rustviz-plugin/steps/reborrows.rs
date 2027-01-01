@@ -251,7 +251,7 @@ fn using_an_old_pointer_depends_on_its_entire_path() {
 }
 
 #[test]
-fn emptying_the_pointer_does_not_renew_the_installation_count() {
+fn the_next_pointer_can_replace_a_full_or_a_moved_receipt() {
     let rows = membership(
         "one_receipt",
         r#"
@@ -280,8 +280,8 @@ fn masked(mut x:i32) ->i32{x+{let p=&mut x; 1}}
     assert_eq!(
         ledger(&rows),
         [
-            ("twice", "Outside"),
-            ("replacement", "Outside"),
+            ("twice", "Inside"),
+            ("replacement", "Inside"),
             ("children", "Inside"),
             ("shadow", "Inside"),
             ("discard", "Outside"),
@@ -289,8 +289,8 @@ fn masked(mut x:i32) ->i32{x+{let p=&mut x; 1}}
         ]
     );
     for r in &rows[0..2] {
-        assert_eq!(r["written"]["Err"]["reason"], "SecondReference");
-        assert!(r["lowered"].get("Err").is_some());
+        assert!(r["written"].get("Ok").is_some());
+        assert!(r["lowered"].get("Ok").is_some());
     }
     assert_eq!(rows[5]["written"]["Err"]["reason"], "ChangedOperand");
 }

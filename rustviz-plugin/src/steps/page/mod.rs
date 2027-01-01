@@ -11,6 +11,7 @@ use super::{
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+mod branch;
 mod describe;
 mod layout;
 mod model;
@@ -36,6 +37,8 @@ pub(super) struct Entry<'a> {
     pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_site: Option<Site>,
 }
 
 // Disjoint blocks can declare functions with the same printed
@@ -109,17 +112,36 @@ pub(super) fn offer<'a>(
             Decision::InternalError => Some(Notice::InternalError),
             Decision::Inside => match (
                 &r.written,
-                r.values
-                    .as_ref()
-                    .and_then(|v| v.as_ref().ok())
-                    .and_then(|p| p.single()),
+                r.values.as_ref().and_then(|v| v.as_ref().ok()),
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
                     bodies.push(drawing::one(r.owner, || {
-                        let mut body = describe::body(file, r.owner, r.heading, f, h);
-                        project::excerpt(file, f, h, &mut body);
-                        describe::divide(h, &mut body);
+                        let mut products = describe::construction::mounts(f, h);
+                        let mut body = match h.single() {
+                            Some(path) => {
+                                let mut b = describe::body(
+                                    file,
+                                    r.owner,
+                                    r.heading,
+                                    f,
+                                    path,
+                                    &branch::Plan::new(file, f, h),
+                                    products.pop().unwrap(),
+                                );
+                                branch::extensions(file, f, path, &mut b);
+                                if let Some(mut request) = project::Request::new(file, f, &b) {
+                                    request.observe(path, &b);
+                                    request.apply(&mut b);
+                                }
+                                describe::divide(path, &mut b);
+                                b
+                            }
+                            None => branch::describe(file, r.owner, r.heading, f, h, products),
+                        };
+                        for gap in body.intervals.iter_mut().flatten() {
+                            gap.anchor();
+                        }
                         Ok(body)
                     })?);
                     None
@@ -140,6 +162,11 @@ pub(super) fn offer<'a>(
             decision,
             drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
+            notice_site: if decision == Decision::Outside {
+                r.obstacle.map(|o| o.site)
+            } else {
+                None
+            },
         });
     }
     let notes = groups

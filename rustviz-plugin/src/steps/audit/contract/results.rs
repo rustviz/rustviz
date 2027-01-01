@@ -1,0 +1,370 @@
+//! Recover each waiting result from its consumer. Its name, type and
+//! source keyword have to agree wherever that consumer is reached.
+use super::*;
+
+#[derive(PartialEq, Eq)]
+pub(in crate::steps::audit) struct ResultPlace {
+    pub(in crate::steps::audit) slot: Slot,
+    pub(in crate::steps::audit) choice: Site,
+    pub(super) keyword: &'static str,
+    pub(super) anchor: Site,
+    kind: Kind,
+    target: written::Place,
+    // A nonempty list witnesses occupancy strictly inside a choice
+    // that starts with the destination empty on every visit.
+    inner: Vec<Site>,
+}
+
+pub(in crate::steps::audit) fn results(
+    file: &File,
+    grid: &Grid,
+    f: &Function,
+    visits: &[Facts<'_>],
+) -> Result<Vec<ResultPlace>> {
+    let mut places = BTreeMap::new();
+    let mut initial = BTreeSet::new();
+    let mut inside = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
+    for h in visits {
+        let mut used = BTreeSet::new();
+        for (i, e) in h.events.iter().enumerate() {
+            let Action::Write {
+                target,
+                input: Input::From(k),
+            } = e.action
+            else {
+                continue;
+            };
+            let Action::Save {
+                choice, ref result, ..
+            } = h.events[k].action
+            else {
+                continue;
+            };
+            let root = h
+                .turns
+                .iter()
+                .find(|t| t.fork.extent == choice)
+                .context("result without choice")?;
+            ensure!(
+                root.start <= k
+                    && k < root.end
+                    && root.end <= i
+                    && target.token.end <= choice.start
+                    && e.row == choice.last
+                    && e.arm_value.is_none()
+                    && used.insert(choice.start),
+                "result outside assignment"
+            );
+            let kind = f.bindings[target.slot].ty.clone();
+            ensure!(
+                kind == *result && !reference(&kind) && kind != Kind::UNIT,
+                "wrong result place"
+            );
+            let keyword = match root.fork.arms[0].label {
+                Label::Case { .. } => "match",
+                Label::Let { .. } | Label::Then => "if",
+                _ => bail!("unknown choice"),
+            };
+            let anchor = grid.control(file, choice.start, root.fork.test.start, keyword)?;
+            // Find the occupant at entry. A move during the expression
+            // cannot undo that witness. Count every inner write too,
+            // even one followed by an immediate move.
+            let mut occupied = false;
+            for event in &h.events[..k] {
+                match event.action {
+                    Action::Enter { slot } if slot == target.slot => occupied = true,
+                    Action::Write { target: p, .. } if p.slot == target.slot => {
+                        if p.token.end <= choice.start {
+                            occupied = true;
+                        } else {
+                            ensure!(
+                                choice.start <= p.token.start && p.token.end <= choice.end,
+                                "write outside choice"
+                            );
+                            inside
+                                .entry(choice.start)
+                                .or_default()
+                                .insert(p.token.start, p.token);
+                        }
+                    }
+                    Action::Read {
+                        source,
+                        mode: Mode::Move,
+                        ..
+                    } if source.slot == target.slot && source.token.end <= choice.start => {
+                        occupied = false
+                    }
+                    _ => {}
+                }
+            }
+            if occupied {
+                initial.insert(choice.start);
+            }
+            let expected = ResultPlace {
+                slot: target.slot,
+                choice,
+                keyword,
+                anchor,
+                kind,
+                target,
+                inner: vec![],
+            };
+            if let Some(prior) = places.get(&choice.start) {
+                ensure!(prior == &expected, "different results on one occurrence");
+            } else {
+                places.insert(choice.start, expected);
+            }
+        }
+    }
+    let mut next = f.bindings.len();
+    for place in places.values_mut() {
+        let start = place.choice.start;
+        if !initial.contains(&start) {
+            if let Some(writes) = inside.remove(&start) {
+                place.inner.extend(writes.into_values());
+            }
+        }
+        if initial.contains(&start) || !place.inner.is_empty() {
+            place.slot = next;
+            next += 1;
+        }
+    }
+    Ok(places.into_values().collect())
+}
+
+pub(super) fn find(places: &[ResultPlace], choice: Site) -> Option<&ResultPlace> {
+    places
+        .binary_search_by_key(&choice.start, |r| r.choice.start)
+        .ok()
+        .map(|i| &places[i])
+        .filter(|r| r.choice == choice)
+}
+
+impl ResultPlace {
+    pub(super) fn column(&self, f: &Function, i: usize) -> Column {
+        let mut label = format!("{} result", self.keyword);
+        if i != 0 {
+            label.push_str(&crate::steps::words::number(i + 1));
+        }
+        let mut title = Sentence::at(
+            Fact::ResultColumn(self.choice.start),
+            Claim::ResultColumn {
+                name: f.bindings[self.target.slot].label.clone(),
+                keyword: self.keyword,
+                still: self.inner.is_empty(),
+            },
+            self.target.token,
+        )
+        .to(Some(self.anchor));
+        title.sites.extend_from_slice(&self.inner);
+        Column {
+            kind: self.kind.clone(),
+            label,
+            title: vec![title],
+            intervals: vec![],
+            scope: None,
+            unsettled: vec![],
+            shadows: vec![],
+            changes: vec![],
+            full: Access::Waiting,
+        }
+    }
+
+    pub(super) fn receive(
+        &self,
+        c: &mut Contract,
+        h: &Facts<'_>,
+        i: Id,
+        seen: &mut BTreeSet<Id>,
+    ) -> Result<()> {
+        let (kind, leaf, source) = supply(c, h, i, seen)?;
+        ensure!(
+            self.kind == *kind && self.anchor.end <= leaf.start && leaf.end <= self.choice.end,
+            "wrong saved value"
+        );
+        if let Some(k) = source {
+            c.use_input(h, k, Destination::Saving(i, self), seen)?;
+        } else {
+            let word =
+                Sentence::event(i, Claim::Provides(kind.clone()), leaf).to(Some(self.anchor));
+            c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
+        }
+        Ok(())
+    }
+
+    pub(super) fn install(
+        &self,
+        c: &mut Contract,
+        h: &Facts<'_>,
+        i: Id,
+        old: Option<Id>,
+    ) -> Result<()> {
+        let Action::Write {
+            target,
+            input: Input::From(k),
+        } = h.events[i].action
+        else {
+            bail!("missing assignment")
+        };
+        let col = &c.columns[self.slot];
+        ensure!(
+            col.changes
+                .last()
+                .is_some_and(|change| change.marks(k) && change.after == Some(Access::Waiting))
+                && h.events[k + 1..i]
+                    .iter()
+                    .all(|e| matches!(e.action, Action::Drop { .. })),
+            "missing or interrupted result"
+        );
+        let row = h.events[i].row;
+        let moves = takes(&self.kind);
+        let claim = Claim::Install {
+            name: c.columns[target.slot].label.clone(),
+            keyword: self.keyword,
+            moved: moves,
+        };
+        let word = Sentence::event(i, claim, target.token).to(Some(self.anchor));
+        if self.slot == target.slot {
+            ensure!(
+                old.is_none() && !col.result(),
+                "result over an existing value"
+            );
+            c.columns[target.slot].install(i, row, word, None);
+            return Ok(());
+        }
+        c.columns[self.slot].close(i, row, vec![word.clone()], None);
+        c.columns[target.slot].install(i, row, word.clone(), old.map(|j| (j, target.token)));
+        ensure!(
+            c.transfers
+                .insert(
+                    i,
+                    Transfer {
+                        row,
+                        from: Subject::Slot(self.slot),
+                        to: Subject::Slot(target.slot),
+                        moves,
+                        word,
+                        sign: vec![],
+                    }
+                )
+                .is_none(),
+            "two installations"
+        );
+        Ok(())
+    }
+}
+
+// A Save has one of the terminal suppliers of 23. Check it before
+// deciding whether this visit owes an arrow or a scalar supply.
+fn supply<'h>(
+    c: &Contract,
+    h: &'h Facts<'_>,
+    i: Id,
+    seen: &mut BTreeSet<Id>,
+) -> Result<(&'h Kind, Site, Option<Id>)> {
+    let e = &h.events[i];
+    let Action::Save {
+        ref input,
+        ref result,
+        choice,
+    } = e.action
+    else {
+        bail!("missing save")
+    };
+    let leaf = e.arm_value.context("which arm supplied this value?")?;
+    ensure!(
+        !reference(result)
+            && result != &Kind::UNIT
+            && choice.start < leaf.start
+            && leaf.end <= choice.end,
+        "wrong result"
+    );
+    if let Input::From(k) = *input {
+        ensure!(k < i && h.events[k].row == e.row, "wrong supplying row");
+        let (kind, source) = match &h.events[k].action {
+            Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
+            Action::Call { path, result, .. } => (result, *path),
+            Action::Build { shape, result, .. } => (result, shape.head),
+            _ => bail!("wrong supplier"),
+        };
+        ensure!(
+            kind == result && leaf.start <= source.start && source.end <= leaf.end,
+            "wrong supplier or type"
+        );
+        Ok((result, leaf, Some(k)))
+    } else {
+        ensure!(scalar(result), "missing whole operand");
+        if let Input::Computed(k) = *input {
+            let (ty, site) = Contract::calculated(h, k, i, seen)?;
+            ensure!(ty == *result && site == leaf, "wrong result of calculation");
+        }
+        Ok((result, leaf, None))
+    }
+}
+
+pub(super) fn argument(
+    c: &mut Contract,
+    h: &Facts<'_>,
+    i: Id,
+    call: Id,
+    seen: &mut BTreeSet<Id>,
+) -> Result<()> {
+    let Action::Save { choice, .. } = h.events[i].action else {
+        bail!("missing argument")
+    };
+    let turn = h
+        .turns
+        .iter()
+        .find(|t| t.fork.extent == choice)
+        .context("no choice for argument")?;
+    let (kind, leaf, source) = supply(c, h, i, seen)?;
+    let arm = turn.fork.arms[turn.arm]
+        .body
+        .context("no arm for argument")?;
+    ensure!(
+        turn.start <= i
+            && i < turn.end
+            && turn.end <= call
+            && seen.insert(i)
+            && arm.start <= leaf.start
+            && leaf.end <= arm.end
+            && c.calls[&call].1.end <= choice.start,
+        "misplaced argument"
+    );
+    if let Some(k) = source {
+        c.use_input(h, k, Destination::Argument(call), seen)?;
+        if matches!(
+            h.events[k].action,
+            Action::Read { .. } | Action::Build { .. }
+        ) {
+            let tr = c
+                .transfers
+                .get_mut(&k)
+                .context("missing argument transfer")?;
+            tr.sign = vec![tr.word.clone()];
+            return Ok(());
+        }
+        if !scalar(kind) {
+            // A forwarded whole result was paid by the inner call.
+            return Ok(());
+        }
+    }
+    let (name, path) = &c.calls[&call];
+    let word = Sentence::event(
+        i,
+        Claim::SuppliesArgument {
+            call: name.clone(),
+            ty: kind.clone(),
+        },
+        leaf,
+    )
+    .to(Some(*path));
+    let sign = FreeSign {
+        call,
+        row: h.events[i].row,
+        consumer: None,
+        word,
+    };
+    ensure!(c.free.insert(i, sign).is_none(), "reused argument sign");
+    Ok(())
+}

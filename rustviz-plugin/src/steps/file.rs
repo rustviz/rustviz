@@ -320,6 +320,25 @@ impl Listing {
         })
     }
 
+    // Parentheses belong to an expression span. Locate the keyword
+    // itself in the small interval left by its two neighbours.
+    pub fn keyword(&self, mut start: usize, end: usize, name: &str) -> Option<Site> {
+        for t in tokenize(self.text.get(start..end)?, FrontmatterAllowed::No) {
+            let next = start + t.len as usize;
+            if t.kind == K::Ident && &self.text[start..next] == name {
+                let line = self.line(start);
+                return Some(Site {
+                    start,
+                    end: next,
+                    first: line,
+                    last: line,
+                });
+            }
+            start = next;
+        }
+        None
+    }
+
     pub fn snippet(&self, s: Site) -> &str {
         &self.text[s.start..s.end]
     }
@@ -414,4 +433,44 @@ fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
             ));
         }
     });
+}
+
+#[test]
+fn each_statement_must_end_at_its_own_last_token() {
+    use written::{Action, Form};
+    for (source, name) in [("21/braces", "ready"), ("21/positions", "after")] {
+        compiler_test::with_compiler(source, move |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let mut f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let Action::Evaluate(e) = &mut f.body.statements[0].action else {
+                panic!()
+            };
+            let Form::Choose { arms, .. } = &mut e.form else {
+                panic!()
+            };
+            let Form::Block(inner) = &mut arms[0].body.as_mut().unwrap().form else {
+                panic!()
+            };
+            // Count the space all the way to the right brace as part
+            // of the statement. Only the first version loses a break.
+            let s = &mut inner.statements[0];
+            assert!(s.site.end < inner.block.end - 1);
+            assert_eq!(s.complete.last < inner.block.last, name == "ready");
+            s.site.end = inner.block.end - 1;
+            s.site.last = inner.block.last;
+            s.complete = s.site;
+            let history = values::evaluate(&f).unwrap();
+            assert!(matches!(
+                replay::check(tcx, &file, def, &f, &history, &program),
+                Err(replay::Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        });
+    }
 }

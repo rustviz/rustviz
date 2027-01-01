@@ -212,11 +212,13 @@ fn diagnostics_belong_to_the_program_irrespective_of_what_gets_drawn() {
     );
     // The compiler applies the actual lint levels and expectations.
     for level in ["allow", "expect"] {
-        let src = format!("#![deny(unfulfilled_lint_expectations)]\n#[{level}(unconditional_panic)]\nfn bad() -> i32 {{ if true {{}} 1/0 }}\nfn main() {{ let n = bad(); }}");
-        fs::write(&input, src).unwrap();
-        let output = success(run(root, &[]));
-        let p: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(p["inventory"][0]["drawn"], false);
-        assert_eq!(p["inventory"][1]["drawn"], true);
+        for (choice, drawn) in [("if true {}", true), ("match true { _b => () }", false)] {
+            let src = format!("#![deny(unfulfilled_lint_expectations)]\n#[{level}(unconditional_panic)]\nfn bad() -> i32 {{ {choice} 1/0 }}\nfn main() {{ let n = bad(); }}");
+            fs::write(&input, src).unwrap();
+            let output = success(run(root, &[]));
+            let p: Value = serde_json::from_slice(&output.stdout).unwrap();
+            assert_eq!(p["inventory"][0]["drawn"], drawn);
+            assert_eq!(p["inventory"][1]["drawn"], true);
+        }
     }
 }

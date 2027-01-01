@@ -87,7 +87,8 @@ impl Book<'_> {
             };
             let s = source.slot;
             let name = f.bindings[s].label.clone();
-            let until = self.until[&k];
+            let use_at = end.last().expect("straight loan");
+            let until = end.demand(&h.turns).0;
             let what = if access.kind == BorrowKind::Reserved {
                 let Destination::Argument(call) = self.to[k] else {
                     unreachable!()
@@ -110,7 +111,7 @@ impl Book<'_> {
             .also(last_use(f, h, until));
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
-                end: match end.by {
+                end: match use_at.by {
                     Holder::Storage { slot, .. } => Fact::End(slot),
                     _ => Fact::Release(index),
                 },
@@ -119,13 +120,20 @@ impl Book<'_> {
             });
         }
         for (&id, r) in &h.shared.references {
-            if let Some(loss) = r.lost {
+            if let Some(loss) = self.losses.get(&id) {
                 let s = r.slot;
                 let b = &f.bindings[s];
-                let (_, cause, row, _, sites) = self.conflict(id, loss);
+                let sites = [
+                    f.bindings[loss.source.slot].token,
+                    loss.source.token,
+                    loss.site,
+                ];
                 let word = Word::new(
                     Fact::Between(s, id),
-                    Claim::Between(b.label.clone(), Stretch::Conflict(cause, row)),
+                    Claim::Between(
+                        b.label.clone(),
+                        Stretch::Conflict(loss.cause.clone(), loss.line),
+                    ),
                     b.token,
                 );
                 self.body.columns[s].inside.conflict =

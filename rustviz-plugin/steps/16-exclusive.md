@@ -64,9 +64,11 @@ an installation fills the root and records an initialization index.
 A move or retained drop empties it and leaves the initialization
 witness. A replacement fills it again. Storage death removes the
 contents and clears the initialization set for that local. Compare
-occupancy and the latest witness before every primary effect,
-including at silent points. This argument is per activation of
-storage on a chain. A pointer dereference in a borrow cannot move
+occupancy and every initialization index before each primary
+effect, including at silent points, and on each successful edge.
+This argument is per activation of storage on a chain. See
+[the join lemma](21-if.md) for the general check, of which this
+is the singleton case. A pointer dereference in a borrow cannot move
 from either root. Check the [retained drops](13-wholes.md) separately.
 
 **The public issue and the loan that activates can be different.**

@@ -73,6 +73,7 @@
   padding: 0;
 }
 .rv-key p { margin: 0; }
+.rv-key p + p { margin-top: 6px; }
 .rv-key dl {
   display: grid;
   grid-template-columns: 64px minmax(0, 1fr);
@@ -100,7 +101,10 @@
 /* Keep the borrowed dot in the same place and colour in all four samples. */
 .rv-key .rv-key-back { flex-direction: column; gap: 0; }
 .rv-key .rv-key-back svg { height: 20px; }
-.rv-key svg[data-sample="build"] { height: 32px; }
+.rv-key svg[data-sample="build"],
+.rv-key svg[data-sample="result"] { height: 32px; }
+.rv-key svg[data-sample="split"] { width: 60px; height: 62px; }
+.rv-key svg[data-sample="control"] { --ink: var(--rv-arrow); width: 60px; height: 42px; }
 .rv-key dt:not(.rv-key-back) svg + svg { --ink: var(--rv-c12); }
 .rv-key ul { margin: 6px 0 0; padding-left: 1.3em; }
 .rv-key li + li { margin-top: 5px; }
@@ -140,11 +144,13 @@
     width: auto;
     max-height: none;
     overflow: visible;
-    margin: 1em auto;
+    margin: .5em auto;
     border: 1px solid #888;
     box-shadow: none;
     break-inside: avoid;
     font-size: 11pt;
+    line-height: 1.2;
+    padding: 0 12px 6px;
     --rv-bg: white;
     --rv-arrow: black;
     --rv-drop-notch: white;
@@ -153,6 +159,26 @@
   }
   .rv-key, .rv-key code { color: black; background: white; }
   .rv-key code { padding: 0; }
-  .rv-key-title { position: static; }
+  .rv-key p, .rv-key ul { line-height: inherit; }
+  .rv-key-title { position: static; padding-block: 6px 4px; }
+  .rv-key dl { margin-block: 4px; }
+  .rv-key dd { padding-block: 1px; }
+  .rv-key dt { padding-block: 1px; }
+  /* Keep the screen scale. On short rows trim the whitespace around
+     dots and arrows and show a shorter length of each vertical line. */
+  .rv-key dt:has(
+    [data-sample="full_privilege"], [data-sample="partial_privilege"],
+    [data-sample="hidden"], [data-sample="full_privilege_uninit"], [data-sample="faded"],
+    [data-sample="dot"], [data-sample="move"], [data-sample="copy"],
+    [data-sample="borrow"], [data-sample="borrow_mut"],
+    [data-sample="drop"], [data-sample="possible"]
+  ) {
+    contain: size;
+    overflow: clip;
+    min-height: 20px;
+    margin-block: 1px;
+    padding: 0;
+  }
+  .rv-key li + li { margin-top: 2px; }
   .rv-key dd, .rv-key li { break-inside: avoid; }
 }

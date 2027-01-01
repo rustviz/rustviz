@@ -1,4 +1,4 @@
-//! Source prediction. Each pointer has a unique supplier. Its use
+//! Source prediction. Each receipt has a unique supplier. Its use
 //! requires every issue on that path, even beyond an intervening
 //! base's last use. A possible extra use asks a different question.
 use super::{Check, Error, Function, Kind};
@@ -31,19 +31,20 @@ impl Conflicts {
     }
 }
 
-pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<Shared> {
+pub(super) type Hits = BTreeMap<Id, (Id, Loss)>;
+
+pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<(Shared, Hits)> {
     let mut shared = Shared::default();
     if !f.bindings.iter().any(|b| b.ty.is_reference())
         && !events.iter().any(|e| matches!(e.action, Borrow { .. }))
     {
-        return Ok(shared);
+        return Ok((shared, Hits::new()));
     }
     let mut latest = vec![None; f.bindings.len()];
+    let mut replaced = BTreeMap::new();
     let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
-    let mut final_use = BTreeMap::new();
-    let mut retired = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
         let (slot, receipt) = match &e.action {
             Borrow {
@@ -98,10 +99,6 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     let Some(&Origin::Issue(issue)) = operands.get(&operand) else {
                         continue;
                     };
-                    let by = Holder::Argument {
-                        operand,
-                        call: *call,
-                    };
                     let mut through = None;
                     if let Borrow {
                         source,
@@ -131,9 +128,6 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         through,
                     };
                     shared.arguments.insert(operand, waiting);
-                    for k in shared.kept(waiting) {
-                        final_use.insert(k, (id, by));
-                    }
                 }
                 continue;
             }
@@ -153,14 +147,21 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 ..
             } => {
                 let slot = *slot;
-                if latest[slot].replace(id).is_some() {
-                    if f.bindings[slot].ty.is_reference() || f.bindings[slot].ty.needs_drop() {
-                        return Err(Error::Carrier);
-                    }
-                    pending[slot].access(&mut losses, id, Loss::Replace(id));
-                }
+                let old = latest[slot].replace(id);
                 if !f.bindings[slot].ty.is_reference() {
+                    if old.is_some() {
+                        if f.bindings[slot].ty.needs_drop() {
+                            return Err(Error::Carrier);
+                        }
+                        pending[slot].access(&mut losses, id, Loss::Replace(id));
+                    }
                     continue;
+                }
+                // Assignment to the pointer is shallow. Future
+                // accesses through it concern a different base.
+                pending[slot] = Conflicts::default();
+                if let Some(prior) = old {
+                    replaced.insert(prior, id);
                 }
                 let origin = match e.action {
                     Enter { .. } => Origin::Parameter(slot),
@@ -190,7 +191,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         }
                         Loss::Move(id)
                     }
-                    Mode::Copy | Mode::Share => Loss::Read(id),
+                    Mode::Copy | Mode::Share | Mode::Discriminant => Loss::Read(id),
                     Mode::Update => Loss::Update(id + 2), // one primitive update, paid at its store
                 };
                 pending[slot].access(&mut losses, id, loss);
@@ -214,6 +215,16 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 pending[source.slot].access(&mut losses, id, loss);
                 (source.slot, *receipt)
             }
+            Mention {
+                source,
+                former: Some(r),
+                ..
+            }
+            | Mention {
+                source,
+                receipt: Some(r),
+                ..
+            } if shared.references.contains_key(r) => (source.slot, *r),
             Store {
                 target, receipt, ..
             }
@@ -222,37 +233,13 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 (target.slot, *receipt)
             }
             Inspect { slot, receipt } => (*slot, *receipt),
-            Retire { slot } => {
-                retired.insert(*slot, id);
-                continue;
-            }
             _ => continue,
         };
         let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
         if r.slot != slot {
             return Err(Error::Carrier);
         }
-        if let Origin::Issue(head) = r.origin {
-            for issue in shared.lineage(head) {
-                final_use.insert(issue, (id, Holder::Named { slot, receipt }));
-            }
-        }
     }
-    if final_use.keys().ne(shared.loans.keys()) {
-        return Err(Error::Carrier);
-    }
-    // Cap each issue independently. Leaving the parent pointer's
-    // storage does not sever an ancestor's link to a surviving child.
-    for (issue, (mut after, mut by)) in final_use {
-        let slot = shared.loans[&issue].owner;
-        if let Some(&end) = retired.get(&slot).filter(|&&end| end < after) {
-            by = Holder::Storage { slot, last: after };
-            after = end;
-        }
-        shared.ends.push(LoanEnd { issue, after, by });
-    }
-    shared.ends.sort_by_key(|end| (end.after, end.issue));
-
     let mut ends = vec![events.len(); latest.len()];
     for c in closes {
         for &s in &c.slots {
@@ -264,19 +251,23 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     // each link, including the death of a direct owner.
     let mut barriers = vec![];
     for (&id, r) in &shared.references {
-        let Origin::Issue(head) = r.origin else {
-            continue;
+        let until = if let Some(&at) = replaced.get(&id) {
+            at
+        } else if latest[r.slot] == Some(id) {
+            ends[r.slot]
+        } else {
+            continue; // consumed by a move
         };
-        if latest[r.slot] != Some(id) {
-            continue;
-        }
         let obstacle = shared
-            .lineage(head)
+            .obligations(r.origin)
+            .into_iter()
+            .rev()
             .filter_map(|k| {
                 let owner = shared.loans[&k].owner;
                 if let Some(&(at, cause)) = losses.get(&k) {
-                    (at < ends[r.slot]).then_some(((at, true), k, cause))
+                    (at < until).then_some(((at, true), k, cause))
                 } else if !f.bindings[owner].ty.is_reference()
+                    && ends[owner] <= until
                     && f.bindings[owner].scope.end < f.bindings[r.slot].scope.end
                 {
                     Some(((ends[owner], false), k, Loss::Close(owner)))
@@ -296,30 +287,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             .unwrap()
             .obstruct(issue, cause);
     }
-    Ok(shared)
-}
-
-// Follow suppliers even when an intermediate pointer was moved
-// or its name is no longer in scope. Shared inputs need not be
-// distinct. No mutable target can alias another input in use.
-fn referent(shared: &Shared, mut receipt: Id) -> Check<usize> {
-    loop {
-        let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
-        match r.origin {
-            Origin::Parameter(s) => return Ok(s),
-            Origin::Literal => return Err(Error::Carrier),
-            Origin::Issue(k) => {
-                let loan = &shared.loans[&k];
-                if !shared.references.contains_key(&loan.receipt) {
-                    return Ok(loan.owner);
-                }
-                if loan.receipt >= receipt {
-                    return Err(Error::Carrier);
-                }
-                receipt = loan.receipt
-            }
-        }
-    }
+    Ok((shared, losses))
 }
 
 // A slot receipt answers "is it initialized?". A different history
@@ -335,13 +303,12 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
             })
         };
         match &e.action {
-            Enter { slot }
-            | Write {
-                target: Place { slot, .. },
-                ..
-            } => versions[*slot] = Some(id),
+            Enter { slot } => versions[*slot] = Some(id),
+            Write { target, .. } if !f.bindings[target.slot].ty.is_reference() => {
+                versions[target.slot] = Some(id)
+            }
             Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
-                let root = referent(shared, *receipt)?;
+                let root = shared.referent(*receipt).ok_or(Error::Carrier)?;
                 shared.contents.insert(id, at(root)?);
                 if matches!(e.action, Store { .. }) {
                     versions[root] = Some(id);
@@ -358,7 +325,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             access,
                         } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
                             if access.through {
-                                referent(shared, receipt)?
+                                shared.referent(receipt).ok_or(Error::Carrier)?
                             } else {
                                 source.slot
                             }
@@ -368,7 +335,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             receipt,
                             mode: Mode::Move,
                         } if f.bindings[source.slot].ty.is_mutable_reference() => {
-                            referent(shared, receipt)?
+                            shared.referent(receipt).ok_or(Error::Carrier)?
                         }
                         _ => continue,
                     };
@@ -399,7 +366,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 if !matches!(
                     e.action,
                     Read {
-                        mode: Mode::Copy | Mode::Update,
+                        mode: Mode::Copy | Mode::Discriminant | Mode::Update,
                         ..
                     }
                 ) {

@@ -1,7 +1,10 @@
 //! Place each body once. A row starts with one track. Append one if a
 //! transfer cannot share its height with the previous marks. We never
 //! reconsider a placed body or search among earlier tracks.
+mod flow;
 use super::{model::*, *};
+use branch::Ways;
+pub(super) use flow::Junction;
 use std::ops::Bound::Excluded;
 use unicode_width::UnicodeWidthStr;
 
@@ -46,6 +49,8 @@ pub(super) struct Row {
     pub first: usize,
     pub last: usize,
     header: bool,
+    fork: bool,
+    paired: bool,
     bands: Vec<Band>,
 }
 
@@ -95,7 +100,16 @@ impl Row {
         let mut below = None;
         for b in &mut self.bands {
             if let Some(last) = below {
-                let floor = if b.wide_before { 28 } else { 22 };
+                // A fork can reserve whole tracks inside a long slope.
+                // The diagonal tips of a paired return also need the
+                // full pitch above and below their common stem.
+                let floor = if self.fork || self.paired {
+                    PITCH
+                } else if b.wide_before {
+                    28
+                } else {
+                    22
+                };
                 height += floor.max(2 * ((last + b.up) / 2 + 1));
             }
             b.offset = height;
@@ -106,13 +120,20 @@ impl Row {
 }
 
 pub(super) struct At<T> {
+    pub ways: Ways,
     pub x: usize,
     pub y: usize,
     pub row: usize,
     pub item: T,
 }
 
+enum Connection {
+    Scope,
+    Link(bool),
+}
+
 pub(super) enum Purpose {
+    Rail(bool),
     Answer(Interval),
     Scope,
     Connection {
@@ -123,7 +144,83 @@ pub(super) enum Purpose {
     },
 }
 
+// Between changes the next row can start before the action
+// marked above it. Take the union of those intervals, including
+// rows belonging to another alternative on a parallel leg.
+struct Connections {
+    delayed: Vec<(usize, usize)>,
+    // The declaration phase and the final track of that row.
+    declaration: Option<(usize, usize, usize)>,
+}
+
+impl Connections {
+    fn new(
+        rows: &[Row],
+        mut spans: Vec<(usize, usize)>,
+        declaration: Option<(usize, usize)>,
+    ) -> Self {
+        spans.sort_unstable();
+        let mut joined: Vec<(usize, usize)> = vec![];
+        for (mark, change) in spans {
+            let (a, b) = (rows[mark].last, rows[change.min(rows.len() - 1)].last);
+            match joined.last_mut() {
+                _ if b <= a => (),
+                Some((_, end)) if a <= *end => *end = b.max(*end),
+                _ => joined.push((a, b)),
+            }
+        }
+        Self {
+            delayed: joined,
+            declaration: declaration.map(|(first, last)| {
+                (
+                    first,
+                    last,
+                    rows[rows.partition_point(|r| r.last < last)].last,
+                )
+            }),
+        }
+    }
+
+    // From the last track of the row of the upper stop to the
+    // lower stop, sample rows a+1 through b. A cut to make room
+    // for an answer limits the stroke, never the candidate rows.
+    fn next(
+        &self,
+        start: usize,
+        limit: usize,
+        mut above: usize,
+        mut below: usize,
+    ) -> (usize, Connection) {
+        if let Some((first, last, row_end)) = self.declaration {
+            if start < first {
+                return (limit.min(below).min(first), Connection::Scope);
+            }
+            // The semicolon has no track. Its two stops are on
+            // the same row, even when a lower ring lies between.
+            above = above.max(row_end);
+            if start < last {
+                below = below.min(last);
+            }
+        }
+        let end = limit.min(below);
+        if below <= above {
+            return (end, Connection::Link(false));
+        }
+        let at = start.max(above);
+        let next = self.delayed.partition_point(|&(_, b)| b <= at);
+        match self.delayed.get(next) {
+            Some(&(from, to)) if from <= at => (end.min(to), Connection::Link(false)),
+            next => (
+                next.map_or(end, |&(from, _)| end.min(from)),
+                Connection::Link(true),
+            ),
+        }
+    }
+}
+
 pub(super) struct Stroke {
+    pub x: usize,
+    pub ways: Ways,
     pub slot: Slot,
     pub start: usize,
     pub end: usize,
@@ -135,6 +232,13 @@ pub(super) struct Route {
     pub arrow: Arrow,
     pub start: usize,
     pub end: usize,
+    // Upper or lower tip at one returning call.
+    upper: Option<bool>,
+}
+
+pub(super) struct Stem {
+    pub from: Port,
+    pub word: Word,
 }
 
 pub(super) struct Figure {
@@ -145,6 +249,8 @@ pub(super) struct Figure {
     pub arrows: Vec<At<Route>>,
     pub signs: Vec<At<Sign>>,
     pub lines: Vec<Stroke>,
+    pub junctions: Vec<Junction>,
+    pub stems: Vec<At<Stem>>,
 }
 
 pub(super) struct Scene {
@@ -158,6 +264,7 @@ struct Plan {
     body: Body,
     x: Vec<usize>,
     rows: BTreeMap<usize, Vec<Track>>,
+    links: Option<flow::Links>,
 }
 
 #[derive(Default)]
@@ -165,6 +272,7 @@ struct Track {
     // The next track, even an otherwise empty one, lies across
     // this inline edit from us.
     edit_after: Option<usize>,
+    ways: Ways,
     closed: bool,
     spans: BTreeMap<usize, usize>,
     dots: BTreeMap<usize, Dot>,
@@ -206,6 +314,7 @@ impl Route {
             arrow: a,
             start,
             end,
+            upper: None,
         }
     }
 
@@ -219,7 +328,10 @@ impl Route {
 
     pub fn points(&self, y: usize) -> Vec<(usize, usize)> {
         let (a, b) = (self.start, self.end);
-        if a == b {
+        if let Some(upper) = self.upper {
+            let at = if upper { y + PITCH - 5 } else { y + 5 - PITCH };
+            vec![(a - 5, at), (a - PITCH, y), (b + 6, y)]
+        } else if a == b {
             vec![
                 (a - 4, y - 3),
                 (a - 15, y - 10),
@@ -255,10 +367,16 @@ impl Track {
     // a saved copy before a second access on the same source line.
     fn separate(dots: &[Dot]) -> bool {
         dots.iter().any(|d| d.through)
-            || dots
-                .iter()
-                .flat_map(|d| &d.words)
-                .any(|w| matches!(w.fact, Fact::Release(_) | Fact::Storage(..)))
+            || dots.iter().flat_map(|d| &d.words).any(|w| {
+                matches!(
+                    w.fact,
+                    Fact::Release(_)
+                        | Fact::ReleaseAt(..)
+                        | Fact::Storage(..)
+                        | Fact::StorageAt(..)
+                        | Fact::StorageOn(..)
+                )
+            })
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
@@ -342,41 +460,73 @@ impl Track {
     }
 }
 
+// A sign needs room beside the *lane it belongs to*, including
+// on a branch of the outermost column. A group of result signs
+// can extend still farther to the right.
+#[derive(Clone, Copy)]
+struct Room {
+    side: usize,
+    extra: usize,
+}
+
+impl Room {
+    const MIN: Self = Self { side: 52, extra: 0 };
+
+    fn include(all: &mut [Self], m: &Moment) {
+        use Port::*;
+        let Some(a) = &m.arrow else { return };
+        if let (Column(s), p @ (Build(..) | Function(_)))
+        | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
+        {
+            all[s].side = all[s].side.max(arm(p, a) + radius(p) + 4);
+        }
+        if let (Function(_), Column(s)) = (a.from, a.to) {
+            all[s].extra = all[s].extra.max((m.signs.len() - 1) * NEXT_SIGN);
+        }
+    }
+
+    fn half(&self, col: &Column) -> usize {
+        // Allow a 16px cell for bold fallback fonts at 14px.
+        (8 * col.label.width() + 4).max(self.side)
+    }
+}
+
+fn divide(tracks: &mut Vec<Track>, byte: usize) {
+    if tracks.is_empty() {
+        tracks.push(Track::default());
+    }
+    tracks.last_mut().unwrap().edit_after = Some(byte);
+    tracks.push(Track::default());
+}
+
+impl Interval {
+    fn span(&self, rows: &[Row], edits: &Edits) -> (usize, usize) {
+        match self.inline {
+            Some(p) => edits[&p],
+            None => (rows[self.first - 1].last, rows[self.last].first),
+        }
+    }
+}
+
 impl Plan {
     fn build(mut body: Body, rows: &mut [Row], left: usize) -> (Self, usize) {
+        if body.branches.is_some() {
+            return flow::arrange(body, rows, left);
+        }
         let mut right = left;
         let mut x = vec![];
-        // A same-row argument stands to the right of the consuming
-        // call's result sign. Reserve the largest group in each column.
-        let mut extra = vec![0; body.columns.len()];
-        let mut arms = vec![52; body.columns.len()];
+        let mut space = vec![Room::MIN; body.columns.len()];
         for m in &body.moments {
-            if let Some(a) = &m.arrow {
-                use Port::*;
-                if let (Column(s), p @ (Build(..) | Function(_)))
-                | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
-                {
-                    arms[s] = arms[s].max(arm(p, a) + radius(p) + 4);
-                }
-            }
-            if let Some(Arrow {
-                from: Port::Function(_),
-                to: Port::Column(s),
-                ..
-            }) = &m.arrow
-            {
-                extra[*s] = extra[*s].max((m.signs.len() - 1) * NEXT_SIGN);
-            }
+            Room::include(&mut space, m);
         }
-        for (slot, ((col, pad), space)) in body.columns.iter().zip(extra).zip(arms).enumerate() {
+        for (slot, (col, room)) in body.columns.iter().zip(space).enumerate() {
             if body.omitted.contains(&slot) {
                 x.push(0);
                 continue;
             }
-            // Allow a 16px cell for bold fallback fonts at 14px.
-            let half = (8 * col.label.width() + 4).max(space);
+            let half = room.half(col);
             x.push(right + half);
-            right += 2 * half + pad;
+            right += 2 * half + room.extra;
         }
         let end = right;
         rows[body.top].header |= right > left;
@@ -386,15 +536,16 @@ impl Plan {
         let mut moments = std::mem::take(&mut body.moments).into_iter();
         for i in 0..=moments.len() {
             while let Some(edit) = edits.next_if(|d| d.before == i) {
-                let tracks = bands.entry(edit.row).or_default();
-                if tracks.is_empty() {
-                    tracks.push(Track::default());
-                }
-                tracks.last_mut().unwrap().edit_after = Some(edit.byte);
-                tracks.push(Track::default());
+                divide(bands.entry(edit.row).or_default(), edit.byte);
             }
             let Some(m) = moments.next() else { break };
             let single = m.construction();
+            // After a loss, start the new value on a separate
+            // track even if the cause was on a different column.
+            let resume = m.dots.iter().any(|d| {
+                d.install
+                    .is_some_and(|id| body.columns[d.slot].invalid.range(..id).next().is_some())
+            });
             let edge = extras.entry(m.row).or_insert(end);
             let route = m.arrow.map(|a| Route::new(a, &x, edge));
             if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
@@ -403,7 +554,7 @@ impl Plan {
             let tracks = bands.entry(m.row).or_default();
             if tracks.last().is_none_or(|t| {
                 (!t.dots.is_empty() || !t.arrows.is_empty() || !t.signs.is_empty())
-                    && (single || t.busy(&m.dots, route.as_ref(), &x))
+                    && (single || resume || t.busy(&m.dots, route.as_ref(), &x))
             }) {
                 tracks.push(Track::default());
             }
@@ -412,7 +563,21 @@ impl Plan {
             track.add(m.dots, route, m.signs, &x, edge);
             right = right.max(*edge);
         }
-        for (&row, tracks) in &bands {
+        (
+            Self {
+                body,
+                x,
+                rows: bands,
+                links: None,
+            },
+            right,
+        )
+    }
+
+    // Use the same envelopes for ordinary events in either
+    // drawing, including dots in the lanes of different arms.
+    fn fit(&self, rows: &mut [Row]) {
+        for (&row, tracks) in &self.rows {
             for (index, t) in tracks.iter().enumerate() {
                 // Leave at least 16 px of each new target clear of
                 // a pair of consecutive dots on the same column.
@@ -420,17 +585,10 @@ impl Plan {
                     && t.dots
                         .keys()
                         .any(|x| tracks[index - 1].dots.contains_key(x));
+                rows[row].paired |= t.arrows.iter().any(|a| a.upper.is_some());
                 rows[row].fit(index, t, pair);
             }
         }
-        (
-            Self {
-                body,
-                x,
-                rows: bands,
-            },
-            right,
-        )
     }
 
     fn finish(self, rows: &[Row]) -> Figure {
@@ -442,6 +600,8 @@ impl Plan {
             arrows: vec![],
             signs: vec![],
             lines: vec![],
+            junctions: vec![],
+            stems: vec![],
         };
         let mut edits = BTreeMap::new();
         for (row, tracks) in self.rows {
@@ -452,13 +612,26 @@ impl Plan {
                     edits.insert(byte, (y, next));
                 }
                 for (x, item) in t.dots {
-                    fig.dots.push(At { x, y, row, item });
+                    fig.dots.push(At {
+                        x,
+                        y,
+                        row,
+                        item,
+                        ways: t.ways,
+                    });
                 }
                 for (x, item) in t.signs {
-                    fig.signs.push(At { x, y, row, item });
+                    fig.signs.push(At {
+                        x,
+                        y,
+                        row,
+                        item,
+                        ways: t.ways,
+                    });
                 }
                 for item in t.arrows {
                     fig.arrows.push(At {
+                        ways: t.ways,
                         x: item.start,
                         y,
                         row,
@@ -467,7 +640,10 @@ impl Plan {
                 }
             }
         }
-        fig.connect(rows, &edits);
+        match self.links {
+            Some(links) => links.draw(&mut fig, rows, &edits),
+            None => fig.connect(rows, &edits),
+        }
         fig
     }
 }
@@ -517,7 +693,68 @@ impl Inside {
     }
 }
 
+type Edits = BTreeMap<usize, (usize, usize)>;
+
+// A statement boundary can split the tracks of a source row.
+fn phase(site: Site, rows: &[Row], edits: &Edits) -> (usize, usize) {
+    let r = &rows[site.last];
+    let first = edits
+        .range(..site.end)
+        .next_back()
+        .map_or(r.first, |(_, &(_, b))| r.first.max(b));
+    let last = edits
+        .range(site.end..)
+        .next()
+        .map_or(r.last, |(_, &(a, _))| r.last.min(a));
+    (first, last)
+}
+
 impl Figure {
+    // A declaration can first appear on more than one leg. A
+    // single early appearance suffices to put its final row on
+    // the column, including the continuation below a join.
+    fn declarations(&self, rows: &[Row], edits: &Edits) -> Vec<Option<(usize, usize)>> {
+        let mut dates = vec![None; self.body.columns.len()];
+        for dot in &self.dots {
+            let s = dot.item.slot;
+            if let Some((site, _)) = &self.body.columns[s].scope {
+                let span = phase(*site, rows, edits);
+                if dot.y < span.0 {
+                    dates[s] = Some(span);
+                }
+            }
+        }
+        dates
+    }
+
+    // A semicolon or brace can change the selected binding without
+    // a dot on this column. Only its row is known. Stop on both
+    // edges, even if the spelling is lost and regained on one row.
+    fn switches(&mut self, rows: &[Row], edits: &Edits) -> Vec<BTreeMap<usize, bool>> {
+        let mut result = vec![];
+        for col in &mut self.body.columns {
+            let mut changes = BTreeMap::new();
+            let mut switch = |site: Site, hide| {
+                let (first, last) = phase(site, rows, edits);
+                changes.insert(first, false);
+                changes.insert(last, hide);
+            };
+            // On one row a temporary shadow ends before a
+            // permanent one starts.
+            col.hidden.sort_unstable_by_key(|&(start, end)| {
+                (start.end, end.map_or(usize::MAX, |s| s.end))
+            });
+            for &(start, end) in &col.hidden {
+                switch(start, true);
+                if let Some(row) = end {
+                    switch(row, false);
+                }
+            }
+            result.push(changes);
+        }
+        result
+    }
+
     // Independently for each column, merge the sorted dots with the
     // disjoint insertion intervals. The line has full ink there and
     // above any other row where the changes drawn so far are just
@@ -525,97 +762,28 @@ impl Figure {
     // precede the end of its let, in which case stop the scope
     // explanation at the first track of the last row.
     fn connect(&mut self, rows: &[Row], edits: &BTreeMap<usize, (usize, usize)>) {
-        // Locate the phase containing a terminator. Intervening
-        // statements can make the phase narrower than the row.
-        let phase = |site: Site| {
-            let r = &rows[site.last];
-            let first = edits
-                .range(..site.end)
-                .next_back()
-                .map_or(r.first, |(_, &(_, b))| r.first.max(b));
-            let last = edits
-                .range(site.end..)
-                .next()
-                .map_or(r.last, |(_, &(a, _))| r.last.min(a));
-            (first, last)
-        };
         let mut next: Vec<_> = std::mem::take(&mut self.body.intervals)
             .into_iter()
             .map(|v| v.into_iter().peekable())
             .collect();
+        let declarations = self.declarations(rows, edits);
         let mut dates = BTreeMap::new();
-        let mut first = vec![usize::MAX; self.x.len()];
         for dot in &self.dots {
-            let slot = dot.item.slot;
-            first[slot] = first[slot].min(dot.y);
-            if let Some(k) = dot.item.install {
-                dates.insert(Fact::Event(k), dot.y);
-            }
-            // The triangle dates the drop even when the single
-            // receipt caption also describes the arriving value.
-            if let Some(id) = dot.item.drop {
-                dates.insert(Fact::Event(id), dot.y);
-            }
-            for word in &dot.item.words {
-                dates.insert(word.fact, dot.y);
-                if let Fact::Direct(issue, end) = word.fact {
-                    dates.insert(Fact::Event(issue), dot.y);
-                    dates.insert(Fact::Release(end), dot.y);
-                }
+            for fact in dot.item.dates() {
+                dates.insert(fact, dot.y);
             }
         }
-        // A semicolon or brace can change the selected binding without
-        // a dot on this column. Stop on both sides of the phase
-        // containing the change, even if the spelling is restored.
         let mut switches: Vec<_> = self
-            .body
-            .columns
-            .iter_mut()
-            .zip(first)
-            .map(|(col, first)| {
-                let mut changes = BTreeMap::new();
-                let mut switch = |site, hide| {
-                    let (first, last) = phase(site);
-                    changes.insert(first, false);
-                    changes.insert(last, hide);
-                };
-                if let Some((decl, _)) = &col.scope {
-                    if first < phase(*decl).0 {
-                        switch(*decl, false);
-                    }
-                }
-                // On one row a temporary shadow ends before a
-                // permanent one starts.
-                col.hidden.sort_unstable_by_key(|&(start, end)| {
-                    (start.end, end.map_or(usize::MAX, |s| s.end))
-                });
-                for &(start, end) in &col.hidden {
-                    switch(start, true);
-                    if let Some(row) = end {
-                        switch(row, false);
-                    }
-                }
-                changes.into_iter().peekable()
-            })
+            .switches(rows, edits)
+            .into_iter()
+            .map(|changes| changes.into_iter().peekable())
             .collect();
-        // Join the rows between each early or late dot and its change.
-        let doubts: Vec<Vec<(usize, usize)>> = self
+        let doubts: Vec<_> = self
             .body
             .columns
             .iter_mut()
-            .map(|col| {
-                let mut joined: Vec<(usize, usize)> = vec![];
-                col.unsettled.sort_unstable();
-                for &(mark, change) in &col.unsettled {
-                    let (from, to) = (rows[mark].last, rows[change.min(rows.len() - 1)].last);
-                    match joined.last_mut() {
-                        _ if to <= from => (),
-                        Some((_, end)) if from <= *end => *end = to.max(*end),
-                        _ => joined.push((from, to)),
-                    }
-                }
-                joined
-            })
+            .zip(declarations)
+            .map(|(col, decl)| Connections::new(rows, std::mem::take(&mut col.unsettled), decl))
             .collect();
         // Repeated inputs can force the last argument lower than
         // the direct borrow, even on another column.
@@ -627,6 +795,9 @@ impl Figure {
             }
         }
         let mut hidden = vec![false; self.x.len()];
+        // A loss does not affect a later value of the same
+        // binding. Restart the search at each installation.
+        let mut invalid = vec![usize::MAX; self.x.len()];
         let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
@@ -636,14 +807,9 @@ impl Figure {
                     .range((Excluded(start), Excluded(dot.y)))
                     .next()
                     .copied();
-                let invalid = self.body.columns[slot]
-                    .invalid
-                    .map(|fact| dates[&fact])
-                    .unwrap_or(usize::MAX);
-                let scope_end = self.body.columns[slot]
-                    .scope
-                    .as_ref()
-                    .map_or(0, |(decl, _)| phase(*decl).0);
+                // A loss changes this line at a dot in a different
+                // column. Its row bounds the two spans as well.
+                let invalid = invalid[slot];
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
@@ -661,7 +827,7 @@ impl Figure {
                                 below = below.min(y);
                             }
                         }
-                        let paint = if invalid <= start {
+                        let mut paint = if invalid <= start {
                             above = above.max(invalid);
                             Brush::Missing
                         } else {
@@ -674,40 +840,30 @@ impl Figure {
                                 brush
                             }
                         };
-                        let mut bottom = end.min(below);
-                        let purpose = if let Some(g) = gap.take() {
-                            debug_assert_eq!((g.brush, end), (paint, bottom));
-                            Purpose::Answer(g)
-                        } else if start < scope_end {
-                            Purpose::Scope
+                        let (bottom, purpose) = if let Some(g) = gap.take() {
+                            let bottom = end.min(below);
+                            debug_assert_eq!((g.actual.unwrap_or(g.brush), end), (paint, bottom));
+                            paint = g.brush;
+                            (bottom, Purpose::Answer(g))
                         } else {
-                            // The first candidate is the row after the
-                            // upper stop. None starts between two stops
-                            // on one row, including a joint return.
                             let last = rows[rows.partition_point(|r| r.last < above)].last;
-                            let at = start.max(last);
-                            let next = doubts[slot].partition_point(|&(_, end)| end <= at);
-                            let settled = match doubts[slot].get(next) {
-                                _ if below <= last => false,
-                                Some(&(from, to)) if from <= at => {
-                                    bottom = bottom.min(to);
-                                    false
-                                }
-                                next => {
-                                    bottom = next.map_or(bottom, |&(from, _)| bottom.min(from));
-                                    true
-                                }
+                            let (bottom, kind) = doubts[slot].next(start, end, last, below);
+                            let purpose = match kind {
+                                Connection::Scope => Purpose::Scope,
+                                Connection::Link(settled) => Purpose::Connection {
+                                    settled,
+                                    first: rows.partition_point(|r| r.last < start),
+                                    last: rows.partition_point(|r| r.last < bottom),
+                                    word: self.body.columns[slot]
+                                        .inside
+                                        .word(&dates, rows, start, bottom, invalid),
+                                },
                             };
-                            Purpose::Connection {
-                                settled,
-                                first: rows.partition_point(|r| r.last < start),
-                                last: rows.partition_point(|r| r.last < bottom),
-                                word: self.body.columns[slot]
-                                    .inside
-                                    .word(&dates, rows, start, bottom, invalid),
-                            }
+                            (bottom, purpose)
                         };
                         self.lines.push(Stroke {
+                            x: self.x[slot],
+                            ways: 0,
                             slot,
                             start,
                             end: bottom,
@@ -717,10 +873,7 @@ impl Figure {
                         start = bottom;
                     }
                 };
-                let span = |g: &Interval| match g.inline {
-                    Some(p) => edits[&p],
-                    None => (rows[g.first - 1].last, rows[g.last].first),
-                };
+                let span = |g: &Interval| g.span(rows, &edits);
                 while next[slot].peek().is_some_and(|g| span(g).1 <= dot.y) {
                     let gap = next[slot].next().unwrap();
                     let (begin, end) = span(&gap);
@@ -728,6 +881,12 @@ impl Figure {
                     stroke(end, Some(gap));
                 }
                 stroke(dot.y, None);
+            }
+            if let Some(id) = dot.item.install.filter(|_| !dot.item.through) {
+                invalid[slot] = self.body.columns[slot]
+                    .invalid
+                    .get(&id)
+                    .map_or(usize::MAX, |key| dates[key]);
             }
             cursor[slot] = dot.item.after.map(|b| (dot.y, b));
         }
@@ -753,6 +912,7 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
         let last = body.bottom;
         let (plan, right, placed) = drawing::one(body.owner, move || {
             let (plan, right) = Plan::build(body, &mut rows, left);
+            plan.fit(&mut rows);
             Ok((plan, right, rows))
         })?;
         rows = placed;
@@ -760,13 +920,13 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
         width = width.max(right + MARGIN);
         plans.push(plan);
     }
-    let mut previous: Option<(usize, usize)> = None;
+    let mut previous: Option<(usize, usize, bool)> = None;
     for (n, row) in rows.iter_mut().enumerate().skip(1) {
         if file.author.hidden(n) {
             anyhow::ensure!(row.bands.is_empty() && !row.header, "mark on hidden row");
             // Keep last monotone for searches by height. There is no
             // baseline or pitch for this row.
-            row.last = previous.map_or(0, |(last, _)| last);
+            row.last = previous.map_or(0, |(last, _, _)| last);
             continue;
         }
         // Centre the text among its marks. The gap between the nearest
@@ -777,10 +937,13 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
         let header = if row.header { PITCH } else { 0 };
         row.first = match previous {
             None => 28 + header,
-            Some((last, above)) => last + (PITCH + header).max(half.abs_diff(above) + PITCH / 2),
+            Some((last, above, fork)) => {
+                let space = if row.fork || fork { PITCH + 18 } else { PITCH };
+                last + (space + header).max(half.abs_diff(above) + PITCH / 2)
+            }
         };
         row.last = row.first + 2 * half;
-        previous = Some((row.last, half));
+        previous = Some((row.last, half, row.fork));
     }
     let figures = plans
         .into_iter()
@@ -790,6 +953,6 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
         rows,
         figures,
         width,
-        height: previous.map_or(50, |(last, _)| last + 30),
+        height: previous.map_or(50, |(last, _, _)| last + 30),
     })
 }

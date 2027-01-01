@@ -6,38 +6,50 @@ use super::*;
 // two steps separate if we need that interval for a release or
 // would put two dots on one column. Loading straight into a new
 // binding always happens in one instruction.
-pub(super) fn separate(h: &History, read: Id, write: Id, target: Place) -> bool {
-    let Load {
-        source,
-        direct: None,
-        ..
-    } = h.events[read].action
-    else {
-        return false;
-    };
-    let same = match h.events[write].action {
-        Store { .. } => source.slot == target.slot,
-        _ => h.shared.contents[&read].root == target.slot,
-    };
-    same || h.shared.ends_after(read)
-}
-
 impl Book<'_> {
+    pub(super) fn separate(&self, read: Id, write: Id, target: Place) -> bool {
+        let h = self.h;
+        let Load {
+            source,
+            direct: None,
+            ..
+        } = h.events[read].action
+        else {
+            return false;
+        };
+        let same = match h.events[write].action {
+            Store { .. } => source.slot == target.slot,
+            _ => self.plan.objects[&source.token.start].contains(&target.slot),
+        };
+        same || self.plan.end_after(h, read)
+    }
+
+    fn objects(&self, id: Id) -> impl Iterator<Item = &crate::steps::written::Binding> {
+        let (Load { source, .. } | Store { target: source, .. }) = self.h.events[id].action else {
+            unreachable!()
+        };
+        self.plan.objects[&source.token.start]
+            .iter()
+            .map(|&s| &self.f.bindings[s])
+    }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
-        let root = &self.f.bindings[self.h.shared.contents[&id].root];
+        let objects: Vec<_> = self.objects(id).collect();
+        let (owner, alternatives) = match objects.as_slice() {
+            [b] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
+            _ => (None, objects.into_iter().map(referent).collect()),
+        };
         Pointee {
             pointer: self.f.bindings[slot].label.clone(),
-            owner: (!root.ty.is_reference()).then(|| root.label.clone()),
+            owner,
+            alternatives,
         }
     }
 
     pub(super) fn link_owner(&self, id: Id, word: Word) -> Word {
-        let root = &self.f.bindings[self.h.shared.contents[&id].root];
-        if root.ty.is_reference() {
-            word
-        } else {
-            word.also(root.token)
-        }
+        let several = self.objects(id).nth(1).is_some();
+        self.objects(id)
+            .filter(|b| several || !b.ty.is_reference())
+            .fold(word, |w, b| w.also(b.token))
     }
 
     pub(super) fn starred(&self, id: Id, slot: Slot, word: Word) -> Dot {
@@ -49,10 +61,11 @@ impl Book<'_> {
     // All other loads supply a transfer in the ordinary way.
     pub(super) fn lone_star(&self, id: Id, source: Place) -> Option<Dot> {
         let (usage, link) = match self.to[id] {
-            Destination::Store(write, p) if separate(self.h, id, write, p) => {
+            Destination::Store(write, p) if self.separate(id, write, p) => {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
+            Destination::Test => (ReadFor::Test, None),
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
         };

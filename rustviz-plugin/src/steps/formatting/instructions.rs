@@ -21,6 +21,7 @@ pub(crate) enum Role {
     Address(usize),
     Consume,
     Deliver,
+    Leave,
 }
 
 pub(crate) struct Address {
@@ -567,6 +568,33 @@ impl Program {
                     return Err((Call, at));
                 }
             }
+            // With no written braces, the Goto out of a match arm
+            // can carry the span of the macro's own closing brace.
+            // It must directly follow delivery in this invocation,
+            // apart from storage, and have exactly the sink's visits.
+            if let Some(&exit) = ops.get(i + 2) {
+                if exit == b.terminator_loc(exit.block)
+                    && matches!(b[exit.block].terminator().kind, T::Goto { .. })
+                    && b.source_info(exit).span.ctxt().outer_expn() == inv.emitter
+                {
+                    let next = if finish == b.terminator_loc(finish.block) {
+                        let T::Call {
+                            target: Some(to), ..
+                        } = b[finish.block].terminator().kind
+                        else {
+                            return Err((Call, at));
+                        };
+                        to
+                    } else {
+                        finish.block
+                    };
+                    if next != exit.block
+                        || program.steps.insert(exit, (index, Role::Leave)).is_some()
+                    {
+                        return Err((Call, at));
+                    }
+                }
+            }
             program.calls.push(expansion);
         }
         program.storage(b, &path)?;
@@ -585,6 +613,12 @@ impl<'tcx> mir::visit::Visitor<'tcx> for Touches {
 }
 
 impl Program {
+    pub(in crate::steps) fn parts(&self) -> impl Iterator<Item = (Location, Location)> + '_ {
+        self.steps
+            .iter()
+            .map(|(&at, &(index, _))| (at, self.calls[index].sink))
+    }
+
     fn storage(&mut self, b: &Body<'_>, path: &[Location]) -> Check<()> {
         use mir::visit::Visitor;
         if self.calls.iter().any(|op| {
@@ -608,7 +642,7 @@ impl Program {
                     S::StorageLive(l) | S::StorageDead(l)
                         if self.private.contains_key(&l) || self.results.contains(&l) =>
                     {
-                        if self.private.contains_key(&l) {
+                        if let Some(&id) = self.private.get(&l) {
                             let valid = if matches!(s.kind, S::StorageLive(_)) {
                                 seen.insert(l) && live.insert(l)
                             } else {
@@ -617,8 +651,12 @@ impl Program {
                             if !valid {
                                 return Err((UnsupportedStatement, at));
                             }
+                            if self.steps.insert(loc, (id, Role::Private)).is_some() {
+                                return Err((UnsupportedStatement, at));
+                            }
+                        } else {
+                            self.support.insert(loc);
                         }
-                        self.support.insert(loc);
                         continue;
                     }
                     _ => visits.visit_statement(s, loc),

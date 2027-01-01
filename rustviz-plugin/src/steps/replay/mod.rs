@@ -2,6 +2,7 @@
 //! ordinary successors and elaborated drops. The proposed events
 //! enter only in compare(). No calls into the source interpreter.
 mod construction;
+mod control;
 mod loans;
 mod outline;
 mod places;
@@ -14,17 +15,18 @@ use super::{
     formatting::instructions::Role,
     history::{Action::*, *},
     lowered,
+    paths::Choice,
     words::Ground,
     written::{Function, Place, Slot, Target},
     Kind, LocalDefId, Paths, TyCtxt,
 };
 use outline::{site, token, Outline};
 use rustc_middle::mir::{
-    self, BasicBlock, Body, Operand, Rvalue, StatementKind as S, TerminatorKind as T,
+    self, BasicBlock, Body, Local, Operand, Rvalue, StatementKind as S, TerminatorKind as T,
 };
 use rustc_span::Span;
 use serde::Serialize;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
@@ -40,6 +42,11 @@ pub(super) enum Error {
         reason: &'static str,
     },
     Choices,
+    Joined {
+        gap: usize,
+        slot: Slot,
+        reason: &'static str,
+    },
     RuntimePath,
     RuntimeDrop,
     Ownership,
@@ -66,6 +73,9 @@ pub(super) struct Proof {
     answers: usize,
     /// Original blocks in the order that rustc retained these drops.
     drops: Vec<usize>,
+    /// Real instruction or incoming edge at each written break.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    cuts: Vec<control::Cut>,
     #[serde(skip_serializing_if = "loans::Evidence::empty")]
     loans: loans::Evidence,
     /// Retain the compiler history as the independent source of
@@ -94,8 +104,24 @@ fn tracked_result(t: rustc_middle::ty::Ty<'_>) -> bool {
 struct Value {
     input: Input,
     row: Option<usize>,
+    // Also retain a literal address, separate from aggregate fields.
+    text: Option<Site>,
     // Preserve the actual immediate, including across a tail block.
     constant: Option<Constant>,
+}
+
+struct Installation {
+    turn: usize,
+    place: Place,
+    point: mir::Location,
+    value: Id,
+}
+
+struct Argument {
+    turn: usize,
+    point: mir::Location,
+    call: Site,
+    index: usize,
 }
 
 struct Replacement {
@@ -113,19 +139,32 @@ struct Machine<'a, 'tcx> {
     body: &'a Body<'tcx>,
     facts: &'a rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     path: Vec<mir::Location>,
+    /// First position outside each local's storage on this visit.
+    dead: BTreeMap<Local, usize>,
+    turns: Vec<Turn>,
+    visits: Vec<control::Visit>,
+    open: Vec<usize>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
     outline: Outline,
-    program: &'a lowered::Chain,
+    program: &'a lowered::Program,
     events: Vec<Event>,
     parts: Vec<usize>,
     /// A named local holds its entry or last installing instruction.
     named: Vec<Option<Id>>,
     /// A scratch carries its producer through to the consuming operand.
     scratch: Vec<Option<Value>>,
+    /// Whole enum places inspected by their tag, still awaiting
+    /// Drop or storage end. The index identifies the exact test.
+    tested: BTreeMap<Local, usize>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
+    /// From a chosen supplier to the common assignment only scope
+    /// closes and drops can intervene.
+    install: Option<Installation>,
+    // An earlier argument survives evaluation of all later ones.
+    arguments: BTreeMap<Id, Argument>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
     literal: Option<Site>,
@@ -134,7 +173,11 @@ struct Machine<'a, 'tcx> {
 impl<'tcx> Machine<'_, 'tcx> {
     fn record(&mut self, part: usize, row: usize, action: Action) -> Id {
         let id = self.events.len();
-        self.events.push(Event { row, action });
+        self.events.push(Event {
+            row,
+            action,
+            arm_value: None,
+        });
         self.parts.push(part);
         self.points.push(self.path.len());
         id
@@ -159,6 +202,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     input: Input::Constant,
                     row,
                     constant: self.constant(c)?,
+                    text: c
+                        .const_
+                        .ty()
+                        .is_ref()
+                        .then(|| site(self.file, c.span))
+                        .transpose()?,
                 });
             }
             _ => return Err(Error::Operand),
@@ -196,6 +245,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             );
             return Ok(Value {
                 constant: None,
+                text: None,
                 input: Input::From(id),
                 row: Some(row),
             });
@@ -230,6 +280,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         );
         Ok(Value {
             constant: None,
+            text: None,
             input: Input::From(id),
             row: Some(token.first),
         })
@@ -267,6 +318,112 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    // Link the selected terminal expression to the actual operand
+    // of this store, including when two literals share a line. Only
+    // the statement skeleton supplies the region of the arm.
+    fn supplier(&self, leaf: Option<Site>, value: &Value) -> Check<Option<Site>> {
+        let Some(leaf) = leaf else { return Ok(None) };
+        let at = match value.input {
+            Input::Constant => value
+                .constant
+                .as_ref()
+                .map(|c| c.site)
+                .or(value.text)
+                .ok_or(Error::Operand)?,
+            Input::Computed(i) => match self.events[i].action {
+                Compute { site, .. } if site == leaf => site,
+                _ => return Err(Error::Operand),
+            },
+            Input::From(i) => match self.events[i].action {
+                // A head inside the arm could be a nested product.
+                // Require the complete supplier before using its head.
+                Build {
+                    site, ref shape, ..
+                } if site == leaf => shape.head,
+                Call { path, .. } => path,
+                Read { source, .. } => source.token,
+                Borrow { source, .. } => source.token,
+                Load { source, .. } => source.token,
+                _ => return Err(Error::Operand),
+            },
+        };
+        if at.start < leaf.start || at.end > leaf.end || at.start >= at.end {
+            return Err(Error::Operand);
+        }
+        Ok(Some(leaf))
+    }
+
+    fn save(
+        &mut self,
+        dst: Local,
+        stage: outline::Stage,
+        value: Value,
+        span: Span,
+    ) -> Check<Value> {
+        let turn = self
+            .open
+            .iter()
+            .copied()
+            .find(|&t| self.turns[t].fork.extent == stage.choice)
+            .ok_or(Error::Choices)?;
+        let leaf = self
+            .supplier(stage.supply.arm_value, &value)?
+            .ok_or(Error::Operand)?;
+        let row = match value.input {
+            Input::Constant => token(self.file, span, false)?.first,
+            _ => value.row.ok_or(Error::Operand)?,
+        };
+        let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
+            .map_err(|_| Error::Operand)?;
+        if result.is_reference() || result == Kind::Value(Ground::Unit) || self.install.is_some() {
+            return Err(Error::Destination);
+        }
+        let saved = self.record(
+            stage.supply.point,
+            row,
+            Save {
+                choice: stage.choice,
+                input: value.input,
+                result,
+            },
+        );
+        self.events[saved].arm_value = Some(leaf);
+        let point = stage.consume;
+        match stage.receiver {
+            outline::Receiver::Assignment(place) => {
+                self.install = Some(Installation {
+                    turn,
+                    place,
+                    point,
+                    value: saved,
+                })
+            }
+            outline::Receiver::Argument { call, index } => {
+                if self
+                    .arguments
+                    .insert(
+                        saved,
+                        Argument {
+                            turn,
+                            point,
+                            call,
+                            index,
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err(Error::Operand);
+                }
+            }
+        }
+        Ok(Value {
+            input: Input::From(saved),
+            row: Some(stage.choice.last),
+            constant: None,
+            text: None,
+        })
+    }
+
     fn store(&mut self, p: mir::Place<'tcx>, value: Value, span: Span) -> Check<()> {
         let dst = p.local;
         let through = !p.projection.is_empty();
@@ -280,43 +437,46 @@ impl<'tcx> Machine<'_, 'tcx> {
                 None => token(self.file, span, false)?.first,
             };
             if value.input == Input::Constant {
-                let c = value.constant.ok_or(Error::Operand)?;
+                let c = value.constant.as_ref().ok_or(Error::Operand)?;
                 if !matches!(c.value, Literal::Scalar { .. })
                     || self.literal.replace(c.site).is_some()
                 {
                     return Err(Error::Operand);
                 }
             }
-            let point = self.outline.tail.take().ok_or(Error::Scope)?;
-            // The return place receives its value after every edit
-            // cut, including one after a tail of type unit.
-            self.record(point, row, Return { input: value.input });
+            let tail = self.outline.tail.take().ok_or(Error::Scope)?;
+            // Follow the selected producer. A unit tail can have an
+            // insertion before delivery to the caller.
+            let leaf = self.supplier(tail.arm_value, &value)?;
+            let id = self.record(tail.point, row, Return { input: value.input });
+            self.events[id].arm_value = leaf;
         } else if let Some(slot) = self.outline.named(dst) {
             let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
             let target = store.target.place;
             if target.slot != slot || store.target.through != through {
                 return Err(Error::Destination);
             }
-            let part = store.point;
-            let row = match (store.brace, &value.input) {
-                (Some(b), Input::From(_))
-                    if self.outline.vars[slot].kind.is_mutable_reference() =>
+            if let Some(install) = self.install.take() {
+                if self.open.contains(&install.turn)
+                    || target != install.place
+                    || self.path.last() != Some(&install.point)
+                    || value.input != Input::From(install.value)
                 {
-                    let loc = *self.path.last().ok_or(Error::Destination)?;
-                    let Some(S::Assign(a)) = self.body[loc.block]
-                        .statements
-                        .get(loc.statement_index)
-                        .map(|s| &s.kind)
-                    else {
-                        return Err(Error::Destination);
-                    };
-                    if !matches!(&a.1, Rvalue::Ref(_,mir::BorrowKind::Mut{kind:mir::MutBorrowKind::Default},p)
-                        if self.outline.named(p.local).is_none()
-                        && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]))
-                    {
-                        return Err(Error::Destination);
-                    }
+                    return Err(Error::Destination);
+                }
+            }
+            let leaf = self.supplier(store.receipt.arm_value, &value)?;
+            let part = store.receipt.point;
+            let row = match (store.receipt.brace, &value.input) {
+                (Some(b), _) if !store.transfers.is_empty() => {
+                    self.delivery(dst, &store.transfers)?;
                     b.last
+                }
+                (_, Input::Constant)
+                    if value.text.is_some()
+                        && (leaf.is_some() || store.receipt.brace.is_some()) =>
+                {
+                    value.text.ok_or(Error::Operand)?.first
                 }
                 (Some(b), Input::Constant)
                     if self.outline.vars[slot].kind == Kind::Value(Ground::Unit) =>
@@ -324,6 +484,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     b.last
                 }
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
+                (_, Input::Constant) if store.receipt.arm_value.is_some() => {
+                    token(self.file, span, false)?.first
+                }
                 _ => value.row.unwrap_or(target.token.first),
             };
             // Which, if any, visible slot received this copy at
@@ -378,10 +541,17 @@ impl<'tcx> Machine<'_, 'tcx> {
                     input: value.input,
                 },
             );
+            self.events[receipt].arm_value = leaf;
             self.named[slot] = Some(receipt);
             self.last_store = Some((target.token, row));
-        } else if self.scratch[dst.index()].replace(value).is_some() {
-            return Err(Error::Destination);
+        } else {
+            let value = match self.outline.stages.remove(&dst) {
+                Some(stage) => self.save(dst, stage, value, span)?,
+                None => value,
+            };
+            if self.scratch[dst.index()].replace(value).is_some() {
+                return Err(Error::Destination);
+            }
         }
         Ok(())
     }
@@ -496,6 +666,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             dst,
             Value {
                 constant: None,
+                text: None,
                 input: Input::Computed(id),
                 row: Some(row),
             },
@@ -566,6 +737,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let id = self.record(source.token.end, row, action);
         Ok(Value {
             constant: None,
+            text: None,
             input: Input::From(id),
             row: Some(row),
         })
@@ -612,9 +784,52 @@ impl<'tcx> Machine<'_, 'tcx> {
                         if ty.needs_drop(self.tcx, env) {
                             return Err(Error::RuntimeDrop);
                         }
-                        self.discard(value, false)?;
+                        if let Some(i) = self.tested.remove(local) {
+                            if self.turns[i].input != value.input {
+                                return Err(Error::Operand);
+                            }
+                        } else {
+                            self.discard(value, false)?;
+                        }
                     }
                 }
+            }
+            S::PlaceMention(p) => {
+                let m = self.outline.mentions.pop_front().ok_or(Error::Choices)?;
+                if site(self.file, span)? != m.subject
+                    || p.as_local() != Some(self.outline.vars[m.slot].local)
+                {
+                    return Err(Error::Choices);
+                }
+                let token = token(self.file, span, false)?;
+                let source = Place {
+                    slot: m.slot,
+                    token,
+                };
+                let receipt = self.named[m.slot];
+                let former =
+                    if receipt.is_none() && self.outline.vars[m.slot].kind.is_mutable_reference() {
+                        self.events.iter().rev().find_map(|e| match e.action {
+                            Read {
+                                source,
+                                receipt,
+                                mode: Mode::Move,
+                            } if source.slot == m.slot => Some(receipt),
+                            _ => None,
+                        })
+                    } else {
+                        None
+                    };
+                self.record(
+                    m.subject.end,
+                    token.first,
+                    Mention {
+                        source,
+                        pattern: m.pattern,
+                        receipt,
+                        former,
+                    },
+                );
             }
             S::FakeRead(pair) => {
                 if let Some(slot) = self.outline.named(pair.1.local) {
@@ -692,7 +907,12 @@ impl<'tcx> Machine<'_, 'tcx> {
             if survives != temp.is_some() {
                 return Err(Error::RuntimeDrop);
             }
-            if let Some(value) = temp {
+            if let Some(turn) = self.tested.remove(&local) {
+                if replace {
+                    return Err(Error::Order);
+                }
+                self.destroy_test(bb, turn, temp.ok_or(Error::RuntimeDrop)?)?;
+            } else if let Some(value) = temp {
                 self.discard(value, true)?;
             }
         }
@@ -704,7 +924,7 @@ impl<'tcx> Machine<'_, 'tcx> {
     fn formatting(&mut self, loc: mir::Location, index: usize, role: Role) -> Check<()> {
         let op = &self.program.formats.calls[index];
         match role {
-            Role::Private => {}
+            Role::Private | Role::Leave => {}
             Role::Address(i) => {
                 let input = &op.addresses[i];
                 let slot = self.outline.named(input.source).ok_or(Error::Binding)?;
@@ -781,6 +1001,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         input: Input::From(id),
                         row: Some(e.row),
                         constant: None,
+                        text: None,
                     },
                     self.body.source_info(loc).span,
                 )?;
@@ -820,6 +1041,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let mut bb = mir::START_BLOCK;
         let mut seen = BTreeSet::new();
         loop {
+            self.arrive(bb)?;
             let block = &body[bb];
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::Order);
@@ -830,6 +1052,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
+                if let S::StorageDead(l) = s.kind {
+                    if self.dead.insert(l, self.path.len()).is_some() {
+                        return Err(Error::Order);
+                    }
+                }
+                if self.program.controls.contains(&loc) {
+                    continue;
+                }
                 if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                     self.formatting(loc, index, role)?;
                 } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
@@ -842,11 +1072,15 @@ impl<'tcx> Machine<'_, 'tcx> {
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
             if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
-                let T::Call {
-                    target: Some(next), ..
-                } = t.kind
-                else {
-                    return Err(Error::Order);
+                let next = match (role, &t.kind) {
+                    (Role::Leave, T::Goto { target }) => *target,
+                    (
+                        Role::Private | Role::Consume | Role::Deliver,
+                        T::Call {
+                            target: Some(to), ..
+                        },
+                    ) => *to,
+                    _ => return Err(Error::Order),
                 };
                 self.formatting(loc, index, role)?;
                 bb = next;
@@ -876,7 +1110,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 continue;
             }
             bb = match &t.kind {
-                T::Goto { target } => *target,
+                T::Goto { target }
+                | T::FalseEdge {
+                    real_target: target,
+                    ..
+                } => *target,
+                T::SwitchInt { discr, targets } => self.depart(bb, discr, targets)?,
                 T::Assert { target, .. }
                     if matches!(
                         self.program.arithmetic.steps.get(&body.terminator_loc(bb)),
@@ -926,8 +1165,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let part = call.point;
                     let mut inputs = Vec::new();
                     let mut row = path.first.max(call.wait);
-                    for arg in args.iter() {
+                    for (index, arg) in args.iter().enumerate() {
                         let v = self.operand(&arg.node, arg.span)?;
+                        if let Input::From(k) = v.input {
+                            if matches!(self.events[k].action, Save { .. }) {
+                                let a = self.arguments.remove(&k).ok_or(Error::Operand)?;
+                                if self.open.contains(&a.turn)
+                                    || a.call != path
+                                    || a.index != index
+                                    || self.path.last() != Some(&a.point)
+                                {
+                                    return Err(Error::Operand);
+                                }
+                            }
+                        }
                         if let Some(at) = v.row {
                             row = row.max(at);
                         }
@@ -956,6 +1207,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         *destination,
                         Value {
                             constant: None,
+                            text: None,
                             input: Input::From(id),
                             row: Some(row),
                         },
@@ -963,16 +1215,33 @@ impl<'tcx> Machine<'_, 'tcx> {
                     )?;
                     *target
                 }
-                T::Return => break,
+                T::Return => {
+                    for slot in (0..body.arg_count).rev() {
+                        let v = &self.outline.vars[slot];
+                        if v.mutable && v.kind.is_mutable_reference() {
+                            self.record(v.scope.end - 1, v.scope.last, Retire { slot });
+                        }
+                    }
+                    break;
+                }
                 _ => return Err(Error::Order),
             };
         }
-        if !self.retained.is_empty() || self.replacement.is_some() {
+        if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
+        }
+        if !self.outline.tests.is_empty()
+            || !self.outline.mentions.is_empty()
+            || !self.open.is_empty()
+        {
+            return Err(Error::Choices);
         }
         if !self.outline.borrows.is_empty()
             || !self.outline.loads.is_empty()
             || !self.outline.stores.is_empty()
+            || !self.outline.stages.is_empty()
+            || self.install.is_some()
+            || !self.arguments.is_empty()
             || !self.outline.builds.is_empty()
             || !self.outline.calculations.is_empty()
             || !self.outline.calls.is_empty()
@@ -998,6 +1267,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             &self.outline,
             std::mem::take(&mut self.events),
             &self.parts,
+            std::mem::take(&mut self.turns),
         )
     }
 }
@@ -1023,6 +1293,7 @@ fn compare<T: PartialEq + std::fmt::Debug>(
 }
 
 fn agree(proposed: &History, observed: &History) -> Check<()> {
+    compare("turns", &proposed.turns, &observed.turns)?;
     compare("events", &proposed.events, &observed.events)?;
     compare("closes", &proposed.closes, &observed.closes)?;
     compare("gaps", &proposed.gaps, &observed.gaps)?;
@@ -1040,12 +1311,30 @@ pub(super) fn check(
     def: LocalDefId,
     f: &Function,
     proposed: &Paths<History>,
-    program: &lowered::Chain,
+    program: &lowered::Program,
 ) -> Check<Paths<Proof>> {
-    // The walk is independent of the source paths and their contents.
-    let proofs = program
-        .normal
-        .try_map(|path| Machine::load(tcx, file, def, f, program)?.observe(&path.value))?;
+    // Neither the source paths nor their contents guide the walk.
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    let elaboration = runtime::Runtime::new(tcx, &facts.body)?;
+    let mut census = places::Census::new(tcx, &facts.body, program)?;
+    let mut proofs = program.normal.try_map(|path| {
+        Machine::for_path(tcx, file, def, program, &path.via, &elaboration)?
+            .bindings(f)?
+            .visit(&path.value, &mut census)
+    })?;
+    for (definitions, proof) in program.definitions.pair(&proofs).ok_or(Error::Choices)? {
+        compare(
+            "reference definitions",
+            definitions,
+            &proof.loans.definitions,
+        )?;
+    }
+    let verified = census.verify(tcx, &facts.body)?;
+    loans::coverage(tcx, &facts, &mut proofs)?;
+    if proofs.len() > 1 {
+        control::join(&verified, program, &mut proofs)?;
+    }
+    loans::edits::check(&facts, program, &mut proofs)?;
     for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
         agree(history, &proof.observed)?;
     }
@@ -1053,18 +1342,34 @@ pub(super) fn check(
 }
 
 impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
+    #[cfg(test)]
     fn load(
         tcx: TyCtxt<'tcx>,
         file: &'a File,
         def: LocalDefId,
         f: &Function,
-        program: &'a lowered::Chain,
+        program: &'a lowered::Program,
     ) -> Check<Self> {
-        let machine = Self::from_compiler(tcx, file, def, program)?;
-        let outline = &machine.outline;
+        Self::from_compiler(tcx, file, def, program)?.bindings(f)
+    }
+
+    fn bindings(self, f: &Function) -> Check<Self> {
+        let outline = &self.outline;
+        // The instruction reader recovered just the entered
+        // statements. Check even two semicolons on the same line.
+        let statements: BTreeSet<_> = outline
+            .blocks
+            .iter()
+            .flat_map(|(_, body)| body.iter().map(|s| s.end))
+            .collect();
+        let here = f
+            .discards
+            .iter()
+            .map(|(s, _)| s)
+            .filter(|s| statements.contains(&s.end));
         if outline.vars.len() != f.bindings.len()
             || outline.block != f.body.block
-            || outline.discards != f.discards
+            || outline.discards.iter().ne(here)
             || outline.vars.iter().zip(&f.bindings).any(|(v, b)| {
                 v.name != b.name
                     || v.token != b.token
@@ -1076,19 +1381,33 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         {
             return Err(Error::Binding);
         }
-        Ok(machine)
+        Ok(self)
     }
 
+    #[cfg(test)]
     fn from_compiler(
         tcx: TyCtxt<'tcx>,
         file: &'a File,
         def: LocalDefId,
-        program: &'a lowered::Chain,
+        program: &'a lowered::Program,
+    ) -> Check<Self> {
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let elaboration = runtime::Runtime::new(tcx, &facts.body)?;
+        Self::for_path(tcx, file, def, program, &[], &elaboration)
+    }
+
+    fn for_path(
+        tcx: TyCtxt<'tcx>,
+        file: &'a File,
+        def: LocalDefId,
+        program: &'a lowered::Program,
+        via: &[Choice],
+        elaboration: &runtime::Runtime<'tcx>,
     ) -> Check<Self> {
         let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
         let body = &facts.body;
-        let outline = Outline::read(tcx, file, def, body, program)?;
-        let retained = runtime::drops(tcx, body)?;
+        let outline = Outline::read(tcx, file, def, body, program, via)?;
+        let retained = elaboration.drops(body, program, via)?;
         Ok(Self {
             tcx,
             file,
@@ -1096,12 +1415,19 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             facts,
             points: vec![],
             path: vec![],
+            dead: BTreeMap::new(),
+            turns: vec![],
+            visits: vec![],
+            open: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             outline,
             program,
             retained,
             replacement: None,
+            install: None,
+            arguments: BTreeMap::new(),
+            tested: BTreeMap::new(),
             last_store: None,
             literal: None,
             events: Vec::new(),
@@ -1109,7 +1435,16 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         })
     }
 
-    fn observe(mut self, blocks: &[usize]) -> Check<Proof> {
+    #[cfg(test)]
+    fn observe(self, blocks: &[usize]) -> Check<Proof> {
+        let (tcx, body) = (self.tcx, self.body);
+        let mut census = places::Census::new(tcx, body, self.program)?;
+        let proof = self.visit(blocks, &mut census)?;
+        census.verify(tcx, body)?;
+        Ok(proof)
+    }
+
+    fn visit(mut self, blocks: &[usize], census: &mut places::Census<'tcx>) -> Check<Proof> {
         let drops = self.retained.iter().map(|bb| bb.index()).collect();
         let mut observed = self.trace()?;
         // Even an empty block has a terminator at index zero.
@@ -1122,10 +1457,11 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         {
             return Err(Error::RuntimePath);
         }
-        places::check(&self, &observed)?;
+        census.visit(&self, &observed)?;
         let loans = loans::check(&self, &mut observed)?;
         let literal = self.literal;
         Ok(Proof {
+            cuts: self.cuts(&observed, &loans)?,
             events: observed.events.len(),
             gaps: observed.gaps.len(),
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),

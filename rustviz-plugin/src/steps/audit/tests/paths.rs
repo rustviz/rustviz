@@ -1,0 +1,929 @@
+//! Corrupt both readings alike. Look for the particular check that
+//! refuses the result, including evidence unused by the drawing.
+use super::*;
+use history::{Action, End, History, State};
+
+type Change = fn(usize, &mut History) -> Option<usize>;
+
+fn refused(source: &str, function: &'static str, change: Change, message: &'static str) {
+    with_compiler(source, move |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let grid = Grid::new(&file);
+        let record = records.iter_mut().find(|r| r.name == function).unwrap();
+        Member::derive(&file, &grid, record).unwrap();
+        let proposed = record.values.as_mut().unwrap().as_mut().unwrap();
+        let observed = record.proof.as_mut().unwrap().as_mut().unwrap();
+        for (v, (a, b)) in proposed.values_mut().zip(observed.values_mut()).enumerate() {
+            let erase = change(v, a);
+            assert_eq!(erase, change(v, &mut b.observed));
+            assert_eq!(*a, b.observed);
+            // Even the byte witness for an erased operation is absent.
+            if let Some(i) = erase {
+                b.positions.remove(i);
+            }
+        }
+        // The instruction reader must reject the altered proposal
+        // on its own too, even before looking at a page.
+        use crate::steps::replay;
+        let result = replay::check(
+            tcx,
+            &file,
+            record.def,
+            record.written.as_ref().ok().unwrap(),
+            proposed,
+            record.lowered.as_ref().ok().unwrap(),
+        );
+        assert!(
+            matches!(result, Err(replay::Error::Different { .. })),
+            "{function}"
+        );
+        let error = Member::derive(&file, &grid, record)
+            .err()
+            .expect("accepted shared mistake");
+        assert!(
+            format!("{error:#}").contains(message),
+            "{function}: {error:#}"
+        );
+    });
+}
+
+const SAMPLE: &str = "43/one_visit";
+
+#[test]
+fn recover_which_visits_enter_a_scope_and_where_the_questions_fall() {
+    refused(
+        SAMPLE,
+        "earlier",
+        |v, h| {
+            if v == 2 {
+                let local = 3;
+                assert_eq!(h.exit[local], State::Empty);
+                h.exit[local] = State::Full(0);
+            }
+            None
+        },
+        "wrong exit state",
+    );
+    refused(
+        SAMPLE,
+        "earlier",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                assert_eq!(h.closes.remove(0).slots, [3]);
+            }
+            None
+        },
+        "wrong block close",
+    );
+    refused(
+        SAMPLE,
+        "two_names",
+        |_, h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 7).unwrap();
+            g.cut -= 1;
+            None
+        },
+        "wrong permissions at break",
+    );
+    refused(
+        SAMPLE,
+        "two_names",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 8).unwrap();
+                assert_eq!(g.active.pop(), Some(4));
+                g.slots.pop();
+            }
+            None
+        },
+        "wrong permissions at break",
+    );
+}
+
+#[test]
+fn recover_a_dispatch_even_at_an_empty_arm_and_its_actual_operand() {
+    refused(
+        SAMPLE,
+        "earlier",
+        |_, h| {
+            if h.turns[1].arm == 1 {
+                let t = &mut h.turns[1];
+                assert_eq!(t.start, t.end);
+                t.start -= 1;
+                t.end -= 1;
+            }
+            None
+        },
+        "wrong dispatch",
+    );
+    refused(
+        SAMPLE,
+        "two_names",
+        |_, h| {
+            if h.turns.len() == 2 {
+                assert!(matches!(h.turns[1].input, history::Input::From(_)));
+                h.turns[1].input = history::Input::Constant;
+            }
+            None
+        },
+        "wrong dispatch",
+    );
+}
+
+#[test]
+fn every_holder_counts_up_to_its_own_last_dispatch() {
+    refused(
+        SAMPLE,
+        "two_names",
+        |_, h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 7).unwrap();
+            assert_eq!(g.slots[2].demands.len(), 2);
+            g.slots[2].demands.pop();
+            None
+        },
+        "wrong permissions at break",
+    );
+    refused(
+        SAMPLE,
+        "two_names",
+        |v, h| {
+            if v == 1 {
+                let End::Entry { turn, departed } = &mut h.shared.ends[0].point else {
+                    panic!()
+                };
+                assert_eq!((*turn, departed.len(), departed[0].slot), (1, 1, 4));
+                *turn = 0;
+            }
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        SAMPLE,
+        "earlier",
+        |v, h| {
+            if v == 3 {
+                let End::Entry { turn, departed } = &mut h.shared.ends[0].point else {
+                    panic!()
+                };
+                assert_eq!((*turn, departed.len(), departed[0].slot), (1, 1, 4));
+                departed[0].uses.clear();
+            }
+            None
+        },
+        "wrong last demand",
+    );
+}
+
+#[test]
+fn even_a_silent_occurrence_has_to_be_on_the_selected_way() {
+    refused(
+        SAMPLE,
+        "earlier",
+        |v, h| {
+            if v != 0 {
+                return None;
+            }
+            let i = h
+                .events
+                .iter()
+                .position(|e| matches!(e.action, Action::Mention { .. }))
+                .unwrap();
+            h.events.remove(i);
+            Some(i)
+        },
+        "missing operation on selected way",
+    );
+    refused(
+        SAMPLE,
+        "earlier",
+        |v, h| {
+            if v == 2 {
+                let e = h
+                    .events
+                    .iter_mut()
+                    .find(|e| matches!(e.action, Action::Mention { .. }))
+                    .unwrap();
+                let Action::Mention { receipt, .. } = &mut e.action else {
+                    panic!()
+                };
+                assert!(receipt.take().is_some());
+            }
+            None
+        },
+        "wrong mentioned receipt",
+    );
+    refused(
+        "29/replace_a_value",
+        "replace",
+        |v, h| {
+            if v == 0 {
+                return None;
+            }
+            let i = h
+                .events
+                .iter()
+                .position(|e| {
+                    matches!(
+                        e.action,
+                        Action::Drop {
+                            cause: history::Cause::Replace(1),
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            h.events.remove(i);
+            Some(i)
+        },
+        "missing named destruction",
+    );
+}
+#[test]
+fn both_readers_forget_the_break_under_the_join() {
+    with_compiler("21/refill", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        assert!(good.inventory.iter().all(|e| e.drawn));
+        publish(tcx, &file, &records, good).unwrap();
+
+        let r = records.iter_mut().find(|r| r.name == "maybe").unwrap();
+        let proposed = r.values.as_mut().unwrap().as_mut().unwrap();
+        let observed = r.proof.as_mut().unwrap().as_mut().unwrap();
+        assert_eq!(proposed.len(), 2);
+        for (a, b) in proposed.values_mut().zip(observed.values_mut()) {
+            for h in [a, &mut b.observed] {
+                let i = h.gaps.iter().position(|g| g.first == 9).unwrap();
+                let g = h.gaps.remove(i);
+                assert!(g.active.contains(&2));
+            }
+        }
+        let changed = page::render(&file, &records);
+        let err = publish(tcx, &file, &records, changed).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("missing or extra statement break"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn a_close_owes_the_order_as_well_as_every_receipt() {
+    refused(
+        "36/which_write",
+        "choose",
+        |_, h| {
+            let mut drops = h.events.iter().enumerate().filter_map(|(i, e)| {
+                matches!(
+                    e.action,
+                    Action::Drop {
+                        cause: history::Cause::Exit(_),
+                        ..
+                    }
+                )
+                .then_some(i)
+            });
+            let pair = (drops.next().unwrap(), drops.next().unwrap());
+            h.events.swap(pair.0, pair.1);
+            None
+        },
+        "wrong operation or order at close",
+    );
+    refused(
+        "19/swap",
+        "local",
+        |_, h| {
+            let i = h
+                .events
+                .iter()
+                .rposition(|e| matches!(e.action, Action::Retire { .. }))
+                .unwrap();
+            h.events.remove(i);
+            Some(i)
+        },
+        "wrong operation or order at close",
+    );
+}
+
+#[test]
+fn two_temporary_strings_on_one_row_must_end_in_the_written_order() {
+    refused(
+        "45/the_semicolon",
+        "labels",
+        |v, h| {
+            if v == 0 {
+                let drops: Vec<_> = h
+                    .events
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, e)| {
+                        matches!(
+                            e.action,
+                            Action::Drop {
+                                cause: history::Cause::Discard,
+                                ..
+                            }
+                        )
+                        .then_some(i)
+                    })
+                    .collect();
+                let [one, two, _] = drops[..] else { panic!() };
+                assert_eq!(h.events[one].row, h.events[two].row);
+                h.events.swap(one, two);
+            }
+            None
+        },
+        "wrong occurrence on selected way",
+    );
+}
+
+#[test]
+fn a_bypass_cannot_answer_on_the_closing_brace() {
+    with_compiler("47/which_line", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        let range = Document::parse(&page.timeline_panel)
+            .unwrap()
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("rail")
+                    && m.attribute("data-rv-label") == Some("parcel")
+                    && m.attribute("data-rv-ways") == Some("2")
+            })
+            .unwrap()
+            .range();
+        let ink = &page.timeline_panel[range.clone()];
+        let changed = ink.replacen(
+            r#"opacity="0.32""#,
+            r#"data-rv-state="partial_privilege""#,
+            1,
+        );
+        assert_ne!(changed, ink);
+        page.timeline_panel.replace_range(range, &changed);
+        assert!(publish(tcx, &file, &records, page).is_err());
+    });
+}
+
+fn premises<'a>(m: &'a Member<'_>, slot: usize, row: usize) -> Vec<&'a Claim> {
+    m.contracts
+        .iter()
+        .map(|c| {
+            &c.columns[slot]
+                .intervals
+                .iter()
+                .find(|i| i.first <= row && row <= i.last)
+                .expect("one answer on every visit")
+                .word
+                .claim
+        })
+        .collect()
+}
+
+#[test]
+fn no_visit_can_lend_its_occupant_to_the_join() {
+    use crate::steps::words::{Join, Line};
+    with_compiler("29/may_have_one", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "maybe").unwrap();
+        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let slot = 5;
+        let b = &m.f.bindings[slot];
+        let facts = premises(&m, slot, 9);
+        assert_eq!(facts.len(), 4);
+        assert_eq!(b.label, "s");
+        for &one in &facts {
+            speech::check(one, &one.say()).unwrap();
+            // Both an unconditional empty and an unconditional full
+            // sentence contradict the complete set of visits.
+            assert!(conclusion(b, one, &facts).is_err());
+        }
+        let Claim::AtBreak(_, allowed) = *facts[0] else {
+            panic!()
+        };
+        let mut summary = Claim::AtBreak(
+            Line::Joined(Join::MaybeEmpty(b.label.clone()), None),
+            allowed,
+        );
+        assert!(allowed.offers_assignment() && !allowed.read());
+        conclusion(b, &summary, &facts).unwrap();
+        assert!(speech::check(&summary, "s may have no value yet, so you can’t use s.").is_err());
+        // x has moved but is fixed. Transferring that answer would
+        // remove the useful offer from s while leaving the ink intact.
+        let Claim::AtBreak(_, denied) = *premises(&m, 2, 9)[0] else {
+            panic!()
+        };
+        assert!(denied.refuses_assignment() && !denied.read());
+        let Claim::AtBreak(_, rights) = &mut summary else {
+            panic!()
+        };
+        *rights = denied;
+        speech::check(&summary, &summary.say()).unwrap();
+        assert!(conclusion(b, &summary, &facts).is_err());
+    });
+}
+
+#[test]
+fn a_possible_loan_has_one_actual_date() {
+    use crate::steps::words::{Join, Line};
+    with_compiler("28/either_owner", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "either").unwrap();
+        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let facts = premises(&m, 1, 10);
+        let Claim::AtBreak(_, rights) = *facts[0] else {
+            panic!()
+        };
+        let claim = |until| {
+            Claim::AtBreak(
+                Line::Joined(
+                    Join::Across(Box::new(crate::steps::words::Across {
+                        name: "a".into(),
+                        keepers: vec![crate::steps::words::Keeper {
+                            name: "r".into(),
+                            access: history::Access::SHARED,
+                            possible: true,
+                            indirect: false,
+                            lifetime: false,
+                        }],
+                        until: vec![until],
+                        ..Default::default()
+                    })),
+                    None,
+                ),
+                rights,
+            )
+        };
+        for date in [6, 8, 10, 11] {
+            let statement = claim(date);
+            speech::check(&statement, &statement.say()).unwrap();
+            assert_eq!(
+                conclusion(&m.f.bindings[1], &statement, &facts).is_ok(),
+                date == 10
+            );
+        }
+    });
+}
+
+#[test]
+fn a_qualified_activation_does_not_qualify_the_next_conflict() {
+    with_compiler("67/alternative_loss", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let text = &mut p.timeline_panel;
+        let phrase = "once push’s arguments were ready, on L9, or moved on L11";
+        assert!(text.contains(phrase));
+        *text = text.replace(
+            phrase,
+            "once push’s arguments were ready, on L9 or moved on L11",
+        );
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn the_result_cannot_use_the_first_operands_key() {
+    with_compiler("57/first_operand", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let render = || page::render(&file, &records);
+        publish(tcx, &file, &records, render()).unwrap();
+        for (at, s) in ["s.len() < 8", "s.len() + 1", "s.len() + 2"]
+            .into_iter()
+            .flat_map(|expression| file.text.match_indices(expression))
+        {
+            let mut p = render();
+            let end = at + s.len();
+            let result = format!("Calculated&quot;:[{at},{end}]");
+            let operand = format!("At&quot;:{at}}}");
+            assert!(p.timeline_panel.contains(&result));
+            assert!(p.timeline_panel.contains(&operand));
+            p.timeline_panel = p.timeline_panel.replace(&result, &format!("At&quot;:{at}"));
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn a_nested_constructor_cannot_pay_for_the_result_of_the_arm() {
+    refused(
+        "58/numbering",
+        "grouped",
+        |_, h| {
+            if h.turns[0].arm == 0 {
+                let site = h
+                    .events
+                    .iter()
+                    .find_map(|e| match e.action {
+                        Action::Build { site, .. } => Some(site),
+                        _ => None,
+                    })
+                    .unwrap();
+                let link = h
+                    .events
+                    .iter_mut()
+                    .find_map(|e| e.arm_value.as_mut())
+                    .unwrap();
+                assert!(link.start < site.start && site.end < link.end);
+                *link = site;
+            }
+            None
+        },
+        "nested product in place of arm result",
+    );
+}
+
+#[test]
+fn a_correct_diamond_on_the_wrong_legs_is_not_a_payment() {
+    with_compiler("58/numbering", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut draft = page::render(&file, &records);
+        let xml = &mut draft.timeline_panel;
+        let range = Document::parse(xml)
+            .unwrap()
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("build")
+                    && n.attribute("data-rv-line") == Some("7")
+            })
+            .unwrap()
+            .range();
+        let text = &xml[range.clone()];
+        assert!(text.contains("data-rv-ways=\"1\""));
+        let changed = text.replace("data-rv-ways=\"1\"", "data-rv-ways=\"3\"");
+        xml.replace_range(range, &changed);
+        let err = publish(tcx, &file, &records, draft).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("glyph on wrong paths"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn selecting_another_declaration_does_not_empty_the_old_one() {
+    use crate::steps::words::{Join, Line};
+    refused(
+        "59/letters",
+        "send",
+        |v, h| {
+            if v == 0 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 10).unwrap();
+                assert_eq!(g.slots[1].hidden_by.take(), Some(2));
+            }
+            None
+        },
+        "wrong permissions at break",
+    );
+    with_compiler("59/letters", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "send").unwrap();
+        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let b = &m.f.bindings[1];
+        let facts = premises(&m, 1, 10);
+        let Claim::AtBreak(_, rights) = *facts[0] else {
+            panic!()
+        };
+        let summary = |winner, possible| {
+            Claim::AtBreak(
+                Line::Joined(
+                    Join::Unavailable {
+                        name: b.label.clone(),
+                        lines: vec![7],
+                        possible,
+                        empty: false,
+                    },
+                    winner,
+                ),
+                rights,
+            )
+        };
+        let actual = Some(("draft".into(), "draft₂".into()));
+        conclusion(b, &summary(actual.clone(), true), &facts).unwrap();
+        for claim in [
+            summary(None, true),
+            summary(Some(("draft".into(), "draft₁".into())), true),
+            summary(actual, false),
+        ] {
+            speech::check(&claim, &claim.say()).unwrap();
+            assert!(conclusion(b, &claim, &facts).is_err());
+        }
+    });
+}
+
+#[test]
+fn a_carrier_can_be_needed_after_its_bases_storage_ends() {
+    use history::{Holder, Requirement};
+    refused(
+        "70/base_ends",
+        "outside",
+        |v, h| {
+            if v == 1 {
+                assert_eq!(h.shared.carried.remove(&7), Some(0));
+            }
+            None
+        },
+        "wrong needs at dispatch",
+    );
+    refused(
+        "70/base_ends",
+        "outside",
+        |v, h| {
+            if v == 1 {
+                let use_ = h.shared.ends[0].last_mut();
+                assert_eq!(use_.after, 8);
+                let Holder::Storage { slot: 3, last } = &mut use_.by else {
+                    panic!()
+                };
+                assert_eq!(*last, Requirement::Entrance { turn: 0 });
+                *last = Requirement::Use(8);
+            }
+            None
+        },
+        "wrong last demand",
+    );
+}
+
+#[test]
+fn a_lifetime_can_survive_a_move_and_a_store_can_change_a_later_read() {
+    refused(
+        "70/mentioned_pointer",
+        "after_move",
+        |v, h| {
+            if v == 0 {
+                let Action::Mention {
+                    receipt: None,
+                    former,
+                    ..
+                } = &mut h.events[9].action
+                else {
+                    panic!()
+                };
+                assert_eq!(former.take(), Some(3));
+            }
+            None
+        },
+        "wrong mentioned receipt",
+    );
+    refused(
+        "70/targets",
+        "replace",
+        |v, h| {
+            if v == 0 {
+                let current = h.shared.contents.get_mut(&10).unwrap();
+                assert_eq!((current.root, current.since), (1, 9));
+                current.since = 1;
+            }
+            None
+        },
+        "wrong current contents",
+    );
+}
+
+fn refuse_phrases(path: &str, changes: &[(&str, &str)]) {
+    with_compiler(path, move |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for &(from, to) in changes {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            assert!(text.contains(from), "{from}");
+            *text = text.replace(from, to);
+            Document::parse(text).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{from}");
+        }
+    });
+}
+
+#[test]
+fn the_qualification_must_cover_the_claim_it_modifies() {
+    for (path, changes) in [
+        (
+            "67/both_choices",
+            [
+                ("but b may still be borrowed.", "but b is still borrowed."),
+                ("but a is still borrowed.", "but a may still be borrowed."),
+                (
+                    "In this arm, r isn’t used after L35",
+                    "r isn’t used after L35",
+                ),
+                (
+                    "In this arm, r isn’t used any more",
+                    "In this branch, r isn’t used any more",
+                ),
+            ],
+        ),
+        (
+            "67/after_both",
+            [
+                ("on L4 and b on L5", "on L4 or b on L5"),
+                ("on L4 and b on L5", "on L4 and a on L5"),
+                ("on L10 and b was read on L11", "on L10 and b on L11"),
+                ("on L20, b on L21, and c on L22", "on L20 and c on L22"),
+            ],
+        ),
+    ] {
+        refuse_phrases(path, &changes);
+    }
+}
+
+#[test]
+fn continuation_by_lifetime_alone_does_not_promise_a_value_use() {
+    for (file, from, to) in [
+        (
+            "70/base_ends",
+            "n stays borrowed for q.",
+            "n stays borrowed, because q is still used.",
+        ),
+        (
+            "67/tail_mention",
+            "a stays borrowed for p.",
+            "a stays borrowed, because p is still used.",
+        ),
+        (
+            "67/retiring_base",
+            "a or b stays borrowed, because q is still used.",
+            "a stays borrowed, because q is still used.",
+        ),
+    ] {
+        refuse_phrases(file, &[(from, to)]);
+    }
+}
+
+#[test]
+fn an_objection_to_the_new_use_can_belong_to_a_different_arm() {
+    // At L14 the only local supplier of r is the borrow of b.
+    // The intervening replacement of a on L16 is on visit 2.
+    refused(
+        "67/the_other_arm",
+        "answer",
+        |v, h| {
+            if v == 1 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 14).unwrap();
+                let a = &mut g.slots[6];
+                assert_eq!(a.interference.take().unwrap().visit, 2);
+                a.read = true;
+            }
+            None
+        },
+        "wrong permissions at break on L14",
+    );
+    // Keep the refusal and alter only the identity of the witness.
+    // The earlier issue exists even on the proposed, wrong visit.
+    refused(
+        "67/the_other_arm",
+        "answer",
+        |_, h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 19).unwrap();
+            let hit = g.slots[6].interference.as_mut().unwrap();
+            assert_eq!((hit.visit, hit.issue, hit.from), (2, 5, 3));
+            hit.visit = 0;
+            None
+        },
+        "wrong permissions at break on L19",
+    );
+    refused(
+        "67/two_directions",
+        "opposite",
+        |_, h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 14).unwrap();
+            let left = g.slots[3].interference.take().unwrap();
+            let right = g.slots[4].interference.take().unwrap();
+            assert!(left.conflict.is_none() && right.conflict.is_none());
+            assert_eq!(left.issue, right.issue);
+            assert_ne!(left.visit, right.visit);
+            g.slots[3].interference = Some(right);
+            g.slots[4].interference = Some(left);
+            None
+        },
+        "wrong permissions at break on L14",
+    );
+}
+
+#[test]
+fn the_uninstalled_slot_can_require_a_lifetime_but_cannot_have_the_address() {
+    use history::Holder;
+    refused(
+        "67/carried_out",
+        "only_a_mention",
+        |v, h| {
+            if v == 1 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 34).unwrap();
+                assert_eq!(g.slots[3].state, State::Empty);
+                let d = &mut g.slots[1].demands[0];
+                assert!(matches!(
+                    d.by,
+                    Holder::Lifetime {
+                        slot: 3,
+                        receipt: None,
+                        ..
+                    }
+                ));
+                d.by = Holder::Named {
+                    slot: 2,
+                    receipt: 3,
+                };
+            }
+            None
+        },
+        "wrong permissions at break on L34",
+    );
+    refused(
+        "67/carried_out",
+        "only_a_mention",
+        |v, h| {
+            if v == 1 {
+                // Pay at the last *use of p* instead of the last demand.
+                let End::Use(u) = &mut h.shared.ends[0].point else {
+                    panic!()
+                };
+                assert_eq!(u.after, 8);
+                u.after = 7;
+                u.by = Holder::Named {
+                    slot: 2,
+                    receipt: 3,
+                };
+            }
+            None
+        },
+        "wrong last demand",
+    );
+}
+
+#[test]
+fn the_old_receipt_and_the_demand_past_its_end_are_both_checked() {
+    use history::{Holder, Loss, Requirement};
+    refused(
+        "68/repeated_borrow",
+        "second",
+        |_, h| {
+            let r = h.shared.references.values_mut().next().unwrap();
+            assert!(matches!(r.lost.take(), Some(Loss::Borrow(_))));
+            None
+        },
+        "wrong reference or first obstacle",
+    );
+    refused(
+        "68/changed_base",
+        "new_address",
+        |_, h| {
+            let end = h.shared.ends[0].last_mut();
+            let Holder::Replaced { last, .. } = &mut end.by else {
+                panic!()
+            };
+            assert!(matches!(*last, Requirement::Use(k) if k > end.after));
+            *last = Requirement::Use(end.after);
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        "68/caller_lifetime",
+        "another_arm",
+        |v, h| {
+            if v == 1 {
+                assert!(h.shared.caller_bound.remove(&3));
+            }
+            None
+        },
+        "wrong lifetime bound on a replacement",
+    );
+}
+
+#[test]
+fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
+    for name in ["two", "one"] {
+        refused(
+            "68/two_intervals",
+            name,
+            |_, h| {
+                let a = h
+                    .gaps
+                    .iter_mut()
+                    .find_map(|g| match g.first {
+                        16 => Some(&mut g.slots[5]),
+                        25 => Some(&mut g.slots[2]),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(a.interference.take().is_some());
+                assert!(a.invalid.is_none() && !a.read && a.assign);
+                a.read = true;
+                a.exclusive = true;
+                None
+            },
+            "wrong permissions at break",
+        );
+    }
+}

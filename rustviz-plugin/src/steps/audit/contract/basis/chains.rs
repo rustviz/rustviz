@@ -1,31 +1,48 @@
 //! A receipt names one installation. Derive its supplier from
 //! that installation, then find the interval for which each holder
-//! requires each link. Taking the last endpoint gives a loan end.
-//! The intervals containing a break give all its keepers.
+//! actually requires each link. Additional lifetime inclusions and
+//! intervals through a join are checked in coverage.
 use super::*;
+use family::operation;
 use history::Action::*;
 
 pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
     pub loans: BTreeMap<Id, Loan>,
     pub paths: BTreeMap<Id, Vec<Id>>,
+    /// Last use that actually needs the value. The region can
+    /// have a strictly later last use at a PlaceMention.
+    pub value_last: BTreeMap<Id, Id>,
     pub last: BTreeMap<Id, Id>,
     pub changes: Vec<Vec<(Id, State)>>,
     pub exit: Vec<State>,
     pub retired: BTreeMap<Slot, Id>,
 }
 
+impl Sources {
+    /// Public loans along the actual inputs to this receipt.
+    /// The page reader obtains these paths from the operations.
+    pub(super) fn obligations(&self, r: &Reference) -> &[Id] {
+        match r.origin {
+            Origin::Parameter(_) | Origin::Literal => &[],
+            Origin::Issue(head) => &self.paths[&head],
+        }
+    }
+}
+
 pub(super) struct Need {
     pub demand: Demand,
     pub from: Id,
-    pub until: Id,
+    pub until: family::When,
 }
 
 pub(super) struct Coverage {
+    pub spans: edits::Spans,
     pub arguments: BTreeMap<Id, Waiting>,
     pub held: Held,
     pub ends: Vec<LoanEnd>,
     pub keepers: Vec<Need>,
+    pub through: BTreeMap<(Id, Holder), family::When>,
 }
 
 impl Basis<'_> {
@@ -36,8 +53,20 @@ impl Basis<'_> {
         let mut loans = BTreeMap::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         let mut last = BTreeMap::new();
+        let mut value_last = BTreeMap::new();
         let mut retired = BTreeMap::new();
-        for (id, Event { row: _, action }) in self.events.iter().enumerate() {
+        // Every named receipt with drop glue must leave exactly
+        // once, by a move or by one of the two named destructions.
+        let mut due = BTreeSet::new();
+        for (
+            id,
+            Event {
+                row: _,
+                arm_value: _,
+                action,
+            },
+        ) in self.events.iter().enumerate()
+        {
             // Require the actual receipt on every use, including an
             // unnamed inspection. A destructor is not an extra use.
             let mut require = |slot: Slot, receipt: Id| -> Result<()> {
@@ -46,6 +75,7 @@ impl Basis<'_> {
                     "wrong reaching receipt"
                 );
                 last.insert(receipt, id);
+                value_last.insert(receipt, id);
                 Ok(())
             };
             // Keep this match exhaustive. New operations have to say
@@ -54,6 +84,29 @@ impl Basis<'_> {
                 Enter { slot } => (slot, State::Full(id)),
                 Empty { slot } => (slot, State::Empty),
                 Write { target, input: _ } => (target.slot, State::Full(id)),
+                Mention {
+                    source,
+                    pattern: _,
+                    receipt,
+                    former,
+                } => {
+                    let slot = source.slot;
+                    let ty = &f.bindings[slot].ty;
+                    let actual = match changes[slot].as_slice() {
+                        [.., (_, State::Full(k))] => (Some(*k), None),
+                        [.., (_, State::Full(k)), (_, State::Moved(_))] if reference(ty) => {
+                            (None, Some(*k))
+                        }
+                        [] => bail!("undeclared mention"),
+                        _ => (None, None),
+                    };
+                    ensure!((receipt, former) == actual, "wrong mentioned receipt");
+                    if reference(ty) {
+                        let k = receipt.or(former).unwrap_or(changes[slot][0].0);
+                        last.insert(k, id);
+                    }
+                    continue;
+                }
                 Read {
                     source,
                     receipt,
@@ -62,6 +115,9 @@ impl Basis<'_> {
                     require(source.slot, receipt)?;
                     if *mode != Mode::Move {
                         continue;
+                    }
+                    if drops(&f.bindings[source.slot].ty) {
+                        ensure!(due.remove(&receipt), "move of a departed value");
                     }
                     (source.slot, State::Moved(id))
                 }
@@ -141,7 +197,8 @@ impl Basis<'_> {
                     cause: Cause::Replace(slot) | Cause::Exit(slot),
                 } => {
                     ensure!(
-                        matches!(changes[slot].last(), Some((_,State::Full(k))) if *k==value),
+                        due.remove(&value)
+                            && matches!(changes[slot].last(), Some((_,State::Full(k))) if *k==value),
                         "wrong departing receipt"
                     );
                     continue;
@@ -177,17 +234,28 @@ impl Basis<'_> {
                     fields: _,
                     result: _,
                 }
+                | Save {
+                    choice: _,
+                    input: _,
+                    result: _,
+                }
                 | Unused { value: _ }
                 | Return { input: _ }
                 | Drop {
                     value: _,
-                    cause: Cause::Discard,
+                    cause:
+                        Cause::Discard
+                        | Cause::Test {
+                            turn: _,
+                            completed: _,
+                        },
                 } => continue,
             };
             if state == State::Full(id) && reference(&f.bindings[slot].ty) {
                 ensure!(
-                    changes[slot].iter().all(|&(_, s)| s == State::Empty),
-                    "second pointer installation"
+                    f.bindings[slot].mutable
+                        || changes[slot].iter().all(|&(_, s)| s == State::Empty),
+                    "replacing a fixed pointer"
                 );
                 let origin = match *action {
                     Enter { .. } => Origin::Parameter(slot),
@@ -220,16 +288,25 @@ impl Basis<'_> {
                     },
                 );
             }
+            if state == State::Full(id) && drops(&f.bindings[slot].ty) {
+                ensure!(
+                    !matches!(changes[slot].last(),Some((_,State::Full(k))) if due.contains(k)),
+                    "missing named destruction"
+                );
+                due.insert(id);
+            }
             changes[slot].push((id, state));
         }
+        ensure!(due.is_empty(), "missing named destruction");
         let exit = changes
             .iter()
-            .map(|v| v.last().map(|p| p.1).context("missing declaration"))
-            .collect::<Result<_>>()?;
+            .map(|v| v.last().map_or(State::Empty, |p| p.1))
+            .collect();
         Ok(Sources {
             references,
             loans,
             paths,
+            value_last,
             last,
             changes,
             exit,
@@ -245,10 +322,21 @@ impl Basis<'_> {
         &self,
         s: &Sources,
         arguments: &BTreeMap<Id, Waiting>,
-    ) -> Result<BTreeMap<Holder, Id>> {
+        later: &family::Later,
+    ) -> Result<BTreeMap<Holder, family::When>> {
         let mut dates = BTreeMap::new();
-        let mut last = s.last.clone();
-        let extend = |last: &mut BTreeMap<Id, Id>, source: Id, date| -> Result<()> {
+        let mut last: BTreeMap<_, _> = s
+            .last
+            .iter()
+            .map(|(&receipt, &use_at)| (receipt, operation(use_at)))
+            .collect();
+        // On this visit a demand can cease at dispatch. That is also
+        // a use boundary for anyone who passed the address to us.
+        for (&receipt, edge) in later {
+            let at = last.entry(receipt).or_insert(edge.at);
+            *at = (*at).max(edge.at);
+        }
+        let extend = |last: &mut BTreeMap<Id, family::When>, source: Id, date| -> Result<()> {
             let (Read { receipt, .. } | Borrow { receipt, .. }) = self.events[source].action else {
                 bail!("not a reference operand");
             };
@@ -259,12 +347,12 @@ impl Basis<'_> {
             Ok(())
         };
         for (&operand, &Waiting { call, .. }) in arguments {
-            let end = call - 1; // Complete, checked by coverage
+            let end = operation(call - 1); // Complete, checked by coverage
             dates.insert(Holder::Argument { operand, call }, end);
             extend(&mut last, operand, end)?;
         }
         for (&receipt, r) in s.references.iter().rev() {
-            let end = last.get(&receipt).copied().unwrap_or(receipt);
+            let end = last.get(&receipt).copied().unwrap_or(operation(receipt));
             dates.insert(
                 Holder::Named {
                     slot: r.slot,
@@ -282,117 +370,72 @@ impl Basis<'_> {
         }
         Ok(dates)
     }
+}
 
-    pub(super) fn coverage(&self, s: &Sources) -> Result<Coverage> {
-        let mut held = Held::new();
-        let mut arguments = BTreeMap::new();
-        let mut keepers = Vec::new();
-        let mut final_use = BTreeMap::new();
-        let mut owe = |issue, by, from, until| {
-            keepers.push(Need {
-                demand: Demand { issue, by },
-                from,
-                until,
-            });
-            let end = final_use.entry(issue).or_insert((until, by));
-            // At the same call take the last contributing operand.
-            *end = (*end).max((until, by));
-        };
-        for (&receipt, r) in &s.references {
-            let Origin::Issue(head) = r.origin else {
-                continue;
-            };
-            let by = Holder::Named {
-                slot: r.slot,
-                receipt,
-            };
-            // Even without an inspection, assigning the pointer to
-            // the slot requires it up to that installation.
-            let last = s.last.get(&receipt).copied().unwrap_or(receipt);
-            for &issue in &s.paths[&head] {
-                owe(issue, by, receipt, last);
-            }
-        }
-        for (call, e) in self.events.iter().enumerate() {
-            let Call { args, format, .. } = &e.action else {
-                continue;
-            };
-            for arg in args {
-                let Input::From(operand) = *arg else { continue };
-                ensure!(operand < call, "argument position");
-                let (source, receipt, address) = match self.events[operand].action {
-                    Borrow {
-                        source, receipt, ..
-                    } => (source, receipt, true),
-                    Read {
-                        source,
-                        receipt,
-                        mode: Mode::Move | Mode::Copy | Mode::Share,
-                    } => (source, receipt, false),
-                    _ => continue,
-                };
-                let inner = match s.references.get(&receipt).map(|r| r.origin) {
-                    Some(Origin::Issue(i)) => Some(i),
-                    _ => None,
-                };
-                // Only formatting takes the address of a slot and
-                // needs the pointer in it on a second, distinct path.
-                let (issue, through) = if address {
-                    (operand, format.as_ref().and(inner))
-                } else if let Some(head) = inner {
-                    (head, None)
-                } else {
-                    continue;
-                };
-                let after = call - 1;
-                ensure!(
-                    operand < after
-                        && matches!(self.events[after].action, Complete{call:k} if k==call),
-                    "missing call completion"
-                );
-                let by = Holder::Argument { operand, call };
-                ensure!(
-                    arguments
-                        .insert(
-                            operand,
-                            Waiting {
-                                issue,
-                                call,
-                                through
-                            }
-                        )
-                        .is_none(),
-                    "repeated argument"
-                );
-                for head in std::iter::once(issue).chain(through) {
-                    for &k in &s.paths[&head] {
-                        owe(k, by, operand, after);
-                        held.entry((call, k))
-                            .or_default()
-                            .push((operand, source.token));
+// Every named drop and every retirement is in the consecutive
+// suffix of a close. Read that suffix backwards, in declaration
+// order. The same brace can end several loans and kill their bases.
+impl Basis<'_> {
+    pub(super) fn departures(&self, closes: &[Close], exit: &[State]) -> Result<Vec<Option<Id>>> {
+        let mut destruction = vec![None; exit.len()];
+        let mut charged = 0;
+        for c in closes {
+            let mut next = c.cut;
+            if c.outer {
+                for slot in 0..self.f.parameters {
+                    let b = &self.f.bindings[slot];
+                    if b.mutable && matches!(b.ty, Kind::Mutable(_)) {
+                        next = next.checked_sub(1).context("missing input boundary")?;
+                        ensure!(
+                            self.events[next].action == Retire { slot }
+                                && self.events[next].row == c.block.last
+                                && self.positions[next] == c.block.end - 1,
+                            "wrong return boundary"
+                        );
+                        charged += 1;
                     }
                 }
             }
+            for &slot in &c.slots {
+                let b = &self.f.bindings[slot];
+                let action = match exit[slot] {
+                    State::Full(value) if drops(&b.ty) => Drop {
+                        value,
+                        cause: Cause::Exit(slot),
+                    },
+                    _ if slot >= self.f.parameters && matches!(b.ty, Kind::Mutable(_)) => {
+                        Retire { slot }
+                    }
+                    _ => continue,
+                };
+                next = next.checked_sub(1).context("missing operation at close")?;
+                let e = &self.events[next];
+                ensure!(
+                    e.action == action
+                        && e.row == c.block.last
+                        && self.positions[next] == c.block.end - 1,
+                    "wrong operation or order at close"
+                );
+                if matches!(action, Drop { .. }) {
+                    destruction[slot] = Some(next);
+                }
+                charged += 1;
+            }
         }
-        ensure!(final_use.keys().eq(s.loans.keys()), "missing final demand");
-        // A retirement cuts just the restriction on that pointer.
-        // Earlier links can still be needed after it leaves scope.
-        let mut ends = Vec::new();
-        for (issue, (after, by)) in final_use {
-            let slot = s.loans[&issue].owner;
-            let (after, by) = match s.retired.get(&slot) {
-                Some(&at) if at < after => (at, Holder::Storage { slot, last: after }),
-                _ => (after, by),
-            };
-            ends.push(LoanEnd { issue, after, by });
-        }
-        ends.sort_by_key(|e| (e.after, e.issue));
-        keepers.sort_by_key(|n| n.demand.by);
-        Ok(Coverage {
-            arguments,
-            held,
-            ends,
-            keepers,
-        })
+        let observed = self
+            .events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e.action,
+                    Drop {
+                        cause: Cause::Exit(_),
+                        ..
+                    } | Retire { .. }
+                )
+            })
+            .count();
+        ensure!(observed == charged, "extra operation at close");
+        Ok(destruction)
     }
 }

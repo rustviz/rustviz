@@ -5,7 +5,10 @@
 //! For adjacent items on a row their shared margin supplies
 //! exactly one byte, just past the first item's final token.
 use super::*;
-use written::{Enclosure, Expr, Form, Forwarding, Scope};
+use written::{Enclosure, Expr, Form, Forwarding, Outgoing, Scope};
+mod arms;
+mod order;
+use order::At;
 
 pub(super) struct Break {
     pub first: usize,
@@ -16,8 +19,9 @@ pub(super) struct Break {
 
 #[derive(Default)]
 pub(super) struct Syntax {
+    pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     pub breaks: Vec<Break>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
@@ -25,7 +29,8 @@ pub(super) struct Syntax {
 struct Scan<'a> {
     basis: &'a Basis<'a>,
     margins: Vec<(usize, usize)>,
-    operands: BTreeMap<usize, Id>,
+    operations: std::iter::Enumerate<std::slice::Iter<'a, Event>>,
+    front: Id,
     result: Syntax,
 }
 
@@ -35,19 +40,25 @@ impl Basis<'_> {
             self.positions.len() == self.events.len() && self.positions.is_sorted(),
             "missing or unordered positions"
         );
-        let mut operands = BTreeMap::new();
-        for (i, e) in self.events.iter().enumerate() {
-            if let Action::Borrow { source, .. } | Action::Read { source, .. } = e.action {
-                operands.insert(source.token.start, i);
-            }
-        }
         let mut scan = Scan {
             basis: self,
             margins: vec![],
-            operands,
+            operations: self.events.iter().enumerate(),
+            front: 0,
             result: Syntax::default(),
         };
-        scan.scope(&self.f.body, true)?;
+        for slot in 0..self.f.parameters {
+            scan.need(At::Enter(slot))?;
+        }
+        let result = scan.scope(&self.f.body, true, None)?;
+        if self.f.result != Kind::UNIT || result.is_some() {
+            scan.need(At::Return)?;
+        }
+        ensure!(scan.next().is_none(), "extra operation on selected way");
+        ensure!(
+            scan.result.turns.len() == self.via.len(),
+            "extra choice in word"
+        );
         scan.lines(file)?;
         for block in &scan.result.closes {
             for pair in block.statements.windows(2) {
@@ -112,7 +123,7 @@ impl Scan<'_> {
         Ok(())
     }
 
-    fn scope(&mut self, scope: &Scope, outer: bool) -> Result<Option<Id>> {
+    fn scope(&mut self, scope: &Scope, outer: bool, delay: Option<Site>) -> Result<Option<Id>> {
         let block = scope.block;
         let f = self.basis.f;
         let mut slots = if outer {
@@ -125,24 +136,39 @@ impl Scan<'_> {
         for s in &scope.statements {
             self.margins.push((from, s.site.start));
             statements.push(s.site);
-            from = s.site.end;
-            let expr = match &s.action {
+            from = s.complete.end;
+            match &s.action {
                 written::Action::Let { slot, value } => {
-                    ensure!(
-                        f.bindings[*slot].declared == s.site,
-                        "different declaration extent"
-                    );
+                    let b = &f.bindings[*slot];
+                    ensure!(b.declared == s.site, "different declaration extent");
                     slots.push(*slot);
-                    value.as_ref()
+                    if let Some(e) = value {
+                        self.expression(e)?;
+                        self.need(At::Write(written::Place {
+                            slot: *slot,
+                            token: b.token,
+                        }))?;
+                        if reference(&b.ty) {
+                            self.need(At::Inspect(*slot))?;
+                        }
+                    } else {
+                        self.need(At::Empty(*slot))?;
+                    }
                 }
-                written::Action::Evaluate(e) => Some(e),
-            };
-            if let Some(e) = expr {
-                self.expression(e)?;
-                if matches!(s.action, written::Action::Evaluate(_))
-                    && (whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)))
-                {
-                    self.result.discards.push(s.site);
+                written::Action::Evaluate(e) => {
+                    let result = self.expression(e)?;
+                    if whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)) {
+                        let at = self.need(At::Discard {
+                            value: result.context("missing statement result")?,
+                            destroy: drops(&e.ty),
+                        })?;
+                        ensure!(
+                            self.basis.positions[at] == s.site.end
+                                && self.basis.events[at].row == s.site.last,
+                            "wrong end of discarded result"
+                        );
+                        self.result.discards.push((s.site, e.ty.clone()));
+                    }
                 }
             }
         }
@@ -159,7 +185,8 @@ impl Scan<'_> {
             self.margins.push((from, site.start));
             statements.push(site);
             from = site.end;
-            result = self.expression(e)?;
+            let delivery = delay.or_else(|| scope.outgoing.map(|_| block));
+            result = self.delivered(e, delivery)?;
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.
@@ -178,19 +205,48 @@ impl Scan<'_> {
             slots,
             outer,
         });
-        if let Some(step) = scope.outgoing {
+        if let Some(Outgoing::Reborrow(step)) = scope.outgoing {
             self.adjust(result, step, cut)?;
         }
         Ok(result)
     }
 
-    // Only a single name, address or further block can supply a
-    // mutable pointer. Locate its private reborrows here. The one
-    // on the address is immediate, each enclosing one follows its
-    // own close (including any destruction there).
+    // The operation producing a result is needed at a test or
+    // adjustment. Constants have no operation, including the unit of
+    // an assignment. No value or slot state is evaluated here.
     fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
-        match &e.form {
-            Form::Block(b) => return self.scope(b, false),
+        self.delivered(e, None)
+    }
+
+    // A delayed address is received at the outermost adjustment,
+    // or at a separate assignment. The other statements in a block
+    // still have their own destinations.
+    fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
+        let value = match &e.form {
+            Form::Block(b) => return self.scope(b, false, delay),
+            Form::Choose {
+                test,
+                arms,
+                negated,
+                outgoing,
+            } => {
+                return self.select(
+                    e,
+                    test,
+                    negated.unwrap_or(test.site),
+                    arms,
+                    *outgoing,
+                    delay,
+                )
+            }
+            Form::Mention {
+                source,
+                pattern,
+                body,
+            } => {
+                self.need(At::Mention(*source, *pattern))?;
+                return self.expression(body);
+            }
             Form::Borrow {
                 source,
                 access,
@@ -200,37 +256,67 @@ impl Scan<'_> {
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
-                return Ok(Some(id));
+                id
             }
-            Form::Read(p) => return Ok(self.operands.get(&p.token.start).copied()),
+            Form::Read(p) | Form::Share(p) => self.need(At::Read(*p))?,
+            Form::Load(p) => self.need(At::Load(*p))?,
             Form::Build { fields, .. } => {
                 for field in fields {
                     self.expression(&field.value)?;
                 }
+                self.need(At::Build(e.site))?
             }
-            Form::Calculate { args, .. } | Form::Call { args, .. } => {
+            Form::Calculate { args, .. } => {
                 for arg in args {
                     self.expression(arg)?;
                 }
+                self.need(At::Compute(e.site))?
             }
-            Form::Update { value, .. } | Form::Assign { value, .. } => {
+            Form::Call { path, args, .. } => {
+                for arg in args {
+                    self.operand(arg)?;
+                }
+                if args.iter().any(|a| reference(&a.ty)) {
+                    self.need(At::Complete)?;
+                }
+                self.need(At::Call(*path))?
+            }
+            Form::Update { target, value, .. } => {
                 self.expression(value)?;
+                self.need(if target.through {
+                    At::Load(target.place)
+                } else {
+                    At::Read(target.place)
+                })?;
+                self.need(At::Compute(e.site))?;
+                self.store(*target)?;
+                return Ok(None);
             }
-            Form::Format { args, .. } => {
+            Form::Assign { target, value } => {
+                if matches!(value.form, Form::Choose { .. }) && reference(&value.ty) {
+                    self.delivered(value, Some(value.site))?;
+                } else {
+                    self.operand(value)?;
+                }
+                self.store(*target)?;
+                return Ok(None);
+            }
+            Form::Format { path, args, .. } => {
                 for &source in args {
                     self.address(source, history::Access::SHARED, e.ungrouped.last)?;
                 }
+                if !args.is_empty() {
+                    self.need(At::Complete)?;
+                }
+                self.need(At::Call(*path))?
             }
-            Form::Share(_) | Form::Load(_) | Form::Literal(_) => {}
-        }
-        Ok(None)
+            Form::Literal(_) => return Ok(None),
+        };
+        Ok(Some(value))
     }
 
-    fn address(&self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
-        let id = *self
-            .operands
-            .get(&name.token.start)
-            .context("missing address")?;
+    fn address(&mut self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
+        let id = self.need(At::Address(name))?;
         let event = &self.basis.events[id];
         ensure!(
             matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)

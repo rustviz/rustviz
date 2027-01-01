@@ -28,7 +28,7 @@ impl Next {
 }
 
 impl Basis<'_> {
-    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<()> {
+    pub(super) fn conflicts(&self, s: &mut Sources, closes: &[Close]) -> Result<edits::Barriers> {
         let mut end = vec![None; self.f.bindings.len()];
         for c in closes {
             for &slot in &c.slots {
@@ -38,10 +38,12 @@ impl Basis<'_> {
                 );
             }
         }
-        let end = end
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .context("missing closing brace")?;
+        ensure!(
+            end.iter()
+                .zip(&s.changes)
+                .all(|(at, v)| at.is_none() == v.is_empty()),
+            "missing or extra closing brace"
+        );
         let mut next = vec![Next::default(); end.len()];
         let mut first = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate().rev() {
@@ -57,8 +59,11 @@ impl Basis<'_> {
                     } else {
                         n.shared
                     };
-                    let hit =
-                        later.or_else(|| (!access.through).then_some((end[x], Loss::Close(x))));
+                    let hit = later.or_else(|| {
+                        end[x]
+                            .filter(|_| !access.through)
+                            .map(|at| (at, Loss::Close(x)))
+                    });
                     if let Some((time, why)) = hit {
                         first.insert(i, (time, i, why));
                     }
@@ -75,7 +80,7 @@ impl Basis<'_> {
                 } => next[source.slot].write(i, Loss::Move(i)),
                 Read {
                     source,
-                    mode: Mode::Copy | Mode::Share,
+                    mode: Mode::Copy | Mode::Share | Mode::Discriminant,
                     ..
                 }
                 | Load {
@@ -95,6 +100,11 @@ impl Basis<'_> {
                     implicit: true,
                     ..
                 } => next[source.slot].read(i, Loss::Update(i + 2)),
+                Write { target, .. } if reference(&self.f.bindings[target.slot].ty) => {
+                    // No conflict through this pointer after the
+                    // store can concern its previous value.
+                    next[target.slot] = Next::default();
+                }
                 Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
                     next[target.slot].write(i, Loss::Replace(i))
                 }
@@ -110,7 +120,7 @@ impl Basis<'_> {
                         if let Input::From(k) = *arg {
                             if let Borrow { source, access, .. } = self.events[k].action {
                                 if access.kind == BorrowKind::Reserved {
-                                    next[source.slot].write(i, Loss::Activation(call));
+                                    next[source.slot].write(call, Loss::Activation(call));
                                 }
                             }
                         }
@@ -118,6 +128,8 @@ impl Basis<'_> {
                 }
                 Enter { .. }
                 | Empty { .. }
+                | Mention { .. }
+                | Save { .. }
                 | Inspect { .. }
                 | Retire { .. }
                 | Compute { .. }
@@ -126,12 +138,16 @@ impl Basis<'_> {
                 | Unused { .. }
                 | Return { .. }
                 | Drop {
-                    cause: Cause::Exit(_) | Cause::Discard,
+                    cause: Cause::Exit(_) | Cause::Discard | Cause::Test { .. },
                     ..
                 } => {}
             }
         }
 
+        let barriers = first
+            .iter()
+            .map(|(&i, &(at, _, cause))| (i, (at, cause)))
+            .collect();
         // All parents are earlier. The minimum on a path is the
         // earlier of its last link and the entire path to its parent.
         for (&i, loan) in &s.loans {
@@ -145,16 +161,20 @@ impl Basis<'_> {
             let Origin::Issue(head) = r.origin else {
                 continue;
             };
-            if s.exit[r.slot] != State::Full(id) {
-                continue;
-            }
+            let changes = &s.changes[r.slot];
+            let cutoff = match changes.get(changes.partition_point(|&(at, _)| at <= id)) {
+                Some((_, State::Moved(_))) => continue,
+                Some(&(at, State::Full(_))) => family::operation(at),
+                Some((_, State::Empty)) => bail!("second declaration"),
+                None => end[r.slot].context("no close for reference")?,
+            };
             if let Some(&(at, issue, why)) = first.get(&head) {
-                if at < end[r.slot] {
+                if at < cutoff {
                     r.lost = Some(why);
                     r.ancestor = (issue != head).then_some(issue);
                 }
             }
         }
-        Ok(())
+        Ok(barriers)
     }
 }

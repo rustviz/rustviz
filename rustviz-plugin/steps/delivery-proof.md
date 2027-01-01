@@ -91,7 +91,17 @@ across rows. Bodies sharing a row have disjoint horizontal ranges,
 each reserving at least 52 around its columns. A new body with a
 column has a full heading band above it.
 
-**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must bear a mark or an endpoint of an edit.
+On a row that contains a split, a join or the common stem of
+a paired return, keep the 36 unit step on the entire row. A slope
+can occupy a whole sequence of steps. A paired return has its two
+tips exactly one step above and below the stem. These are the
+dimensions checked by the branch reader. Elsewhere take the union
+of the extents of all the legs, including tracks belonging to just
+one visit. Group dots by their actual horizontal position.
+An unchosen sibling can occupy a track between two of those dots.
+The 28 unit minimum applies to adjacent tracks only.
+
+**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, or 54 if either row has a split or join, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must bear a mark or an endpoint of an edit.
 
 **Full ink shows an answer or a settled state.** Fix a surviving
 column. An answer belongs to that column and a sequence of physical
@@ -206,7 +216,18 @@ In `passing` the move has taken place before the next argument and
 the dashes have full ink. The [test](page/stops.rs) checks both
 ends of each affected stroke.
 In `repeated` on the [joins](15/joins.rs) page the
-borrow of `price` ends at the second dot of `day`.
+borrow of `price` ends at the second dot of `day`. The same rule
+applies **after** a change at a distance. In
+[through](36/which_write.rs) the loss on `old` is a stop at the
+first dot of `p` on line 19. Above that row `old` was still usable.
+That observation cannot justify the dashes below the stop. Apply
+the assignment exception below from that height, even across the
+second track on 19.
+
+The [row check](../src/steps/audit/marks/connections.rs) also
+serves [legs and joins](38-ink.md). It starts from the measured
+lines. On a declaration with any line above the final row it
+includes both stops of that row, even below the lower ring.
 
 Reads, borrows, moves, constructions and returns of loans have their
 dots on the row where they happen. An operand that takes several rows

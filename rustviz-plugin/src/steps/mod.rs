@@ -11,6 +11,7 @@ mod answer;
 mod arithmetic;
 mod audit;
 mod author;
+mod barriers;
 #[cfg(test)]
 mod compiler_test;
 mod drawing;
@@ -61,13 +62,18 @@ pub(super) enum Reason {
     Attribute,
     Type,
     TypeLimit(usize, usize),
+    Budget {
+        ways: usize,
+        dimension: &'static str,
+        measured: usize,
+        limit: usize,
+    },
     Name,
     Pattern,
     Block,
     UnsupportedStatement,
     Expression,
     ChangedOperand,
-    SecondReference,
     Adjustment,
     Call,
     Projection,
@@ -75,6 +81,12 @@ pub(super) enum Reason {
     UnsupportedValue,
     If,
     Match,
+    IfArgument,
+    MatchArgument,
+    IfWithReference,
+    MatchWithReference,
+    PatternBinding,
+    PatternFields,
     BlockAssignment,
     MutableBlock,
     Branch,
@@ -117,6 +129,14 @@ enum Decision {
     },
 }
 
+/// A sufficient reason to decline the body, with its own source
+/// occurrence. Independent of the order of the membership tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct Obstacle {
+    kind: words::Notice,
+    site: Site,
+}
+
 #[derive(Serialize)]
 struct Record {
     #[serde(skip)]
@@ -126,8 +146,10 @@ struct Record {
     heading: Site,
     #[serde(flatten)]
     decision: Decision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    obstacle: Option<Obstacle>,
     written: Result<written::Function, Exclusion>,
-    lowered: Result<lowered::Chain, Exclusion>,
+    lowered: Result<lowered::Program, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Result<Paths<history::History>, values::Error>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -135,16 +157,19 @@ struct Record {
 }
 
 impl Record {
-    // Report the construct that actually stopped the source reader.
-    // Another such construct in the same function may be supported.
+    // Prefer an independently locatable obstruction. Otherwise
+    // retain only specific source refusals.
     fn outside_notice(&self) -> words::Notice {
         use words::Notice;
+        if let Some(o) = self.obstacle {
+            return o.kind;
+        }
         match self.written.as_ref().err().map(|e| e.reason) {
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
-            Some(Reason::If) => Notice::If,
-            Some(Reason::Match) => Notice::Match,
+            Some(Reason::PatternBinding) => Notice::PatternBinding,
+            Some(Reason::PatternFields) => Notice::PatternFields,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
@@ -157,8 +182,9 @@ impl Record {
 
 // A spelling may refer to several locals. Both sequences must list
 // exactly the same declaration tokens in increasing source order.
-fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
-    chain.result == f.result
+fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
+    chain.normal.len() == f.ways
+        && chain.result == f.result
         && chain.parameters == f.parameters
         && chain.roots.len() == f.bindings.len()
         && f.bindings.iter().enumerate().all(|(i, b)| {
@@ -179,7 +205,7 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 // Only a successful pair can reach the constructor. A compiler
 // disagreement on a source member is a finding, never an exclusion
 // by syntax. A source exclusion can survive erasure in MIR.
-fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> Decision {
+fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> Decision {
     const PER_ROW: usize = 16;
     let written = match source {
         Err((Reason::TypeLimit(measured, limit), _)) => {
@@ -189,12 +215,45 @@ fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> De
                 limit: *limit,
             };
         }
+        Err((
+            Reason::Budget {
+                dimension,
+                measured,
+                limit,
+                ..
+            },
+            _,
+        )) => {
+            return Decision::TooLarge {
+                dimension,
+                measured: *measured,
+                limit: *limit,
+            };
+        }
         Err((Reason::MissingSource, _)) => return Decision::Unchecked,
         Err(_) => return Decision::Outside,
         Ok(f) => f,
     };
-    let Ok(chain) = code else {
-        return Decision::Unchecked;
+    let chain = match code {
+        Ok(chain) => chain,
+        // MIR can reach the work limit before we allocate its paths.
+        // A disagreement on the number of paths is still a discrepancy.
+        Err((
+            Reason::Budget {
+                ways,
+                dimension,
+                measured,
+                limit,
+            },
+            _,
+        )) if *ways == written.ways => {
+            return Decision::TooLarge {
+                dimension,
+                measured: *measured,
+                limit: *limit,
+            }
+        }
+        _ => return Decision::Unchecked,
     };
     if !agree(chain, written) {
         return Decision::Unchecked;
@@ -273,6 +332,11 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 owner,
                 heading,
                 decision,
+                obstacle: if boundary.is_none() && decision == Decision::Outside {
+                    barriers::first(tcx, file, d)
+                } else {
+                    None
+                },
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
                 values: None,
@@ -377,6 +441,7 @@ mod tests {
             end: 1,
         };
         let f = Ok(written::Function {
+            ways: 1,
             body: written::Scope {
                 block: site,
                 statements: vec![],
@@ -402,7 +467,7 @@ mod tests {
             inline: 0,
         });
         let compare = |local, ty, mutable| {
-            let chain = lowered::Chain {
+            let chain = lowered::Program {
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),
@@ -414,6 +479,9 @@ mod tests {
                     mutable,
                 }],
                 normal: Paths::straight(vec![0]),
+                definitions: Paths::straight(vec![]),
+                switches: Default::default(),
+                controls: Default::default(),
                 cleanup: Default::default(),
                 parameters: 1,
                 result: Kind::UNIT,

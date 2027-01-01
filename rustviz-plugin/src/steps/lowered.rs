@@ -1,8 +1,12 @@
 //! A second recognizer on the MIR that borrow checking used. The
-//! normal chain is ordered by successors, never by block number.
+//! ordinary walks are ordered by successors, never by block number.
 mod aggregate;
 mod borrowing;
 pub(super) use borrowing::access;
+mod flow;
+use flow::blocks;
+mod transfers;
+pub(super) use transfers::{Definition, Source};
 pub(super) mod invocation;
 pub(super) mod types;
 
@@ -18,8 +22,37 @@ use rustc_middle::ty::{self, Ty};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// The checked topological sequence contains every ordinary walk
+/// as a subsequence. Every part of a macro expansion, even a private
+/// storage marker, must be reached exactly with its defining call.
+/// The public destination can also receive a value on another leg.
+pub(super) fn same_visits(
+    b: &Body<'_>,
+    paths: &Paths<Vec<usize>>,
+    parts: impl Iterator<Item = (mir::Location, mir::Location)>,
+) -> Check<()> {
+    let mut parts = parts.peekable();
+    if parts.peek().is_none() {
+        return Ok(());
+    }
+    let mut ways = vec![0u64; b.basic_blocks.len()];
+    for (i, path) in paths.iter().enumerate() {
+        for &n in &path.value {
+            ways[n] |= 1 << i;
+        }
+    }
+    let mut paid = BTreeSet::new();
+    for (at, call) in parts {
+        let mask = ways[at.block.index()];
+        if !paid.insert(at) || mask == 0 || mask != ways[call.block.index()] {
+            return Err((Call, b.source_info(at).span));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
-pub(super) struct Chain {
+pub(super) struct Program {
     #[serde(skip)]
     pub arithmetic: super::arithmetic::Program,
     #[serde(skip)]
@@ -27,12 +60,31 @@ pub(super) struct Chain {
     #[serde(skip)]
     pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
+    #[serde(skip)]
+    pub definitions: Paths<Vec<Definition>>,
+    #[serde(skip)]
+    pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
+    #[serde(skip)]
+    pub controls: BTreeSet<mir::Location>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
     pub roots: Vec<Root>,
     pub parameters: usize,
     pub result: Kind,
     pub size: Size,
+}
+
+impl Program {
+    // Source of a generated action or call. The two instruction
+    // readers own disjoint locations, checked by same_visits.
+    // Storage markers never serve as actions.
+    pub(super) fn invocation(&self, loc: mir::Location) -> Option<Site> {
+        if let Some(&(id, _)) = self.formats.steps.get(&loc) {
+            Some(self.formats.calls[id].site)
+        } else {
+            self.vectors.calls.get(&loc).map(|v| v.site)
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -69,6 +121,8 @@ fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Erro
 
 #[derive(Serialize, Default, PartialEq, Eq)]
 pub(super) struct Size {
+    #[serde(skip)]
+    pub(super) ways: usize,
     pub(super) locals: usize,
     pub(super) locations: usize,
     pub(super) rows: usize,
@@ -85,17 +139,28 @@ impl Size {
         // Charge scratch and cleanup even if they have no visible
         // column. Saturation cannot wrap a large input into the lesson.
         let height = self.locations.max(self.rows.saturating_add(inline));
-        let grid = self.locals.max(1).saturating_mul(height);
-        let ancestry = self.ancestry_width.saturating_mul(height);
+        let ways = self.ways.max(1);
+        let grid = self
+            .locals
+            .max(1)
+            .saturating_mul(height)
+            .saturating_mul(ways);
         let uses = self
             .occurrences
-            .saturating_mul(self.occurrences.max(self.locations));
+            .saturating_mul(self.occurrences.max(self.locations))
+            .saturating_mul(ways);
         [
             ("grid", grid, 1_200_000),
             ("uses", uses, 1_200_000),
-            ("paths", self.path_cells, 400_000_000),
-            ("loans", self.loan_cells, 1_200_000),
-            ("ancestry", ancestry, 1_200_000),
+            ("paths", self.path_cells.saturating_mul(ways), 400_000_000),
+            ("loans", self.loan_cells.saturating_mul(ways), 1_200_000),
+            (
+                "ancestry",
+                self.ancestry_width
+                    .saturating_mul(height)
+                    .saturating_mul(ways),
+                1_200_000,
+            ),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -155,9 +220,24 @@ fn size(
         .saturating_mul(paths)
         .saturating_add(input.subset_base.len());
     let (locations, counts) = counts(b);
-    // A local mutable pointer has one installation. At each row
-    // or instruction a carrier can visit each such base at most
-    // once. Charge even private pointers for the carrier count.
+    // A single supplier gives at most one chain. Across a choice
+    // each additional definition can add another incoming path
+    // even when the entire graph consists of shared references.
+    // Count these branches before following any chain.
+    let mut received = b.args_iter().collect::<BTreeSet<_>>();
+    let mut additional = 0usize;
+    for block in b.basic_blocks.iter() {
+        for stmt in &block.statements {
+            if let S::Assign(a) = &stmt.kind {
+                if let Some(target) = a.0.as_local() {
+                    if b.local_decls[target].ty.is_ref() && !received.insert(target) {
+                        additional = additional.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+    // Include the mutable part of all chains, as in 19.
     let mut bases = 0usize;
     let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
@@ -197,12 +277,16 @@ fn size(
         .count();
     Ok((
         Size {
+            ways: 1,
             locals: b.local_decls.len() - 1,
             locations,
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
-            ancestry_width: bases.saturating_add(middle).saturating_mul(carriers),
+            ancestry_width: bases
+                .saturating_add(middle)
+                .saturating_add(additional)
+                .saturating_mul(carriers),
             loan_cells: facts
                 .borrow_set
                 .location_map()
@@ -378,6 +462,17 @@ fn statement<'tcx>(
     match &s.kind {
         S::StorageLive(_) | S::StorageDead(_) | S::Nop => Ok(()),
         S::AscribeUserType(pair, _) => place(pair.0, at),
+        // The switch reader has already consumed its own mentions.
+        // A remaining one must name a root. Replay must pair it with
+        // a single unguarded wildcard at this very subject.
+        S::PlaceMention(p)
+            if !cleanup
+                && p.as_local().is_some_and(|l| {
+                    b.local_decls[l].is_user_variable() || (1..=b.arg_count).contains(&l.index())
+                }) =>
+        {
+            Ok(())
+        }
         S::FakeRead(pair) if matches!(pair.0, mir::FakeReadCause::ForLet(None)) => {
             place(pair.1, at)
         }
@@ -499,112 +594,7 @@ pub(super) fn container<'tcx>(
         }
 }
 
-/// A normal drop, assertion or call can have an unwind edge without introducing
-/// a second ordinary path. Every such edge must lead into cleanup.
-/// There is no forgotten suffix after return and no unwritten loop.
-fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
-    let mut twins = BTreeSet::new();
-    let mut normal = Vec::new();
-    let mut unwind_blocks = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    let mut pending = vec![(mir::START_BLOCK, false)];
-    while let Some((mut bb, cleanup)) = pending.pop() {
-        let mut chain = BTreeSet::new();
-        loop {
-            let block = &b.basic_blocks[bb];
-            let term = block.terminator();
-            let at = term.source_info.span;
-            if block.is_cleanup != cleanup {
-                return Err((Cleanup, at));
-            }
-            if !chain.insert(bb) {
-                return Err((Cycle, at));
-            }
-            if !visited.insert(bb) {
-                break;
-            }
-            if cleanup {
-                unwind_blocks.insert(bb.index());
-            } else {
-                normal.push(bb.index());
-            }
-            if cleanup {
-                for (index, s) in block.statements.iter().enumerate() {
-                    if matches!(s.kind, S::Assign(_)) && (index != 0 || !twins.remove(&bb)) {
-                        return Err((Cleanup, s.source_info.span));
-                    }
-                }
-            }
-            let (target, unwind) = match &term.kind {
-                T::Assert {
-                    expected: false,
-                    target,
-                    unwind,
-                    ..
-                } if !cleanup => (*target, *unwind),
-                T::Goto { target } => {
-                    bb = *target;
-                    continue;
-                }
-                T::Return if !cleanup => break,
-                T::UnwindResume | T::UnwindTerminate(_) if cleanup => break,
-                T::Drop {
-                    place: p,
-                    target,
-                    unwind,
-                    drop: None,
-                    async_fut: None,
-                    replace,
-                    ..
-                } => {
-                    place_type(b, *p, true).ok_or((Projection, at))?;
-                    if !p.projection.is_empty() && !*replace {
-                        return Err((Projection, at));
-                    }
-                    if *replace {
-                        let mir::UnwindAction::Cleanup(other) = unwind else {
-                            return Err((Cleanup, at));
-                        };
-                        if cleanup
-                            || !twins.insert(*other)
-                            || !aggregate::twin(b, *target, *other, *p, at)
-                        {
-                            return Err((Cleanup, at));
-                        }
-                    }
-                    (*target, *unwind)
-                }
-                T::Call {
-                    target: Some(target),
-                    unwind,
-                    call_source: mir::CallSource::Normal,
-                    ..
-                } if !cleanup => (*target, *unwind),
-                T::Call { .. } => return Err((Call, at)),
-                _ => return Err((Branch, at)),
-            };
-            if let mir::UnwindAction::Cleanup(edge) = unwind {
-                if cleanup {
-                    return Err((Cleanup, at));
-                }
-                pending.push((edge, true));
-            }
-            bb = target;
-        }
-    }
-    if let Some((_, block)) = b
-        .basic_blocks
-        .iter_enumerated()
-        .find(|(bb, _)| !visited.contains(bb))
-    {
-        return Err((Detached, block.terminator().source_info.span));
-    }
-    if !twins.is_empty() {
-        return Err((Cleanup, b.span));
-    }
-    Ok((normal, unwind_blocks))
-}
-
+/// Read each instruction once, including shared suffixes and cleanup.
 fn instructions<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
@@ -613,8 +603,8 @@ fn instructions<'tcx>(
     cleanup: &BTreeSet<usize>,
     forms: &Formats,
     vectors: &Vectors,
+    controls: &BTreeSet<mir::Location>,
 ) -> Check<()> {
-    let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut receivers = BTreeMap::new();
     for &n in normal.iter().chain(cleanup) {
         let bb = mir::BasicBlock::from_usize(n);
@@ -627,21 +617,18 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
-            if forms.steps.contains_key(&loc)
+            let support = forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
-                || vectors.storage.contains(&loc)
-            {
+                || vectors.storage.contains_key(&loc);
+            if controls.contains(&loc) && support {
+                return Err((Branch, s.source_info.span));
+            }
+            if controls.contains(&loc) || support {
                 continue;
             }
             statement(tcx, file, b, s, cleanup)?;
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
-                if pair.0.projection.is_empty()
-                    && b.local_decls[dst].ty.is_ref()
-                    && !installed.insert(dst)
-                {
-                    return Err((SecondReference, s.source_info.span));
-                }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
                     borrowing::check(b, dst, kind, p, s.source_info.span, &mut receivers)?;
                 }
@@ -688,7 +675,7 @@ fn instructions<'tcx>(
     Ok(())
 }
 
-pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
+pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
     signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
@@ -739,10 +726,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
-    instructions(tcx, file, b, &normal, &cleanup, &formats, &vectors)?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -825,13 +812,29 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             }
         }
     }
-    let (size, counts) = size(facts, snippet.lines().count())?;
+    let (mut size, counts) = size(facts, snippet.lines().count())?;
+    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
+    instructions(
+        tcx,
+        file,
+        b,
+        &normal,
+        &cleanup,
+        &formats,
+        &vectors,
+        &routes.controls,
+    )?;
+    let definitions = transfers::read(b, &routes.paths, &formats)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
-    Ok(Chain {
+    Ok(Program {
         formats,
         vectors,
         arithmetic,
-        normal: Paths::straight(normal),
+        normal: routes.paths,
+        definitions,
+        switches: routes.switches,
+        controls: routes.controls,
         cleanup,
         roots,
         parameters: b.arg_count,
@@ -847,6 +850,7 @@ mod tests {
     #[test]
     fn inclusive_bounds_and_saturation() {
         let exact = Size {
+            ways: 1,
             locals: 400,
             locations: 3000,
             rows: 800,
@@ -950,6 +954,7 @@ mod tests {
                     &cleanup,
                     &Formats::default(),
                     &Vectors::default(),
+                    &BTreeSet::new(),
                 )
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()

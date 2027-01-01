@@ -1,18 +1,19 @@
 //! Give each transfer its destination and each drop its own place on
 //! a dot. This pass has no coordinates or compiler queries.
-mod construction;
+pub(super) mod construction;
 mod indirect;
+pub(super) mod loss;
 mod stretches;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, BorrowedPlace, Change, Claim, Exit, Hidden, Line, Pointee, ReadFor,
-    Readers, Referent, Restriction, Stretch, To, WriteFrom,
+    temporary, BorrowKind, Change, Claim, Exit, Hidden, Line, Pointee, ReadFor, Readers, Referent,
+    Remaining, Restriction, Stretch, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
-use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
+use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
 
-fn path(file: &File, site: Site) -> String {
+pub(super) fn path(file: &File, site: Site) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
     let mut name = String::new();
@@ -29,6 +30,13 @@ fn path(file: &File, site: Site) -> String {
         at = end;
     }
     name
+}
+
+pub(super) fn referent(b: &crate::steps::written::Binding) -> Referent {
+    match &b.ty {
+        Kind::Mutable(t) | Kind::Shared(t) => Referent::External(t.clone(), b.label.clone()),
+        Kind::Value(_) => Referent::Local(b.label.clone()),
+    }
 }
 
 // Destruction happens at the semicolon or the closing brace.
@@ -48,48 +56,6 @@ fn held(f: &Function, slot: Slot) -> Brush {
     }
 }
 
-// Find the saved argument whose activation conflicts with an old reference.
-// Its issue and end name the same call, even with several mutable arguments.
-fn reservation(h: &History, owner: Slot, call: Id) -> (usize, &history::LoanEnd) {
-    h.shared.ends.iter().enumerate().find(|(_, end)| {
-        h.shared.loans[&end.issue].owner == owner
-            && matches!(end.by, Holder::Argument{call: c,..} if c == call)
-            && matches!(h.events[end.issue].action, Borrow{access,..} if access.kind == BorrowKind::Reserved)
-    }).expect("a reservation has one end")
-}
-
-// A reference keeps the same supplier. Its column can nevertheless
-// become unusable at a dot on a different column, even within a row.
-fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
-    let reference = h.shared.references.values().find(|r| r.slot == slot)?;
-    Some(match reference.lost? {
-        Loss::Close(owner) => Fact::End(owner),
-        Loss::Move(id)
-        | Loss::Borrow(id)
-        | Loss::Read(id)
-        | Loss::SharedBorrow(id)
-        | Loss::Update(id)
-        | Loss::Reservation(id) => Fact::Event(id),
-        Loss::Activation(call) => {
-            let issue = reference.obstacle()?;
-            let owner = h.shared.loans[&issue].owner;
-            Fact::Release(reservation(h, owner, call).0)
-        }
-        Loss::Replace(id) => match h.events[id].action {
-            Write {
-                target,
-                input: Input::From(k),
-            }
-            | Store {
-                target,
-                input: Input::From(k),
-                ..
-            } if !indirect::separate(h, k, id, target) => Fact::Event(k),
-            _ => Fact::Event(id),
-        },
-    })
-}
-
 fn argument(h: &History, operand: Id) -> Site {
     match h.events[operand].action {
         Read { source, .. } | Borrow { source, .. } | Load { source, .. } => source.token,
@@ -97,22 +63,9 @@ fn argument(h: &History, operand: Id) -> Site {
     }
 }
 
-// A pointer can be lost at the write or at the preceding drop.
-// Between them there can be a tuple assembly but no other write.
-fn assignment(h: &History, start: Id) -> (Site, bool) {
-    h.events[start..]
-        .iter()
-        .find_map(|e| match e.action {
-            Write { target, .. } => Some((target.token, false)),
-            Store { target, .. } => Some((target.token, true)),
-            _ => None,
-        })
-        .expect("a replacement or update has an installation")
-}
-
 fn last_use(f: &Function, h: &History, end: Id) -> Site {
     match h.events[end].action {
-        Read { source, .. } | Load { source, .. } => source.token,
+        Read { source, .. } | Mention { source, .. } | Load { source, .. } => source.token,
         Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => target.token,
         Inspect { slot, .. } => f.bindings[slot].token,
         Retire { slot } => last_byte(f.bindings[slot].scope),
@@ -127,71 +80,115 @@ fn last_use(f: &Function, h: &History, end: Id) -> Site {
 }
 
 impl Book<'_> {
-    fn conflict(&self, receipt: Id, loss: Loss) -> (String, Change, usize, bool, [Site; 3]) {
-        let (f, h, body) = (self.f, self.h, &self.body);
-        let k = h.shared.references[&receipt]
-            .obstacle()
-            .expect("loss on a local issue");
-        let owner = &f.bindings[h.shared.loans[&k].owner];
-        // The earlier issue supplies a link. The later access
-        // determines whether to name r or what r points to.
-        let address = |i: Id| {
-            let Borrow { source, access, .. } = h.events[i].action else {
-                unreachable!("expected an address");
+    // Follow the names of each shared loan back through the copies.
+    // A saved argument can itself be a copy. Several trails can share
+    // a prefix, so visit each receipt only once, in history order.
+    fn suppliers(&self, demands: &[history::Demand], links: &mut Vec<Site>) {
+        let events = &self.h.events;
+        let mut names = std::collections::BTreeSet::new();
+        for d in demands {
+            if !matches!(events[d.issue].action, Borrow { access, .. } if access.kind == BorrowKind::Shared)
+            {
+                continue;
+            }
+            let mut receipt = match d.by {
+                Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
+                Holder::Storage { .. } | Holder::Replaced { .. } => {
+                    unreachable!("storage cannot carry a demand")
+                }
+                Holder::Named { receipt, .. } => receipt,
+                Holder::Argument { operand, .. } if operand == d.issue => continue,
+                Holder::Argument { operand, .. } => match events[operand].action {
+                    Read { receipt, .. } | Borrow { receipt, .. } => receipt,
+                    _ => unreachable!("reference argument"),
+                },
             };
-            (source.token, access.through)
-        };
-        let conflict = |i: Id, kind| {
-            let (site, through) = address(i);
-            // The displayed arrow can belong to an entire format
-            // invocation. Cite the same operand we underline.
-            (kind, site.first, site, through)
-        };
-        let (cause, row, site, through) = match loss {
-            Loss::Move(i) => (Change::Move, h.events[i].row, argument(h, i), false),
-            Loss::Replace(i) => {
-                let (site, through) = assignment(h, i);
-                (Change::Assignment, h.events[i].row, site, through)
+            while names.insert(receipt) {
+                let Write {
+                    input: Input::From(i),
+                    ..
+                } = events[receipt].action
+                else {
+                    unreachable!("receipt of a local borrow")
+                };
+                if i == d.issue {
+                    break;
+                }
+                let Read { receipt: prior, .. } = events[i].action else {
+                    unreachable!("copy of a shared reference")
+                };
+                receipt = prior;
             }
-            Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope), false),
-            Loss::Borrow(i) => conflict(i, Change::Borrow),
-            Loss::SharedBorrow(i) => conflict(i, Change::SharedBorrow),
-            Loss::Reservation(i) => conflict(i, Change::Reservation),
-            Loss::Activation(i) => {
-                let (name, path) = &body.calls[&i];
-                let (_, end) = reservation(h, h.shared.loans[&k].owner, i);
-                let (site, through) = address(end.issue);
-                let row = h.events[end.after].row;
-                let first = path.first.min(site.first);
-                (
-                    Change::Activation((first < row).then(|| name.clone())),
-                    row,
-                    *path,
-                    through,
-                )
+        }
+        for id in names {
+            let Write {
+                target,
+                input: Input::From(i),
+            } = events[id].action
+            else {
+                unreachable!()
+            };
+            links.extend([argument(self.h, i), self.f.bindings[target.slot].token]);
+        }
+    }
+
+    // The history supplies the holders, including copies of one
+    // loan. Link to their uses during argument evaluation, to the
+    // actual loan ends, and back along the supplying writes.
+    fn readers(&self, id: Id, call: Id, links: &mut Vec<Site>) -> Option<Readers> {
+        let h = self.h;
+        let earlier = h.shared.at_reservation.get(&id)?;
+        let mut reads = BTreeMap::new();
+        for e in &h.events[id + 1..call] {
+            if let Read {
+                source, receipt, ..
             }
-            Loss::Read(i) => {
-                let input = &h.events[i];
-                (
-                    Change::Read,
-                    input.row,
-                    argument(h, i),
-                    matches!(input.action, Load { .. }),
-                )
+            | Load {
+                source, receipt, ..
             }
-            Loss::Update(i) => {
-                let (site, through) = assignment(h, i);
-                (Change::Update, h.events[i].row, site, through)
+            | Borrow {
+                source, receipt, ..
+            } = e.action
+            {
+                reads.insert(receipt, source.token);
             }
-        };
-        let (source, _) = address(k);
-        (
-            owner.label.clone(),
-            cause,
-            row,
-            through,
-            [owner.token, source, site],
-        )
+        }
+        let mut demands = vec![];
+        let mut holders = vec![];
+        let mut distinct = std::collections::BTreeSet::new();
+        let mut lifetime = false;
+        let mut seen = std::collections::BTreeSet::new();
+        for &d in earlier {
+            let issue = d.issue;
+            let receipt = match d.by {
+                Holder::Named { receipt, .. } => receipt,
+                Holder::Lifetime {
+                    receipt: Some(r),
+                    argument: None,
+                    ..
+                } => {
+                    lifetime = true;
+                    links.push(argument(h, issue));
+                    r
+                }
+                _ => unreachable!("unnamed demand at reservation"),
+            };
+            let r = &h.shared.references[&receipt];
+            let end = &h.shared.ends[self.until[&issue]];
+            let last = end.last().expect("no choice inside a reservation");
+            distinct.insert(issue);
+            if seen.insert(r.slot) {
+                holders.push(self.f.bindings[r.slot].label.clone());
+            }
+            links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+            demands.push(d);
+        }
+        self.suppliers(&demands, links);
+        Some(Readers::Present {
+            holders,
+            lifetime,
+            loans: distinct.len(),
+        })
     }
 
     fn explanation(&self, gap_id: usize, slot: Slot, answer: &history::Answer) -> Word {
@@ -204,34 +201,69 @@ impl Book<'_> {
             links.push(selected.token);
             (var.spelling.clone(), selected.label.clone())
         });
-        let line = if let Some(loss) = answer.invalid {
+        let line = if answer.invalid.is_some() {
             let State::Full(receipt) = answer.state else {
-                unreachable!()
+                unreachable!("no receipt for a loss")
             };
-            let (owner, cause, row, through, sites) = self.conflict(receipt, loss);
-            links.extend(sites);
+            let loss = &self.losses[&receipt];
+            let owner = &f.bindings[loss.source.slot];
+            links.extend([owner.token, loss.source.token, loss.site]);
             Line::Invalid {
-                through,
+                through: loss.through,
                 name,
-                owner,
-                cause,
-                line: row,
+                owner: owner.label.clone(),
+                cause: loss.cause.clone(),
+                line: loss.line,
                 hidden,
             }
         } else if !answer.demands.is_empty() {
-            let mut last = 0;
             let mut holders = Vec::new();
             let mut restriction = Restriction::default();
             let mut calls = std::collections::BTreeSet::new();
+            let mut named = std::collections::BTreeSet::new();
             for d in &answer.demands {
-                last = last.max(self.until[&d.issue]);
                 let Borrow { access, .. } = h.events[d.issue].action else {
                     unreachable!()
                 };
                 restriction.through = access.through;
-                let label = match d.by {
-                    Holder::Storage { .. } => unreachable!("storage ends are not keepers"),
+                let mut label = match d.by {
+                    Holder::Storage { .. } | Holder::Replaced { .. } => {
+                        unreachable!("storage ends are not keepers")
+                    }
+                    Holder::Parameter { slot: s } => {
+                        restriction.lifetime = true;
+                        links.extend([argument(h, d.issue), f.bindings[s].token]);
+                        if !named.insert(s) {
+                            continue;
+                        }
+                        f.bindings[s].label.clone()
+                    }
+                    Holder::Lifetime {
+                        slot: s,
+                        argument: input,
+                        ..
+                    } => {
+                        restriction.lifetime = true;
+                        links.push(argument(h, d.issue));
+                        if let Some((operand, call)) = input {
+                            let (name, path) = &body.calls[&call];
+                            links.extend([argument(h, operand), *path]);
+                            if !calls.insert(call) {
+                                continue;
+                            }
+                            name.clone()
+                        } else {
+                            links.push(f.bindings[s].token);
+                            if !named.insert(s) {
+                                continue;
+                            }
+                            f.bindings[s].label.clone()
+                        }
+                    }
                     Holder::Named { slot: s, receipt } => {
+                        let gap = &h.gaps[gap_id];
+                        let current = gap.active.binary_search(&s).expect("named keeper in scope");
+                        restriction.lifetime |= matches!(gap.slots[current].state, State::Moved(_));
                         if access.kind == BorrowKind::Mutable
                             && (!f.bindings[s].ty.is_mutable_reference()
                                 || h.shared.references[&receipt].origin != Origin::Issue(d.issue))
@@ -239,6 +271,7 @@ impl Book<'_> {
                             restriction.indirect = true;
                         }
                         links.push(f.bindings[s].token);
+                        named.insert(s);
                         f.bindings[s].label.clone()
                     }
                     Holder::Argument { operand, call } => {
@@ -255,6 +288,22 @@ impl Book<'_> {
                         name.clone()
                     }
                 };
+                if let Holder::Parameter { slot: s }
+                | Holder::Named { slot: s, .. }
+                | Holder::Lifetime {
+                    slot: s,
+                    argument: None,
+                    ..
+                } = d.by
+                {
+                    if answer
+                        .demands
+                        .iter()
+                        .any(|x| x.issue == d.issue && x.by == Holder::Parameter { slot: s })
+                    {
+                        label = format!("the lifetime of {label}");
+                    }
+                }
                 if access.kind == BorrowKind::Shared {
                     holders.push(label);
                 } else {
@@ -265,7 +314,28 @@ impl Book<'_> {
                         .push(label);
                 }
             }
-            links.push(last_use(f, h, last));
+            // A date on a line concerns the borrowed object. A
+            // pointer can leave scope before that object's final use.
+            let last = answer
+                .demands
+                .iter()
+                .map(|d| &h.shared.ends[self.until[&d.issue]])
+                .max_by_key(|e| e.demand(&h.turns))
+                .unwrap();
+            let (site, date) = match last.requirement() {
+                history::Requirement::Use(k) => (last_use(f, h, k), h.events[k].row),
+                history::Requirement::Entrance { turn } => {
+                    let t = &h.turns[turn];
+                    (
+                        branch::entrance(self.file, &t.fork, t.arm).1,
+                        t.fork.arms[t.arm]
+                            .body
+                            .map_or(t.fork.test.last, |b| b.first),
+                    )
+                }
+            };
+            links.push(site);
+            self.suppliers(&answer.demands, &mut links);
             Line::Borrowed {
                 restriction,
                 owner: name,
@@ -274,7 +344,7 @@ impl Book<'_> {
                     .demands
                     .iter()
                     .any(|d| d.issue != answer.demands[0].issue),
-                until: h.events[last].row,
+                until: vec![date],
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
@@ -293,24 +363,12 @@ impl Book<'_> {
             match answer.state {
                 State::Full(receipt) if var.ty.is_reference() => {
                     let target = match h.shared.references[&receipt].origin {
-                        Origin::Issue(id) => {
-                            let root = h.shared.lineage(id).last().unwrap();
-                            let owner = &f.bindings[h.shared.loans[&root].owner];
-                            links.push(owner.token);
-                            if let Kind::Mutable(ty) = &owner.ty {
-                                Referent::External(ty.clone())
-                            } else {
-                                Referent::Local(owner.label.clone())
-                            }
-                        }
-                        Origin::Parameter(s) => {
-                            links.push(f.bindings[s].token);
-                            let (Kind::Shared(kind) | Kind::Mutable(kind)) = &var.ty else {
-                                unreachable!()
-                            };
-                            Referent::External(kind.clone())
-                        }
                         Origin::Literal => Referent::Literal,
+                        _ => {
+                            let owner = &f.bindings[h.shared.referent(receipt).expect("address")];
+                            links.push(owner.token);
+                            referent(owner)
+                        }
                     };
                     if var.ty.is_mutable_reference() {
                         Line::MutableReference(name, target)
@@ -326,7 +384,10 @@ impl Book<'_> {
                 },
             }
         };
-        let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
+        let claim = Claim::AtBreak(
+            line,
+            answer.permissions(h.shared.caller_bound.contains(&slot)),
+        );
         links.into_iter().fold(
             Word::new(Fact::Gap(gap_id, slot), claim, var.token),
             Word::also,
@@ -338,41 +399,38 @@ impl Book<'_> {
 enum Destination {
     Store(Id, Place),
     Argument(Id),
+    ChosenArgument(Id),
     Field(Id, usize),
     Calculation,
     Caller,
-    Temporary(Slot),
+    Temporary { slot: Slot, statement: Site },
+    Saving(branch::ResultSlot),
+    Testing(branch::TestSlot),
+    Test,
     Unused,
 }
 
 struct Book<'a> {
+    file: &'a File,
     f: &'a Function,
     h: &'a History,
     body: Body,
     to: Vec<Destination>,
+    plan: &'a branch::Plan,
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
+    losses: BTreeMap<Id, loss::Obstruction>,
     releases: &'a [Id],
     // Adjacent events cannot share a result sign across a closing
     // dot or a place where a statement can be inserted.
     barriers: std::collections::BTreeSet<Id>,
 }
 
-// The history numbers simultaneous ends in issue order. Display
-// each family in postorder. In the lexicographic key a finished
-// path sorts after every continuation. Formatting borrows the
-// slot and also holds the loan behind its pointer.
-fn release_order(shared: &history::Shared) -> Vec<Id> {
-    let mut ids: Vec<_> = (0..shared.ends.len()).collect();
-    ids.sort_by_cached_key(|&id| {
-        let end = shared.ends[id];
-        let mut path: Vec<_> = shared.lineage(end.issue).collect();
-        if let Some(head) = shared.arguments.get(&end.issue).and_then(|a| a.through) {
-            path.extend(shared.lineage(head));
-        }
-        path.reverse();
-        path.push(usize::MAX);
-        (end.after, path)
+fn release_order(h: &History, plan: &branch::Plan) -> Vec<Id> {
+    let mut ids: Vec<_> = (0..h.shared.ends.len()).collect();
+    ids.sort_by_key(|&id| {
+        let end = &h.shared.ends[id];
+        (end.at(&h.turns), plan.rank(h, end.issue))
     });
     ids
 }
@@ -387,20 +445,54 @@ fn statement_end(h: &History, token: Site) -> usize {
         .last
 }
 
+// The dashed or solid arrow on an arm dates the supply. A common
+// adjustment can put the actual installation after the join. Keep
+// that later date in the history, including for the end of a loan.
+fn delivery_row(file: &File, h: &History, id: Id) -> usize {
+    let e = &h.events[id];
+    let (Some(leaf), Write { input, .. }) = (e.arm_value, &e.action) else {
+        return e.row;
+    };
+    if !h.shared.references.contains_key(&id) {
+        return e.row;
+    }
+    match input {
+        Input::From(k) => h.events[*k].row,
+        Input::Constant => {
+            use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
+            let mut at = leaf.start;
+            for t in tokenize(file.snippet(leaf), FrontmatterAllowed::No) {
+                let end = at + t.len as usize;
+                if matches!(t.kind, TokenKind::Literal { .. }) {
+                    return file.range(at, end).unwrap().first;
+                }
+                at = end;
+            }
+            unreachable!("missing string literal")
+        }
+        Input::Computed(_) => unreachable!("calculated address"),
+    }
+}
+
 // A mark can lie above or below the row where its change happens.
 // An assignment is dated by its operand but happens at the end of
 // its statement. A loan ending there waits for it too. A macro
 // borrows a name where it's written, but has its dot on the last
 // row. A parameter belongs to the body, so nothing above the row of
 // its brace settles it. The borrow checker skips code after a final return.
-fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
+fn unsettled(
+    file: &File,
+    f: &Function,
+    h: &History,
+    losses: &BTreeMap<Id, loss::Obstruction>,
+) -> Vec<Vec<(usize, usize)>> {
     let mut rows = vec![vec![]; f.bindings.len()];
     if let Some(end) = f.body.return_end() {
         rows.fill(vec![(end, f.body.block.last)]);
     }
     let finish = |token| statement_end(h, token);
     let mut full = vec![false; f.bindings.len()];
-    for e in &h.events {
+    for (id, e) in h.events.iter().enumerate() {
         match e.action {
             Enter { slot } => {
                 full[slot] = true;
@@ -417,14 +509,15 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
             // The old value can still be used in the operand, so
             // replacing it doesn't change the line.
             Write { target, .. } if !std::mem::replace(&mut full[target.slot], true) => {
-                rows[target.slot].push((e.row, finish(target.token)));
+                rows[target.slot].push((delivery_row(file, h, id), finish(target.token)));
             }
             _ => {}
         }
     }
     for end in &h.shared.ends {
         let owner = h.shared.loans[&end.issue].owner;
-        let token = match h.events[end.after].action {
+        let Some(last) = end.last() else { continue };
+        let token = match h.events[last.after].action {
             Inspect { slot, .. } => f.bindings[slot].token,
             Write { target, .. } | Store { target, .. } => target.token,
             _ => continue,
@@ -434,18 +527,19 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
         let exclusive = matches!(h.events[end.issue].action,
             Borrow { access, .. } if access.kind == BorrowKind::Mutable);
         if exclusive || f.bindings[owner].mutable {
-            rows[owner].push((h.events[end.after].row, finish(token)));
+            rows[owner].push((h.events[last.after].row, finish(token)));
         }
     }
-    for r in h.shared.references.values() {
-        match r.lost {
-            Some(Loss::Replace(k) | Loss::Update(k)) => {
-                rows[r.slot].push((h.events[k].row, finish(assignment(h, k).0)));
+    for (&receipt, loss) in losses {
+        let slot = h.shared.references[&receipt].slot;
+        match (loss.dot, &loss.cause) {
+            (Fact::Event(k), Change::Assignment | Change::Update) => {
+                rows[slot].push((h.events[k].row, finish(loss.site)));
             }
-            // The formatting dot is at completion. The sentence
-            // names the operand, where the loss can already occur.
-            Some(Loss::SharedBorrow(k)) => {
-                rows[r.slot].push((argument(h, k).first, h.events[k].row));
+            // A formatting argument can be borrowed before the
+            // invocation's last row.
+            (Fact::Event(k), Change::SharedBorrow) => {
+                rows[slot].push((loss.site.first, h.events[k].row))
             }
             _ => (),
         }
@@ -453,7 +547,15 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
     rows
 }
 
-pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &History) -> Body {
+pub(super) fn body(
+    file: &File,
+    owner: u32,
+    heading: Site,
+    f: &Function,
+    h: &History,
+    plan: &branch::Plan,
+    builds: BTreeMap<Id, construction::Mount>,
+) -> Body {
     let mut b = Body {
         dividers: vec![],
         owner,
@@ -462,11 +564,29 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         columns: vec![],
         omitted: Default::default(),
         tokens: vec![],
-        calls: BTreeMap::new(),
+        // The same written name identifies the call on the transfer,
+        // at its return and in a later explanation of a lost address.
+        calls: h
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let Call { path: site, .. } = e.action else {
+                    return None;
+                };
+                Some((i, (path(file, site), site)))
+            })
+            .collect(),
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
+        branches: None,
     };
-    let mut unsettled = unsettled(f, h);
+    let losses = loss::losses(file, f, h);
+    let mut unsettled = unsettled(file, f, h, &losses);
+    let mut stops = vec![BTreeMap::new(); f.bindings.len()];
+    for (&id, loss) in &losses {
+        stops[h.shared.references[&id].slot].insert(id, loss.dot);
+    }
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
         let mut heading = vec![Word::new(
@@ -509,16 +629,67 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             label,
             heading,
             scope,
-            invalid: invalidated(h, slot),
+            invalid: std::mem::take(&mut stops[slot]),
             hidden: vec![],
             unsettled: std::mem::take(&mut unsettled[slot]),
         });
         b.tokens.push((var.token, Port::Column(slot)));
     }
 
+    for result in &plan.columns {
+        b.columns.push(Column {
+            inside: Inside::default(),
+            label: result.label.clone(),
+            heading: vec![result.heading.clone()],
+            scope: None,
+            unsettled: vec![],
+            invalid: BTreeMap::new(),
+            hidden: vec![],
+        });
+        b.intervals.push(vec![]);
+    }
+    // Number every discarded temporary in written order. Take the
+    // subsequence in entered blocks only when connecting producers.
+    let statements: std::collections::BTreeSet<_> = h
+        .closes
+        .iter()
+        .flat_map(|c| c.statements.iter().map(|s| s.end))
+        .collect();
+    let mut here = vec![];
+    for (i, (statement, kind)) in f
+        .discards
+        .iter()
+        .filter(|(_, t)| t.needs_drop())
+        .enumerate()
+    {
+        let slot = b.columns.len();
+        b.columns.push(Column {
+            inside: Inside::default(),
+            label: temporary(kind, i + 1),
+            heading: vec![],
+            scope: None,
+            invalid: BTreeMap::new(),
+            hidden: vec![],
+            // No program can name it.
+            unsettled: vec![(0, usize::MAX)],
+        });
+        b.intervals.push(vec![]);
+        if statements.contains(&statement.end) {
+            here.push((slot, *statement));
+        }
+    }
+    let mut dropped_here = here.into_iter();
     // A consumer occurs after the operation that supplies it, sometimes
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
+    for t in &h.turns {
+        if let Input::From(k) = t.input {
+            to[k] = match plan.tested.get(&t.fork.extent.start) {
+                Some(&place) => Destination::Testing(place),
+                None => Destination::Test,
+            };
+        }
+    }
     let mut dropped = vec![None; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
         match &e.action {
@@ -527,7 +698,10 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 mode: Mode::Update, ..
             }
             | Load { implicit: true, .. } => {}
-            Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
+            Read { source, .. }
+            | Borrow { source, .. }
+            | Load { source, .. }
+            | Mention { source, .. } => {
                 // The capture is a tooltip range inside a string.
                 // Its source is one literal, never a styled name.
                 let capture = h.shared.arguments.get(&id).is_some_and(|w| {
@@ -556,11 +730,17 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             Call {
                 path: site, args, ..
             } => {
-                b.calls.insert(id, (path(file, *site), *site));
                 b.tokens.push((*site, Port::Function(id)));
                 for arg in args {
                     if let Input::From(i) = arg {
                         to[*i] = Destination::Argument(id);
+                        if let Save {
+                            input: Input::From(k),
+                            ..
+                        } = h.events[*i].action
+                        {
+                            to[k] = Destination::ChosenArgument(id);
+                        }
                     }
                 }
             }
@@ -569,6 +749,15 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                     if let history::Element::Produced(k) = field.element {
                         to[k] = Destination::Field(id, n);
                     }
+                }
+            }
+            Save {
+                choice,
+                input: Input::From(i),
+                ..
+            } => {
+                if let Some(&place) = plan.places.get(&choice.start) {
+                    to[*i] = Destination::Saving(place);
                 }
             }
             Write { target, input } | Store { target, input, .. } => {
@@ -590,23 +779,8 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 value,
                 cause: Cause::Discard,
             } => {
-                let slot = b.columns.len();
-                let label = temporary(
-                    h.supplied(f, *value).expect("discarded operand"),
-                    slot - f.bindings.len() + 1,
-                );
-                to[*value] = Destination::Temporary(slot);
-                b.columns.push(Column {
-                    inside: Inside::default(),
-                    label,
-                    heading: vec![],
-                    scope: None,
-                    invalid: None,
-                    hidden: vec![],
-                    // No program can name it.
-                    unsettled: vec![(0, usize::MAX)],
-                });
-                b.intervals.push(vec![]);
+                let (slot, statement) = dropped_here.next().expect("discard statement");
+                to[*value] = Destination::Temporary { slot, statement };
             }
             _ => {}
         }
@@ -615,18 +789,13 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         .shared
         .ends
         .iter()
-        .map(|end| {
-            // This date speaks about the borrow of the object, even
-            // if the intermediate pointer will have left the page.
-            let last = match end.by {
-                Holder::Storage { last, .. } => last,
-                Holder::Named { .. } | Holder::Argument { .. } => end.after,
-            };
-            (end.issue, last)
-        })
+        .enumerate()
+        .map(|(k, end)| (end.issue, k))
         .collect();
-    let releases = release_order(&h.shared);
+    let releases = release_order(h, plan);
+    debug_assert!(dropped_here.next().is_none());
     let mut book = Book {
+        file,
         releases: &releases,
         barriers: h
             .departures()
@@ -636,21 +805,15 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         f,
         h,
         body: b,
-        builds: construction::mounts(f, h, &to),
+        plan,
+        builds,
         to,
         until,
+        losses,
     };
     for (i, gap) in h.gaps.iter().enumerate() {
         for (&slot, answer) in gap.active.iter().zip(&gap.slots) {
-            let mut word = book.explanation(i, slot, answer);
-            if let Some(end) = gap.inline {
-                word = word.also(Site {
-                    first: gap.first,
-                    last: gap.last,
-                    start: end - 1,
-                    end,
-                });
-            }
+            let word = book.explanation(i, slot, answer);
             let brush = if answer.invalid.is_some() || answer.demands.iter().any(|d| matches!(h.events[d.issue].action, Borrow { access, .. } if access.kind==BorrowKind::Mutable)) {
                 Brush::Missing
             } else if answer.hidden_by.is_some() && matches!(answer.state, State::Full(_)) {
@@ -666,14 +829,39 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                 inline: gap.inline,
                 first: gap.first,
                 last: gap.last,
+                // An added read can extend a different loan. The ink
+                // on either side still owes the unedited state.
+                actual: answer.interference.as_ref().map(|_| {
+                    if answer.demands.is_empty() {
+                        held(f, slot)
+                    } else {
+                        Brush::Double
+                    }
+                }),
                 brush,
                 word,
             });
         }
     }
     book.events(&dropped);
+    // In p = &mut a the transfer itself can prevent another use
+    // of the old p. If its receiving dot also bears that very
+    // conflict, there is no stroke of the old value below it.
+    // Keep the history and the explanation, only omit the cut.
+    for dot in book.body.moments.iter().flat_map(|m| &m.dots) {
+        if let Some(k) = dot.install {
+            let cuts = &mut book.body.columns[dot.slot].invalid;
+            if let Some((&old, &at)) = cuts.range(..k).next_back() {
+                if at == dot.payment() {
+                    cuts.remove(&old);
+                }
+            }
+        }
+    }
     book.group_results();
-    book.stretches();
+    if h.turns.is_empty() {
+        book.stretches();
+    }
     book.body
 }
 
@@ -696,17 +884,26 @@ impl Book<'_> {
                 To::Named(self.body.columns[p.slot].label.clone()),
                 Some(p.token),
             ),
-            Destination::Temporary(slot) => (
+            Destination::Temporary { slot, .. } => (
                 Port::Column(slot),
                 To::Named(self.body.columns[slot].label.clone()),
                 None,
             ),
-            Destination::Argument(i) => {
+            Destination::Saving(r) => (
+                Port::Column(r.slot),
+                To::Named(format!("the result of the {} expression", r.keyword)),
+                Some(r.token),
+            ),
+            Destination::Argument(i) | Destination::ChosenArgument(i) => {
                 let (name, site) = &self.body.calls[&i];
                 (Port::Function(i), To::Named(name.clone()), Some(*site))
             }
             Destination::Caller => (Port::Caller, To::Caller, None),
-            Destination::Unused | Destination::Calculation | Destination::Field(..) => {
+            Destination::Testing(_)
+            | Destination::Test
+            | Destination::Unused
+            | Destination::Calculation
+            | Destination::Field(..) => {
                 unreachable!("no ordinary transfer")
             }
         }
@@ -736,10 +933,14 @@ impl Book<'_> {
         let slot = target.slot;
         if matches!(self.h.events[write].action, Store { .. }) {
             let mut dot = self.starred(write, slot, word);
+            dot.install = Some(write);
             dot.drop = self.replaced(write);
             return dot;
         }
-        let mut dot = self.named(slot, word, held(self.f, slot));
+        // A write can itself discharge loans through the old
+        // pointer. Keep their ink to the payment on this very
+        // operation, just as for an end on a call.
+        let mut dot = self.named(slot, word, self.access(slot, (write, None)));
         dot.install = Some(write);
         if let Some(prev) = self.replaced(write) {
             // The construction arrow already names both the old
@@ -776,10 +977,16 @@ impl Book<'_> {
             .into_iter()
             .filter_map(|port| {
                 let caption = match port {
-                    Port::Function(id) => {
-                        let (name, site) = &self.body.calls[&id];
-                        Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
-                    }
+                    // The same callee can have one sign per arm. Give the
+                    // sign the support and links of this very transfer.
+                    Port::Function(id) => match word.fact {
+                        Fact::Event(k) if matches!(self.to[k], Destination::ChosenArgument(i) if i==id) => word.clone(),
+                        Fact::Event(k) if k==id && matches!(self.to[k],Destination::Testing(_))=>word.clone(),
+                        _ => {
+                            let (name, site) = &self.body.calls[&id];
+                            Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
+                        }
+                    },
                     Port::Build(..) => return Some(self.build_sign(port, word.clone())),
                     _ => return None,
                 };
@@ -808,9 +1015,8 @@ impl Book<'_> {
     // can install another value before this call returns.
     fn forward(&mut self, id: Id, row: usize, word: Word) {
         if let Some(m) = self.body.moments.last_mut().filter(|m| {
-            !self.barriers.contains(&id)
-                && m.column_input(id, row)
-                    .is_some_and(|a| matches!(a.word.fact, Fact::Event(k) if k + 1 == id))
+            !self.barriers.contains(&id) && m.column_input(id, row)
+                .is_some_and(|a| matches!(a.word.fact, Fact::Event(k) if k + 1 == id && !self.plan.end_after(self.h,k)))
         }) {
             let incoming = m.arrow.as_ref().unwrap().word.clone();
             m.signs[0].words = vec![incoming, word];
@@ -832,7 +1038,11 @@ impl Book<'_> {
         let moments = &mut self.body.moments;
         for i in (0..moments.len()).rev() {
             let m = &mut moments[i];
-            if m.construction() {
+            if m.construction()
+                || m.signs
+                    .iter()
+                    .any(|s| matches!(s.words[0].claim, Claim::SuppliesArgument { .. }))
+            {
                 continue;
             }
             let Some(Port::Function(call)) = m.signs.first().map(|s| s.port) else {
@@ -865,12 +1075,15 @@ impl Book<'_> {
     }
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
+        let point = at.1.map_or((at.0, usize::MAX), |r| {
+            self.h.shared.ends[self.releases[r]].at(&self.h.turns)
+        });
         let mut brush = held(self.f, s);
         for (rank, &id) in self.releases.iter().enumerate() {
-            let end = self.h.shared.ends[id];
+            let end = &self.h.shared.ends[id];
             if self.h.shared.loans[&end.issue].owner == s
-                && end.issue <= at.0
-                && at < (end.after, Some(rank))
+                && (end.issue, usize::MAX) <= point
+                && (point, at.1) < (end.at(&self.h.turns), Some(rank))
             {
                 let Borrow { access, .. } = self.h.events[end.issue].action else {
                     unreachable!()
@@ -892,12 +1105,13 @@ impl Book<'_> {
         end: &history::LoanEnd,
         owner: Slot,
         after: Brush,
-        still: Option<BorrowedPlace>,
+        still: Option<Remaining>,
     ) -> bool {
         let issue = end.issue;
         let Borrow { access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        let Some(end) = end.last() else { return false };
         // Show the reservation as a separate phase whenever any
         // other operand intervenes. Do the same for an exclusive
         // loan so its column is already unavailable at that operand.
@@ -919,7 +1133,7 @@ impl Book<'_> {
         // Earlier ends at this same return are simultaneous.
         let Some(last) = moments.iter().rposition(|m| {
             let fact = m.dots.first().map(|d| d.words[0].fact);
-            !matches!(fact, Some(Fact::Release(i)) if self.h.shared.ends[i].after == end.after)
+            !matches!(fact, Some(Fact::Release(i)) if self.h.shared.ends[i].last().is_some_and(|u|u.after==end.after))
         }) else {
             return false;
         };
@@ -931,9 +1145,11 @@ impl Book<'_> {
             // how it obtained its input. A copy through a pointer
             // qualifies. An intervening release takes its own place
             // in this sequence, even if it concerns another column.
-            if !m.column_input(call, row).is_some_and(|a| {
-                !a.moved && matches!(a.word.fact, Fact::Event(k) | Fact::Direct(k, _) if k == i)
-            }) {
+            if self.plan.end_after(self.h, i)
+                || !m.column_input(call, row).is_some_and(|a| {
+                    !a.moved && matches!(a.word.fact, Fact::Event(k) | Fact::Direct(k, _) if k == i)
+                })
+            {
                 return false;
             }
         }
@@ -979,29 +1195,52 @@ impl Book<'_> {
             return None;
         }
         let h = self.h;
-        let (first, end) = h
-            .shared
-            .ends
-            .iter()
-            .enumerate()
-            .find(|(_, e)| matches!(e.by, Holder::Storage { slot: s, .. } if slot == s))?;
+        let (first, end) = h.shared.ends.iter().enumerate().find(|(_, e)| {
+            e.last()
+                .is_some_and(|u| matches!(u.by, Holder::Storage {slot: s,..} if s == slot))
+        })?;
+        let issue = end.issue;
+        let end = end.last()?;
         let issues: Vec<_> = h.shared.ends[first..]
             .iter()
-            .take_while(|e| e.after == end.after)
+            .take_while(|e| e.last().is_some_and(|u| u.after == end.after))
             .map(|e| e.issue)
             .collect();
-        let root = h.shared.lineage(end.issue).last().unwrap();
+        let root = h.shared.lineage(issue).last().unwrap();
         let base = &self.f.bindings[h.shared.loans[&root].owner];
         let owner = (!base.ty.is_mutable_reference()).then(|| base.label.clone());
         let mut keep = std::collections::BTreeSet::new();
+        for (&id, &turn) in h.shared.carried.range(..end.after) {
+            if h.turns[turn].start > end.after {
+                let r = &h.shared.references[&id];
+                if let Origin::Issue(head) = r.origin {
+                    if h.shared
+                        .lineage(head)
+                        .any(|k| issues.binary_search(&k).is_ok())
+                    {
+                        keep.insert(r.slot);
+                    }
+                }
+            }
+        }
+        let mut used = std::collections::BTreeSet::new();
         for e in &h.events[end.after + 1..] {
-            let (Read { receipt, .. }
-            | Borrow { receipt, .. }
-            | Load { receipt, .. }
-            | Store { receipt, .. }
-            | DropThrough { receipt, .. }) = e.action
-            else {
-                continue;
+            // Both a use of the value and a mention of its place
+            // can require the lifetime. Only the former warrants
+            // "is still used" on this visit.
+            let (receipt, value) = match e.action {
+                Read { receipt, .. }
+                | Borrow { receipt, .. }
+                | Load { receipt, .. }
+                | Store { receipt, .. }
+                | DropThrough { receipt, .. } => (receipt, true),
+                Mention {
+                    receipt, former, ..
+                } => match receipt.or(former) {
+                    Some(k) => (k, false),
+                    None => continue,
+                },
+                _ => continue,
             };
             if receipt >= end.after {
                 continue;
@@ -1015,6 +1254,9 @@ impl Book<'_> {
                     .any(|k| issues.binary_search(&k).is_ok())
                 {
                     keep.insert(r.slot);
+                    if value {
+                        used.insert(r.slot);
+                    }
                 }
             }
         }
@@ -1039,7 +1281,9 @@ impl Book<'_> {
             .map(|k| self.body.calls[k].0.clone())
             .collect();
         let claim = Claim::Survives {
-            owner,
+            possible: false,
+            owners: vec![owner],
+            lifetime: used != keep,
             held,
             waiting,
         };
@@ -1059,37 +1303,203 @@ impl Book<'_> {
         Some(word)
     }
 
+    fn qualifier(
+        &self,
+        t: &history::Turn,
+        row: usize,
+        mut slots: impl Iterator<Item = Slot>,
+    ) -> Option<crate::steps::words::Alternative> {
+        use crate::steps::words::Alternative;
+        slots
+            .any(|s| self.plan.last_read.get(&s).is_some_and(|&k| k > row))
+            .then(|| match t.fork.arms[t.arm].label {
+                history::Label::Case { .. } => Alternative::Arm,
+                _ => Alternative::Branch,
+            })
+    }
+
     fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
-        let after = self.access(owner, (end.after, Some(rank)));
-        let direct = matches!(end.by, Holder::Argument { operand, .. } if operand == issue);
+        let point = end.at(&self.h.turns);
+        let after = self.access(owner, (point.0, Some(rank)));
+        let direct = end
+            .last()
+            .is_some_and(|u| matches!(u.by, Holder::Argument { operand, .. } if operand == issue));
         // Test the state after the whole operation. Two arrows on
         // separate tracks can end at the very same return.
         // Name the place that stays borrowed from the remaining
         // issue, independently of the place being released.
         let still = self.h.shared.ends.iter().find_map(|other| {
-            if other.issue > end.after || other.after <= end.after {
+            if (other.issue, usize::MAX) > point || other.at(&self.h.turns) <= point {
                 return None;
             }
             let Borrow { source, access, .. } = self.h.events[other.issue].action else {
                 unreachable!("end without an issue")
             };
-            (source.slot == owner).then(|| access.place())
+            (source.slot == owner).then(|| Remaining {
+                place: access.place(),
+                possible: false,
+            })
         });
         if direct && self.join_return(id, end, owner, after, still) {
             return;
         }
+        // The short return sentence names this particular borrow.
+        // Its extra clause, if present, describes the whole point.
+        let still = still.map(|r| Remaining {
+            possible: !self.plan.after.certain(self.h, end, owner, r.place),
+            ..r
+        });
         let label = self.body.columns[owner].label.clone();
         let Borrow { source, access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        if let End::Entry { turn, departed } = &end.point {
+            let t = &self.h.turns[*turn];
+            let token = branch::entrance(self.file, &t.fork, t.arm).1;
+            // One arrow for the issue, even when several names
+            // carry it at the split. Start at the first in source order.
+            let keeper = &departed[0];
+            let names = departed
+                .iter()
+                .map(|r| self.f.bindings[r.slot].label.clone())
+                .collect();
+            let detached = departed.iter().any(|r| {
+                r.receipt.is_none_or(|k| {
+                    !self
+                        .h
+                        .shared
+                        .obligations(self.h.shared.references[&k].origin)
+                        .contains(&issue)
+                })
+            });
+            let (next, write) = self
+                .plan
+                .after
+                .next(self.h, end, departed.iter().map(|r| r.slot));
+            let claim = if detached {
+                Claim::Ends {
+                    reset: false,
+                    access,
+                    owner: label,
+                    still,
+                }
+            } else {
+                Claim::Away {
+                    next,
+                    here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
+                    access,
+                    names,
+                    owner: label,
+                    still,
+                }
+            };
+            let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
+            for r in departed {
+                word = word.also(self.f.bindings[r.slot].token);
+                for &site in &r.uses {
+                    word = word.also(site);
+                }
+            }
+            if detached {
+                let dot = self.named(owner, word, after);
+                self.body
+                    .moments
+                    .push(Moment::dots(end.row(self.h), vec![dot]));
+                return;
+            }
+            if let Some(token) = write {
+                word = word.also(token);
+            }
+            let moved = self.h.events[..t.start].iter().any(|e|
+                matches!(e.action,Read { receipt, mode: Mode::Move, .. } if Some(receipt) == keeper.receipt));
+            let sender = if moved {
+                Brush::Missing
+            } else {
+                held(self.f, keeper.slot)
+            };
+            let dots = vec![
+                self.named(owner, word.clone(), after),
+                self.named(keeper.slot, word.clone(), sender),
+            ];
+            self.transfer(
+                end.row(self.h),
+                Port::Column(keeper.slot),
+                Port::Column(owner),
+                false,
+                word,
+                dots,
+            );
+            return;
+        }
+        let (next, write) = match end.last().unwrap().by {
+            Holder::Named { slot, .. } => self.plan.after.next(self.h, end, std::iter::once(slot)),
+            _ => (crate::steps::words::NextValue::None, None),
+        };
+        let end = end.last().unwrap();
         let (from, claim) = match end.by {
             Holder::Storage { .. } => return, // paid on the pointer's closing dot
+            Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
+                let reset = matches!(end.by, Holder::Replaced { .. });
+                let word = Word::new(
+                    Fact::Release(id),
+                    Claim::Ends {
+                        access,
+                        owner: label,
+                        still,
+                        reset,
+                    },
+                    last_use(self.f, self.h, end.after),
+                )
+                .also(source.token)
+                .also(self.f.bindings[slot].token);
+                let dot = self.named(owner, word, after);
+                self.body
+                    .moments
+                    .push(Moment::dots(self.h.events[end.after].row, vec![dot]));
+                return;
+            }
+            Holder::Lifetime {
+                slot,
+                argument: input,
+                ..
+            } => {
+                let mut word = Word::new(
+                    Fact::Release(id),
+                    Claim::Ends {
+                        reset: false,
+                        access,
+                        owner: label,
+                        still,
+                    },
+                    last_use(self.f, self.h, end.after),
+                )
+                .also(source.token)
+                .also(self.f.bindings[slot].token);
+                if let Some((operand, _)) = input {
+                    word = word.also(argument(self.h, operand));
+                }
+                let dot = self.named(owner, word, after);
+                self.body
+                    .moments
+                    .push(Moment::dots(self.h.events[end.after].row, vec![dot]));
+                return;
+            }
             Holder::Named { slot: s, .. } => (
                 Port::Column(s),
                 Claim::Release {
+                    next,
                     access,
+                    here: self
+                        .h
+                        .turns
+                        .iter()
+                        .rev()
+                        .find(|t| (t.start..t.end).contains(&end.after))
+                        .and_then(|t| {
+                            self.qualifier(t, self.h.events[end.after].row, std::iter::once(s))
+                        }),
                     still,
                     last: self.body.columns[s].label.clone(),
                     line: self.h.events[end.after].row,
@@ -1112,6 +1522,9 @@ impl Book<'_> {
             last_use(self.f, self.h, end.after),
         )
         .also(source.token);
+        if let Some(token) = write {
+            word = word.also(token);
+        }
         if let Holder::Argument { call, .. } = end.by {
             for (&arg, w) in &self.h.shared.arguments {
                 if w.call == call && self.h.shared.kept(*w).any(|k| k == issue) {
@@ -1128,7 +1541,7 @@ impl Book<'_> {
                     Read {
                         mode: Mode::Move,
                         ..
-                    }
+                    } | Mention { receipt: None, .. }
                 ) {
                     Brush::Missing
                 } else {
@@ -1154,13 +1567,7 @@ impl Book<'_> {
         let receiver = self.to[id];
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
-                if self
-                    .h
-                    .shared
-                    .references
-                    .values()
-                    .any(|r| r.lost == Some(Loss::Read(id)))
-                {
+                if self.plan.marked_reads.contains(&(s, token.start)) {
                     let word = Word::new(
                         Fact::Event(id),
                         Claim::Read(self.f.bindings[s].label.clone()),
@@ -1180,11 +1587,34 @@ impl Book<'_> {
         {
             return;
         }
-        if let Destination::Unused = receiver {
+        if let Destination::Testing(place) = receiver {
+            let call = self.body.calls[&id].0.clone();
+            let claim = Claim::Tested {
+                call,
+                ty: ty.clone(),
+                keyword: place.keyword,
+            };
+            let word = Word::new(Fact::Event(id), claim, token).also(place.anchor);
+            if let Some(slot) = place.slot {
+                let dot = self.named(slot, word.clone(), Brush::Waiting);
+                self.transfer(row, from, Port::Column(slot), moved, word, vec![dot]);
+            } else {
+                let mut m = Moment::dots(row, vec![]);
+                m.signs.push(Sign {
+                    port: from,
+                    words: vec![word],
+                });
+                self.body.moments.push(m);
+            }
+            return;
+        }
+        if let Destination::Unused | Destination::Test = receiver {
             match from {
                 Port::Column(slot) => {
                     let name = self.body.columns[slot].label.clone();
-                    let (claim, after) = if moved {
+                    let (claim, after) = if matches!(receiver, Destination::Test) {
+                        (Claim::Test(name), self.access(slot, (id, None)))
+                    } else if moved {
                         (Claim::UnusedMove(name), Brush::Missing)
                     } else {
                         (Claim::UnusedCopy(name), self.access(slot, (id, None)))
@@ -1253,6 +1683,9 @@ impl Book<'_> {
             (None, Port::Function(i)) if ty.marked_result() => {
                 Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
             }
+            (None, Port::Function(_)) if matches!(receiver, Destination::Saving(_)) => {
+                Claim::Provides(ty.clone())
+            }
             (None, Port::Function(_)) => match to {
                 To::Caller => Claim::Return(ty.clone()),
                 To::Named(name) => Claim::Assigned(name, ty.clone()),
@@ -1290,7 +1723,10 @@ impl Book<'_> {
         }
         match receiver {
             Destination::Store(write, p) => dots.push(self.receipt(write, p, word.clone())),
-            Destination::Temporary(s) => dots.push(self.named(s, word.clone(), Brush::Double)),
+            Destination::Temporary { slot, .. } => {
+                dots.push(self.named(slot, word.clone(), Brush::Double))
+            }
+            Destination::Saving(r) => dots.push(self.named(r.slot, word.clone(), Brush::Waiting)),
             _ => {}
         }
         self.transfer(row, from, dest, moved, word, dots);
@@ -1314,6 +1750,7 @@ impl Book<'_> {
         };
         let dest = &self.f.bindings[p.slot];
         if !dest.ty.is_mutable_reference()
+            || h.events[write].arm_value.is_some()
             || p.token != dest.token
             || (k + 1 == write
                 && h.events[k].row == h.events[write].row
@@ -1367,12 +1804,13 @@ impl Book<'_> {
     fn events(&mut self, dropped: &[Option<Id>]) {
         let f = self.f;
         let h = self.h;
-        let mut discarded = f.discards.iter().map(|&s| last_byte(s));
         let mut closes = h.departures().peekable();
         let mut constants = construction::constants(h).into_iter().peekable();
         let mut ends = self.releases.iter().copied().enumerate().peekable();
         for id in 0..=h.events.len() {
-            while let Some((rank, release)) = ends.next_if(|&(_, k)| h.shared.ends[k].after < id) {
+            while let Some((rank, release)) =
+                ends.next_if(|&(_, k)| h.shared.ends[k].at(&h.turns) < (id, usize::MAX))
+            {
                 self.release(rank, release, &h.shared.ends[release]);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
@@ -1418,7 +1856,7 @@ impl Book<'_> {
                 self.contribute(build, field);
                 continue;
             }
-            let row = e.row;
+            let row = delivery_row(self.file, h, id);
             if let Some(dot) = self.block_transfer(id) {
                 self.body.moments.push(Moment::dots(row, vec![dot]));
                 continue;
@@ -1448,41 +1886,47 @@ impl Book<'_> {
                     let word = Word::new(fact, Claim::Empty(var.label.clone()), var.token);
                     self.named(*slot, word, Brush::Missing)
                 }
+                Mention {
+                    source,
+                    pattern,
+                    receipt,
+                    ..
+                } => {
+                    let s = source.slot;
+                    let var = &f.bindings[s];
+                    let claim = Claim::Mention {
+                        name: var.label.clone(),
+                        reference: var.ty.is_reference(),
+                        pointer_moves: var.ty.is_mutable_reference(),
+                    };
+                    let word = Word::new(fact, claim, source.token).also(*pattern);
+                    let after = if receipt.is_some() {
+                        self.access(s, (id, None))
+                    } else {
+                        Brush::Missing
+                    };
+                    self.named(s, word, after)
+                }
                 Inspect { .. } | Retire { .. } | Complete { .. } => continue,
                 Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
                         let mut links = Vec::new();
-                        let readers = h.shared.at_reservation.get(&id).map(|earlier| {
-                            let mut distinct = std::collections::BTreeSet::new();
-                            let mut holders = Vec::new();
-                            for receipt in earlier {
-                                let r = &h.shared.references[receipt];
-                                if let Origin::Issue(k) = r.origin {
-                                    distinct.insert(k);
-                                }
-                                let b = &f.bindings[r.slot];
-                                links.push(b.token);
-                                holders.push(b.label.clone());
-                            }
-                            Readers {
-                                holders,
-                                loans: distinct.len(),
-                            }
-                        });
-                        let claim =
-                            Claim::CallBorrow {
-                                readers,
-                                access: *access,
-                                closes: h.shared.ends.iter().any(|e| {
-                                    e.issue == id && matches!(e.by, Holder::Storage { .. })
-                                }),
-                                weakened: h.shared.weakens(id),
-                                joined: false,
-                                still: None,
-                                call: name.clone(),
-                                owner: f.bindings[source.slot].label.clone(),
-                            };
+                        let readers = self.readers(id, call, &mut links);
+                        let claim = Claim::CallBorrow {
+                            readers,
+                            access: *access,
+                            closes: h.shared.ends.iter().any(|e| {
+                                e.issue == id
+                                    && e.last()
+                                        .is_some_and(|u| matches!(u.by, Holder::Storage { .. }))
+                            }),
+                            weakened: h.shared.weakens(id),
+                            joined: false,
+                            still: None,
+                            call: name.clone(),
+                            owner: f.bindings[source.slot].label.clone(),
+                        };
                         let mut word = Word::new(fact, claim, source.token).also(*path);
                         for link in links {
                             word = word.also(link);
@@ -1513,14 +1957,18 @@ impl Book<'_> {
                         owner: f.bindings[source.slot].label.clone(),
                     };
                     let word = Word::new(fact, claim, source.token).also(p.token);
-                    let dots = vec![
-                        self.named(
+                    // As for any self-transfer, the outgoing
+                    // arrow and the one receiving dot have
+                    // different jobs even in a single column.
+                    let mut dots = vec![];
+                    if p.slot != source.slot {
+                        dots.push(self.named(
                             source.slot,
                             word.clone(),
                             self.access(source.slot, (id, None)),
-                        ),
-                        self.receipt(write, p, word.clone()),
-                    ];
+                        ));
+                    }
+                    dots.push(self.receipt(write, p, word.clone()));
                     self.transfer(
                         row,
                         Port::Column(source.slot),
@@ -1539,7 +1987,7 @@ impl Book<'_> {
                         continue;
                     }
                 }
-                Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) => {
+                Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if self.separate(*k,id,*target)) => {
                     self.receive_copy(id, *target, input)
                 }
                 Store {
@@ -1564,6 +2012,92 @@ impl Book<'_> {
                     self.finish_build(id);
                     continue;
                 }
+                Save { input, result, .. } if matches!(self.to[id], Destination::Argument(_)) => {
+                    // A name already has an arrow to the call. A whole
+                    // forwarded result already has its own sign. Keep
+                    // scalar supplies visible at the same boundary.
+                    if let Input::From(k) = *input {
+                        if matches!(h.events[k].action, Read { .. }) || result.marked_result() {
+                            continue;
+                        }
+                    }
+                    let Destination::Argument(call) = self.to[id] else {
+                        unreachable!()
+                    };
+                    let (name, path) = &self.body.calls[&call];
+                    let word = Word::new(
+                        fact,
+                        Claim::SuppliesArgument {
+                            call: name.clone(),
+                            ty: result.clone(),
+                        },
+                        e.arm_value.expect("argument in selected arm"),
+                    )
+                    .also(*path);
+                    let mut m = Moment::dots(row, vec![]);
+                    m.signs.push(Sign {
+                        port: Port::Function(call),
+                        words: vec![word],
+                    });
+                    self.body.moments.push(m);
+                    continue;
+                }
+                Save {
+                    choice,
+                    input: Input::Constant | Input::Computed(_),
+                    result,
+                } => {
+                    let branch::ResultSlot { slot, token, .. } = self.plan.places[&choice.start];
+                    let origin = e.arm_value.expect("selected supplier");
+                    let word = Word::new(fact, Claim::Provides(result.clone()), origin).also(token);
+                    self.named(slot, word, Brush::Waiting)
+                }
+                Write {
+                    target,
+                    input: Input::From(k),
+                } => {
+                    let Save {
+                        choice, ref result, ..
+                    } = h.events[*k].action
+                    else {
+                        continue;
+                    };
+                    let r = self.plan.places[&choice.start];
+                    let s = r.slot;
+                    let moved = result.moves();
+                    let word = Word::new(
+                        fact,
+                        Claim::Install {
+                            name: f.bindings[target.slot].label.clone(),
+                            keyword: r.keyword,
+                            moved,
+                        },
+                        target.token,
+                    )
+                    .also(r.token);
+                    let enter = self.receipt(id, *target, word.clone());
+                    if s == target.slot {
+                        self.body.moments.push(Moment::dots(row, vec![enter]));
+                        continue;
+                    }
+                    let leave = Dot {
+                        slot: s,
+                        install: None,
+                        through: false,
+                        words: vec![word.clone()],
+                        drop: None,
+                        after: None,
+                    };
+                    self.transfer(
+                        row,
+                        Port::Column(s),
+                        Port::Column(target.slot),
+                        moved,
+                        word,
+                        vec![leave, enter],
+                    );
+                    continue;
+                }
                 Write {
                     target,
                     input: Input::Constant | Input::Computed(_),
@@ -1572,30 +2106,51 @@ impl Book<'_> {
                     let word = Word::new(
                         fact,
                         Claim::Assigned(var.label.clone(), var.ty.clone()),
-                        target.token,
-                    );
+                        e.arm_value.unwrap_or(target.token),
+                    )
+                    .also(target.token);
                     self.receipt(id, *target, word)
                 }
-                Unused { .. } => {
-                    discarded
-                        .next()
-                        .expect("each unused whole ends at a statement");
-                    continue;
+                Unused { .. } => continue,
+                Drop {
+                    value,
+                    cause: Cause::Test { turn, completed },
+                } => {
+                    let t = &h.turns[*turn];
+                    let p = self.plan.tested[&t.fork.extent.start];
+                    let (call, path) = &self.body.calls[value];
+                    let arm =
+                        matches!(t.fork.arms[0].label, history::Label::Let { .. }).then_some(t.arm);
+                    let mut word = Word::new(
+                        Fact::TestEnd(path.start, arm),
+                        Claim::TestEnd(call.clone()),
+                        *path,
+                    )
+                    .also(last_byte(*completed));
+                    if arm == Some(1) {
+                        word = word.also(branch::entrance(self.file, &t.fork, 1).1);
+                    }
+                    Dot {
+                        slot: p.slot.expect("tested value with a drop"),
+                        install: None,
+                        through: false,
+                        words: vec![word],
+                        drop: Some(id),
+                        after: None,
+                    }
                 }
                 Drop {
                     value,
                     cause: Cause::Discard,
                 } => {
-                    let Destination::Temporary(slot) = self.to[*value] else {
+                    let Destination::Temporary { slot, statement } = self.to[*value] else {
                         unreachable!("discard has a column")
                     };
                     let end = Claim::TemporaryEnd(
                         h.supplied(f, *value).unwrap().clone(),
-                        slot - f.bindings.len() + 1,
+                        slot - f.bindings.len() - self.plan.columns.len() + 1,
                     );
-                    let token = discarded
-                        .next()
-                        .expect("each discarded value ends at a statement");
+                    let token = last_byte(statement);
                     let col = &mut self.body.columns[slot];
                     col.inside.initial = Some(Word::new(
                         Fact::Between(slot, id),
@@ -1614,12 +2169,14 @@ impl Book<'_> {
                 Return {
                     input: Input::Constant | Input::Computed(_),
                 } => {
-                    let result = f.body.result().expect("explicit result");
-                    let site = match result.form {
-                        Form::Literal(site) => site,
-                        Form::Calculate { .. } => result.site,
-                        _ => unreachable!("value without a named source"),
-                    };
+                    let site = e.arm_value.unwrap_or_else(|| {
+                        let result = f.body.result().expect("explicit result");
+                        match result.form {
+                            Form::Literal(site) => site,
+                            Form::Calculate { .. } => result.site,
+                            _ => unreachable!("value without a named source"),
+                        }
+                    });
                     let word = Word::new(fact, Claim::Return(f.result.clone()), site);
                     self.transfer(row, Port::Literal, Port::Caller, false, word, vec![]);
                     continue;
@@ -1627,7 +2184,7 @@ impl Book<'_> {
                 // The supplying transfer, replacement dot or closing
                 // dot already accounts for these instructions.
                 Compute { .. }
-                | Write { .. }
+                | Save { .. }
                 | Return { .. }
                 | Drop { .. }
                 | Store { .. }
@@ -1683,7 +2240,7 @@ pub(super) fn divide(h: &History, body: &mut Body) {
                 };
                 (cut, fields[n].field.expression.end)
             }
-            Fact::Release(k) => (h.shared.ends[k].after, usize::MAX),
+            Fact::Release(k) => h.shared.ends[k].at(&h.turns),
             Fact::Event(k) | Fact::Direct(k, _) | Fact::Function(k) => (k, usize::MAX),
             _ => unreachable!("not a primary moment"),
         };

@@ -193,6 +193,64 @@ fn each_change_of_name_lies_between_specific_statement_boundaries() {
 }
 
 #[test]
+fn the_end_of_a_declaration_can_cross_a_join() {
+    let page = draw("38/after_the_ring");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
+    // The next use has its own row. It justifies a read below
+    // the assignment but cannot reach back through the semicolon
+    // of the let, even with only one early receipt.
+    for row in [8, 25] {
+        pale(
+            &doc,
+            "price",
+            last[row] - 36,
+            last[row],
+            &["1.6", "1.6"],
+            None,
+        );
+    }
+    for (offset, state) in [(72, "result"), (36, "partial_privilege")] {
+        assert!(marks(&doc, "connector").any(|m| {
+            m.attribute("data-rv-label") == Some("price")
+                && ends(m) == (last[18] - offset, last[18] - offset + 36)
+                && m.attribute("data-rv-state") == Some(state)
+                && !m.has_attribute("opacity")
+        }));
+    }
+    // In the last two functions the declaration has no initializer.
+    // Compare the inside of a leg and an ordinary column.
+    for (row, kind) in [(32, "rail"), (37, "connector")] {
+        let mark = marks(&doc, kind)
+            .find(|&m| {
+                m.attribute("data-rv-label") == Some("price")
+                    && ends(m) == (last[row] - 22, last[row])
+            })
+            .unwrap();
+        assert_eq!(faded(mark), ["1.6", "1.6"]);
+        for stroke in mark
+            .children()
+            .filter(|p| p.attribute("class") != Some("hit"))
+        {
+            assert_eq!(stroke.attribute("stroke-dasharray"), Some("4 3"));
+        }
+    }
+    for row in ["8", "18", "25", "32"] {
+        let after = marks(&doc, "line").find(|&m| at(m, row, "price")).unwrap();
+        assert_eq!(after.attribute("data-rv-state"), Some("partial_privilege"));
+    }
+
+    let src = include_str!("../38/after_the_ring.rs");
+    let before = src.replace("price = next;", "let _ = &price; price = next;");
+    let after = src.replace("price = next;", "price = next; let _ = &price;");
+    let errors = compiler_errors(&before);
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().all(|d| d["code"]["code"] == "E0381"));
+    assert_eq!(after.matches("&price").count(), 2);
+    check_compiler(&after, &[]);
+}
+
+#[test]
 fn the_triangle_and_the_store_are_stops_for_old() {
     let page = draw("18/store_tracks");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

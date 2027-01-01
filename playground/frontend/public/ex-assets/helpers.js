@@ -50,9 +50,14 @@ function helpers(classname) {
     const controller = new AbortController();
     const events = {signal: controller.signal};
     let active;
+    // Even a pair with no fork can have a tooltip and source underlines.
+    const dismiss = () => active?.();
+    window.addEventListener('beforeprint', dismiss, events);
+    const clearWays = followWays(timeline, events, dismiss);
     const release = () => {
         controller.abort();
-        active?.();
+        clearWays();
+        dismiss();
         delete timeline.rvPair;
     };
     timeline.rvPair = {code, release};
@@ -120,6 +125,108 @@ function helpers(classname) {
         }
     }
     return release;
+}
+
+// A bit denotes one whole way through this body. Equal support means
+// the same leg in every column. A pin can refine an earlier pin or
+// replace a conflicting one. It never changes an insertion answer.
+function followWays(timeline, events, dismiss) {
+    const panels = [];
+    for (const group of timeline.querySelectorAll('g[data-rv-owner]')) {
+        if (!group.querySelector('[data-rv-kind="fork"]')) continue;
+        const marks = [];
+        const choices = new Map();
+        let all = 0n;
+        for (const node of group.querySelectorAll('[data-rv-ways]')) {
+            const mask = BigInt('0x' + node.dataset.rvWays);
+            all |= mask;
+            const item = {node, mask};
+            if (node.dataset.rvKind === 'leg' && !choices.has(mask)) choices.set(mask, node);
+            if (node.dataset.rvDrop === 'may') {
+                item.drops = BigInt('0x' + node.dataset.rvDropWays);
+                item.triangle = node.querySelector('.possible');
+                const circle = node.querySelector('circle');
+                const halo = circle.cloneNode(false);
+                halo.setAttribute('r', '11');
+                halo.setAttribute('fill', 'none');
+                halo.setAttribute('stroke', 'var(--ink)');
+                halo.setAttribute('stroke-width', '1.5');
+                halo.setAttribute('pointer-events', 'none');
+                halo.style.display = 'none';
+                node.append(halo);
+                item.halo = halo;
+            }
+            marks.push(item);
+        }
+        let fixed = [], hover;
+        function withLeg(leg) {
+            return leg ? [...fixed.filter(w => w & leg), leg] : fixed;
+        }
+        function paint(printing = false) {
+            const live = printing ? all : withLeg(hover).reduce((a, w) => a & w, all);
+            for (const {node, mask, triangle, drops, halo} of marks) {
+                node.style.opacity = (mask & live) ? '' : '.18';
+                if (triangle) {
+                    triangle.style.opacity = (drops & live) ? '' : '.14';
+                    halo.style.display = (drops & live) === live ? '' : 'none';
+                }
+            }
+            for (const [mask, leg] of choices) {
+                // Browsers can print a focus frame around one leg. Keep
+                // keyboard focus in place while the paper shows all ways.
+                leg.style.outlineStyle = printing ? 'none' : '';
+                leg.setAttribute('aria-pressed', String(fixed.includes(mask)));
+            }
+        }
+        function reset() {
+            fixed = [];
+            hover = null;
+            paint();
+        }
+        for (const {node, mask} of marks) {
+            if (!choices.has(mask) || !node.classList.contains('tooltip-trigger')) continue;
+            const enter = () => { hover = mask; paint(); };
+            const leave = () => { hover = null; paint(); };
+            const toggle = () => {
+                fixed = fixed.includes(mask) ? fixed.filter(w => w !== mask) : withLeg(mask);
+                leave();
+            };
+            node.addEventListener('mouseenter', enter, events);
+            node.addEventListener('mouseleave', leave, events);
+            node.addEventListener('click', toggle, events);
+            if (choices.get(mask) !== node) continue;
+            node.setAttribute('tabindex', '0');
+            node.setAttribute('role', 'button');
+            node.setAttribute('aria-label', 'Line ' + node.dataset.rvLine + '. ' + node.dataset.tooltipText);
+            node.setAttribute('aria-pressed', 'false');
+            node.addEventListener('focus', enter, events);
+            node.addEventListener('blur', leave, events);
+            node.addEventListener('keydown', e => {
+                if (e.key !== 'Enter' && e.key !== ' ') return;
+                e.preventDefault();
+                toggle();
+            }, events);
+        }
+        panels.push({paint, reset, release() {
+            reset();
+            for (const {halo} of marks) halo?.remove();
+            for (const leg of choices.values()) {
+                for (const key of ['tabindex', 'role', 'aria-label', 'aria-pressed']) leg.removeAttribute(key);
+            }
+        }});
+    }
+    if (panels.length) {
+        const reset = () => { dismiss(); panels.forEach(p => p.reset()); };
+        timeline.addEventListener('click', e => {
+            if (!e.target.closest('.tooltip-trigger')) reset();
+        }, events);
+        const escape = e => { if (e.key === 'Escape') reset(); };
+        document.addEventListener('keydown', escape, events);
+        if (timeline.ownerDocument !== document) timeline.ownerDocument.addEventListener('keydown', escape, events);
+        window.addEventListener('beforeprint', () => panels.forEach(p => p.paint(true)), events);
+        window.addEventListener('afterprint', () => panels.forEach(p => p.paint()), events);
+    }
+    return () => panels.forEach(p => p.release());
 }
 
 function numberedPieces({pieces, items}) {
