@@ -33,7 +33,8 @@ impl Obstruction {
             Loss::Move(i) => mark(i, Change::Move),
             Loss::Read(i) => mark(i, Change::Read),
             Loss::SharedBorrow(i) => mark(i, Change::SharedBorrow),
-            Loss::Borrow(i) | Loss::Reservation(i) => mark(i, Change::Borrow(None)),
+            Loss::Borrow(i) => mark(i, Change::Borrow),
+            Loss::Reservation(i)=>mark(i,Change::Reservation),
             Loss::Close(s) => {
                 let end = last_byte(f.bindings[s].scope);
                 (Fact::End(s), false, Change::End, end, end.last)
@@ -89,7 +90,7 @@ impl Obstruction {
                 (
                     Fact::Release(end),
                     through,
-                    Change::Borrow(name),
+                    Change::Activation(name),
                     *site,
                     row,
                 )

@@ -39,6 +39,9 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub turns: Vec<history::Turn>,
     pub shared: Shared,
     pub gaps: Vec<Gap>,
+    // A particular arrival can have a value even though a use
+    // inserted at this break fails on another arrival.
+    pub at_visit: BTreeSet<(usize, Slot)>,
     pub closes: Vec<Close>,
     pub discards: Vec<Site>,
     pub exit: Vec<State>,
@@ -47,11 +50,31 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
     pub held: Held,
+    /// Last use through each keeper, including what it passes on.
+    /// A keeper gets one date across *all* its columns.
+    pub through_use: BTreeMap<Holder, family::When>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
+    pub targets: BTreeMap<Id, Slot>,
     pub(super) last: BTreeMap<Id, Id>,
 }
 
 impl<'a> Facts<'a> {
+    // An operation and entry into a leg can share a cut. Compare
+    // their positions in evaluation order before choosing a row.
+    pub(super) fn demand_row(&self, at: family::When) -> Result<usize> {
+        if at.1 == usize::MAX {
+            return Ok(self.events[at.0].row);
+        }
+        let t = self
+            .turns
+            .iter()
+            .find(|t| (t.start, t.fork.test.end) == at)
+            .context("missing leg for last demand")?;
+        Ok(t.fork.arms[t.arm]
+            .body
+            .map_or(t.fork.test.last, |b| b.first))
+    }
+
     pub fn check(file: &File, f: &'a Function, proof: &'a Paths<Proof>) -> Result<Vec<Self>> {
         // Exhaustive on purpose. A candidate word is a premise,
         // subject to a complete check by projection in blocks.
@@ -162,6 +185,7 @@ impl<'a> Basis<'a> {
             contents,
             writable,
             indirect,
+            targets,
         } = self.objects(&sources, &forwarded)?;
         self.conflicts(&mut sources, &closes)?;
         let later = self.later(&turns, peers, &sources)?;
@@ -171,6 +195,7 @@ impl<'a> Basis<'a> {
             ends,
             keepers,
         } = self.coverage(&sources, &turns, &later)?;
+        let through_use = self.through_use(&sources, &arguments, &later)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments)?;
         let chains::Sources {
@@ -185,6 +210,16 @@ impl<'a> Basis<'a> {
             events: self.events,
             turns,
             literal: self.literal,
+            at_visit: gaps
+                .iter()
+                .flat_map(|g| {
+                    g.active
+                        .iter()
+                        .zip(&g.slots)
+                        .filter(|(_, a)| a.read)
+                        .map(|(&s, _)| (g.first, s))
+                })
+                .collect(),
             gaps,
             discards,
             closes,
@@ -192,8 +227,10 @@ impl<'a> Basis<'a> {
             destruction,
             paths,
             held,
+            through_use,
             last,
             indirect,
+            targets,
             shared: Shared {
                 references,
                 loans,

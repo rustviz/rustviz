@@ -913,11 +913,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert!(title.contains(&format!(". *{name} is ")));
                         copies.insert(slot);
                     } else {
-                        assert!(
-                            title == &format!("{name}: &str, which can be copied.")
-                                || title.ends_with(&format!(" out through {name}.")),
-                            "{title}"
-                        );
+                        if title != &format!("{name}: &str, which can be copied.") {
+                            let (source, rest) = title.split_once(", which can be ").unwrap();
+                            let base = source.strip_prefix(&format!("{name}: &")).unwrap();
+                            let ty = base.strip_prefix("mut ").unwrap_or(base);
+                            let mode = if pointer { "moved" } else { "copied" };
+                            assert_eq!(
+                                rest,
+                                format!("{mode}. You can’t move the {ty} out of *{name}.")
+                            );
+                        }
                     }
                 }
                 let fixed = details.items.len() == 2;

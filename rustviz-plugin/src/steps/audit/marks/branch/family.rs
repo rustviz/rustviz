@@ -4,8 +4,9 @@
 mod fresh;
 use super::*;
 use crate::steps::{
+    answer::Permissions,
     history::{Action, Mode, State},
-    words::Exit,
+    words::{Exit, Line},
     written::Binding,
 };
 
@@ -211,6 +212,7 @@ pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
     pub state: Access,
+    rights: Permissions,
     loss: Losses,
     // The verdict is common, the evidence need not be.
     reasons: Vec<(Ways, Sentence)>,
@@ -218,6 +220,13 @@ pub(super) struct Gap {
 }
 
 impl Gap {
+    fn line(word: &Sentence) -> Result<&Line> {
+        let Claim::AtBreak(line, _) = &word.claim else {
+            bail!("missing line")
+        };
+        Ok(line)
+    }
+
     fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
         use crate::steps::words::Change;
         let fact = Fact::Gap(self.first, slot);
@@ -228,24 +237,26 @@ impl Gap {
         let mut invalid: Option<Sentence> = None;
         let mut dates = BTreeSet::new();
         for (bit, w) in &self.reasons {
-            match &w.claim {
-                Claim::Invalid {
+            match Self::line(w)? {
+                Line::Invalid {
                     name: r,
                     owner,
                     cause,
                     line,
                     hidden: None,
                     through: false,
-                    mutable,
                 } => {
                     // `let mut r = &x` is a shared reference. Losing
                     // its referent does not rule out replacing r.
                     ensure!(
                         matches!(
                             cause,
-                            Change::End | Change::Borrow(_) | Change::Move | Change::Assignment
+                            Change::End
+                                | Change::Borrow
+                                | Change::Activation(_)
+                                | Change::Move
+                                | Change::Assignment
                         ) && r == &binding.label
-                            && *mutable == binding.mutable
                             && matches!(binding.ty, Kind::Shared(_))
                             && self.state == Access::None
                             && w.sites.len() == 4,
@@ -254,10 +265,17 @@ impl Gap {
                     let loss = invalid.get_or_insert_with(|| w.clone());
                     ensure!(
                         loss.sites[..3] == w.sites[..3]
-                            && matches!(&loss.claim, Claim::Invalid{owner:x,..} if x==owner),
+                            && matches!(&loss.claim, Claim::AtBreak(Line::Invalid{owner:x,..},_) if x==owner),
                         "different invalidated references"
                     );
                     lost |= *bit;
+                    // Keep the activation witness on each arrival.
+                    // Group equal phrases before collecting dates.
+                    let cause = if *cause == Change::Activation(None) {
+                        &Change::Borrow
+                    } else {
+                        cause
+                    };
                     if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
                         lines.insert(*line);
                     } else {
@@ -267,11 +285,14 @@ impl Gap {
                         loss.sites.push(w.sites[3]);
                     }
                 }
-                Claim::Borrowed { until, .. } => {
-                    let Claim::Borrowed {
-                        until: ref mut previous,
-                        ..
-                    } = first.claim
+                Line::Borrowed { until, .. } => {
+                    let Claim::AtBreak(
+                        Line::Borrowed {
+                            until: ref mut previous,
+                            ..
+                        },
+                        _,
+                    ) = first.claim
                     else {
                         bail!("loan at only some visits")
                     };
@@ -289,14 +310,14 @@ impl Gap {
             }
         }
         if let Some(mut loss) = invalid {
-            let Claim::Invalid { name: r, owner, .. } = loss.claim else {
+            let Claim::AtBreak(Line::Invalid { name: r, owner, .. }, _) = loss.claim else {
                 unreachable!()
             };
             for (_, w) in &self.reasons {
                 ensure!(
-                    match &w.claim {
-                        Claim::Invalid { .. } => true,
-                        Claim::Reference(a, crate::steps::words::Referent::Local(b)) =>
+                    match Self::line(w)? {
+                        Line::Invalid { .. } => true,
+                        Line::Reference(a, crate::steps::words::Referent::Local(b)) =>
                             a == &r && b == &owner && w.sites == loss.sites[..2],
                         _ => false,
                     },
@@ -305,22 +326,25 @@ impl Gap {
             }
             causes.sort_by_key(|(_, dates)| dates.first().copied());
             loss.fact = fact;
-            loss.claim = Claim::InvalidOnWays {
-                name: r,
-                owner,
-                causes: causes
-                    .into_iter()
-                    .map(|(k, d)| (k, d.into_iter().collect()))
-                    .collect(),
-                possible: lost != self.ways,
-            };
+            loss.claim = Claim::AtBreak(
+                Line::InvalidOnWays {
+                    name: r,
+                    owner,
+                    causes: causes
+                        .into_iter()
+                        .map(|(k, d)| (k, d.into_iter().collect()))
+                        .collect(),
+                    possible: lost != self.ways,
+                },
+                self.rights,
+            );
             return Ok(loss);
         }
-        if let Claim::Borrowed { until, .. } = &mut first.claim {
+        if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut first.claim {
             ensure!(
                 self.reasons
                     .iter()
-                    .all(|(_, w)| matches!(w.claim, Claim::Borrowed { .. })),
+                    .all(|(_, w)| matches!(w.claim, Claim::AtBreak(Line::Borrowed { .. }, _))),
                 "missing restriction"
             );
             *until = dates.into_iter().collect();
@@ -350,18 +374,21 @@ impl Gap {
         }
         let loss = &self.loss;
         let claim = match (loss.moved, loss.empty) {
-            (0, 0) => Claim::Full(name, b.ty.clone()),
-            (0, k) if k == self.ways => Claim::Empty(name),
-            (0, _) => Claim::MaybeEmpty(name),
-            (m, e) => Claim::Unavailable {
+            (0, 0) => Line::Full(name, b.ty.clone()),
+            (0, k) if k == self.ways => Line::Empty(name),
+            (0, _) => Line::MaybeEmpty(name),
+            (m, e) => Line::Unavailable {
                 name,
                 lines: loss.dates(),
                 possible: (m | e) != self.ways,
                 empty: e != 0,
-                mutable: b.mutable,
             },
         };
-        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token)))
+        Ok(loss.link(Sentence::at(
+            Fact::Gap(self.first, slot),
+            Claim::AtBreak(claim, self.rights),
+            b.token,
+        )))
     }
 }
 
@@ -543,17 +570,24 @@ impl<'a> Family<'a> {
                     };
                     let cut = &h.gaps[k];
                     let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
+                    let Claim::AtBreak(_, rights) = g.word.claim else {
+                        bail!("not a line")
+                    };
                     let group = family.gaps.entry((s, g.first)).or_insert_with(|| Gap {
                         ways: 0,
                         first: g.first,
                         last: g.last,
                         state: g.state,
+                        rights,
                         loss: Losses::default(),
                         reasons: vec![],
                         alternative: None,
                     });
                     ensure!(
-                        group.ways & bit == 0 && group.last == g.last && group.state == g.state,
+                        group.ways & bit == 0
+                            && group.last == g.last
+                            && group.state == g.state
+                            && group.rights == rights,
                         "inconsistent edits"
                     );
                     if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {

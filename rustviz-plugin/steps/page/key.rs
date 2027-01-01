@@ -472,8 +472,11 @@ fn each_kind_has_its_own_visible_explanation() {
     }
     assert_eq!(
         text(section("p")),
-        "Each variable that's drawn has a column. Where you can add a statement, follow the variable's unfaded line in that block to see what you can do. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
+        "Each variable that's drawn has a column. Where you can add a statement, follow the variable's unfaded line in that block to see what that one statement can do. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
     );
+    assert!(section("p")
+        .children()
+        .any(|n| n.has_tag_name("b") && n.text() == Some("that one statement")));
     let parts: Vec<_> = panel
         .children()
         .filter(Node::is_element)
@@ -596,7 +599,6 @@ fn each_kind_has_its_own_visible_explanation() {
                 "An arrow for a number, bool or char read only in a calculation or comparison: ",
                 "next(x) has an arrow from x, next(x + 1) has none."
             ),
-            "A copy arrow from a star when a borrow ends between reading and writing, or when both stars are in one column. Follow the two dots.",
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",
         ]

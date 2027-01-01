@@ -25,7 +25,10 @@ place.
 Keep the single edits of [16](16-exclusive.md#b--which-edits-work)
 and [17](17-reborrows.md#b--can-i-use-it-one-more-time), with
 independent, well-typed replacements of sufficient lifetime.
-Read means short shared access. A move takes the value away.
+In [either](19/one_statement.rs) try the two pushes above
+line 47. Inserting both in that order fails. **That one
+statement** means each edit is tested against the original
+program. Read means short shared access. A move takes the value away.
 Copying a value leaves it there. Apply the four line rows at
 a break where a statement can be added. As in [2](2-values.md),
 finish a tail of type `()` with a semicolon before inserting the
@@ -130,7 +133,9 @@ return a reference or keep an argument in a value. Thus the
 holder interval ends at completion. On a pointer the restriction
 can end **earlier** if the slot itself goes away. In
 [local](19/braces.rs) the loan through r on line 29 ends at
-the brace on 30. The original loan on x continues to line 32.
+the brace on 30 as a restriction on `*r`. The saved argument
+still needs what r pointed to. The [last use](19-answers.md#c--two-dates-for-one-issue)
+and the end of the original loan on x are both on line 32.
 The page reader requires the end of each such issued loan at
 completion or an earlier storage end. This bound says nothing
 about the end of a supplying loan. Passing a copy of an

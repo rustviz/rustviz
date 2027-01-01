@@ -169,3 +169,141 @@ fn the_supplier_and_the_final_demand_are_obligations_even_between_breaks() {
         None,
     );
 }
+
+// Insert the same error in the proposed and expected prose. Passing
+// the vocabulary and the grammar is insufficient without the answer.
+fn wrong_words(
+    example: &str,
+    function: &str,
+    change: fn(&mut Contract),
+    sentence: &str,
+    reason: &str,
+) {
+    with_compiler(example, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter().find(|r| r.name == function).unwrap();
+        let f = r.written.as_ref().ok().unwrap();
+        let mut member = Member::derive(&file, &Grid::new(&file), r).unwrap();
+        assert_eq!(member.visits.len(), 1);
+        let h = member.visits.pop().unwrap();
+        let mut c = member.contracts.pop().unwrap();
+        change(&mut c);
+        let claim = c
+            .columns
+            .iter()
+            .flat_map(|col| &col.intervals)
+            .map(|g| &g.word.claim)
+            .find(|claim| claim.say().contains(sentence))
+            .expect("missing changed sentence");
+        speech::check(claim, &claim.say()).unwrap();
+        let err = c.statements(f, &h).unwrap_err();
+        assert!(format!("{err:#}").contains(reason), "{err:#}");
+    });
+}
+
+#[test]
+fn an_offer_cannot_be_carried_back_under_a_shadow() {
+    use crate::steps::words::Line;
+    wrong_words(
+        "19/one_statement",
+        "hidden",
+        |c| {
+            let lines = &mut c.columns[1].intervals;
+            let Claim::AtBreak(Line::Invalid { hidden: None, .. }, later) =
+                lines.last().unwrap().word.claim
+            else {
+                panic!()
+            };
+            assert!(later.offers_assignment());
+            let rights = lines
+                .iter_mut()
+                .find_map(|g| match &mut g.word.claim {
+                    Claim::AtBreak(
+                        Line::Invalid {
+                            hidden: Some(_), ..
+                        },
+                        rights,
+                    ) => Some(rights),
+                    _ => None,
+                })
+                .unwrap();
+            assert!(!rights.offers_assignment());
+            *rights = later;
+        },
+        "until you assign it a new value, and here r means r₂",
+        "wrong offer of reassignment",
+    );
+}
+
+#[test]
+fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
+    use crate::steps::words::Line;
+    // The compilation has a real storage kill at L8. Both readings
+    // must also report the later use independently of that kill.
+    reject(
+        "19/last_use",
+        "across",
+        |h| {
+            let end = h.shared.ends[0].last_mut();
+            let Holder::Storage { last, .. } = &mut end.by else {
+                panic!()
+            };
+            assert!(end.after < *last);
+            *last = end.after;
+        },
+        "wrong last demand",
+        Some("This borrow ends on L8."),
+    );
+    wrong_words(
+        "19/last_use",
+        "across",
+        |c| {
+            let word = &mut c.columns[2].intervals.last_mut().unwrap().word;
+            let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut word.claim else {
+                panic!()
+            };
+            assert_eq!(until, &[9]);
+            until[0] = 8;
+        },
+        "What r points to is borrowed mutably by q. This borrow ends on L8.",
+        "sentence contradicts the answer",
+    );
+}
+
+#[test]
+fn the_line_vocabulary_never_promises_the_same_value() {
+    with_compiler("19/one_statement", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        assert!(p.inventory.iter().all(|e| e.drawn));
+        assert!(p
+            .timeline_panel
+            .contains("x₁ has a value, but here x means x₂"));
+        p.timeline_panel = p
+            .timeline_panel
+            .replace("has a value, but here", "still has its value, but here");
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn the_name_beside_a_pointer_must_name_the_object_it_reaches() {
+    use crate::steps::words::{Line, Referent};
+    wrong_words(
+        "19/one_statement",
+        "changed",
+        |c| {
+            let word = &mut c.columns[1].intervals[0].word;
+            let Claim::AtBreak(Line::MutableReference(_, target), _) = &mut word.claim else {
+                panic!()
+            };
+            assert_eq!(*target, Referent::Local("x₁".into()));
+            *target = Referent::Local("x₂".into());
+        },
+        "x₂ is a mutable reference to x₂.",
+        "sentence contradicts the answer",
+    );
+}

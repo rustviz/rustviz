@@ -16,6 +16,7 @@ mod subjects;
 pub(super) use arms::arm_label;
 pub(super) use results::{results, ResultPlace};
 pub(super) use subjects::{subjects, Tested};
+mod statements;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
@@ -1606,6 +1607,7 @@ impl Contract {
             }
         }
         c.settle(file, f, h)?;
+        c.statements(f, h)?;
         Ok(c)
     }
 }

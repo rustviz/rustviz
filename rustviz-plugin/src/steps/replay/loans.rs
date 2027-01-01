@@ -909,6 +909,23 @@ impl<'tcx> Walk<'_, 'tcx> {
         let inputs = self.formal_seeds(tcx, h)?;
         let mut previous: Option<(usize, BTreeSet<Id>)> = None;
         let mut ended = BTreeSet::new();
+        // Track the last actual use through each loan, including
+        // after StorageDead has removed it from the borrow set.
+        let mut last = BTreeMap::<usize, usize>::new();
+        let mut note = |index, step| {
+            let end = last.entry(index).or_insert(step);
+            *end = (*end).max(step);
+        };
+        for c in self.carriers.values() {
+            if let Some(step) = c.last {
+                for &index in &c.trail {
+                    note(index, step);
+                }
+            }
+        }
+        for p in &self.packed {
+            note(p.index, p.until);
+        }
         for (i, &loc) in self.path.iter().enumerate() {
             // Liveness comes from actual uses, including inspections
             // and saved operands. Compare it to the COMPLETE loan set
@@ -1034,9 +1051,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                 {
                     return Err(bad(i, "repeated or premature storage end"));
                 }
+                let step = *last
+                    .get(&self.evidence.issues[&issue].index)
+                    .filter(|&&step| step > i)
+                    .ok_or(bad(i, "storage kill without a later use"))?;
+                let usage = self.reason(h, issue, step)?;
+                let last = usage
+                    .last()
+                    .ok_or(bad(i, "retirement across dispatch"))?
+                    .after;
                 h.shared
                     .ends
-                    .push(LoanEnd::used(issue, at, Holder::Storage { slot }));
+                    .push(LoanEnd::used(issue, at, Holder::Storage { slot, last }));
                 self.evidence.ends.push(Transition {
                     issue,
                     after: position(loc),
