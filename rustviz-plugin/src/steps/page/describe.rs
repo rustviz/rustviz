@@ -5,8 +5,8 @@ mod indirect;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, BorrowedPlace, Change, Claim, Exit, Hidden, Pointee, ReadFor, Readers,
-    Referent, Restriction, To, WriteFrom,
+    temporary, BorrowKind, BorrowedPlace, Change, Claim, Exit, Hidden, Line, Pointee, ReadFor,
+    Readers, Referent, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
@@ -136,7 +136,7 @@ impl Book<'_> {
             links.push(selected.token);
             (var.spelling.clone(), selected.label.clone())
         });
-        let claim = if let Some(loss) = answer.invalid {
+        let line = if let Some(loss) = answer.invalid {
             let State::Full(receipt) = answer.state else {
                 unreachable!()
             };
@@ -197,9 +197,8 @@ impl Book<'_> {
             };
             let (source, _) = address(k);
             links.extend([owner.token, source, site]);
-            Claim::Invalid {
+            Line::Invalid {
                 through,
-                mutable: var.mutable,
                 name,
                 owner: owner.label.clone(),
                 cause,
@@ -209,10 +208,7 @@ impl Book<'_> {
         } else if !answer.demands.is_empty() {
             let mut last = 0;
             let mut holders = Vec::new();
-            let mut restriction = Restriction {
-                replace: answer.assign,
-                ..Default::default()
-            };
+            let mut restriction = Restriction::default();
             let mut calls = std::collections::BTreeSet::new();
             for d in &answer.demands {
                 last = last.max(self.until[&d.issue]);
@@ -257,7 +253,7 @@ impl Book<'_> {
                 }
             }
             links.push(last_use(f, h, last));
-            Claim::Borrowed {
+            Line::Borrowed {
                 restriction,
                 owner: name,
                 holders,
@@ -274,7 +270,7 @@ impl Book<'_> {
                 State::Empty => Hidden::Empty,
                 State::Moved(id) => Hidden::Moved(h.events[id].row),
             };
-            Claim::Shadow {
+            Line::Shadow {
                 name,
                 value,
                 spelling,
@@ -304,20 +300,20 @@ impl Book<'_> {
                         Origin::Literal => Referent::Literal,
                     };
                     if var.ty.is_mutable_reference() {
-                        Claim::MutableReference(name, target)
+                        Line::MutableReference(name, target)
                     } else {
-                        Claim::Reference(name, target)
+                        Line::Reference(name, target)
                     }
                 }
-                State::Full(_) => Claim::Full(name, var.ty.clone()),
-                State::Empty => Claim::Empty(name),
-                State::Moved(id) => Claim::Lost {
+                State::Full(_) => Line::Full(name, var.ty.clone()),
+                State::Empty => Line::Empty(name),
+                State::Moved(id) => Line::Lost {
                     name,
                     line: h.events[id].row,
-                    mutable: var.mutable,
                 },
             }
         };
+        let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
         links.into_iter().fold(
             Word::new(Fact::Gap(gap_id, slot), claim, var.token),
             Word::also,
@@ -598,7 +594,15 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         .shared
         .ends
         .iter()
-        .map(|end| (end.issue, end.after))
+        .map(|end| {
+            // This date speaks about the borrow of the object, even
+            // if the intermediate pointer will have left the page.
+            let last = match end.by {
+                Holder::Storage { last, .. } => last,
+                Holder::Named { .. } | Holder::Argument { .. } => end.after,
+            };
+            (end.issue, last)
+        })
         .collect();
     let releases = release_order(&h.shared);
     let mut book = Book {
@@ -939,7 +943,7 @@ impl Book<'_> {
             .ends
             .iter()
             .enumerate()
-            .find(|(_, e)| e.by == Holder::Storage { slot })?;
+            .find(|(_, e)| matches!(e.by, Holder::Storage { slot: s, .. } if slot == s))?;
         let issues: Vec<_> = h.shared.ends[first..]
             .iter()
             .take_while(|e| e.after == end.after)

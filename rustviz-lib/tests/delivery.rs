@@ -791,6 +791,16 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "one_statement",
+            include_str!("../../rustviz-plugin/steps/19/one_statement.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "last_use",
+            include_str!("../../rustviz-plugin/steps/19/last_use.rs"),
+            (5, 0, 0),
+        ),
+        (
             "clear",
             include_str!("../../rustviz-plugin/steps/methods/clear.rs"),
             (3, 0, 0),

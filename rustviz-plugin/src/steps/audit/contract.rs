@@ -9,6 +9,7 @@ mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
+mod statements;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
@@ -1309,6 +1310,7 @@ impl Contract {
             col.changes.sort_by_key(|change| change.order);
         }
         c.settle(file, f, h)?;
+        c.statements(f, h)?;
         c.excerpt(file, f, h);
         Ok(c)
     }

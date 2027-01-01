@@ -40,7 +40,11 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
     pub held: Held,
+    /// Last use through each keeper, including what it passes on.
+    /// A keeper gets one date across *all* its columns.
+    pub through_use: BTreeMap<Holder, Id>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
+    pub targets: BTreeMap<Id, Slot>,
     last: BTreeMap<Id, Id>,
 }
 
@@ -118,6 +122,7 @@ impl<'a> Basis<'a> {
             contents,
             writable,
             indirect,
+            targets,
         } = self.objects(&sources, &forwarded)?;
         self.conflicts(&mut sources, &closes)?;
         let chains::Coverage {
@@ -126,6 +131,7 @@ impl<'a> Basis<'a> {
             ends,
             keepers,
         } = self.coverage(&sources)?;
+        let through_use = self.through_use(&sources, &arguments)?;
         let gaps = self.gaps(&breaks, &sources, &keepers)?;
         let at_reservation = self.reservations(&sources, &ends, &arguments)?;
         let chains::Sources {
@@ -145,8 +151,10 @@ impl<'a> Basis<'a> {
             exit,
             paths,
             held,
+            through_use,
             last,
             indirect,
+            targets,
             shared: Shared {
                 references,
                 loans,

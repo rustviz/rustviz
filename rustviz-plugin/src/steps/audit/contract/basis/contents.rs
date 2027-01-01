@@ -9,6 +9,7 @@ pub(super) struct Objects {
     pub contents: BTreeMap<Id, Contents>,
     pub writable: BTreeMap<Id, Vec<Contents>>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
+    pub targets: BTreeMap<Id, Slot>,
 }
 
 impl Sources {
@@ -47,6 +48,15 @@ impl Basis<'_> {
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
         let mut indirect = BTreeMap::new();
+        // The object named beside a reference and the one reached
+        // through it in a later operation must be the same.
+        let mut targets = BTreeMap::new();
+        for (&receipt, r) in &sources.references {
+            if r.origin != Origin::Literal {
+                targets.insert(receipt, sources.address(receipt)?);
+            }
+        }
+        let address = |receipt| targets.get(&receipt).copied().context("missing object");
         for (id, e) in self.events.iter().enumerate() {
             let current = |root: Slot| -> Result<Contents> {
                 let since = latest[root].context("no current contents")?;
@@ -72,7 +82,7 @@ impl Basis<'_> {
                     receipt,
                 } => {
                     let v = &f.bindings[source.slot];
-                    let root = sources.address(*receipt)?;
+                    let root = address(*receipt)?;
                     let owner = &f.bindings[root];
                     let ty = match &v.ty {
                         Kind::Mutable(t) => Kind::Value(t.clone()),
@@ -170,7 +180,7 @@ impl Basis<'_> {
                                     continue;
                                 }
                                 if access.through {
-                                    sources.address(receipt)?
+                                    address(receipt)?
                                 } else {
                                     source.slot
                                 }
@@ -180,7 +190,7 @@ impl Basis<'_> {
                                 receipt,
                                 mode: Mode::Move,
                             } if matches!(f.bindings[source.slot].ty, Kind::Mutable(_)) => {
-                                sources.address(receipt)?
+                                address(receipt)?
                             }
                             _ => continue,
                         };
@@ -206,6 +216,7 @@ impl Basis<'_> {
             contents,
             writable,
             indirect,
+            targets,
         })
     }
 }
