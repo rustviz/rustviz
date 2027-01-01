@@ -19,11 +19,14 @@ function helpers(classname) {
     const controller = new AbortController();
     const events = {signal: controller.signal};
     let active;
-    const clearWays = followWays(timeline, events, () => active?.());
+    // Even a pair with no fork can have a tooltip and source underlines.
+    const dismiss = () => active?.();
+    window.addEventListener('beforeprint', dismiss, events);
+    const clearWays = followWays(timeline, events, dismiss);
     const release = () => {
         controller.abort();
         clearWays();
-        active?.();
+        dismiss();
         delete timeline.rvPair;
     };
     timeline.rvPair = {code, release};
@@ -58,7 +61,7 @@ function helpers(classname) {
             tip.style.transform = 'translate(' + pos.x + 'px,' + pos.y + 'px)';
         }
         mark.addEventListener('mouseenter', e => {
-            active?.();
+            dismiss();
             active = clear;
             const data = JSON.parse(mark.dataset.rvDetails);
             start = Date.now();
@@ -134,6 +137,9 @@ function followWays(timeline, events, dismiss) {
                 }
             }
             for (const [mask, leg] of choices) {
+                // Browsers can print a focus frame around one leg. Keep
+                // keyboard focus in place while the paper shows all ways.
+                leg.style.outlineStyle = printing ? 'none' : '';
                 leg.setAttribute('aria-pressed', String(fixed.includes(mask)));
             }
         }
@@ -182,7 +188,7 @@ function followWays(timeline, events, dismiss) {
         const escape = e => { if (e.key === 'Escape') reset(); };
         document.addEventListener('keydown', escape, events);
         if (timeline.ownerDocument !== document) timeline.ownerDocument.addEventListener('keydown', escape, events);
-        window.addEventListener('beforeprint', () => { dismiss(); panels.forEach(p => p.paint(true)); }, events);
+        window.addEventListener('beforeprint', () => panels.forEach(p => p.paint(true)), events);
         window.addEventListener('afterprint', () => panels.forEach(p => p.paint()), events);
     }
     return () => panels.forEach(p => p.release());

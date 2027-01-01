@@ -430,6 +430,8 @@ way through that dot. Point to a leg to follow it across the columns.
 Tap to keep the choice, tap again to release it or press Escape to clear.
 A hollow triangle gets a ring if all the selected ways reach the dot
 and drop there. The permissions below the join stay the same.
+[Printing](rustviz-plugin/steps/39-paper.md) shows all ways again,
+even when you have pinned one on screen.
 A line on an arm answers for a new statement in that arm.
 Beside the other arm’s code the connection goes pale. At
 [the closing brace](rustviz-plugin/steps/35/ink_on_arms.rs)
