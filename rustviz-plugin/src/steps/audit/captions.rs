@@ -86,7 +86,7 @@ impl Sentence {
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Item {
-    text: String,
+    pub(super) text: String,
     pub fact: Fact,
     pieces: Vec<usize>,
 }
