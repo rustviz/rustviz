@@ -154,7 +154,10 @@ fn printing_a_writer_borrows_the_slot_and_keeps_its_ancestors() {
     assert!(h["shared"].get("writable").is_none());
     let wait = &rows[3]["values"]["Ok"];
     let reservation = unique(wait, "Borrow", 24);
+    let src = include_str!("19/speak.rs");
     for line in [25, 26] {
+        check_edit(src, wait, line, 0, "read", "let _ = &r;", &[]);
+        check_edit(src, wait, line, 0, "through.read", "let _ = &*r;", &[]);
         let g = &gap(wait, line)[0];
         assert_eq!(g["through"], json!({"read":true,"write":false}));
         assert_eq!(g["demands"][0]["issue"], reservation);
@@ -380,6 +383,10 @@ fn earlier_shared_loans_leave_before_activation() {
         }
     }
     let src = include_str!("19/activation.rs");
+    let later = &examples[5]["values"]["Ok"];
+    for row in [34, 35] {
+        check_edit(src, later, row, 0, "read", "let _ = &v;", &[]);
+    }
     let one = &examples[0]["values"]["Ok"];
     check_edit(src, one, 5, 0, "exclusive", "&mut v;", &[("E0502", 5, 4)]);
     check_edit(src, one, 6, 1, "read", "r.len();", &[("E0502", 5, 4)]);

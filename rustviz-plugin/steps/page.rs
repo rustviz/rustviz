@@ -1742,7 +1742,7 @@ fn a_reservation_through_a_fixed_pointer_limits_the_referent() {
     let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
     assert_eq!(
         details(line("40", "r"))["items"][0]["text"],
-        "push has reserved a mutable borrow of what r points to. This borrow ends on L43. Until push begins, you can only read through r or borrow what it points to immutably."
+        "push has reserved a mutable borrow of what r points to. This borrow ends on L43. You can read through r, but you can’t write through it or move it here."
     );
     assert_eq!(
         details(line("8", "view"))["items"][0]["text"],
@@ -2315,9 +2315,10 @@ fn the_lost_loan_the_conflict_and_the_survivor_can_concern_different_places() {
         ["println! borrows r immutably until it returns."]
     );
     assert_eq!(on("line", "42", "q"), ["What r points to was borrowed mutably once add’s arguments were ready, on L42, so you can’t use q."]);
-    assert!(on("line", "40", "r").iter().any(|s| s.ends_with(
-        "Until add begins, you can only read through r or borrow what it points to immutably."
-    )));
+    assert!(on("line", "40", "r")
+        .iter()
+        .any(|s| s
+            .ends_with("You can read through r, but you can’t write through it or move it here.")));
 }
 
 #[test]

@@ -294,15 +294,21 @@ earlier row, name the call and say when its arguments were ready.
 The date remains that of the closing parenthesis. A call that only
 borrows an owner has no installation or destruction mark on it.
 
-“Until push begins” restricts access to the reserved place at this
-break. Any further immutable borrow must end before activation.
-This remains true after a fresh reader has been added, since two
-immutable loans are compatible and neither can survive activation.
-If the address was taken through r, the place is `*r`. Reassigning
-a mutable r still works. In `through` try giving it a fresh String
-before line 38. Writing through the replacement is legal too.
-The original address remains saved. A hidden name gets the
-shadowing explanation in place of an offer to use it.
+“Until push begins” describes access to the variable v when the
+reservation is on v itself. A further immutable borrow must end
+before activation. This remains true after a fresh reader has
+been added, since two immutable loans are compatible and neither
+can survive activation.
+
+When the reservation is on `*r` the same restriction holds on
+that place, but listing just the uses of the referent would
+undercount the uses of r. In `through`, at either break in the
+block, try `let _ = &r;` as well as `let _ = &*r;`. The first
+takes the address of the pointer itself. It needs no dereference.
+Reassigning a mutable r still works. Give it a fresh String before
+line 38. Writing through the replacement is legal too. The original
+address remains saved. A hidden name gets the shadowing explanation
+in place of an offer to use it.
 
 ### Checking an answer from the events
 

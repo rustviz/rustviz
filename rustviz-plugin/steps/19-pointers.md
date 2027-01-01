@@ -448,7 +448,12 @@ once the arguments are ready.
 An end can require **two** subjects. In `stays` the formatter
 releases r, but view still needs what r points to. The same
 distinction matters on [line 25 of speak](19/speak.rs), where
-the surviving issue is a reservation. For each end on a column
+the surviving issue is a reservation. Even with a fixed pointer,
+the formatter can borrow r itself while push waits. A list of
+uses limited to reading or borrowing `*r` would miss the next
+statement in the very program being drawn.
+
+For each end on a column
 subtract **all** issues ending at that operation from those
 issued so far there. An empty remainder warrants no further
 claim, as in `together`. Otherwise the remaining issues give
