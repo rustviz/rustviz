@@ -8,7 +8,11 @@ fn page(name: &str) -> Value {
     let records = doc["inventory"].as_array().unwrap();
     assert_eq!(
         records.iter().filter(|r| r["drawn"] == true).count(),
-        if name == "after_change" { 5 } else { 2 }
+        match name {
+            "after_change" => 5,
+            "optional_print" => 3,
+            _ => 2,
+        }
     );
     doc
 }
@@ -122,7 +126,7 @@ fn a_read_on_both_ways_is_the_first_obstacle_on_only_one() {
     assert_eq!(
         loss.attribute("data-tooltip-text"),
         Some(concat!(
-            "score was updated on L27 or was read on L29, so you can’t use p. ",
+            "score may have been updated on L27. score was read on L29, so you can’t use p. ",
             "By counter’s signature, using p would keep score borrowed."
         ))
     );

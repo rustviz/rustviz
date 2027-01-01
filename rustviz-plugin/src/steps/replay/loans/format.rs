@@ -390,12 +390,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                         from.push(c.region);
                         needed.extend(c.origin.issues(&h.shared.results));
-                        self.packed.extend(c.trail.iter().map(|&index| Held {
-                            start,
-                            until,
-                            index,
-                        }));
-                        self.last_operand.record(call, k, &c.trail);
+                        if let Some(all) = self.origins.get(&input.source) {
+                            self.packed.extend(all.iter().map(|&index| Held {
+                                start,
+                                until,
+                                index,
+                            }));
+                            self.last_operand.record(call, k, all);
+                        }
                     }
                     slots.copy(&mut proof, input.local, &from)?;
                     if h.shared

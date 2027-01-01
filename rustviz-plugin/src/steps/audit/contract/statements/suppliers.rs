@@ -115,8 +115,8 @@ impl Wording<'_> {
                 let b = &f.bindings[slot];
                 object == Some(slot)
                     && match (&b.ty, target) {
-                        (Kind::Shared(t) | Kind::Mutable(t), Referent::External(u))
-                            if slot < f.parameters =>
+                        (Kind::Shared(t) | Kind::Mutable(t), Referent::External(u, name))
+                            if slot < f.parameters && *name == b.label =>
                         {
                             if adjusted {
                                 *t == Ground::String && *u == Ground::Str
@@ -250,6 +250,19 @@ impl Wording<'_> {
                         continue;
                     }
                     self.name(call)?
+                }
+                Holder::Lifetime { slot, argument, .. } => {
+                    if let Some((_, call)) = argument {
+                        if !by_call.insert(call) {
+                            continue;
+                        }
+                        self.name(call)?
+                    } else {
+                        if !by_name.insert(slot) {
+                            continue;
+                        }
+                        f.bindings[slot].label.clone()
+                    }
                 }
                 Holder::Element { .. } | Holder::Storage { .. } => {
                     bail!("no such holder at a break")

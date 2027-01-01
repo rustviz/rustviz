@@ -59,10 +59,15 @@ impl Application<'_> {
             form,
             call,
             owners,
+            alternatives,
         } = &word.claim
         else {
             bail!("missing result claim")
         };
+        ensure!(
+            alternatives.is_empty(),
+            "alternative at a single call occurrence"
+        );
         let Action::Call {
             path,
             result,
@@ -187,7 +192,7 @@ impl Application<'_> {
             };
             let end = *h
                 .through_use
-                .get(&holder)
+                .get(&(k, holder))
                 .context("missing end through result")?;
             // Check the first test for which this operand is still
             // required, from the independently dated uses of the result.

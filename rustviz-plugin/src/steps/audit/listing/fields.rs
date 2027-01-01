@@ -503,8 +503,19 @@ fn visit<'tcx>(
             if let Some(value) = choice(e, types, t, locate)? {
                 let s =
                     locate(value.span.source_callsite()).context("missing result expression")?;
+                // In a function returning a reference a choice can
+                // also feed a local. The final read then has its
+                // own occurrence, separate from the arm's Write.
                 if let Some(args) = params.filter(|_| types.expr_ty(e).is_ref()) {
-                    parameter(args, value, s, proof, locate)?;
+                    let delivery = events
+                        .iter()
+                        .find(|e| e.arm_value == Some(s))
+                        .context("missing delivery")?;
+                    match delivery.action {
+                        Action::Return { .. } => parameter(args, value, s, proof, locate)?,
+                        Action::Write { .. } => (),
+                        _ => bail!("wrong reference destination"),
+                    }
                 }
                 ensure!(
                     suppliers.remove(&s.start) == Some(s),

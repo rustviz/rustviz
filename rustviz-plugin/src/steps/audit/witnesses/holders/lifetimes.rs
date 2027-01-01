@@ -1,0 +1,189 @@
+//! Read the lifetime constraints from compiler locals throughout the
+//! function, including assignments on other normal paths. Issue numbers,
+//! receipts and dates, by contrast, belong to just one execution.
+use super::*;
+
+#[derive(Default)]
+pub(in crate::steps::audit) struct Continuations {
+    future: BTreeSet<([usize; 2], usize)>,
+    incoming: BTreeMap<usize, BTreeSet<usize>>,
+}
+
+impl Continuations {
+    pub(in crate::steps::audit) fn collect<'a>(
+        proofs: impl Iterator<Item = &'a Proof>,
+    ) -> Result<Self> {
+        let mut all = Self::default();
+        for proof in proofs {
+            let raw = &proof.loans;
+            let d = &raw.instructions;
+            if d.path.is_empty() {
+                continue;
+            }
+            ensure!(
+                d.switches.len() == proof.observed.turns.len()
+                    && d.points.len() == proof.observed.events.len(),
+                "missing dispatch or instruction date"
+            );
+            // The next use must precede the first installation after
+            // this switch. A mention of an empty name is a use, too.
+            for &[first, entry] in &d.switches {
+                ensure!(
+                    0 < first && first <= entry && entry < d.path.len(),
+                    "bad dispatch"
+                );
+                for &local in d.named.values() {
+                    let Some(dates) = d.uses.get(&local) else {
+                        continue;
+                    };
+                    if let Some(&use_at) = dates.get(dates.partition_point(|&at| at <= first)) {
+                        if !d
+                            .pointers
+                            .iter()
+                            .any(|p| p.local == local && first < p.defined && p.defined <= use_at)
+                        {
+                            all.future.insert((d.path[first - 1], local));
+                        }
+                    }
+                }
+            }
+            for p in &d.pointers {
+                let parents = all.incoming.entry(p.local).or_default();
+                match p.from {
+                    Source::Local(l)
+                    | Source::Reborrow(l)
+                    | Source::Conversion(l)
+                    | Source::Borrow(Some(l)) => {
+                        parents.insert(l);
+                    }
+                    Source::Call => {
+                        let k = event(
+                            proof,
+                            p.defined,
+                            |a| matches!(a, Call {result,..} if result.is_reference()),
+                        )?;
+                        let a = raw
+                            .instances
+                            .iter()
+                            .find(|a| a.call == k)
+                            .context("missing call constraints")?;
+                        let r = a.result.context("no output region")?;
+                        let reaches = sources(&a.outlives, r);
+                        let permanent = sources(&a.outlives, 0);
+                        for input in raw.formals.iter().filter(|i| i.call == k) {
+                            if reaches.contains(&input.region) && !permanent.contains(&input.region)
+                            {
+                                parents.extend(input.local());
+                            }
+                        }
+                    }
+                    Source::Parameter | Source::Literal | Source::Borrow(None) => (),
+                }
+            }
+        }
+        Ok(all)
+    }
+
+    // Start at each name and walk back to the issues that can reach
+    // its region. Never follow a definition to an issue on another visit.
+    pub(super) fn obligations(&self, proof: &Proof) -> Result<Obligations> {
+        let d = &proof.loans.instructions;
+        let mut seeds = BTreeMap::new();
+        for p in &d.pointers {
+            if let Source::Borrow(base) = p.from {
+                let k = event(proof, p.defined, |a| matches!(a, Borrow { .. }))?;
+                let Borrow { access, source, .. } = proof.observed.events[k].action else {
+                    unreachable!()
+                };
+                ensure!(
+                    access.through == base.is_some()
+                        && base.is_none_or(|l| d.named.get(&source.slot) == Some(&l)),
+                    "wrong source local of a borrow"
+                );
+                ensure!(
+                    seeds.insert(p.local, k).is_none(),
+                    "two issues in one local"
+                );
+            }
+        }
+        let mut required = BTreeMap::new();
+        for (&slot, &local) in &d.named {
+            let mut needs = BTreeSet::new();
+            let mut seen = BTreeSet::new();
+            let mut stack = vec![local];
+            while let Some(l) = stack.pop() {
+                if !seen.insert(l) {
+                    continue;
+                }
+                if let Some(&i) = seeds.get(&l) {
+                    needs.insert(i);
+                }
+                if let Some(earlier) = self.incoming.get(&l) {
+                    stack.extend(earlier);
+                }
+            }
+            required.insert(slot, needs);
+        }
+        Ok(Obligations(required))
+    }
+
+    pub(super) fn departure(
+        &self,
+        proof: &Proof,
+        local: usize,
+        last: Id,
+        before: Option<usize>,
+    ) -> Option<usize> {
+        let d = &proof.loans.instructions;
+        d.switches
+            .iter()
+            .enumerate()
+            .rfind(|&(n, &[first, _])| {
+                last < proof.observed.turns[n].start
+                    && before.is_none_or(|date| first < date)
+                    && self.future.contains(&(d.path[first - 1], local))
+            })
+            .map(|(turn, _)| turn)
+    }
+}
+
+pub(super) struct Obligations(BTreeMap<Slot, BTreeSet<Id>>);
+
+impl Obligations {
+    pub(super) fn for_slot(&self, slot: Slot) -> impl Iterator<Item = Id> + '_ {
+        self.0.get(&slot).into_iter().flatten().copied()
+    }
+
+    // Before the destination gets its value only the actual operands
+    // count. Resolve nested calls by the already checked positions of
+    // their required inputs. The earliest occurrence identifies the
+    // supplying name when several operands carry the same region.
+    pub(super) fn inputs(&self, h: &History, argument: Id) -> Result<BTreeMap<Id, (Slot, Id)>> {
+        let mut needed = BTreeMap::new();
+        let mut stack = vec![argument];
+        while let Some(id) = stack.pop() {
+            match &h.events[id].action {
+                Call { args, requires, .. } => {
+                    for input in requires.iter().rev() {
+                        if let Input::From(i) = args[input.position] {
+                            ensure!(i < id, "late contributor");
+                            stack.push(i);
+                        }
+                    }
+                }
+                Read {
+                    source, receipt, ..
+                }
+                | Borrow {
+                    source, receipt, ..
+                } => {
+                    for i in self.for_slot(source.slot) {
+                        needed.entry(i).or_insert((source.slot, *receipt));
+                    }
+                }
+                _ => (),
+            }
+        }
+        Ok(needed)
+    }
+}

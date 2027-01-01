@@ -1,7 +1,7 @@
 //! The borrower can be a private pointer for an already exclusive
 //! operand. Identify it by the temporary which the Call consumes.
 use super::{bad, position, Check, Walk};
-use crate::steps::history::{Action, BorrowKind, History, Holder};
+use crate::steps::history::{Action, BorrowKind, Demand, History, Holder};
 use rustc_borrowck::consumers::{BorrowSet, TwoPhaseActivation};
 use rustc_middle::mir::{self, Location};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,38 +69,24 @@ impl Walk<'_, '_> {
             .get(&index)
             .ok_or(bad(i, "shared use of a private base"))?;
         let mut observed = BTreeSet::new();
-        let mut names = BTreeMap::new();
-        for (&local, carrier) in &self.carriers {
-            if !carrier.live(i) {
+        let mut names = vec![];
+        for (&local, indices) in &self.origins {
+            if !self.live.needed(local, loc) {
                 continue;
             }
-            for &k in &carrier.trail {
-                if earlier.contains(&k) {
-                    let slot = self
-                        .outline
-                        .named(local)
-                        .ok_or(bad(i, "unnamed reader at reservation"))?;
-                    let receipt = carrier.receipt.ok_or(bad(i, "reader without a value"))?;
-                    let issue = *self.issued.get(&k).ok_or(bad(i, "private reader"))?;
-                    // Two arguments of a result can keep different
-                    // loans of this same place. Count the reader once.
-                    if !carrier.origin.issues(&h.shared.results).contains(&issue)
-                        || names
-                            .insert(slot, receipt)
-                            .is_some_and(|old| old != receipt)
-                    {
-                        return Err(bad(i, "wrong shared carrier"));
-                    }
-                    observed.insert(k);
-                }
+            for &k in indices.intersection(&earlier) {
+                let slot = self
+                    .outline
+                    .named(local)
+                    .ok_or(bad(i, "anonymous reader at reservation"))?;
+                let issue = *self.issued.get(&k).ok_or(bad(i, "private reader"))?;
+                let by = self.named_holder(slot, k, i);
+                names.push(Demand { issue, by });
+                observed.insert(k);
             }
         }
-        if observed != earlier
-            || h.shared
-                .at_reservation
-                .insert(id, names.into_values().collect())
-                .is_some()
-        {
+        names.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
+        if observed != earlier || h.shared.at_reservation.insert(id, names).is_some() {
             return Err(bad(i, "shared loan census"));
         }
         Ok(())

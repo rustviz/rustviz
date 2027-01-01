@@ -6,12 +6,13 @@ mod arms;
 mod basis;
 pub(super) use basis::Facts;
 mod conclusion;
-pub(super) use conclusion::conclusion;
+pub(super) use conclusion::{check_conclusion, conclusion, JointEvidence};
 mod construction;
 mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
+pub(super) use loans::extension;
 mod statements;
 pub(super) use excerpt::excerpt;
 mod references;
@@ -223,6 +224,9 @@ pub(super) struct Contract {
     unused: BTreeSet<Id>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
+    // Selected addresses are paid at their operand. The observation
+    // retains the (possibly later) instruction of the installation.
+    pub deliveries: BTreeMap<Id, (Id, usize)>,
 }
 
 // These are projections of the checked MIR classification. Use
@@ -343,7 +347,7 @@ enum Destination<'a> {
 
 // Compare a change at the start of an arm even with a close at
 // the same event cut. The byte within the cut gives their order.
-fn completion(h: &Facts<'_>, end: &history::LoanEnd) -> (Id, usize) {
+pub(super) fn completion(h: &Facts<'_>, end: &history::LoanEnd) -> (Id, usize) {
     match end.point {
         history::End::Use(u) => (u.after, usize::MAX),
         history::End::Entry { turn, .. } => {
@@ -785,8 +789,8 @@ impl Contract {
             };
             Sentence::event(id, claim, origin)
                 .to(token)
-                .to(source.and_then(|p| p.1))
-                .to(indirect.and_then(|p| p.1))
+                .with_sites(source.map_or(&[], |p| p.1.as_slice()))
+                .with_sites(indirect.map_or(&[], |p| p.1.as_slice()))
         };
 
         if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
@@ -795,11 +799,7 @@ impl Contract {
             let last = args.iter().find_map(|v| match *v {
                 Input::From(k)
                     if k + 1 == id
-                        && !h
-                            .shared
-                            .ends
-                            .iter()
-                            .any(|end| completion(h, end) == (k, usize::MAX))
+                        && !h.barriers.contains(&k)
                         && h.closes
                             .iter()
                             .all(|end| end.slots.is_empty() || end.cut != id)
@@ -854,7 +854,16 @@ impl Contract {
         }
         match to {
             Destination::Binding(write, p, drop) => {
-                ensure!(row == h.events[write].row, "transfer dates differ");
+                if let Some(&when) = self.deliveries.get(&write) {
+                    ensure!(
+                        when == (id, usize::MAX)
+                            && drop.is_none()
+                            && reference(&self.columns[p.slot].kind),
+                        "different selected address"
+                    );
+                } else {
+                    ensure!(row == h.events[write].row, "transfer dates differ");
+                }
                 if h.indirect.contains_key(&write) {
                     let col = &mut self.columns[p.slot];
                     col.changes.push(Change {
@@ -1191,7 +1200,7 @@ impl Contract {
         let mut borrowed = None;
         let mut replacement: Option<(Slot, Id)> = None;
         for (i, e) in h.events.iter().enumerate() {
-            let row = e.row;
+            let mut row = e.row;
             if let Some(leaf) = e.arm_value {
                 // Through a choice the supplier can precede both
                 // a closing group and destruction of arm locals.
@@ -1206,7 +1215,35 @@ impl Contract {
                         h.events[*k].row
                     }
                 };
-                ensure!(date == row, "wrong arm value date");
+                if matches!(e.action, Write{target,..} if reference(&f.bindings[target.slot].ty)) {
+                    let stamp = match *input {
+                        Input::Constant => {
+                            (h.positions.partition_point(|&p| p < leaf.end), leaf.end)
+                        }
+                        Input::From(k) => (k, usize::MAX),
+                        Input::Computed(_) => bail!("computed reference"),
+                    };
+                    ensure!(
+                        stamp.0 <= i && h.positions[i] >= leaf.end,
+                        "address delivered before its supplier"
+                    );
+                    if h.positions[i] == leaf.end {
+                        ensure!(date == row, "wrong arm value date");
+                    } else {
+                        let end = h.positions[i];
+                        ensure!(
+                            file.range(end - 1, end)
+                                .context("end of reference adjustment")?
+                                .last
+                                == row,
+                            "wrong end of selected adjustment"
+                        );
+                    }
+                    c.deliveries.insert(i, stamp);
+                    row = date;
+                } else {
+                    ensure!(date == row, "wrong arm value date");
+                }
             }
             // Grouping changes the extent of an expression. It
             // cannot move a delivery away from its producer.
@@ -1401,6 +1438,7 @@ impl Contract {
                         Input::From(k)
                             if matches!(f.bindings[slot].ty, Kind::Mutable(_))
                                 && matches!(e.action, Write { .. })
+                                && e.arm_value.is_none()
                                 && (h.events[k].row != row
                                     || k + 1 != i
                                     || h.closes
@@ -1444,7 +1482,7 @@ impl Contract {
                                 Claim::IndirectWrite(p.clone(), ty, origin),
                                 target.token,
                             )
-                            .to(*site);
+                            .with_sites(site);
                             col.add(i, row, word, col.full)
                         }
                         Input::Constant | Input::Computed(_) => {

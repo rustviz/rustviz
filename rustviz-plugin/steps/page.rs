@@ -3607,7 +3607,7 @@ fn two_ends_share_one_issue_and_link_the_actual_use() {
             assert!(at(n, "5", "r"));
             assert_eq!(
                 n.attribute("data-tooltip-text"),
-                Some("On this way r isn’t used any more, so the immutable borrow of x ends here.")
+                Some("In this branch, r isn’t used any more, so this immutable borrow of x ends here.")
             );
             assert_eq!(
                 d["pieces"],
@@ -3692,14 +3692,14 @@ fn a_skip_returns_each_issue_once_even_with_two_names() {
     }
     assert_eq!(
         skip[0].attribute("data-tooltip-text"),
-        Some("On this way r and q aren’t used any more, so the immutable borrow of x ends here.")
+        Some("In this branch, r and q aren’t used any more, so this immutable borrow of x ends here.")
     );
     let page = draw("27/read_again");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let mut skip = marks(&doc, "arrow").filter(|n| n.attribute("data-rv-ways") == Some("2"));
     let end = skip.next().unwrap();
     assert!(at(end, "6", "r") && skip.next().is_none());
-    assert_eq!(end.attribute("data-tooltip-text"),Some("On this way r isn’t used any more, so this immutable borrow of x ends here, but x is still borrowed."));
+    assert_eq!(end.attribute("data-tooltip-text"),Some("In this branch, r isn’t used any more, so this immutable borrow of x ends here, but x is still borrowed."));
 }
 
 #[test]
@@ -3783,7 +3783,7 @@ fn two_alternative_ends_share_one_stem_and_keep_their_own_issues() {
         assert_eq!(tip.attribute("data-rv-ways"), Some(mask));
         assert_eq!(
             tip.attribute("data-tooltip-text").unwrap(),
-            format!("The immutable borrow of {x} ends here on this way.")
+            format!("This immutable borrow of {x} ends here.")
         );
         assert_eq!(rows(tip), [10, row, 10]);
     }
@@ -3838,7 +3838,7 @@ fn partly_missing_and_partly_borrowed_has_both_reasons() {
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for (name, moved, borrow) in [("a", 9, 6), ("b", 7, 10)] {
         let possible = marks(&doc, "line").find(|&n| at(n, "11", name)).unwrap();
-        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name} here. On the other way {name} is borrowed immutably by r, so you can’t assign to {name} either. This borrow ends on L12."));
+        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name}. Otherwise, {name} is borrowed immutably by r, so you can’t assign to {name} either. This borrow ends on L12."));
         let d = details(possible);
         assert_eq!(d["pieces"][3][0][0], borrow);
         assert_eq!(d["pieces"][4][0][0], moved);
@@ -4026,7 +4026,11 @@ fn look_for_an_old_value_throughout_the_expression() {
 fn an_earlier_last_read_needs_a_qualification() {
     let p = draw("29/last_on_a_leg");
     let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (row, qualifier) in [("5", "On this way "), ("14", "On this way "), ("16", "")] {
+    for (row, qualifier) in [
+        ("5", "In this branch, "),
+        ("14", "In this branch, "),
+        ("16", ""),
+    ] {
         let arrow = marks(&d, "arrow")
             .find(|&n| at(n, row, "r") && n.attribute("data-rv-event") == Some("end_borrow"))
             .unwrap();
@@ -4114,7 +4118,6 @@ fn omitted_choices_name_the_missing_form_and_only_its_functions() {
     );
     let p = draw("29/two_places");
     assert_eq!(p["notes"],json!([
-        "Not drawn, because this version needs just one function call after the choice, taking only the chosen reference: `choose`, `later`.",
         "Not drawn, because a variable initialized with a reference gets another assignment: `change`."
     ]));
 }

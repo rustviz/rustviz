@@ -54,17 +54,46 @@ impl Application<'_> {
             _ => bail!("no pointer at this event"),
         };
         let owner = self.local_owner(receipt)?;
-        let local = owner.map(|slot| &self.f.bindings[slot]);
+        let (object, links) = h.indirect.get(&id).context("missing pointer access")?;
         ensure!(
-            p.pointer == self.f.bindings[source.slot].label
-                && p.owner.as_ref() == local.map(|b| &b.label),
+            object == p && p.pointer == self.f.bindings[source.slot].label,
             "wrong name or owner behind pointer"
         );
-        let (object, link) = h.indirect.get(&id).context("missing pointer access")?;
-        ensure!(
-            object == p && *link == local.map(|b| b.token),
-            "wrong object or link behind pointer"
-        );
+        if p.alternatives.is_empty() {
+            let local = owner.map(|slot| &self.f.bindings[slot]);
+            ensure!(
+                p.owner.as_ref() == local.map(|b| &b.label)
+                    && links.iter().copied().eq(local.map(|b| b.token)),
+                "wrong object or link behind pointer"
+            );
+        } else {
+            let root = h.targets[&receipt];
+            ensure!(
+                owner.is_none_or(|slot| slot == root)
+                    && p.owner.is_none()
+                    && links.len() == p.alternatives.len()
+                    && links.len() >= 2,
+                "wrong choice of objects"
+            );
+            let binding = &self.f.bindings[root];
+            let n = links
+                .iter()
+                .position(|&site| site == binding.token)
+                .context("missing pointer source")?;
+            let target = &p.alternatives[n];
+            use crate::steps::words::Referent;
+            ensure!(
+                match (owner, target) {
+                    (Some(_), Referent::Local(name)) => name == &binding.label,
+                    (None, Referent::External(_, name)) =>
+                        root < self.f.parameters && name == &binding.label,
+                    (None, Referent::Received(name)) =>
+                        root >= self.f.parameters && name == &binding.label,
+                    _ => false,
+                },
+                "wrong possible object"
+            );
+        }
         Ok(())
     }
 

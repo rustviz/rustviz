@@ -53,16 +53,23 @@ impl Book<'_> {
         }
     }
 
-    pub(super) fn result_owners(&self, call: Id) -> Vec<String> {
-        let mut owners = vec![];
-        for k in &self.h.shared.results[&call] {
-            let owner = self.h.shared.loans[k].owner;
-            let label = &self.f.bindings[owner].label;
-            if !owners.contains(label) {
-                owners.push(label.clone());
-            }
+    fn result_inputs(&self, path: Site) -> (Vec<String>, Vec<Vec<String>>) {
+        let ways = &self.plan.inputs[&path.start];
+        let mut common = ways[0].clone();
+        common.retain(|name| ways.iter().all(|owners| owners.contains(name)));
+        let mut choices = Vec::new();
+        for set in ways {
+            let mut others = set.clone();
+            others.retain(|name| !common.contains(name));
+            others.sort();
+            choices.push(others);
         }
-        owners
+        choices.sort();
+        choices.dedup();
+        if choices.len() == 1 {
+            choices.clear();
+        }
+        (common, choices)
     }
 
     pub(super) fn result_word(&self, call: Id) -> Word {
@@ -77,6 +84,7 @@ impl Book<'_> {
             unreachable!()
         };
         let (to, target) = self.receipt_of(call);
+        let (owners, alternatives) = self.result_inputs(*path);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
             brackets: self.file.snippet(*path).starts_with('['),
@@ -95,7 +103,8 @@ impl Book<'_> {
                 ResultForm::Original
             },
             to,
-            owners: self.result_owners(call),
+            owners,
+            alternatives,
         };
         let mut word = Word::new(Fact::Event(call), claim, *path);
         if let Some(token) = target {

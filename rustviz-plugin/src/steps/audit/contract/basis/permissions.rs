@@ -36,7 +36,13 @@ impl Basis<'_> {
                 if s.retired.get(&x).is_some_and(|&at| at < cut) {
                     continue;
                 }
-                if let Holder::Named { slot, .. } = demand.by {
+                if let Holder::Named { slot, .. }
+                | Holder::Lifetime {
+                    slot,
+                    argument: None,
+                    ..
+                } = demand.by
+                {
                     ensure!(active.binary_search(&slot).is_ok(), "inactive keeper");
                 }
                 waiting.entry(x).or_default().push(demand);
@@ -100,6 +106,7 @@ impl Basis<'_> {
                     demands,
                     hidden_by: (!visible).then_some(current),
                     invalid,
+                    interference: None,
                     read,
                     exclusive: write && b.mutable,
                     through,
@@ -128,7 +135,8 @@ impl Basis<'_> {
         turns: &[history::Turn],
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
-    ) -> Result<BTreeMap<Id, Vec<Id>>> {
+        keepers: &[Need],
+    ) -> Result<BTreeMap<Id, Vec<Demand>>> {
         let f = self.f;
         let mut expected = BTreeMap::new();
         for (&id, loan) in &s.loans {
@@ -169,36 +177,46 @@ impl Basis<'_> {
                 );
             }
             let mut seen = BTreeSet::new();
-            let mut by_slot = BTreeMap::new();
-            for (&receipt, r) in s.references.range(..id) {
-                let Some(at) = s.last.get(&receipt).copied() else {
-                    continue;
-                };
-                if at <= id {
+            let mut readers = vec![];
+            for n in keepers {
+                let Demand { issue, by } = n.demand;
+                if n.from >= id
+                    || n.until < family::operation(id)
+                    || s.loans[&issue].owner != loan.owner
+                {
                     continue;
                 }
-                for issue in s.required(&r.origin)? {
-                    if s.loans[&issue].owner != loan.owner {
-                        continue;
+                let (slot, receipt) = match by {
+                    Holder::Named { slot, receipt } => {
+                        ensure!(
+                            s.obligations(&s.references[&receipt]).contains(&issue),
+                            "missing actual requirement"
+                        );
+                        (slot, receipt)
                     }
-                    ensure!(
-                        earlier.get(&issue).is_some_and(|&end| at <= end)
-                            && matches!(f.bindings[r.slot].ty, Kind::Shared(_)),
-                        "wrong reader at reservation"
-                    );
-                    // One name can hold two loans of the receiver.
-                    by_slot.insert(r.slot, receipt);
-                    seen.insert(issue);
-                }
+                    Holder::Lifetime {
+                        slot,
+                        receipt: Some(r),
+                        argument: None,
+                    } => (slot, r),
+                    _ => bail!("missing holder at reservation"),
+                };
+                let at = s.last.get(&receipt).context("no read after reservation")?;
+                ensure!(
+                    earlier.get(&issue).is_some_and(|end| id < *at && at <= end)
+                        && matches!(f.bindings[slot].ty, Kind::Shared(_)),
+                    "wrong reader at reservation"
+                );
+                readers.push(n.demand);
+                seen.insert(issue);
             }
             ensure!(
                 seen.iter().eq(earlier.keys()),
                 "loan without a reader at reservation"
             );
-            if by_slot.is_empty() {
-                continue;
+            if !readers.is_empty() {
+                expected.insert(id, readers);
             }
-            expected.insert(id, by_slot.into_values().collect());
         }
         Ok(expected)
     }

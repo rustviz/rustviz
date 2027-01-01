@@ -149,9 +149,21 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Forwarding { kind, storage })
     }
 
+    pub(super) fn outgoing(&self, e: &hir::Expr<'tcx>, raw: &Kind) -> Check<Outgoing> {
+        source(self.cx, e.hir_id, e.span)?;
+        let kind = self.autoref(e)?.1;
+        match (raw.is_mutable_reference(), kind) {
+            (true, BorrowKind::Mutable | BorrowKind::Reserved) => {
+                self.forward(e, kind).map(Outgoing::Reborrow)
+            }
+            (false, BorrowKind::Shared) => Ok(Outgoing::Shared),
+            _ => Err((Adjustment, e.span)),
+        }
+    }
+
     // Read the original value first, then apply the ordered adjustment.
     // Only a remaining place used by value can move the pointer.
-    pub(super) fn reference(&mut self, e: &hir::Expr<'tcx>, raw: Kind, usage: Use) -> Check<Expr> {
+    pub(super) fn reference(&mut self, e: &hir::Expr<'tcx>, raw: Kind) -> Check<Expr> {
         source(self.cx, e.hir_id, e.span)?;
         let adjustment = if raw.is_mutable_reference() && !self.types.expr_adjustments(e).is_empty()
         {
@@ -161,23 +173,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             None
         };
         match e.kind {
-            E::Block(b, None) if raw.is_mutable_reference() => {
-                let mut block = self.block(b, false, usage)?;
-                if block.tail.as_ref().map(|t| &t.ty) != Some(&raw)
-                    || adjustment == Some(BorrowKind::Shared)
-                {
-                    return Err((MutableBlock, e.span));
-                }
-                // Apply the outer adjustment to the completed block,
-                // independently of any adjustment on its tail.
-                block.outgoing = adjustment.map(|k| self.forward(e, k)).transpose()?;
-                Ok(Expr {
-                    site: self.file.written(e.span)?,
-                    ungrouped: self.file.ungrouped(e)?,
-                    ty: raw,
-                    form: Form::Block(Box::new(block)),
-                })
-            }
             E::Path(..) if raw.is_mutable_reference() => {
                 let base = self.local(e)?;
                 if let Some(kind) = adjustment {

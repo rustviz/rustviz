@@ -41,9 +41,9 @@ fn the_two_books_have_the_same_type_and_lifetime_but_different_addresses() {
             .instructions
             .pointers
             .iter_mut()
-            .find(|p| matches!(p.from, Source::Local(2)))
+            .find(|p| matches!(p.from, Source::Reborrow(2)))
             .unwrap();
-        address.from = Source::Local(1);
+        address.from = Source::Reborrow(1);
         let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
         assert!(
             format!("{err:#}").contains("missing reference operation"),

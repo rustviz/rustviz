@@ -570,7 +570,7 @@ mod tests {
                     mutable,
                 }],
                 normal: Paths::straight(vec![0]),
-                pair: None,
+                definitions: Paths::straight(vec![]),
                 switches: Default::default(),
                 controls: Default::default(),
                 cleanup: Default::default(),

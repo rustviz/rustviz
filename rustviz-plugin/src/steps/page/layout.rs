@@ -365,6 +365,7 @@ impl Track {
                         | Fact::ReleaseAt(..)
                         | Fact::Storage(..)
                         | Fact::StorageAt(..)
+                        | Fact::StorageOn(..)
                 )
             })
     }

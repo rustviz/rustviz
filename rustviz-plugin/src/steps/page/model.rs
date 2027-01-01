@@ -39,6 +39,7 @@ pub(super) enum Fact {
     Storage(Id, usize),
     /// On a forked page each local run belongs to one closing column.
     StorageAt(Slot, usize),
+    StorageOn(Slot, usize, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -131,7 +132,7 @@ impl Dot {
         // At a pointer's storage death an additional item can describe
         // a surviving loan. It belongs to that same scope exit.
         match self.words.last().unwrap().fact {
-            Fact::Storage(..) | Fact::StorageAt(..) => self.words[0].fact,
+            Fact::Storage(..) | Fact::StorageAt(..) | Fact::StorageOn(..) => self.words[0].fact,
             payment => payment,
         }
     }
@@ -247,6 +248,7 @@ pub(super) struct Interval {
     pub first: usize,
     pub last: usize,
     pub brush: Brush,
+    pub actual: Option<Brush>,
     pub word: Word,
 }
 

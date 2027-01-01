@@ -23,6 +23,10 @@ pub(in crate::steps) struct Instructions {
     /// Single definitions in execution order. Dates count instructions
     /// including the defining or using instruction. Zero is entry.
     pub pointers: Vec<Pointer>,
+    /// Empty declarations have a compiler local, too. Keep their
+    /// mention dates even when an installation follows later.
+    pub named: BTreeMap<Slot, usize>,
+    pub uses: BTreeMap<usize, Vec<usize>>,
     /// For each copied element, the private pointer, date, target and expression.
     pub elements: BTreeMap<usize, (usize, Slot, rustc_span::Span)>,
 }
@@ -40,9 +44,10 @@ pub(in crate::steps) struct Pointer {
 pub(in crate::steps) enum Source {
     Parameter,
     Literal,
-    Borrow,
+    Borrow(Option<usize>),
     Call,
     Local(usize),
+    Reborrow(usize),
     // The private call changes &String to &str. Ordinary copies
     // and reborrows preserve the referent type.
     Conversion(usize),
@@ -65,12 +70,29 @@ impl Walk<'_, '_> {
             .enumerate()
             .map(|(i, &loc)| (table.mid_index(loc), i + 1))
             .collect();
-        let mut last = BTreeMap::<Local, usize>::new();
+        let named = self
+            .outline
+            .vars
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, v)| {
+                b.local_decls[v.local]
+                    .ty
+                    .is_ref()
+                    .then_some((slot, v.local.index()))
+            })
+            .collect();
+        let mut uses = BTreeMap::<usize, Vec<usize>>::new();
         for &(l, p) in &raw.var_used_at {
             if let Some(&d) = dates.get(&p) {
-                let old = last.entry(l).or_default();
-                *old = (*old).max(d);
+                if b.local_decls[l].ty.is_ref() {
+                    uses.entry(l.index()).or_default().push(d);
+                }
             }
+        }
+        for dates in uses.values_mut() {
+            dates.sort_unstable();
+            dates.dedup();
         }
         let mut pointers = Vec::new();
         let mut keep = |l: Local, defined, from| {
@@ -79,7 +101,7 @@ impl Walk<'_, '_> {
                 slot: self.outline.named(l),
                 defined,
                 from,
-                used: last.get(&l).copied(),
+                used: uses.get(&l.index()).and_then(|v| v.last().copied()),
             })
         };
         for l in b.args_iter().filter(|&l| b.local_decls[l].ty.is_ref()) {
@@ -131,9 +153,10 @@ impl Walk<'_, '_> {
                             || self.outline.named(p.local).is_some()
                                 && self.facts.borrow_set.location_map().contains_key(&loc) =>
                     {
-                        Source::Borrow
+                        Source::Borrow((!p.projection.is_empty()).then_some(p.local.index()))
                     }
-                    Rvalue::Ref(_, _, p) | Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
+                    Rvalue::Ref(_, _, p) => Source::Reborrow(p.local.index()),
+                    Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) => {
                         Source::Local(p.local.index())
                     }
                     Rvalue::Use(Operand::Constant(_)) => Source::Literal,
@@ -197,6 +220,8 @@ impl Walk<'_, '_> {
             points: self.points.to_vec(),
             pointers,
             elements,
+            named,
+            uses,
         })
     }
 }

@@ -2,12 +2,15 @@
 //! at a particular column and occurrence, then require every marked
 //! group to account for exactly the contributing local event IDs.
 mod fresh;
+mod gaps;
+pub(super) use gaps::Gap;
+mod payments;
+mod remaining;
 use super::*;
 use crate::steps::{
     answer::Permissions,
     history::{Action, Mode, State},
     words::{Exit, Join, Line},
-    written::Binding,
 };
 
 pub(super) struct Visit<'a> {
@@ -87,7 +90,7 @@ impl Dot {
     ) -> Result<(usize, Vec<Sentence>)> {
         let mut before = None;
         let mut last_field: Option<Option<Sentence>> = None;
-        let mut storage = None;
+        let mut storage = Vec::<(Ways, Sentence)>::new();
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
         for &(v, i) in &self.changes {
@@ -98,10 +101,9 @@ impl Dot {
                 let remains = iter
                     .next_if(|w| matches!(w.fact, Fact::Storage(..)))
                     .map(|w| w.printed(&visit.history));
-                ensure!(
-                    *storage.get_or_insert_with(|| remains.clone()) == remains,
-                    "different surviving borrows"
-                );
+                if let Some(w) = remains {
+                    storage.push((1 << v, w));
+                }
             }
             let word = iter.next().context("empty change")?.printed(&visit.history);
             ensure!(word.fact == fact, "wrong evidence key");
@@ -208,9 +210,9 @@ impl Dot {
                 }
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
-            std::iter::once(exits.link(word))
-                .chain(storage.flatten())
-                .collect()
+            let mut wording = vec![exits.link(word)];
+            wording.extend(payments::survivors(s, self.ways, storage)?);
+            wording
         } else if let Some(mut old) = before {
             let b = f.bindings.get(s).context("replacing an unnamed result")?;
             if let Claim::Install { name, moved, .. } = &word.claim {
@@ -256,343 +258,13 @@ impl Dot {
     }
 }
 
-pub(super) struct Gap {
-    pub ways: Ways,
-    pub first: usize,
-    pub last: usize,
-    pub state: Access,
-    pub word: Sentence,
-}
-
-// Group all the proposed questions, even on omitted columns. Use
-// local reasons to assemble the ordered links. Keep every premise
-// for the separate check of what the joined sentence asserts.
-struct Arrivals<'a> {
-    ways: Ways,
-    first: usize,
-    last: usize,
-    state: Access,
-    rights: Permissions,
-    winner: Option<(String, String)>,
-    selector: Option<Slot>,
-    loss: Losses,
-    reasons: Vec<(Ways, &'a Sentence)>,
-    premises: Vec<&'a Claim>,
-}
-
-impl Gap {
-    fn collect(f: &Function, family: &Family<'_>) -> Result<BTreeMap<(Slot, usize), Self>> {
-        let mut groups = BTreeMap::new();
-        for (v, visit) in family.visits.iter().enumerate() {
-            let bit = 1 << v;
-            let h = &visit.history;
-            for (s, col) in visit.c.columns.iter().enumerate() {
-                for g in &col.intervals {
-                    let (Fact::Gap(k, slot), Claim::AtBreak(_, rights)) =
-                        (g.word.fact, &g.word.claim)
-                    else {
-                        bail!("missing interval")
-                    };
-                    let cut = &h.gaps[k];
-                    let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
-                    let group = groups.entry((s, g.first)).or_insert_with(|| Arrivals {
-                        ways: 0,
-                        first: g.first,
-                        last: g.last,
-                        state: g.state,
-                        rights: *rights,
-                        selector: cut.slots[index].hidden_by,
-                        winner: cut.slots[index].hidden_by.map(|by| {
-                            (
-                                f.bindings[slot].spelling.clone(),
-                                f.bindings[by].label.clone(),
-                            )
-                        }),
-                        loss: Losses::default(),
-                        reasons: vec![],
-                        premises: vec![],
-                    });
-                    ensure!(
-                        slot == s
-                            && group.ways & bit == 0
-                            && group.last == g.last
-                            && group.rights == *rights
-                            && group.selector == cut.slots[index].hidden_by,
-                        "inconsistent edits"
-                    );
-                    // A hidden value on one arrival can be missing
-                    // altogether on another. No editable name on either.
-                    group.state = match (group.state, g.state) {
-                        (x, y) if x == y => x,
-                        (Access::Hidden, Access::None) | (Access::None, Access::Hidden) => {
-                            Access::None
-                        }
-                        _ => bail!("different access to a visible slot"),
-                    };
-                    if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
-                        group.reasons.push((bit, &g.word));
-                    }
-                    group.premises.push(&g.word.claim);
-                    group.ways |= bit;
-                    group.loss.observe(bit, h, s, cut.slots[index].state)?;
-                }
-            }
-        }
-        let mut gaps = BTreeMap::new();
-        for ((slot, row), group) in groups {
-            let word = group.word(f, slot, family.paired.as_ref())?;
-            ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
-            conclusion(&f.bindings[slot], &word.claim, &group.premises)
-                .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
-            if !family.visits[0].c.omitted.contains(&slot) {
-                gaps.insert(
-                    (slot, row),
-                    Self {
-                        ways: group.ways,
-                        first: row,
-                        last: group.last,
-                        state: group.state,
-                        word,
-                    },
-                );
-            }
-        }
-        Ok(gaps)
-    }
-}
-
-fn line(w: &Sentence) -> Result<&Line> {
-    let Claim::AtBreak(line, _) = &w.claim else {
-        bail!("not a question")
-    };
-    Ok(line)
-}
-
-impl Arrivals<'_> {
-    fn joined(&self, form: Join) -> Claim {
-        Claim::AtBreak(Line::Joined(form, self.winner.clone()), self.rights)
-    }
-
-    fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
-        use crate::steps::words::Change;
-        let fact = Fact::Gap(self.first, slot);
-        let mut first = self.reasons[0].1.clone();
-        first.fact = fact;
-        let mut conflicts =
-            BTreeMap::<(&str, bool), (Ways, Vec<(&Change, BTreeSet<usize>)>)>::new();
-        let mut order = vec![];
-        let mut links = vec![];
-        let mut dates = BTreeSet::new();
-        let mut lifetime = false;
-        let mut result = None;
-        let mut by_base = BTreeMap::<_, Vec<Site>>::new();
-        for &(bit, w) in &self.reasons {
-            match line(w)? {
-                Line::Invalid {
-                    via,
-                    name,
-                    owner,
-                    cause,
-                    line,
-                    hidden,
-                    through,
-                } => {
-                    ensure!(
-                        name == &binding.label
-                            && reference(&binding.ty)
-                            && self.state == Access::None
-                            && hidden == &self.winner
-                            && if via.is_some() {
-                                w.sites.len() >= 5 + usize::from(self.winner.is_some())
-                            } else {
-                                w.sites.len() == 4 + usize::from(self.winner.is_some())
-                            },
-                        "wrong unusable reference"
-                    );
-                    // One way can lose the input of a call and
-                    // another the pointer used for a later reborrow.
-                    if let Some(call) = via {
-                        ensure!(
-                            *result.get_or_insert(call) == call,
-                            "different sources for one result"
-                        );
-                    }
-                    let key = (owner.as_str(), *through);
-                    let (support, reasons) = conflicts.entry(key).or_insert_with(|| {
-                        order.push(key);
-                        (0, vec![])
-                    });
-                    *support |= bit;
-                    let k = cause.phrase_key();
-                    if let Some((_, rows)) = reasons.iter_mut().find(|(a, _)| *a == k) {
-                        rows.insert(*line);
-                    } else {
-                        reasons.push((k, BTreeSet::from([*line])));
-                    }
-                    let (prefix, proof) = w.sites.split_at(w.sites.len() - 3);
-                    let marks = by_base.entry(key).or_default();
-                    if marks.is_empty() {
-                        marks.extend_from_slice(proof);
-                    } else {
-                        ensure!(marks[..2] == proof[..2], "different issue at one base");
-                        if !marks.contains(&proof[2]) {
-                            marks.push(proof[2]);
-                        }
-                    }
-                    for &s in prefix {
-                        if !links.contains(&s) {
-                            links.push(s);
-                        }
-                    }
-                }
-                Line::Borrowed {
-                    until, restriction, ..
-                } => {
-                    lifetime |= restriction.lifetime;
-                    let Claim::AtBreak(
-                        Line::Borrowed {
-                            until: ref mut previous,
-                            restriction: ref mut old,
-                            ..
-                        },
-                        _,
-                    ) = first.claim
-                    else {
-                        bail!("loan at only some visits")
-                    };
-                    old.lifetime = restriction.lifetime;
-                    *previous = until.clone();
-                    ensure!(
-                        until.len() == 1 && first.claim == w.claim,
-                        "different holders"
-                    );
-                    dates.insert(until[0]);
-                    for &s in &w.sites {
-                        first = first.to(Some(s));
-                    }
-                }
-                _ => {}
-            }
-        }
-        if !conflicts.is_empty() {
-            ensure!(dates.is_empty(), "restriction in place of an obstacle");
-            let mut obstacles = Vec::new();
-            // Discard the extra mention of any input which
-            // already has its own group in the conclusion.
-            links.retain(|site| !by_base.values().any(|group| group[1] == *site));
-            for (owner, through) in order {
-                links.extend(
-                    by_base
-                        .remove(&(owner, through))
-                        .context("unlinked conflict")?,
-                );
-                let (ways, mut reasons) = conflicts.remove(&(owner, through)).unwrap();
-                reasons.sort_by_key(|(_, rows)| rows.first().copied());
-                obstacles.push(crate::steps::words::Obstruction {
-                    owner: owner.into(),
-                    through,
-                    causes: reasons
-                        .into_iter()
-                        .map(|(why, rows)| (why.clone(), rows.into_iter().collect()))
-                        .collect(),
-                    possible: ways != self.ways,
-                });
-            }
-            let claim = self.joined(Join::InvalidOnWays {
-                name: binding.label.clone(),
-                via: result.cloned(),
-                obstacles,
-                empty: self.loss.empty != 0,
-                moves: self.loss.dates(),
-            });
-            return Ok(self.loss.link(Sentence {
-                fact,
-                claim,
-                sites: links,
-            }));
-        }
-        if let Claim::AtBreak(
-            Line::Borrowed {
-                until, restriction, ..
-            },
-            _,
-        ) = &mut first.claim
-        {
-            restriction.lifetime = lifetime;
-            ensure!(
-                self.reasons
-                    .iter()
-                    .all(|(_, w)| matches!(w.claim, Claim::AtBreak(Line::Borrowed { .. }, _))),
-                "missing restriction"
-            );
-            *until = dates.into_iter().collect();
-        } else {
-            ensure!(
-                self.reasons
-                    .iter()
-                    .all(|(_, w)| w.claim == first.claim && w.sites == first.sites),
-                "different references"
-            );
-        }
-        Ok(first)
-    }
-
-    fn word(&self, f: &Function, slot: Slot, paired: Option<&fresh::Return>) -> Result<Sentence> {
-        let b = &f.bindings[slot];
-        let name = b.label.clone();
-        if let Some(pair) = paired.filter(|_| self.ways == 3) {
-            if let Some(w) = pair.answer(f, self, slot)? {
-                return Ok(w);
-            }
-        }
-        if !self.reasons.is_empty()
-            && ((self.loss.empty == 0 && self.loss.moved == 0)
-                || self.premises.iter().any(|w| {
-                    matches!(
-                        w,
-                        Claim::AtBreak(Line::Borrowed { .. } | Line::Invalid { .. }, _)
-                    )
-                }))
-        {
-            ensure!(
-                self.reasons.iter().fold(0, |sum, (bit, _)| sum | bit) == self.ways,
-                "missing reason on a visit"
-            );
-            return self.reasons(slot, b);
-        }
-        let loss = &self.loss;
-        let first = self.premises[0];
-        let winner = self.selector.map(|s| f.bindings[s].token);
-        if winner.is_some() && loss.moved == 0 && (loss.empty == 0 || loss.empty == self.ways) {
-            ensure!(
-                matches!(first, Claim::AtBreak(Line::Shadow { .. }, _)),
-                "hidden value missing"
-            );
-            return Ok(
-                Sentence::at(Fact::Gap(self.first, slot), first.clone(), b.token).to(winner),
-            );
-        }
-        let claim = match (loss.moved, loss.empty) {
-            (0, 0) => Claim::AtBreak(Line::Full(name, b.ty.clone()), self.rights),
-            (0, k) if k == self.ways => Claim::AtBreak(Line::Empty(name), self.rights),
-            (0, _) => self.joined(Join::MaybeEmpty(name)),
-            (m, e) => self.joined(Join::Unavailable {
-                name,
-                lines: loss.dates(),
-                possible: (m | e) != self.ways,
-                empty: e != 0,
-            }),
-        };
-        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token).to(winner)))
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Family<'a> {
     pub visits: Vec<Visit<'a>>,
     pub forks: BTreeMap<usize, Fork>,
     pub arms: BTreeMap<Ways, (usize, Sentence)>,
-    pub dots: BTreeMap<(Slot, Fact), Dot>,
+    pub dots: BTreeMap<(Slot, Fact, Ways), Dot>,
+    pub(super) payments: payments::Payments,
     pub gaps: BTreeMap<(Slot, usize), Gap>,
     pub glyphs: BTreeMap<Fact, Ways>,
     pub paired: Option<fresh::Return>,
@@ -600,11 +272,11 @@ pub(super) struct Family<'a> {
 
 // A fresh column can first receive individual fields. They must
 // precede the whole receipt in this arm, with no intervening effect.
-fn first_receipt(col: &Column, arm: std::ops::Range<usize>) -> Result<&Change> {
+fn first_receipt(col: &Column, inside: impl Fn(Id) -> bool) -> Result<&Change> {
     let mut prefix = false;
     for d in &col.changes {
         ensure!(
-            arm.contains(&d.order) && d.destruction.is_none(),
+            inside(d.order) && d.destruction.is_none(),
             "interrupted first receipt"
         );
         let word = d.words.last().context("empty receipt")?;
@@ -673,6 +345,15 @@ pub(in crate::steps::audit) fn forks(
                             | history::Loss::Update(i) => inside(&i),
                         })
                 });
+                let paid = |i: Id| {
+                    if c.deliveries.contains_key(&i) {
+                        let leaf = h.events[i].arm_value.unwrap();
+                        return t.fork.arms[t.arm]
+                            .body
+                            .is_some_and(|a| a.start <= leaf.start && leaf.end <= a.end);
+                    }
+                    inside(&i)
+                };
                 let touched = col.changes.iter().any(|d| {
                     d.after.is_some()
                         && match d.words[0].fact {
@@ -682,7 +363,7 @@ pub(in crate::steps::audit) fn forks(
                                 }
                                 history::End::Use(u) => inside(&u.after),
                             },
-                            _ => inside(&d.order),
+                            _ => paid(d.order),
                         }
                 });
                 if s >= first {
@@ -722,7 +403,7 @@ pub(in crate::steps::audit) fn forks(
                     fork.columns.insert(s);
                     let first = &col.changes[0];
                     if first.order >= t.start {
-                        let receipt = first_receipt(col, t.start..t.end)?;
+                        let receipt = first_receipt(col, paid)?;
                         let event = &h.events[receipt.order];
                         let site = event.arm_value.context("missing initial supplier")?;
                         let region = t.fork.arms[t.arm].body.context("initial value on a skip")?;
@@ -768,30 +449,6 @@ impl<'a> Family<'a> {
             for k in c.printed.keys() {
                 *family.glyphs.entry(*k).or_default() |= bit;
             }
-            for (s, col) in c.columns.iter().enumerate() {
-                if c.omitted.contains(&s) {
-                    continue;
-                }
-                for (i, d) in col.changes.iter().enumerate() {
-                    let word = d
-                        .words
-                        .iter()
-                        .rev()
-                        .find(|w| !matches!(w.fact, Fact::Storage(..)))
-                        .context("missing change word")?
-                        .printed(&h);
-                    let dot = family.dots.entry((s, word.fact)).or_default();
-                    ensure!(
-                        dot.ways & bit == 0,
-                        "two changes with the same role and occurrence"
-                    );
-                    dot.ways |= bit;
-                    if d.destruction.is_some() {
-                        dot.destroyed |= bit;
-                    }
-                    dot.changes.push((v, i));
-                }
-            }
             let stops = (0..=neutral).map(|_| vec![]).collect();
             family.visits.push(Visit {
                 history: h,
@@ -830,7 +487,44 @@ impl<'a> Family<'a> {
             }
         }
         family.paired = fresh::derive(f, &mut family)?;
-        family.gaps = Gap::collect(f, &family)?;
+        family.collect_ends()?;
+        family.calls()?;
+        family.results(f)?;
+        for (v, visit) in family.visits.iter().enumerate() {
+            let bit = 1 << v;
+            let c = &visit.c;
+            let h = &visit.history;
+            for (s, col) in c.columns.iter().enumerate() {
+                if c.omitted.contains(&s) {
+                    continue;
+                }
+                for (i, d) in col.changes.iter().enumerate() {
+                    let word = d
+                        .words
+                        .iter()
+                        .rev()
+                        .find(|w| !matches!(w.fact, Fact::Storage(..)))
+                        .context("missing change word")?
+                        .printed(h);
+                    let group = if matches!(word.fact, Fact::ReleaseAt(..)) {
+                        family.payment(word.fact, bit)?.0
+                    } else {
+                        0
+                    };
+                    let dot = family.dots.entry((s, word.fact, group)).or_default();
+                    ensure!(
+                        dot.ways & bit == 0,
+                        "two changes with the same role and occurrence"
+                    );
+                    dot.ways |= bit;
+                    if d.destruction.is_some() {
+                        dot.destroyed |= bit;
+                    }
+                    dot.changes.push((v, i));
+                }
+            }
+        }
+        family.gaps = Gap::collect(file, f, &family)?;
         Ok(family)
     }
 }

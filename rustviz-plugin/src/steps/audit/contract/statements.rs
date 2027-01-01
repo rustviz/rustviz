@@ -31,6 +31,7 @@ impl Contract {
                     .assertions(&Wording { file, f, h }, s, gap.cut, a)
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
                 if f.ways == 1 {
+                    ensure!(a.interference.is_none(), "edit conflict without a choice");
                     let claim = &interval.word.claim;
                     conclusion(b, claim, &[claim])?;
                 }
@@ -170,17 +171,18 @@ impl Interval {
                 hidden,
                 holders,
             } => {
-                // The same holder has exactly one last use through
-                // all descendants. A different group can have a later one.
+                // Maximize over every connected continuation of
+                // each contributing issue.
                 let last = a
                     .demands
                     .iter()
-                    .map(|d| h.through_use[&d.by])
+                    .map(|d| h.through_use[&(d.issue, d.by)])
                     .max()
                     .context("no holder for borrow date")?;
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
                 words.holders(a, restriction, holders)?;
                 let lifetime = a.demands.iter().any(|d| {
+                    if matches!(d.by, Holder::Lifetime { .. }) { return true; }
                     let Holder::Named { receipt, .. } = d.by else { return false };
                     h.events[receipt+1..cut].iter().any(|e|
                         matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt))
@@ -193,11 +195,14 @@ impl Interval {
                 let permission = if hidden.is_some() {
                     no_use
                 } else if restriction.through {
+                    // This is one premise of the meet. Another
+                    // arrival may rule out the read as well.
                     a.through
                         == Some(Through {
-                            read: !active,
+                            read: a.read,
                             write: false,
                         })
+                        && (!active || !a.read)
                         && a.take == Some(false)
                 } else {
                     !a.assign && if active { no_use } else { present }

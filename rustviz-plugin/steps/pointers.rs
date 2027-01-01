@@ -363,9 +363,12 @@ fn earlier_shared_loans_leave_before_activation() {
         let mut earlier = std::collections::BTreeSet::new();
         let holders = receipts
             .iter()
-            .map(|id| {
-                let id = id.as_u64().unwrap();
+            .map(|demand| {
+                let holder = &demand["by"]["Named"];
+                let id = holder["receipt"].as_u64().unwrap();
                 let value = &s["references"][id.to_string()];
+                assert_eq!(value["slot"], holder["slot"]);
+                assert_eq!(value["origin"]["Issue"], demand["issue"]);
                 let old = value["origin"]["Issue"].as_u64().unwrap();
                 assert!(old < id && id < reserve as u64);
                 earlier.insert(old);

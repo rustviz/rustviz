@@ -2,10 +2,11 @@
 //! carrier is a question about *all* continuations. Do this before
 //! equating the answers to one proposed edit on different arrivals.
 use super::*;
+
+mod edits;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Sites = BTreeMap<usize, super::super::Site>;
-type Needs = BTreeMap<Id, BTreeMap<(Slot, Id), Sites>>;
 
 /// A transfer of a named address is a constraint on the whole body.
 /// This is independent of the actual object selected on one visit.
@@ -65,79 +66,298 @@ impl Transfers {
     }
 }
 
-// Group by the sequence of arms taken *before* this test. At such
-// a prefix, all local event numbers through dispatch agree. Distinct
-// arrivals at the same written test need not have the same receipts.
-pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
-    let transfers = Transfers::collect(paths)?;
-    let mut tests = BTreeMap::<Vec<usize>, Needs>::new();
-    let mut uses = BTreeMap::<usize, BTreeSet<Slot>>::new();
-    for p in paths.iter() {
-        let h = &p.value;
-        let supplied = transfers.reaching(&h.shared);
-        let mut prefix = Vec::new();
-        for t in &h.turns {
-            let need = tests.entry(prefix.clone()).or_default();
-            prefix.push(t.arm);
-            for event in &h.events[t.start..] {
-                let (Read {
-                    source, receipt, ..
+// Times at the same cut. An entry is strictly before the first
+// event of the new arm. A break on a later line can still be at
+// the same cut as the dispatch.
+type Date = (Id, usize, usize);
+
+fn event(k: Id) -> Date {
+    (k, usize::MAX, usize::MAX)
+}
+
+fn entrance(turns: &[Turn], turn: usize) -> Date {
+    let t = &turns[turn];
+    (t.start, t.fork.test.last, t.fork.test.end)
+}
+
+fn date(turns: &[Turn], at: Requirement) -> Date {
+    match at {
+        Requirement::Use(k) => event(k),
+        Requirement::Entrance { turn } => entrance(turns, turn),
+    }
+}
+
+// Liveness is for a slot, even before its first receipt or
+// following a move. A new definition, not a move, cuts it off.
+struct Name {
+    slot: Slot,
+    receipt: Option<Id>,
+    uses: Vec<(Id, Site)>,
+}
+
+type Names = BTreeMap<Id, Name>;
+type Tests = BTreeMap<Vec<usize>, BTreeMap<Id, Sites>>;
+
+fn uses(f: &Function, h: &History, tests: &mut Tests) -> Check<Names> {
+    let mut names = Names::new();
+    let mut current = BTreeMap::new();
+    for (id, e) in h.events.iter().enumerate() {
+        let (slot, token) = match e.action {
+            Empty { slot }
+            | Enter { slot }
+            | Write {
+                target: Place { slot, .. },
+                ..
+            } => {
+                if f.bindings[slot].ty.is_reference() {
+                    let receipt = (!matches!(e.action, Empty { .. })).then_some(id);
+                    names.insert(
+                        id,
+                        Name {
+                            slot,
+                            receipt,
+                            uses: vec![],
+                        },
+                    );
+                    current.insert(slot, id);
                 }
-                | Borrow {
-                    source, receipt, ..
-                }
-                | Load {
-                    source, receipt, ..
-                }
-                | Store {
-                    target: source,
-                    receipt,
-                    ..
-                }
-                | DropThrough {
-                    target: source,
-                    receipt,
-                }
-                | Mention {
-                    source,
-                    former: Some(receipt),
-                    ..
-                }
-                | Mention {
-                    source,
-                    receipt: Some(receipt),
-                    ..
-                }) = event.action
-                else {
-                    continue;
-                };
-                if receipt >= t.start {
-                    continue;
-                }
-                if let Some(issues) = supplied.get(&source.slot) {
-                    for &link in issues {
-                        need.entry(link)
-                            .or_default()
-                            .entry((source.slot, receipt))
-                            .or_default()
-                            .insert(source.token.start, source.token);
-                    }
-                }
+                continue;
             }
+            Read { source, .. }
+            | Borrow { source, .. }
+            | Load { source, .. }
+            | Store { target: source, .. }
+            | DropThrough { target: source, .. }
+            | Mention { source, .. } => (source.slot, source.token),
+            Inspect { slot, .. } => (slot, f.bindings[slot].token),
+            _ => continue,
+        };
+        if f.bindings.get(slot).is_some_and(|b| b.ty.is_reference()) {
+            let birth = current.get(&slot).ok_or(Error::Carrier)?;
+            names
+                .get_mut(birth)
+                .ok_or(Error::Carrier)?
+                .uses
+                .push((id, token));
         }
-        for g in &h.gaps {
-            for d in g.slots.iter().flat_map(|a| &a.demands) {
-                if let Holder::Named { slot, .. } = d.by {
-                    uses.entry(g.first).or_default().insert(slot);
+    }
+    // The local numbering through the dispatch is common to every
+    // continuation of this prefix. Later installations must not give
+    // liveness to an earlier, empty declaration.
+    let mut prefix = Vec::new();
+    for t in &h.turns {
+        let demand = tests.entry(prefix.clone()).or_default();
+        prefix.push(t.arm);
+        for (&birth, n) in names.range(..t.start) {
+            for &(k, token) in n.uses.iter().rev() {
+                if k < t.start {
+                    break;
                 }
+                demand.entry(birth).or_default().insert(token.start, token);
             }
         }
     }
+    Ok(names)
+}
 
-    for h in paths.values_mut() {
-        let supplied = transfers.reaching(&h.shared);
+#[derive(Clone, Copy)]
+struct Stretch {
+    // (start, until]. The installation itself does not use the
+    // incoming lifetime, but its right hand side may do so.
+    start: Id,
+    until: Requirement,
+    by: Holder,
+}
+
+type Intervals = BTreeMap<Id, Vec<Stretch>>;
+type Supplies = BTreeMap<Slot, BTreeSet<Id>>;
+
+struct Schedule {
+    intervals: Intervals,
+    entries: BTreeMap<(Id, usize), Vec<Departed>>,
+    later: BTreeMap<Id, usize>,
+}
+
+fn keeper(h: &History, slot: Slot, receipt: Option<Id>, i: Id) -> Holder {
+    if let Some(id) = receipt {
+        if h.shared
+            .obligations(h.shared.references[&id].origin)
+            .contains(&i)
+        {
+            return Holder::Named { slot, receipt: id };
+        }
+    }
+    Holder::Lifetime {
+        slot,
+        receipt,
+        argument: None,
+    }
+}
+
+impl Schedule {
+    fn named(h: &History, names: Names, tests: &Tests, supply: &Supplies) -> Self {
+        let mut later = BTreeMap::new();
         let mut prefix = Vec::new();
-        let retired: BTreeMap<_, _> = h
+        let mut edges = BTreeMap::new();
+        for (turn, t) in h.turns.iter().enumerate() {
+            for (&birth, sites) in &tests[&prefix] {
+                edges.insert(birth, (turn, sites));
+                if let Some(r) = h.shared.references.get(&birth) {
+                    if !h.shared.obligations(r.origin).is_empty() {
+                        later.insert(birth, turn);
+                    }
+                }
+            }
+            prefix.push(t.arm);
+        }
+        let mut entries = BTreeMap::<_, Vec<_>>::new();
+        let mut intervals = Intervals::new();
+        for (start, n) in names {
+            let last = n.uses.last().map(|&(k, _)| k);
+            let edge = edges
+                .get(&start)
+                .filter(|(turn, _)| last.is_none_or(|k| k < h.turns[*turn].start));
+            for &i in supply.get(&n.slot).into_iter().flatten() {
+                let until = if let Some(&(turn, sites)) = edge {
+                    entries.entry((i, turn)).or_default().push(Departed {
+                        slot: n.slot,
+                        receipt: n.receipt,
+                        uses: sites.values().copied().collect(),
+                    });
+                    Requirement::Entrance { turn }
+                } else if let Some(k) = last {
+                    Requirement::Use(k)
+                } else {
+                    continue;
+                };
+                let by = keeper(h, n.slot, n.receipt, i);
+                intervals
+                    .entry(i)
+                    .or_default()
+                    .push(Stretch { start, until, by });
+            }
+        }
+        for v in entries.values_mut() {
+            v.sort_by_key(|d| (d.slot, d.receipt));
+        }
+        Self {
+            intervals,
+            entries,
+            later,
+        }
+    }
+
+    // A reference result is available as the operation completes.
+    // The saved inputs have to meet that exact boundary. Starting
+    // the next interval at Call would leave a gap after Complete.
+    fn from(h: &History, input: Id) -> Id {
+        if matches!(h.events[input].action, Call { .. })
+            && input > 0
+            && matches!(h.events[input-1].action, Complete { call } if call == input)
+        {
+            input - 1
+        } else {
+            input
+        }
+    }
+
+    // A saved input keeps all its requirements until the call. This
+    // remains true when a pointer was copied from a different source
+    // here and the inclusion comes from another arm.
+    fn operands(&mut self, h: &History, supply: &Supplies) -> Check<()> {
+        for (id, e) in h.events.iter().enumerate() {
+            match e.action {
+                Write {
+                    input: Input::From(k),
+                    ..
+                } => {
+                    let place = h.shared.references.get(&id);
+                    let mut required = if let Some(r) = place {
+                        h.shared.obligations(r.origin)
+                    } else if h.shared.results.contains_key(&k) {
+                        // A scalar access through the Index result.
+                        h.shared.obligations(Origin::Result(k))
+                    } else {
+                        continue;
+                    };
+                    for input in h.shared.contributors(k) {
+                        if let Read { source, .. } | Borrow { source, .. } = h.events[input].action
+                        {
+                            if let Some(others) = supply.get(&source.slot) {
+                                required.extend(others);
+                            }
+                        }
+                    }
+                    for i in required {
+                        let by = match place {
+                            Some(r) => keeper(h, r.slot, Some(id), i),
+                            None => Holder::Element { call: k },
+                        };
+                        self.intervals.entry(i).or_default().push(Stretch {
+                            start: Self::from(h, k),
+                            until: Requirement::Use(id),
+                            by,
+                        });
+                    }
+                }
+                Complete { call } => {
+                    let Call { ref args, .. } = h.events[call].action else {
+                        return Err(Error::Carrier);
+                    };
+                    for arg in args {
+                        let Input::From(operand) = *arg else { continue };
+                        let actual = h
+                            .shared
+                            .arguments
+                            .get(&operand)
+                            .into_iter()
+                            .flat_map(|w| h.shared.kept(w))
+                            .collect::<BTreeSet<_>>();
+                        let mut inputs = BTreeMap::new();
+                        for i in actual {
+                            inputs.insert(i, Holder::Argument { operand, call });
+                        }
+                        for input in h.shared.contributors(operand) {
+                            if let Read {
+                                source, receipt, ..
+                            }
+                            | Borrow {
+                                source, receipt, ..
+                            } = h.events[input].action
+                            {
+                                for &i in supply.get(&source.slot).into_iter().flatten() {
+                                    inputs.entry(i).or_insert(Holder::Lifetime {
+                                        slot: source.slot,
+                                        receipt: Some(receipt),
+                                        argument: Some((operand, call)),
+                                    });
+                                }
+                            }
+                        }
+                        for (i, by) in inputs {
+                            self.intervals.entry(i).or_default().push(Stretch {
+                                start: Self::from(h, operand),
+                                until: Requirement::Use(id),
+                                by,
+                            });
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+        for blocks in self.intervals.values_mut() {
+            blocks.sort_by_key(|s| s.start);
+        }
+        Ok(())
+    }
+
+    // A loan starts once. A disjoint later component of the same
+    // region does not start it again. Find the rightmost point of
+    // the component touching the actual issue. Later arguments at
+    // an equal end supersede earlier ones.
+    fn ends(&mut self, h: &History) -> Check<Vec<LoanEnd>> {
+        let stops = h
             .events
             .iter()
             .enumerate()
@@ -148,110 +368,177 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                     None
                 }
             })
-            .collect();
-        // A later dispatch with remaining demands supersedes an
-        // earlier one. A later actual use wins over either. In
-        // particular the chosen arm can lead to a second split.
-        for (turn, t) in h.turns.iter().enumerate() {
-            let need = &tests[&prefix];
-            prefix.push(t.arm);
-            for &(_, receipt) in need.values().flat_map(|g| g.keys()) {
-                h.shared.carried.insert(receipt, turn);
+            .collect::<BTreeMap<_, _>>();
+        let mut ends = vec![];
+        for (&issue, loan) in &h.shared.loans {
+            if h.shared.returned == Some(issue) {
+                continue;
             }
-            for end in &mut h.shared.ends {
-                let Some(holders) = need.get(&end.issue) else {
-                    continue;
-                };
-                if end.demand(&h.turns) >= (t.start, t.fork.test.end) {
-                    continue;
+            let mut through = event(issue);
+            let mut last = None;
+            for s in self.intervals.get(&issue).ok_or(Error::Carrier)? {
+                if event(s.start) > through {
+                    break;
                 }
-                // The base's local storage can already have closed
-                // before the last decision about a derived holder.
-                let owner = h.shared.loans[&end.issue].owner;
-                if let Some(&at) = retired.get(&owner).filter(|&&k| k < t.start) {
-                    *end = LoanEnd::used(
-                        end.issue,
-                        at,
-                        Holder::Storage {
-                            slot: owner,
-                            last: Requirement::Entrance { turn },
+                let at = date(&h.turns, s.until);
+                if at >= through {
+                    through = at;
+                    last = Some(s);
+                }
+            }
+            let s = last.ok_or(Error::Carrier)?;
+            let slot = loan.owner;
+            if let Some(&at) = stops.get(&slot).filter(|&&k| event(k) < through) {
+                ends.push(LoanEnd::used(
+                    issue,
+                    at,
+                    Holder::Storage {
+                        slot,
+                        last: s.until,
+                    },
+                ));
+            } else {
+                match s.until {
+                    Requirement::Use(k) => ends.push(LoanEnd::used(issue, k, s.by)),
+                    Requirement::Entrance { turn } => ends.push(LoanEnd {
+                        issue,
+                        point: End::Entry {
+                            turn,
+                            departed: self.entries.remove(&(issue, turn)).ok_or(Error::Carrier)?,
                         },
-                    );
-                    continue;
+                    }),
                 }
-                end.point = End::Entry {
-                    turn,
-                    departed: holders
-                        .iter()
-                        .map(|(&(slot, receipt), sites)| Departed {
-                            slot,
-                            receipt,
-                            uses: sites.values().copied().collect(),
-                        })
-                        .collect(),
-                };
             }
         }
-        h.shared.ends.sort_by_key(|e| (e.at(&h.turns), e.issue));
+        ends.sort_by_key(|e| (e.at(&h.turns), e.issue));
+        Ok(ends)
+    }
+}
 
-        // At a common editable break, any later use suffices for
-        // *this* arrival's carrier. A saved operand instead has one
-        // enclosing call on every continuation. Preserve its identity.
-        for g in &mut h.gaps {
-            let Some(named) = uses.get(&g.first) else {
+struct Active<'a> {
+    turns: &'a [Turn],
+    intervals: &'a Intervals,
+    shared: &'a Shared,
+}
+
+impl Active<'_> {
+    // All reasons for each active restriction. A definition in
+    // flight has no break until its delivery.
+    fn at(&self, cut: Date) -> Check<BTreeMap<Slot, Vec<Demand>>> {
+        let mut seen = BTreeMap::<_, Vec<_>>::new();
+        for end in &self.shared.ends {
+            let issue = end.issue;
+            if event(issue) >= cut || (cut.0, cut.2) > end.at(self.turns) {
                 continue;
-            };
-            let mut needed = BTreeMap::<Slot, Vec<Demand>>::new();
-            for &slot in named {
-                let i = g.active.binary_search(&slot).map_err(|_| Error::Carrier)?;
-                let receipt = match g.slots[i].state {
-                    State::Full(k) => k,
-                    State::Moved(k) => {
-                        let Read {
-                            receipt,
-                            mode: Mode::Move,
-                            ..
-                        } = h.events[k].action
-                        else {
-                            return Err(Error::Carrier);
-                        };
-                        receipt
+            }
+            let owner = self.shared.loans[&issue].owner;
+            for s in &self.intervals[&issue] {
+                if event(s.start) < cut && cut <= date(self.turns, s.until) {
+                    let by = s.by;
+                    if matches!(by,Holder::Named{receipt,..}
+                        |Holder::Lifetime{receipt:Some(receipt),argument:None,..} if event(receipt)>=cut)
+                    {
+                        return Err(Error::Carrier);
                     }
-                    State::Empty => return Err(Error::Carrier),
-                };
-                if h.shared
-                    .references
-                    .get(&receipt)
-                    .is_none_or(|r| r.slot != slot)
-                {
-                    return Err(Error::Carrier);
-                }
-                for &issue in supplied.get(&slot).into_iter().flatten() {
-                    let owner = h.shared.loans[&issue].owner;
-                    if g.active.binary_search(&owner).is_ok() {
-                        needed.entry(owner).or_default().push(Demand {
-                            issue,
-                            by: Holder::Named { slot, receipt },
-                        });
-                    }
+                    seen.entry(owner).or_default().push(Demand { issue, by });
                 }
             }
+        }
+        for list in seen.values_mut() {
+            list.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
+        }
+        Ok(seen)
+    }
+}
+
+pub(super) fn resolve(
+    f: &Function,
+    paths: &mut Paths<History>,
+    hits: Vec<carriers::Hits>,
+) -> Check<()> {
+    let transfers = Transfers::collect(paths)?;
+    let mut tests = Tests::new();
+    let mut names = Vec::new();
+    for p in paths.iter() {
+        names.push(uses(f, &p.value, &mut tests)?);
+    }
+    let mut checks = Vec::new();
+    for ((h, names), obstacles) in paths.values_mut().zip(names).zip(hits) {
+        let supply = transfers.reaching(&h.shared);
+        let mut schedule = Schedule::named(h, names, &tests, &supply);
+        schedule.operands(h, &supply)?;
+        h.shared.ends = schedule.ends(h)?;
+        h.shared.carried = schedule.later;
+        let active = Active {
+            turns: &h.turns,
+            intervals: &schedule.intervals,
+            shared: &h.shared,
+        };
+        let access = |d: &Demand| match h.events[d.issue].action {
+            Borrow { access, .. } => access,
+            _ => unreachable!(),
+        };
+        for g in &mut h.gaps {
+            let mut held = active.at((g.cut, g.first, 0))?;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
-                let mut all = needed.remove(&slot).unwrap_or_default();
-                all.extend(
-                    a.demands
-                        .iter()
-                        .copied()
-                        .filter(|d| matches!(d.by, Holder::Argument { .. })),
-                );
-                a.demands = all;
+                let Some(demands) = held.remove(&slot) else {
+                    continue;
+                };
+                a.exclusive = false;
+                if let Some(t) = &mut a.take {
+                    *t = false
+                }
+                a.read &= demands
+                    .iter()
+                    .all(|d| access(d).kind != BorrowKind::Mutable);
+                a.assign &= demands.iter().all(|d| access(d).through);
+                if let Some(t) = &mut a.through {
+                    t.read = a.read;
+                    t.write = false;
+                }
+                a.demands = demands;
             }
-            if !needed.is_empty() {
+            if !held.is_empty() {
                 return Err(Error::Carrier);
             }
         }
+        let mut earlier = BTreeMap::new();
+        for (id, e) in h.events.iter().enumerate() {
+            if let Borrow {
+                source,
+                access:
+                    Access {
+                        kind: BorrowKind::Reserved,
+                        ..
+                    },
+                ..
+            } = e.action
+            {
+                if let Some(readers) = active.at(event(id))?.remove(&source.slot) {
+                    if readers.iter().any(|d| {
+                        access(d).kind != BorrowKind::Shared
+                            || !matches!(
+                                d.by,
+                                Holder::Named { .. } | Holder::Lifetime { argument: None, .. }
+                            )
+                    }) {
+                        return Err(Error::Carrier);
+                    }
+                    earlier.insert(id, readers);
+                }
+            }
+        }
+        h.shared.at_reservation = earlier;
+        checks.push(edits::required(
+            f,
+            h,
+            &obstacles,
+            &schedule.intervals,
+            supply,
+        )?);
     }
-    Ok(())
+    meet(paths);
+    edits::check(paths, &checks)
 }
 
 #[test]

@@ -289,6 +289,7 @@ impl Contract {
                 call: call.clone(),
                 to,
                 owners,
+                alternatives: vec![],
             };
             let mut receipt = Sentence::event(i, claim, *path).to(target);
             for r in requires {

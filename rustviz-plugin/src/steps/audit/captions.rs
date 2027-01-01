@@ -32,6 +32,7 @@ pub(super) enum Fact {
     /// Consecutive ends at the storage death on this same dot.
     Storage(Id, usize),
     StorageAt(Slot, usize),
+    StorageOn(Slot, usize, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -122,6 +123,10 @@ impl Sentence {
 
     pub fn event(id: Id, claim: Claim, site: Site) -> Self {
         Self::at(Fact::Event(id), claim, site)
+    }
+
+    pub fn with_sites(self, sites: &[Site]) -> Self {
+        sites.iter().fold(self, |s, &link| s.to(Some(link)))
     }
 
     pub fn to(mut self, site: Option<Site>) -> Self {
@@ -265,9 +270,12 @@ fn read_parameter_and_referent_without_using_the_writer() {
         Claim::Parameter(x.clone(), Kind::Shared(Ground::String)),
         readable(Line::Reference(
             x.clone(),
-            Referent::External(Ground::String),
+            Referent::External(Ground::String, x.clone()),
         )),
-        readable(Line::Reference(x.clone(), Referent::External(Ground::Str))),
+        readable(Line::Reference(
+            x.clone(),
+            Referent::External(Ground::Str, x.clone()),
+        )),
         readable(Line::Reference(x, Referent::Literal)),
     ];
     for (i, line) in [

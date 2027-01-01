@@ -6,54 +6,9 @@ use crate::steps::{
     replay::{Instructions, Source},
 };
 
-// Reachability at a dispatch is a property of the graph. Each
-// returning continuation occurs on a checked path. Index by actual
-// switch location and compiler local, independently of arm numbers
-// and of the event numbering on either side of an earlier choice.
-#[derive(Default)]
-pub(in crate::steps::audit) struct Continuations(BTreeSet<([usize; 2], usize)>);
-
-impl Continuations {
-    pub(in crate::steps::audit) fn collect<'a>(
-        proofs: impl Iterator<Item = &'a Proof>,
-    ) -> Result<Self> {
-        let mut future = Self::default();
-        for proof in proofs {
-            let d = &proof.loans.instructions;
-            if d.path.is_empty() {
-                continue;
-            }
-            ensure!(
-                d.switches.len() == proof.observed.turns.len(),
-                "missing dispatch"
-            );
-            for &[first, entry] in &d.switches {
-                ensure!(
-                    0 < first && first <= entry && entry < d.path.len(),
-                    "bad dispatch"
-                );
-                for p in &d.pointers {
-                    if p.slot.is_some() && p.defined < first && p.used.is_some_and(|at| at > first)
-                    {
-                        future.0.insert((d.path[first - 1], p.local));
-                    }
-                }
-            }
-        }
-        Ok(future)
-    }
-
-    fn departure(&self, proof: &Proof, local: usize, last: Id) -> Option<usize> {
-        let d = &proof.loans.instructions;
-        d.switches
-            .iter()
-            .enumerate()
-            .rfind(|&(n, &[first, _])| {
-                last < proof.observed.turns[n].start && self.0.contains(&(d.path[first - 1], local))
-            })
-            .map(|(turn, _)| turn)
-    }
-}
+mod lifetimes;
+pub(in crate::steps::audit) use lifetimes::Continuations;
+use lifetimes::Obligations;
 
 // The value of a reserved operand may have been saved before the
 // receiving call. The interval starts with this use of the operand,
@@ -197,9 +152,74 @@ fn last_use(proof: &Proof, date: usize, slot: Slot, receipt: Id) -> Result<Id> {
         .context("missing last pointer use")
 }
 
+// A completed call supplies its result right at the end of the
+// saved operands' demand, even if the Write is a later instruction.
+fn available(h: &History, k: Id) -> Id {
+    if k > 0 && matches!(h.events[k-1].action,Complete{call} if call==k) {
+        k - 1
+    } else {
+        k
+    }
+}
+
+fn empty_names(
+    proof: &Proof,
+    future: &Continuations,
+    required: &Obligations,
+    held: &mut Vec<Holding>,
+) -> Result<()> {
+    let h = &proof.observed;
+    let d = &proof.loans.instructions;
+    for (start, e) in h.events.iter().enumerate() {
+        let Empty { slot } = e.action else { continue };
+        let Some(&local) = d.named.get(&slot) else {
+            continue;
+        };
+        let defined = d
+            .pointers
+            .iter()
+            .find(|p| p.local == local)
+            .map(|p| p.defined);
+        let date = d
+            .uses
+            .get(&local)
+            .into_iter()
+            .flatten()
+            .rev()
+            .find(|&&date| defined.is_none_or(|end| date < end));
+        let end = if let Some(&date) = date {
+            let k = event(
+                proof,
+                date,
+                |a| matches!(a,Mention{source,receipt:None,former:None,..} if source.slot==slot),
+            )?;
+            ensure!(start < k, "early use of an empty name");
+            k
+        } else {
+            start
+        };
+        let departure = future.departure(proof, local, end, defined);
+        if end > start || departure.is_some() {
+            held.push(Holding {
+                start,
+                end,
+                departure,
+                by: Holder::Lifetime {
+                    slot,
+                    receipt: None,
+                    argument: None,
+                },
+                issues: required.for_slot(slot).collect(),
+            });
+        }
+    }
+    Ok(())
+}
+
 fn names(
     proof: &Proof,
     future: &Continuations,
+    required: &Obligations,
     held: &mut Vec<Holding>,
 ) -> Result<BTreeMap<usize, Value>> {
     let h = &proof.observed;
@@ -214,7 +234,7 @@ fn names(
                 None,
             ),
             Source::Literal => (Origin::Literal, None),
-            Source::Borrow => {
+            Source::Borrow(_) => {
                 let k = event(proof, at, |a| matches!(a, Borrow { .. }))?;
                 (Origin::Issue(k), Some(k))
             }
@@ -226,7 +246,7 @@ fn names(
                 )?;
                 (Origin::Result(k), Some(k))
             }
-            Source::Local(l) | Source::Conversion(l) => {
+            Source::Local(l) | Source::Reborrow(l) | Source::Conversion(l) => {
                 let parent = locals.get(&l).context("undefined reference supplier")?;
                 let input = if let Some((slot, r)) = parent.name {
                     Some(event(
@@ -275,22 +295,73 @@ fn names(
                 "wrong reference origin"
             );
             value.name = Some((slot, receipt));
-            // A let inspection includes any type ascription. A write
-            // with no subsequent use can itself be the last demand.
-            let needs = issues(h, &r.origin)?;
-            if !needs.is_empty() {
-                let end = if let Some(last) = ptr.used {
-                    last_use(proof, last, slot, receipt)?
-                } else {
-                    receipt
-                };
-                ensure!(receipt <= end, "use before reference receipt");
+            // Check the delivery separately from any later uses of
+            // this name. Only a demand from the installed value itself
+            // can justify labelling that value as the holder.
+            ensure!(
+                proof.loans.instructions.named.get(&slot) == Some(&ptr.local),
+                "wrong reference local"
+            );
+            let actual = chain(h, issues(h, &r.origin)?)?
+                .into_iter()
+                .collect::<BTreeSet<_>>();
+            let named = Holder::Named { slot, receipt };
+            let lifetime = Holder::Lifetime {
+                slot,
+                receipt: Some(receipt),
+                argument: None,
+            };
+            if let Some(k) = operand {
+                let start = available(h, k);
+                ensure!(start < receipt, "late pointer delivery");
+                let extra = required.inputs(h, k)?;
+                held.push(Holding {
+                    start,
+                    end: receipt,
+                    departure: None,
+                    by: named,
+                    issues: actual.iter().copied().collect(),
+                });
+                held.push(Holding {
+                    start,
+                    end: receipt,
+                    departure: None,
+                    by: lifetime,
+                    issues: extra
+                        .keys()
+                        .filter(|i| !actual.contains(i))
+                        .copied()
+                        .collect(),
+                });
+            }
+            let end = if let Some(date) = ptr.used.filter(|&d| d > at) {
+                last_use(proof, date, slot, receipt)?
+            } else {
+                receipt
+            };
+            ensure!(receipt <= end, "use before reference receipt");
+            let departure = future.departure(proof, ptr.local, end, None);
+            if end > receipt || departure.is_some() {
+                let (direct, other) = required
+                    .for_slot(slot)
+                    .partition::<Vec<_>, _>(|i| actual.contains(i));
+                ensure!(
+                    direct.iter().copied().eq(actual),
+                    "actual loan absent from input constraints"
+                );
                 held.push(Holding {
                     start: receipt,
                     end,
-                    by: Holder::Named { slot, receipt },
-                    issues: chain(h, needs)?,
-                    departure: future.departure(proof, ptr.local, end),
+                    departure,
+                    by: named,
+                    issues: direct,
+                });
+                held.push(Holding {
+                    start: receipt,
+                    end,
+                    departure,
+                    by: lifetime,
+                    issues: other,
                 });
             }
         }
@@ -308,7 +379,12 @@ fn names(
 
 // The completion and all its saved inputs share the actual call site.
 // Match by argument position first, before looking at any issue sets.
-fn operands(proof: &Proof, locals: &BTreeMap<usize, Value>, held: &mut Vec<Holding>) -> Result<()> {
+fn operands(
+    proof: &Proof,
+    locals: &BTreeMap<usize, Value>,
+    required: &Obligations,
+    held: &mut Vec<Holding>,
+) -> Result<()> {
     let h = &proof.observed;
     let raw = &proof.loans;
     let dates = &raw.instructions;
@@ -344,24 +420,57 @@ fn operands(proof: &Proof, locals: &BTreeMap<usize, Value>, held: &mut Vec<Holdi
         raw.arguments.keys().eq(h.shared.arguments.keys()),
         "missing compiler operand"
     );
-    for (&operand, w) in &h.shared.arguments {
-        let call = w.call;
-        let end = call.checked_sub(1).context("missing completion")?;
-        let at = calls.get(&call).context("missing call instruction")?;
-        ensure!(
-            operand < end
-                && matches!(h.events[end].action, Complete { call: k } if k == call)
-                && dates.points[end] == dates.points[call]
-                && location(dates, call)? == *at,
-            "wrong completion"
-        );
-        held.push(Holding {
-            start: operand,
-            end,
-            by: Holder::Argument { operand, call },
-            issues: chain(h, &w.issues)?,
-            departure: None,
-        });
+    for (call, e) in h.events.iter().enumerate() {
+        let Call { ref args, .. } = e.action else {
+            continue;
+        };
+        for input in args {
+            let Input::From(operand) = *input else {
+                continue;
+            };
+            let mut extra = required.inputs(h, operand)?;
+            let mut actual = BTreeSet::new();
+            if let Some(w) = h.shared.arguments.get(&operand) {
+                ensure!(w.call == call, "wrong call of a saved input");
+                actual.extend(chain(h, &w.issues)?);
+            }
+            if actual.is_empty() && extra.is_empty() {
+                continue;
+            }
+            let end = call.checked_sub(1).context("missing completion")?;
+            let at = calls.get(&call).context("missing call instruction")?;
+            ensure!(
+                operand < end
+                    && matches!(h.events[end].action, Complete { call: k } if k == call)
+                    && dates.points[end] == dates.points[call]
+                    && location(dates, call)? == *at,
+                "wrong completion"
+            );
+            let start = available(h, operand);
+            for i in &actual {
+                extra.remove(i);
+            }
+            held.push(Holding {
+                start,
+                end,
+                by: Holder::Argument { operand, call },
+                issues: actual.into_iter().collect(),
+                departure: None,
+            });
+            for (i, (slot, receipt)) in extra {
+                held.push(Holding {
+                    start,
+                    end,
+                    by: Holder::Lifetime {
+                        slot,
+                        receipt: Some(receipt),
+                        argument: Some((operand, call)),
+                    },
+                    issues: vec![i],
+                    departure: None,
+                });
+            }
+        }
     }
     Ok(())
 }
@@ -411,7 +520,12 @@ fn retirements(file: &File, f: &Function, proof: &Proof) -> Result<BTreeMap<Slot
 // A holder matters between its receipt and its last demand. Keep
 // repeated occurrences. Clip each public link separately, including
 // when its pointer disappears before a child receives the address.
-fn gaps(h: &History, held: &[Holding], retired: &BTreeMap<Slot, Id>) -> Result<()> {
+fn gaps(
+    h: &History,
+    held: &[Holding],
+    last: &BTreeMap<Id, &Holding>,
+    retired: &BTreeMap<Slot, Id>,
+) -> Result<()> {
     for g in &h.gaps {
         ensure!(g.active.len() == g.slots.len(), "wrong holder columns");
         let mut due = BTreeMap::<Slot, Vec<Demand>>::new();
@@ -430,6 +544,9 @@ fn gaps(h: &History, held: &[Holding], retired: &BTreeMap<Slot, Id>) -> Result<(
                 continue;
             }
             for &issue in &v.issues {
+                if issue >= g.cut || last.get(&issue).is_none_or(|v| v.until(h).0 < g.cut) {
+                    continue;
+                }
                 let owner = h.shared.loans[&issue].owner;
                 if !retired.get(&owner).is_some_and(|&end| end < g.cut) {
                     due.entry(owner)
@@ -440,7 +557,7 @@ fn gaps(h: &History, held: &[Holding], retired: &BTreeMap<Slot, Id>) -> Result<(
         }
         for (s, a) in g.active.iter().zip(&g.slots) {
             let mut expected = due.remove(s).unwrap_or_default();
-            expected.sort_by_key(|d| (d.by, d.issue));
+            expected.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
             ensure!(expected == a.demands, "wrong holders at gap");
         }
         ensure!(due.is_empty(), "holder without an owner at this gap");
@@ -515,18 +632,24 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
     }
 }
 
-fn ends(file: &File, proof: &Proof, held: &[Holding], retired: &BTreeMap<Slot, Id>) -> Result<()> {
-    let h = &proof.observed;
-    let dates = &proof.loans.instructions;
-    // A receipt can follow completion at the very same instruction.
-    // Of operands consumed together, the last evaluated one supplies
-    // the representative. Every operand still needs a link.
+// A later occurrence of the same lifetime can only prolong a loan
+// when a chain of overlapping demands reaches back to the issue.
+// Scan the beginnings in instruction order and keep the farthest
+// reachable demand. At a shared completion the last operand wins.
+fn connected<'a>(h: &History, held: &'a [Holding]) -> Result<BTreeMap<Id, &'a Holding>> {
+    let mut ordered = held.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|v| (v.start, v.by));
     let mut last = BTreeMap::<Id, &Holding>::new();
-    for v in held {
+    for v in ordered {
         for &issue in &v.issues {
-            let old = last.entry(issue).or_insert(v);
-            if (old.until(h), old.by) < (v.until(h), v.by) {
-                *old = v;
+            if h.shared.returned == Some(issue) {
+                continue;
+            }
+            let reached = last
+                .get(&issue)
+                .map_or((issue, usize::MAX), |old| old.until(h));
+            if (v.start, usize::MAX) <= reached && reached <= v.until(h) {
+                last.insert(issue, v);
             }
         }
     }
@@ -538,8 +661,19 @@ fn ends(file: &File, proof: &Proof, held: &[Holding], retired: &BTreeMap<Slot, I
             .filter(|&&k| Some(k) != h.shared.returned)),
         "loan without a holder"
     );
+    Ok(last)
+}
+
+fn ends(
+    file: &File,
+    proof: &Proof,
+    last: &BTreeMap<Id, &Holding>,
+    retired: &BTreeMap<Slot, Id>,
+) -> Result<()> {
+    let h = &proof.observed;
+    let dates = &proof.loans.instructions;
     let mut expected = Vec::with_capacity(last.len());
-    for (k, v) in last {
+    for (&k, &v) in last {
         let slot = h.shared.loans[&k].owner;
         let (mut point, mut by) = (v.until(h), v.by);
         if let Some(&d) = retired.get(&slot) {
@@ -692,7 +826,9 @@ pub(super) fn verify(
         );
     }
     let mut held = vec![];
-    let locals = names(proof, future, &mut held)?;
+    let required = future.obligations(proof)?;
+    empty_names(proof, future, &required, &mut held)?;
+    let locals = names(proof, future, &required, &mut held)?;
     // A copied element has no named pointer. Date the end on the
     // instruction that reads it after the method returns.
     let mut copies = BTreeSet::new();
@@ -726,11 +862,15 @@ pub(super) fn verify(
                 && copies.insert(call),
             "wrong element consumer"
         );
+        let mut issues = chain(h, issues(h, &Origin::Result(call))?)?
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        issues.extend(required.inputs(h, call)?.keys().copied());
         held.push(Holding {
-            start: call,
+            start: available(h, call),
             end: write,
             by: Holder::Element { call },
-            issues: chain(h, issues(h, &Origin::Result(call))?)?,
+            issues: issues.into_iter().collect(),
             departure: None,
         });
     }
@@ -777,6 +917,37 @@ pub(super) fn verify(
     } else {
         ensure!(h.shared.returned.is_none(), "unpromised mutable loan");
     }
+    // A returned copy can have passed through an installed local.
+    // Check the final read and all region edges back to the input,
+    // even when the HIR arm supplied that local instead of _0.
+    if let Some(output) = locals.get(&0) {
+        if let (Kind::Shared(_), Origin::Parameter(slot), Some(k)) =
+            (&f.result, output.origin, output.operand)
+        {
+            if !output.slice
+                && matches!(
+                    h.events[k].action,
+                    Read {
+                        mode: Mode::Copy,
+                        ..
+                    }
+                )
+            {
+                ensure!(
+                    matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k),
+                    "wrong final reference copy"
+                );
+                let (from, to) = raw
+                    .copied_regions(slot)
+                    .context("wrong region of a returned copy")?;
+                ensure!(
+                    sources(&raw.assumptions, to).contains(&from)
+                        || sources(&raw.assumptions, 0).contains(&from),
+                    "input lifetime too short for return"
+                );
+            }
+        }
+    }
     // The private addresses may include a conversion. Follow them
     // through to _0 even though no loan of the parameter slot is issued.
     for (id, e) in h.events.iter().enumerate() {
@@ -796,8 +967,9 @@ pub(super) fn verify(
             );
         }
     }
-    operands(proof, &locals, &mut held)?;
+    operands(proof, &locals, &required, &mut held)?;
     let retired = retirements(file, f, proof)?;
-    ends(file, proof, &held, &retired)?;
-    gaps(h, &held, &retired)
+    let last = connected(h, &held)?;
+    ends(file, proof, &last, &retired)?;
+    gaps(h, &held, &last, &retired)
 }

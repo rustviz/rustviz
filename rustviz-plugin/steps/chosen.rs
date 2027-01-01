@@ -85,7 +85,7 @@ fn a_second_occurrence_of_the_same_name_has_its_own_edge() {
 }
 
 #[test]
-fn an_input_can_outlive_the_result_and_the_local_case_stays_separate() {
+fn an_input_can_outlive_the_result_and_supply_it_via_a_local() {
     let rows = checked("53/returned_bound");
     copies(&rows[0], &[(1, 4), (2, 4)]);
     assert_eq!(
@@ -93,7 +93,21 @@ fn an_input_can_outlive_the_result_and_the_local_case_stays_separate() {
         json!([[2, 1]])
     );
     assert_eq!(rows[1]["decision"], "Inside");
-    assert_eq!(rows[2]["decision"], "Outside");
-    assert_eq!(rows[2]["written"]["Err"]["reason"], "SecondReference");
-    assert_eq!(rows[2]["lowered"]["Err"]["reason"], "SecondReference");
+    let saved = &rows[2];
+    assert_eq!(saved["decision"], "Inside");
+    let paths = saved["values"]["Ok"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    for (v, path) in paths.iter().enumerate() {
+        let h = &path["value"];
+        let events = &h["events"];
+        assert_eq!(events[4]["source"]["slot"], v + 1);
+        assert_eq!(events[5]["input"], json!({"From": 4}));
+        let saved = &h["shared"]["references"]["5"];
+        assert_eq!(saved["slot"], 3);
+        assert_eq!(saved["origin"], json!({"Parameter": v + 1}));
+        assert_eq!(events[7]["receipt"], 5);
+        assert_eq!(events[8]["op"], "Return");
+        assert_eq!(events[8]["input"], json!({"From": 7}));
+        assert_eq!(h["shared"]["loans"], json!({}));
+    }
 }

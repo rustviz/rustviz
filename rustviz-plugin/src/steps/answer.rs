@@ -23,6 +23,10 @@ pub struct Answer {
     pub demands: Vec<Demand>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub invalid: Option<Loss>,
+    /// This edit fails even though lookup, the actual suppliers
+    /// and all the current restrictions would permit a read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interference: Option<Box<Interference>>,
     pub read: bool,
     pub exclusive: bool,
     /// Copy types use the read question instead.
@@ -32,6 +36,20 @@ pub struct Answer {
     /// and of the permission to replace the reference in the slot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Through>,
+}
+
+/// One witness for the proposed use, common to all its arrivals.
+/// Event numbers here belong to the witness visit. It need not
+/// contain the proposed operation. No conflict means the extended
+/// loan would conflict with the operation itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Interference {
+    pub visit: usize,
+    pub issue: Id,
+    pub owner: Slot,
+    pub through: bool,
+    pub from: usize,
+    pub conflict: Option<(Loss, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -80,6 +98,14 @@ pub enum Holder {
     /// A subscript result used only by the following scalar copy.
     Element {
         call: Id,
+    },
+    /// The slot's lifetime requires this issue through an inclusion
+    /// elsewhere in the function. There need not be a current value.
+    /// A saved operand can outlast its source.
+    Lifetime {
+        slot: Slot,
+        receipt: Option<Id>,
+        argument: Option<(Id, Id)>,
     },
     /// Death of the base can end the *restriction* on it before
     /// a derived reference's last use. No receipt is read here.

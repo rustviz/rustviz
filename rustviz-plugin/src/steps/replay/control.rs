@@ -308,134 +308,62 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
-    // A choice can end in a shared coercion of the entire result.
-    // The arms have delivered their values to the first common local.
-    // A declaration permits just shared reborrows. A separate
-    // assignment must end with the move out of anonymous storage.
-    // In both cases retain the physical join and actual write
-    // point even when one public delivery covers the whole chain.
-    pub(super) fn delivery(
-        &mut self,
-        dst: Local,
-        receipt: Id,
-        assignment: Option<Site>,
-    ) -> Check<()> {
-        let Some(pair) = &self.program.pair else {
-            return if assignment.is_none() {
-                Ok(())
-            } else {
-                Err(Error::Destination)
-            };
-        };
-        if assignment.is_some() != self.outline.vars[pair.holder].uninitialized {
-            return Err(Error::Destination);
-        }
-        // The final local is the call argument, after the delivery.
-        let &[first, ref common @ .., _] = pair.joint.as_slice() else {
-            return Err(Error::Destination);
-        };
-        if first == dst {
-            return if assignment.is_none() && common.is_empty() {
-                Ok(())
-            } else {
-                Err(Error::Destination)
-            };
-        }
-        let [visit] = self.visits.as_slice() else {
-            return Err(Error::Choices);
-        };
-        let [turn] = self.turns.as_mut_slice() else {
-            return Err(Error::Choices);
-        };
-        let e = &self.events[receipt];
-        let Write {
-            target,
-            input: Input::From(issue),
-        } = e.action
-        else {
-            return Err(Error::Destination);
-        };
-        if target.slot != pair.holder
-            || e.arm_value.is_none()
-            || self.named[pair.holder].is_some()
-            || turn.end != receipt
-            || issue + 1 != receipt
-            || !matches!(self.events[issue].action, Borrow { .. })
-            || self.points[issue] > visit.after
-            || !self.open.is_empty()
-        {
-            return Err(Error::Order);
-        }
-        let mut from = first;
-        let mut suffix = common.iter();
-        let mut pending = assignment;
-        // A plain if can close its anonymous bool here. No
-        // named slot or carrier may be closed in the interval.
-        let mut condition = visit.first.checked_sub(1).and_then(|i| {
-            let bb = self.path[i].block;
-            if let T::SwitchInt {
-                discr: Operand::Move(p),
-                ..
-            } = self.body[bb].terminator().kind
-            {
-                p.as_local().filter(|&l| {
-                    self.outline.named(l).is_none() && self.body.local_decls[l].ty.is_bool()
-                })
-            } else {
-                None
-            }
-        });
-        for loc in self
-            .path
-            .get(visit.after..self.points[receipt])
-            .ok_or(Error::Order)?
-        {
-            let stmt = self.body[loc.block]
-                .statements
-                .get(loc.statement_index)
-                .ok_or(Error::Destination)?;
-            if let S::StorageDead(l) = stmt.kind {
-                if assignment.is_some() && condition.take() == Some(l) {
-                    continue;
-                }
-                return Err(Error::Destination);
-            }
-            let S::Assign(a) = &stmt.kind else {
-                return Err(Error::Destination);
-            };
-            let next = a.0.as_local().ok_or(Error::Destination)?;
-            if Some(&next) != suffix.next() {
-                return Err(Error::Destination);
-            }
-            if next == dst && pending.is_some() {
-                let Rvalue::Use(Operand::Move(p)) = a.1 else {
+    // Follow the physical suffix back through private locals. A
+    // declaration has no final move. Each adjustment has its own
+    // reborrow. Only exits and bookkeeping can separate these
+    // transfers. Machine::borrow and operand consumed those exact
+    // locals, and the loan checker accounts for their full regions.
+    pub(super) fn delivery(&self, mut dst: Local, steps: &[outline::Transfer]) -> Check<()> {
+        use outline::Transfer;
+        let mut path = self.path.iter().rev();
+        for step in steps {
+            let (a, span) = loop {
+                let loc = *path.next().ok_or(Error::Destination)?;
+                let bb = &self.body[loc.block];
+                if let Some(stmt) = bb.statements.get(loc.statement_index) {
+                    match &stmt.kind {
+                        S::Assign(a) => break (a, stmt.source_info.span),
+                        S::StorageLive(_) | S::StorageDead(_) => continue,
+                        _ => return Err(Error::Destination),
+                    }
+                } else if !matches!(bb.terminator().kind, T::Drop { .. } | T::Goto { .. }) {
                     return Err(Error::Destination);
-                };
-                if p.as_local() != Some(from)
-                    || Some(site(self.file, stmt.source_info.span)?) != pending.take()
+                }
+            };
+            if a.0.as_local() != Some(dst) {
+                return Err(Error::Destination);
+            }
+            dst = match (step, &a.1) {
+                (Transfer::Move(at), Rvalue::Use(Operand::Move(p)))
+                    if site(self.file, span)? == *at =>
                 {
-                    return Err(Error::Destination);
+                    p.as_local().ok_or(Error::Destination)?
                 }
-            } else {
-                let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = a.1 else {
-                    return Err(Error::Destination);
-                };
-                if p.local != from || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                (Transfer::Reborrow { mutable }, Rvalue::Ref(_, kind, p))
+                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                        && matches!(
+                            (mutable, kind),
+                            (
+                                true,
+                                mir::BorrowKind::Mut {
+                                    kind: mir::MutBorrowKind::Default
+                                }
+                            ) | (false, mir::BorrowKind::Shared)
+                        ) =>
                 {
-                    return Err(Error::Destination);
+                    p.local
                 }
+                _ => return Err(Error::Destination),
+            };
+            if self.outline.named(dst).is_some() {
+                return Err(Error::Destination);
             }
-            from = next;
         }
-        if from != dst || pending.is_some() || suffix.next().is_some() {
-            return Err(Error::Destination);
-        }
-        turn.end = receipt + 1;
         Ok(())
     }
 
     // A selected parameter can reach _0 through a reborrow of
-    // the whole match. The public return still belongs to the arm.
+    // the whole match. The arm supplies the read and the join supplies the reborrow.
     // Keep the physical join and the location of every assignment.
     pub(super) fn return_from_arm(&mut self, id: Id, leaf: Site) -> Check<()> {
         let Return {
@@ -481,12 +409,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                 let S::Assign(a) = &stmt.kind else {
                     return Err(Error::Destination);
                 };
-                let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = a.1 else {
-                    return Err(Error::Destination);
-                };
-                if p.local != from || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
-                {
-                    return Err(Error::Destination);
+                match a.1 {
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
+                        if p.local == from
+                            && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                    {
+                        ()
+                    }
+                    Rvalue::Use(Operand::Copy(p))
+                        if from.index() == source.slot + 1 && p.as_local() == Some(from) =>
+                    {
+                        ()
+                    }
+                    _ => return Err(Error::Destination),
                 }
                 from = a.0.as_local().ok_or(Error::Destination)?;
                 if self.outline.named(from).is_some() {
@@ -496,6 +431,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             if from != mir::RETURN_PLACE {
                 return Err(Error::Destination);
             }
+            // Keep the physical join in the visit. Only the public
+            // attribution of this copy extends the displayed arm.
             turn.end = id + 1;
         }
         Ok(())
@@ -669,100 +606,27 @@ struct Witnesses {
     used: bool,
     installed: bool,
     invalid: bool,
-    // Normally the same written suppliers on every arrival,
-    // though the local event numbers can differ. For two fresh
-    // suppliers we check each case first, then take the union.
-    holders: Option<Vec<Held>>,
+    // Arrivals can demand different loans. From the same prefix,
+    // liveness has already included every continuation.
+    holders: BTreeMap<Vec<usize>, Vec<Held>>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Clone)]
 struct Held {
     issue: Site,
     access: Access,
     by: Keeping,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Clone)]
 enum Keeping {
     Named(Slot),
     Waiting { argument: Site, call: Site },
-}
-
-// On either arm the only possible demand is from the store
-// to the common read of the fresh address. Check the owner as
-// well as the identity of the actual installation on that arm.
-struct Fresh {
-    owner: Slot,
-    saved: Id,
-    read: Id,
-    demand: Demand,
-}
-
-impl Fresh {
-    fn on(pair: &lowered::Pair, h: &History, arm: usize) -> Check<Self> {
-        let [t] = h.turns.as_slice() else {
-            return Err(Error::Choices);
-        };
-        if t.arm != arm || arm >= 2 || h.shared.loans.len() != 1 || h.shared.references.len() != 1 {
-            return Err(Error::Choices);
-        }
-        let (&issue, loan) = h.shared.loans.first_key_value().ok_or(Error::Ownership)?;
-        let (&saved, r) = h
-            .shared
-            .references
-            .first_key_value()
-            .ok_or(Error::Ownership)?;
-        let reads_holder = |e: &Event| {
-            matches!(e.action, Read { source, receipt, .. }
-                if source.slot == pair.holder && receipt == saved)
-        };
-        let read = h
-            .events
-            .iter()
-            .position(reads_holder)
-            .ok_or(Error::Ownership)?;
-        if loan.owner != pair.owners[arm]
-            || r.slot != pair.holder
-            || r.origin != Origin::Issue(issue)
-            || t.start > issue
-            || issue >= saved
-            || saved >= t.end
-            || t.end > read
-        {
-            return Err(Error::Ownership);
-        }
-        Ok(Self {
-            owner: loan.owner,
-            saved,
-            read,
-            demand: Demand {
-                issue,
-                by: Holder::Named {
-                    slot: r.slot,
-                    receipt: saved,
-                },
-            },
-        })
-    }
-
-    fn check(&self, g: &Gap) -> Check<()> {
-        let expected =
-            (self.saved < g.cut && g.cut <= self.read).then_some((self.owner, &self.demand));
-        let actual = g
-            .active
-            .iter()
-            .zip(&g.slots)
-            .flat_map(|(&s, a)| a.demands.iter().map(move |d| (s, d)));
-        if actual.eq(expected) {
-            Ok(())
-        } else {
-            Err(Error::Ownership)
-        }
-    }
+    Lifetime(Slot, Option<Id>, Option<(Id, Id)>),
 }
 
 impl Witnesses {
-    fn holds(&mut self, h: &History, a: &Answer, fresh: bool) -> Check<()> {
+    fn holds(&mut self, h: &History, a: &Answer, prefix: &[usize]) -> Check<()> {
         self.invalid |= a.invalid.is_some();
         let mut all = Vec::new();
         for d in &a.demands {
@@ -783,6 +647,28 @@ impl Witnesses {
                         return Err(Error::Ownership);
                     }
                     Keeping::Named(slot)
+                }
+                Holder::Lifetime {
+                    slot,
+                    receipt,
+                    argument,
+                } => {
+                    if let Some(r) = receipt {
+                        let name = h.shared.references.get(&r).ok_or(Error::Ownership)?;
+                        if name.slot != slot || h.shared.obligations(name.origin).contains(&d.issue)
+                        {
+                            return Err(Error::Ownership);
+                        }
+                    }
+                    if let Some((operand, call)) = argument {
+                        if !matches!(&h.events[call].action,Call{args,..} if args.contains(&Input::From(operand)))
+                            || !matches!(h.events[operand].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
+                            if source.slot==slot && Some(r)==receipt)
+                        {
+                            return Err(Error::Operand);
+                        }
+                    }
+                    Keeping::Lifetime(slot, receipt, argument)
                 }
                 Holder::Argument { operand, call } => {
                     let Call { path, .. } = h.events[call].action else {
@@ -818,14 +704,12 @@ impl Witnesses {
                 by,
             });
         }
-        if fresh {
-            self.holders.get_or_insert_with(Vec::new).extend(all);
-        } else if let Some(expected) = &self.holders {
-            if *expected != all {
-                return Err(Error::Choices);
-            }
-        } else {
-            self.holders = Some(all);
+        if self
+            .holders
+            .insert(prefix.to_vec(), all.clone())
+            .is_some_and(|old| old != all)
+        {
+            return Err(Error::Choices);
         }
         Ok(())
     }
@@ -846,15 +730,13 @@ pub(super) fn join(
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
         }
-        let fresh = program
-            .pair
-            .as_ref()
-            .map(|pair| Fresh::on(pair, h, i))
-            .transpose()?;
         for (g, &cut) in h.gaps.iter().zip(&path.value.cuts) {
-            if let Some(f) = &fresh {
-                f.check(g)?;
-            }
+            let prefix = h
+                .turns
+                .iter()
+                .take_while(|t| t.fork.test.last < g.first)
+                .map(|t| t.arm)
+                .collect::<Vec<_>>();
             let frontier = visits.entry((g.first, g.last)).or_insert_with(|| Frontier {
                 points: BTreeMap::new(),
                 slots: g
@@ -884,7 +766,7 @@ pub(super) fn join(
                 // For a full, unborrowed value only a future use
                 // prevents a take. The waiting inputs are checked
                 // separately and themselves prevent a take.
-                w.holds(h, a, fresh.is_some())?;
+                w.holds(h, a, &prefix)?;
                 w.used |= matches!(a.state, State::Full(_))
                     && a.demands.is_empty()
                     && a.take == Some(false);
@@ -921,7 +803,7 @@ pub(super) fn join(
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 let w = &slots[&slot];
                 let binding = &program.roots[slot];
-                let held = w.holders.as_ref().ok_or(Error::Scope)?;
+                let held = w.holders.values().flatten().collect::<Vec<_>>();
                 let locked = held.iter().any(|x| x.access.kind == BorrowKind::Mutable);
                 a.read = a.hidden_by.is_none() && !w.missing && !locked && !w.invalid;
                 a.exclusive = a.read && binding.mutable && held.is_empty();

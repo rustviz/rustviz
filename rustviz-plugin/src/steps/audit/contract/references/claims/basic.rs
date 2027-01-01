@@ -11,10 +11,34 @@ impl Application<'_> {
             ensure!(readers.is_none(), "unexpected reader at reservation");
             return Ok(());
         };
-        let earlier = readers.as_ref().context("missing readers at reservation")?;
-        let names = receipts
-            .iter()
-            .map(|k| &self.f.bindings[h.shared.references[k].slot].label);
+        let Some(Readers::Present {
+            loans,
+            holders,
+            lifetime,
+        }) = readers
+        else {
+            bail!("missing readers at reservation")
+        };
+        let mut named = BTreeSet::new();
+        let mut names = vec![];
+        let mut linked = false;
+        for d in receipts {
+            let slot = match d.by {
+                Holder::Named { slot, .. } => slot,
+                Holder::Lifetime {
+                    slot,
+                    argument: None,
+                    ..
+                } => {
+                    linked = true;
+                    slot
+                }
+                _ => bail!("unexpected reader at reservation"),
+            };
+            if named.insert(slot) {
+                names.push(&self.f.bindings[slot].label);
+            }
+        }
         // Count earlier intervals covering the reservation, once per
         // distinct issue, even when the pointer has been copied.
         let owner = h.shared.loans[&issue].owner;
@@ -24,7 +48,7 @@ impl Application<'_> {
             .filter(|(k, t)| h.shared.loans[k].owner == owner && **t > (issue, usize::MAX))
             .count();
         ensure!(
-            count > 0 && earlier.loans == count && earlier.holders.iter().eq(names),
+            count > 0 && *loans == count && *lifetime == linked && holders.iter().eq(names),
             "wrong readers at reservation"
         );
         Ok(())

@@ -177,7 +177,10 @@ fn the_last_use_names_this_reference_this_line_and_this_borrow() {
             let Claim::Release { still, .. } = &mut w.claim else {
                 panic!()
             };
-            *still = Some(crate::steps::words::BorrowedPlace::Binding);
+            *still = Some(crate::steps::words::Remaining {
+                place: crate::steps::words::BorrowedPlace::Binding,
+                possible: false,
+            });
         },
         "but a is still borrowed",
         "wrong continuing borrow at end",
@@ -220,7 +223,10 @@ fn a_print_can_end_an_earlier_borrow_and_leave_another_live() {
             let Claim::CallBorrow { still, .. } = &mut w.claim else {
                 panic!()
             };
-            *still = Some(crate::steps::words::BorrowedPlace::Binding);
+            *still = Some(crate::steps::words::Remaining {
+                place: crate::steps::words::BorrowedPlace::Binding,
+                possible: false,
+            });
         },
         "After that, d is still borrowed.",
         "wrong continuing borrow at end",
@@ -261,12 +267,13 @@ fn a_name_a_field_and_a_reservation_have_different_evidence() {
         Fact::Event(4),
         |w| {
             let Claim::CallBorrow {
-                readers: Some(r), ..
+                readers: Some(crate::steps::words::Readers::Present { holders, .. }),
+                ..
             } = &mut w.claim
             else {
                 panic!()
             };
-            r.holders[0] = "v".into();
+            holders[0] = "v".into();
         },
         "while v borrows v",
         "wrong readers at reservation",

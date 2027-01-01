@@ -102,31 +102,27 @@ fn six_different_obstacles_between_two_ordinary_tests() {
 }
 
 #[test]
-fn distinguish_a_second_call_from_a_different_source() {
+fn a_second_call_and_a_different_source_both_have_drawings() {
     examples(
         "49/one_call",
         include_str!("../49/one_call.rs"),
         &[
             ("show", "", ""),
             ("once", "", ""),
-            ("twice", "ChosenUse", "if c { &a } else { &b }"),
-            ("borrow_here", "ChosenLocal", "&b"),
-            ("old", "ExistingReference", "q"),
+            ("twice", "", ""),
+            ("borrow_here", "", ""),
+            ("old", "", ""),
             ("once_more", "", ""),
         ],
     );
 }
 
 #[test]
-fn an_arm_returning_a_reference_links_the_call_on_that_arm() {
+fn a_choice_of_references_from_calls_draws_both_arms() {
     examples(
         "63/optional_print",
         include_str!("../63/optional_print.rs"),
-        &[
-            ("first", "", ""),
-            ("show", "", ""),
-            ("choose", "ChosenResult", "first(&a)"),
-        ],
+        &[("first", "", ""), ("show", "", ""), ("choose", "", "")],
     );
 }
 

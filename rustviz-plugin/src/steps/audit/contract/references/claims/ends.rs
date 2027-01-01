@@ -1,7 +1,7 @@
 //! Check the sentence on each end after grouping, including ends
 //! folded into an argument. Simultaneous ends all leave together.
 use super::*;
-use crate::steps::words::BorrowedPlace;
+use crate::steps::words::{Alternative, BorrowedPlace, Remaining};
 
 impl Application<'_> {
     fn remaining(&self, end: &history::LoanEnd, slot: Slot) -> Result<Option<BorrowedPlace>> {
@@ -44,18 +44,73 @@ impl Application<'_> {
             bail!("no borrow behind end")
         };
         let label = &self.columns[source.slot].label;
+        let qualifier = |t: &history::Turn| {
+            if matches!(t.fork.arms[t.arm].label, history::Label::Case { .. }) {
+                Alternative::Arm
+            } else {
+                Alternative::Branch
+            }
+        };
+        let mut detached = false;
+        if let history::End::Entry { departed, .. } = &end.point {
+            for name in departed {
+                let Some(id) = name.receipt else {
+                    detached = true;
+                    continue;
+                };
+                detached |= !h
+                    .issues(&h.shared.references[&id].origin)?
+                    .iter()
+                    .any(|head| h.paths[head].contains(&end.issue));
+            }
+        }
         let (owner, still) = match (&end.point, &word.claim) {
             (
-                history::End::Entry { departed, .. },
+                history::End::Entry { .. },
+                Claim::Ends {
+                    access,
+                    owner,
+                    still,
+                },
+            ) if detached => {
+                ensure!(*access == kind, "wrong restriction on arrival");
+                (owner, still)
+            }
+            (
+                history::End::Use(history::LastUse {
+                    by: Holder::Lifetime { .. },
+                    ..
+                }),
+                Claim::Ends {
+                    access,
+                    owner,
+                    still,
+                },
+            ) => {
+                ensure!(*access == kind, "wrong lifetime restriction");
+                (owner, still)
+            }
+            (
+                history::End::Entry { departed, turn },
                 Claim::Away {
                     access,
                     names,
+                    here,
                     owner,
                     still,
                 },
             ) => {
                 ensure!(
-                    *access == kind
+                    !detached
+                        && *access == kind
+                        && *here
+                            == departed
+                                .iter()
+                                .any(|d| self.reads_through[d.slot]
+                                    > h.turns[*turn].fork.arms[h.turns[*turn].arm]
+                                        .body
+                                        .map_or(h.turns[*turn].fork.test.last, |b| b.first))
+                                .then(|| qualifier(&h.turns[*turn]))
                         && names
                             .iter()
                             .eq(departed.iter().map(|r| &self.f.bindings[r.slot].label)),
@@ -71,7 +126,7 @@ impl Application<'_> {
                 Claim::Release {
                     last,
                     line,
-                    on_way,
+                    here,
                     access,
                     owner,
                     still,
@@ -81,7 +136,14 @@ impl Application<'_> {
                 ensure!(
                     *last == self.f.bindings[*slot].label
                         && *access == kind
-                        && *on_way == (self.reads_through[*slot] > *line),
+                        && *here
+                            == h.turns
+                                .iter()
+                                .rev()
+                                .find(|t| t.start <= *after
+                                    && *after < t.end
+                                    && self.reads_through[*slot] > *line)
+                                .map(qualifier),
                     "wrong reference at last use"
                 );
                 (owner, still)
@@ -127,7 +189,11 @@ impl Application<'_> {
         };
         ensure!(owner == label, "wrong owner at end");
         ensure!(
-            *still == self.remaining(end, source.slot)?,
+            *still
+                == self.remaining(end, source.slot)?.map(|place| Remaining {
+                    place,
+                    possible: false
+                }),
             "wrong continuing borrow at end"
         );
         Ok(())

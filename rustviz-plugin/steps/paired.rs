@@ -140,7 +140,7 @@ fn a_reference_result_has_distinct_fresh_inputs_and_one_inspection() {
 }
 
 #[test]
-fn fresh_arms_at_a_pattern_and_the_boundary_at_an_older_address() {
+fn fresh_arms_at_a_pattern_and_an_earlier_supplier() {
     let rows = checked("28/at_match");
     both(&rows[0], [2, 1], 8);
     both(&rows[1], [1, 2], 17);
@@ -151,7 +151,7 @@ fn fresh_arms_at_a_pattern_and_the_boundary_at_an_older_address() {
         ledger(&checked("28/fresh_only")),
         [
             ("fresh", "Inside"),
-            ("earlier", "Outside"),
+            ("earlier", "Inside"),
             ("later", "Inside"),
             ("show", "Inside")
         ]
@@ -165,16 +165,17 @@ fn one_empty_holder_receives_a_borrow_at_the_common_assignment() {
     for i in 0..2 {
         let h = &r["values"]["Ok"][i]["value"];
         let end = h["turns"][0]["end"].as_u64().unwrap() as usize;
-        let issue = &h["events"][end - 2];
-        let write = &h["events"][end - 1];
+        let issue = &h["events"][end - 1];
+        let write = &h["events"][end];
         let row = 6 + 2 * i as u64;
         assert_eq!(issue["op"], "Borrow");
         assert_eq!(write["op"], "Write");
-        assert_eq!(write["input"], json!({"From":end-2}));
+        assert_eq!(write["input"], json!({"From":end-1}));
         assert_eq!(write["arm_value"]["first"], row);
         assert_eq!(write["target"]["token"]["first"], 5);
         assert_eq!(write["target"]["slot"], 3);
-        assert_eq!(write["row"], row);
+        assert_eq!(issue["row"], row);
+        assert_eq!(write["row"], 9);
         for line in [5, row] {
             let q = gap(h, line);
             assert_eq!(q[3]["state"], "Empty");
@@ -224,14 +225,14 @@ fn a_move_of_the_other_string_precedes_the_chosen_borrow() {
 }
 
 #[test]
-fn neither_a_previous_borrow_nor_a_previous_write_is_a_first_address() {
+fn a_previous_borrow_differs_from_a_previous_write() {
     let file = checked("31/previous_address");
     assert_eq!(
         ledger(&file),
         [
             ("again", "Outside"),
             ("here", "Inside"),
-            ("earlier", "Outside"),
+            ("earlier", "Inside"),
             ("show", "Inside")
         ]
     );

@@ -574,6 +574,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
                 _ => return Err(bad(i, "argument supplier")),
             }
+            // The saved local can carry a demand on another arrival
+            // even if its present origin has no local borrow.
+            if let Some(all) = self.origins.get(&local) {
+                self.last_operand.record(call, operand, all);
+                if self
+                    .saved
+                    .insert(local, Holder::Argument { operand, call })
+                    .is_some()
+                {
+                    return Err(bad(i, "reused operand"));
+                }
+            }
             let issues = c.origin.issues(&h.shared.results);
             if issues.is_empty() {
                 continue;
@@ -582,15 +594,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 call,
                 issues: issues.to_vec(),
             };
-            if self
-                .saved
-                .insert(local, Holder::Argument { operand, call })
-                .is_some()
-                || h.shared.arguments.insert(operand, pending).is_some()
-            {
+            if h.shared.arguments.insert(operand, pending).is_some() {
                 return Err(bad(i, "reused argument"));
             }
-            self.last_operand.record(call, operand, &c.trail);
             self.evidence.arguments.insert(operand, local.index());
         }
 
