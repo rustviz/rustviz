@@ -5,7 +5,9 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
+type Panels = (String, String, Vec<(usize, u32)>);
+
+pub(super) fn draw(file: &File, scene: &Scene) -> anyhow::Result<Panels> {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -27,14 +29,19 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
         let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
         let content = panel.len();
-        let mut a = Artist {
-            links: &links,
-            out: &mut panel,
-            index: &index,
-            fig,
-            serial: 0,
-        };
-        a.paint();
+        let links = &links;
+        let index = &index;
+        panel = drawing::one(fig.body.owner, move || {
+            let mut a = Artist {
+                links,
+                out: &mut panel,
+                index,
+                fig,
+                serial: 0,
+            };
+            a.paint();
+            Ok(panel)
+        })?;
         let nonempty = panel.len() > content;
         panel.push_str("</g>");
         if nonempty {
@@ -42,7 +49,7 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
         }
     }
     panel.push_str("</svg>");
-    (source, panel, bytes)
+    Ok((source, panel, bytes))
 }
 
 fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
@@ -273,18 +280,28 @@ impl Artist<'_> {
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
         };
         let attrs = match &s.purpose {
-            Purpose::Answer(g) => {
-                self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word))
-            }
+            Purpose::Answer(g) => self.attributes(
+                "line",
+                if g.inline.is_some() {
+                    g.first
+                } else {
+                    g.first - 1
+                },
+                g.last,
+                std::slice::from_ref(&g.word),
+            ),
             Purpose::Scope => {
                 let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
                 self.attributes("scope", site.first, site.last, std::slice::from_ref(word))
             }
-            Purpose::Settled | Purpose::Unsettled => {
-                r#"data-rv-kind="connector" pointer-events="none""#.into()
-            }
+            Purpose::Connection {
+                first, last, word, ..
+            } => self.attributes("connector", *first, *last, std::slice::from_ref(word)),
         };
-        let ink = if matches!(s.purpose, Purpose::Answer(_) | Purpose::Settled) {
+        let ink = if matches!(
+            s.purpose,
+            Purpose::Answer(_) | Purpose::Connection { settled: true, .. }
+        ) {
             format!(r#"data-rv-state="{state}""#)
         } else {
             r#"opacity="0.32""#.into()
@@ -294,13 +311,11 @@ impl Artist<'_> {
             r#"<g {attrs} {who} {ink} stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if !matches!(s.purpose, Purpose::Settled | Purpose::Unsettled) {
-            write!(
-                self.out,
-                r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#
-            )
-            .unwrap();
-        }
+        write!(
+            self.out,
+            r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#
+        )
+        .unwrap();
         if s.brush == Brush::Hidden {
             write!(
                 self.out,

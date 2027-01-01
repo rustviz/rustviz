@@ -50,6 +50,6 @@ The [construction argument](delivery-proof.md) explains why these obligations fi
 
 ## What reaches a reader
 
-Only the verified result can be serialized as a page. An inconsistency at this gate fails the command. The [launcher](../src/steps/selection.rs) stages each candidate privately and selects one after Cargo succeeds. `--write-to-cwd` takes those same SVG strings and reports notices on standard error. There is one drawing implementation.
+Only the verified result can be serialized as a page. On an [internal failure in one drawing](19-errors.md), start a new page without that drawing and check it in full. A failure of the page as a whole still fails the command. The [launcher](../src/steps/selection.rs) stages each candidate privately and selects one after Cargo succeeds. `--write-to-cwd` takes those same SVG strings and reports notices on standard error. There is one drawing implementation.
 
 These are arguments relative to the [pinned compiler and the agreed history](3-instructions.md). The checker shares the file mapping, the presentation vocabulary, the palette and fixed style rules. Separate tests pin [the actual sentences](../src/steps/words.rs) and [the colours of the arrows and drop triangles](page.rs) in all five themes. It verifies the serialized page. It cannot establish the correctness of those shared definitions, of a host's CSS, of fonts or of a browser's hit testing. It assumes ordinary compilation, representable coordinates and sufficient resources. Browser tests exercise the last part of the path separately.

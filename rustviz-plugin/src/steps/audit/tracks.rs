@@ -288,6 +288,38 @@ impl Geometry {
 
     // Never grant a write between the first direct borrow and
     // the last input, even if that input is on another column.
+    pub fn time(&self, id: Id) -> Result<Px> {
+        self.order
+            .get(&(id, usize::MAX, 0))
+            .copied()
+            .with_context(|| format!("undated event {id}"))
+    }
+
+    // Read the two ends of the restriction. A direct payment is
+    // made by the last input. A restriction killed by storage death
+    // reaches precisely the closing dot of its own pointer.
+    pub fn loan(&self, slot: Slot, index: Id, end: &history::LoanEnd) -> Result<(Px, Px)> {
+        let a = self.time(end.issue)?;
+        let (after, rank) = self.releases[index];
+        let b = if let history::Holder::Storage { slot: s, .. } = end.by {
+            ensure!(s == slot, "other pointer closed");
+            *self.closed.get(&s).context("missing storage end")?
+        } else if let Some(&y) = self.order.get(&(after, usize::MAX, rank + 1)) {
+            y
+        } else {
+            let last = after.checked_sub(1).context("impossible call")?;
+            ensure!(
+                self.joined
+                    .get(&last)
+                    .is_some_and(|owners| owners.contains_key(&slot)),
+                "missing release"
+            );
+            self.time(last)?
+        };
+        ensure!(a <= b, "loan running backwards");
+        Ok((a, b))
+    }
+
     pub fn joined_loans(
         &self,
         slot: Slot,
@@ -302,11 +334,9 @@ impl Geometry {
                 .get(&(last, usize::MAX, 0))
                 .context("missing last argument")?;
             ensure!(a <= b, "argument before its borrow");
-            if matches!(
-                states.range(a..b).next_back(),
-                Some((_, Some(Access::ReadWrite)))
-            ) {
-                states.entry(b).or_insert(Some(Access::ReadWrite));
+            // The description can change when the brush does not.
+            if let Some((_, &state)) = states.range(a..b).next_back() {
+                states.entry(b).or_insert(state);
             }
             for (_, state) in states.range_mut(a..b) {
                 ensure!(
@@ -528,12 +558,29 @@ impl Geometry {
         Ok(y)
     }
 
-    pub fn finish(mut self, width: Px, c: &Contract) -> Result<Bounds> {
-        use std::ops::Bound::Excluded;
+    // The two marks adjacent in execution can be far apart on
+    // paper, or share a track. An edit must *separate* its two
+    // sides. At equal cuts compare the bytes of closes and literals.
+    pub fn divides(&self, cut: Id, byte: usize, a: Px, b: Px) -> Result<()> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let key = (cut, byte, usize::MAX);
         ensure!(
-            self.bounds.left >= 12 && self.bounds.right <= width - 12,
-            "clipped diagram"
+            self.order
+                .range(..=key)
+                .next_back()
+                .is_none_or(|(_, &y)| y <= a)
+                && self
+                    .order
+                    .range((Excluded(key), Unbounded))
+                    .next()
+                    .is_none_or(|(_, &y)| b <= y),
+            "inline edit crosses an operation"
         );
+        Ok(())
+    }
+
+    pub fn finish(mut self, c: &Contract) -> Result<Bounds> {
+        use std::ops::Bound::Excluded;
         ensure!(self.pending.is_empty(), "missing sign");
         // Only the final input of a direct construction may share a
         // receipt. A split receipt shares only its own installation

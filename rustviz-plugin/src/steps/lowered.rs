@@ -77,17 +77,16 @@ pub(super) struct Size {
     #[serde(skip)]
     pub(super) loan_cells: usize,
     #[serde(skip)]
-    pub(super) ancestry_cells: usize,
+    pub(super) ancestry_width: usize,
 }
 
 impl Size {
-    pub fn excess(&self) -> Option<(&'static str, usize, usize)> {
+    pub fn excess(&self, inline: usize) -> Option<(&'static str, usize, usize)> {
         // Charge scratch and cleanup even if they have no visible
         // column. Saturation cannot wrap a large input into the lesson.
-        let grid = self
-            .locals
-            .max(1)
-            .saturating_mul(self.locations.max(self.rows));
+        let height = self.locations.max(self.rows.saturating_add(inline));
+        let grid = self.locals.max(1).saturating_mul(height);
+        let ancestry = self.ancestry_width.saturating_mul(height);
         let uses = self
             .occurrences
             .saturating_mul(self.occurrences.max(self.locations));
@@ -96,7 +95,7 @@ impl Size {
             ("uses", uses, 1_200_000),
             ("paths", self.path_cells, 400_000_000),
             ("loans", self.loan_cells, 1_200_000),
-            ("ancestry", self.ancestry_cells, 1_200_000),
+            ("ancestry", ancestry, 1_200_000),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -203,10 +202,7 @@ fn size(
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
-            ancestry_cells: bases
-                .saturating_add(middle)
-                .saturating_mul(carriers)
-                .saturating_mul(locations.max(rows)),
+            ancestry_width: bases.saturating_add(middle).saturating_mul(carriers),
             loan_cells: facts
                 .borrow_set
                 .location_map()
@@ -857,9 +853,19 @@ mod tests {
             occurrences: 400,
             path_cells: 400_000_000,
             loan_cells: 1_200_000,
-            ancestry_cells: 1_200_000,
+            ancestry_width: 400,
         };
-        assert_eq!(exact.excess(), None);
+        assert_eq!(exact.excess(2200), None);
+        assert_eq!(exact.excess(2201), Some(("grid", 1_200_400, 1_200_000)));
+        assert_eq!(
+            exact.excess(usize::MAX),
+            Some(("grid", usize::MAX, 1_200_000))
+        );
+        let narrow = Size { locals: 1, ..exact };
+        assert_eq!(
+            narrow.excess(2201),
+            Some(("ancestry", 1_200_400, 1_200_000))
+        );
         for (s, excess) in [
             (
                 Size {
@@ -898,10 +904,10 @@ mod tests {
             ),
             (
                 Size {
-                    ancestry_cells: 1_200_001,
+                    ancestry_width: 401,
                     ..exact
                 },
-                ("ancestry", 1_200_001, 1_200_000),
+                ("ancestry", 1_203_000, 1_200_000),
             ),
             (
                 Size {
@@ -918,7 +924,7 @@ mod tests {
                 ("uses", usize::MAX, 1_200_000),
             ),
         ] {
-            assert_eq!(s.excess(), Some(excess));
+            assert_eq!(s.excess(0), Some(excess));
         }
     }
 

@@ -480,7 +480,7 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
                             .ends_with(&format!(",{b}"))
                 })
                 .unwrap();
-            let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
+            let start = &xml[part.range().start..part.first_element_child().unwrap().range().end];
             let replacement =
                 format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#);
             (part.range(), replacement)
@@ -1129,7 +1129,7 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
         shortened.code_panel.replace_range(row, "");
         assert!(publish(tcx, &file, &records, shortened).is_err());
         let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
-        file.author.owners.insert(
+        file.listing.author.owners.insert(
             item,
             Decision::Author {
                 line: 35,
@@ -1140,8 +1140,8 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
             .unwrap_err()
             .to_string()
             .contains("author inventory"));
-        file.author.owners.remove(&item);
-        file.author.ends.remove(&46);
+        file.listing.author.owners.remove(&item);
+        file.listing.author.ends.remove(&46);
         assert!(verify(&file).unwrap_err().to_string().contains("directive"));
     });
 }
@@ -1174,14 +1174,14 @@ fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
         publish(tcx, &file, &records, exact).unwrap();
         // Change only the artist's instructions. The links, headers
         // and geometry of each new pair agree with each other.
-        assert!(file.author.skip.remove(&8));
+        assert!(file.listing.author.skip.remove(&8));
         let extra = page::render(&file, &records);
-        file.author.skip.insert(8);
+        file.listing.author.skip.insert(8);
         assert!(extra.timeline_panel.contains("old: String,"));
         assert!(publish(tcx, &file, &records, extra).is_err());
-        file.author.skip.insert(34);
+        file.listing.author.skip.insert(34);
         let missing = page::render(&file, &records);
-        file.author.skip.remove(&34);
+        file.listing.author.skip.remove(&34);
         assert!(!missing.timeline_panel.contains("x₁: i32,"));
         assert!(publish(tcx, &file, &records, missing).is_err());
     });
@@ -1397,15 +1397,11 @@ fn ink(name: &'static str) {
                 }
             }
         }
-        assert_eq!(
-            kinds,
-            BTreeSet::from([
-                ("connector", false),
-                ("connector", true),
-                ("line", false),
-                ("scope", true)
-            ])
-        );
+        let mut expected = BTreeSet::from([("connector", false), ("line", false), ("scope", true)]);
+        if name != "15/lines" {
+            expected.insert(("connector", true));
+        }
+        assert_eq!(kinds, expected);
         publish(tcx, &file, &records, good).unwrap();
     });
 }
@@ -1892,19 +1888,23 @@ fn the_star_belongs_to_the_write_below_the_return() {
         .unwrap();
 
         // Read through b, give back the borrow, write through a.
-        // The same target boxes fit in either order. Move just
-        // the star requirement and test both errors independently.
+        // The first step owes its space to the two dots on b.
+        // The second pays for both the star and the two dots on a.
+        // Remove each obligation in turn and test minimality.
         let (read, write) = (grid.first(29), grid.last(29));
-        let end = read + 22;
+        let end = read + 28;
         assert_eq!(write, end + 28);
         assert!(grid.stars.contains(&read));
-        assert!(grid.stars.insert(end));
+        assert!(!grid.stars.contains(&end));
+        assert!(grid.pairs.remove(&(read, end)));
         assert!(grid
             .complete()
             .unwrap_err()
             .to_string()
             .ends_with("line 29"));
-        grid.stars.remove(&end);
+        grid.pairs.insert((read, end));
+        assert!(grid.pairs.remove(&(end, write)));
+        grid.complete().unwrap();
         assert!(grid.stars.remove(&write));
         assert!(grid
             .complete()
@@ -1977,5 +1977,63 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
             Document::parse(svg).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
         }
+    });
+}
+
+#[test]
+fn only_an_identified_drawing_can_be_omitted() {
+    with_compiler("5/receipts", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let mut log = drawing::Diagnostics::default();
+        let change =
+            |records: &mut [Record], log: &mut drawing::Diagnostics, old: &str, new: &str| {
+                drawing::recover(&file, records, log, |records| {
+                    let mut page = page::render(&file, records);
+                    page.timeline_panel = page.timeline_panel.replace(old, new);
+                    Ok(inspect(&file, records, page, &BTreeMap::new())?.text)
+                })
+            };
+        for (old, new) in [
+            ("data-rv-owner", "wrong-owner"),
+            ("timeline", "wrong-panel"),
+        ] {
+            assert!(change(&mut records, &mut log, old, new).is_err());
+            assert!(log.text.is_empty());
+        }
+
+        // The page says the String is copied, in both versions of
+        // the caption. Rust moves it. Keep the callee and all other
+        // drawings, including the empty group.
+        let good = page::render(&file, &records);
+        assert!(good.timeline_panel.contains("old moves into keep."));
+        let got = change(
+            &mut records,
+            &mut log,
+            "old moves into keep.",
+            "old is copied into keep.",
+        )
+        .unwrap();
+        assert!(
+            log.text.contains("receipts") && log.text.contains("marks.rs:"),
+            "{}",
+            log.text
+        );
+        let result: serde_json::Value = serde_json::from_str(&got).unwrap();
+        let entries = result["inventory"].as_array().unwrap();
+        let drawn: Vec<_> = entries
+            .iter()
+            .filter(|f| f["drawn"] == true)
+            .map(|f| f["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(drawn, ["keep", "borrow", "empty"]);
+        assert_eq!(entries[1]["notice"], "InternalError");
+        assert!(!got.contains("old is copied"));
+        assert!(!got.contains("marks.rs:"));
+
+        let mut bad = page::render(&file, &records);
+        bad.notes.pop();
+        assert!(inspect(&file, &records, bad, &BTreeMap::new()).is_err());
     });
 }

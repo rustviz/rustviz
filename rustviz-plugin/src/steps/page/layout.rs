@@ -56,7 +56,7 @@ impl Row {
         self.bands.len().max(1)
     }
 
-    fn fit(&mut self, index: usize, t: &Track, scope_before: bool) {
+    fn fit(&mut self, index: usize, t: &Track, pair: bool) {
         if index == self.bands.len() {
             self.bands.push(Band::default());
         }
@@ -65,7 +65,7 @@ impl Row {
         // Keep the star close to its own dot even under an
         // arrowhead. This constrains the distance between centres,
         // independently of the room taken by other targets.
-        b.wide_before |= scope_before || star;
+        b.wide_before |= pair || star;
         // Dots and straight paths need six each way. The star
         // reaches up only. A loop includes a wide hit stroke.
         let mut include = |up, down| {
@@ -117,8 +117,12 @@ pub(super) struct At<T> {
 pub(super) enum Purpose {
     Answer(Interval),
     Scope,
-    Settled,
-    Unsettled,
+    Connection {
+        settled: bool,
+        first: usize,
+        last: usize,
+        word: Word,
+    },
 }
 
 pub(super) struct Stroke {
@@ -160,6 +164,9 @@ struct Plan {
 
 #[derive(Default)]
 struct Track {
+    // The next track, even an otherwise empty one, lies across
+    // this inline edit from us.
+    edit_after: Option<usize>,
     closed: bool,
     free_input: bool,
     spans: BTreeMap<usize, usize>,
@@ -313,10 +320,9 @@ impl Track {
             // A receipt can lead a chain but cannot join one in
             // progress. This includes literal writes without arrows.
             crosses(at, at)
-                || self
-                    .dots
-                    .get(&at)
-                    .is_some_and(|old| d.installs || (d.drop.is_some() && old.drop.is_some()))
+                || self.dots.get(&at).is_some_and(|old| {
+                    d.install.is_some() || (d.drop.is_some() && old.drop.is_some())
+                })
         })
     }
 
@@ -391,8 +397,21 @@ impl Plan {
         rows[body.top].header |= right > left;
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
+        // A divider can separate consecutive events. Decide which
+        // pairs must meet before assigning a track to either one.
         let continuations = calls::continuations(&body.moments, history);
-        for (i, mut m) in std::mem::take(&mut body.moments).into_iter().enumerate() {
+        let mut edits = std::mem::take(&mut body.dividers).into_iter().peekable();
+        let mut moments = std::mem::take(&mut body.moments).into_iter();
+        for i in 0..=moments.len() {
+            while let Some(edit) = edits.next_if(|d| d.before == i) {
+                let tracks = bands.entry(edit.row).or_default();
+                if tracks.is_empty() {
+                    tracks.push(Track::default());
+                }
+                tracks.last_mut().unwrap().edit_after = Some(edit.byte);
+                tracks.push(Track::default());
+            }
+            let Some(mut m) = moments.next() else { break };
             let single = m.construction();
             let edge = extras.entry(m.row).or_insert(end);
             let continuation = continuations.contains(&i);
@@ -403,35 +422,27 @@ impl Plan {
                 Route::new(a, &x, edge, continuation)
             });
             let tracks = bands.entry(m.row).or_default();
-            if tracks
-                .last()
-                .is_none_or(|t| single || t.busy(&m.dots, route.as_ref(), &x))
-            {
+            if tracks.last().is_none_or(|t| {
+                (!t.dots.is_empty() || !t.arrows.is_empty() || !t.signs.is_empty())
+                    && (single || t.busy(&m.dots, route.as_ref(), &x))
+            }) {
                 debug_assert!(!continuation);
-                tracks.push(Track {
-                    closed: single,
-                    ..Track::default()
-                });
+                tracks.push(Track::default());
             }
-            tracks
-                .last_mut()
-                .unwrap()
-                .add(m.dots, route, m.signs, &x, edge);
+            let track = tracks.last_mut().unwrap();
+            track.closed |= single;
+            track.add(m.dots, route, m.signs, &x, edge);
             right = right.max(*edge);
         }
         for (&row, tracks) in &bands {
             for (index, t) in tracks.iter().enumerate() {
-                // A faded scope explanation between consecutive dots
-                // should leave 16 px to point at after both radii.
-                let scope = index > 0
-                    && t.dots.iter().any(|(x, d)| {
-                        tracks[index - 1].dots.contains_key(x)
-                            && body.columns[d.slot]
-                                .scope
-                                .as_ref()
-                                .is_some_and(|(decl, _)| row < decl.last)
-                    });
-                rows[row].fit(index, t, scope);
+                // Leave at least 16 px of each new target clear of
+                // a pair of consecutive dots on the same column.
+                let pair = index > 0
+                    && t.dots
+                        .keys()
+                        .any(|x| tracks[index - 1].dots.contains_key(x));
+                rows[row].fit(index, t, pair);
             }
         }
         (
@@ -454,9 +465,14 @@ impl Plan {
             signs: vec![],
             lines: vec![],
         };
+        let mut edits = BTreeMap::new();
         for (row, tracks) in self.rows {
             for (index, t) in tracks.into_iter().enumerate() {
                 let y = rows[row].first + rows[row].bands[index].offset;
+                if let Some(byte) = t.edit_after {
+                    let next = rows[row].first + rows[row].bands[index + 1].offset;
+                    edits.insert(byte, (y, next));
+                }
                 for (x, item) in t.dots {
                     fig.dots.push(At { x, y, row, item });
                 }
@@ -473,8 +489,53 @@ impl Plan {
                 }
             }
         }
-        fig.connect(rows);
+        fig.connect(rows, &edits);
         fig
+    }
+}
+
+impl Inside {
+    // A whole version lives from its own installation to the next
+    // take or replacement. Restrictions are shorter overlays. Use a
+    // single loan that actually covers the segment, preferring the
+    // one excluding other writes even in the presence of readers.
+    fn word(
+        &self,
+        dates: &BTreeMap<Fact, usize>,
+        rows: &[Row],
+        start: usize,
+        end: usize,
+        invalid: usize,
+    ) -> Word {
+        if let Some((row, word)) = &self.leaving {
+            if rows[*row].last <= start {
+                return word.clone();
+            }
+        }
+        if invalid <= start {
+            return self.conflict.clone().expect("checked loss");
+        }
+        if let Some(l) = self
+            .loans
+            .iter()
+            .filter(|l| dates[&Fact::Event(l.issue)] <= start && end <= dates[&l.end])
+            .max_by_key(|l| (l.priority, l.issue))
+        {
+            return l.word.clone();
+        }
+        let i = self
+            .revisions
+            .partition_point(|v| dates[&Fact::Event(v.event)] <= start);
+        if i == 0 {
+            return self.initial.clone().expect("fresh result or temporary");
+        }
+        let v = &self.revisions[i - 1];
+        if let Some((row, word)) = &v.early {
+            if start < rows[*row].first {
+                return word.clone();
+            }
+        }
+        v.word.clone()
     }
 }
 
@@ -485,7 +546,21 @@ impl Figure {
     // those that have happened. A receipt may
     // precede the end of its let, in which case stop the scope
     // explanation at the first track of the last row.
-    fn connect(&mut self, rows: &[Row]) {
+    fn connect(&mut self, rows: &[Row], edits: &BTreeMap<usize, (usize, usize)>) {
+        // Locate the phase containing a terminator. Intervening
+        // statements can make the phase narrower than the row.
+        let phase = |site: Site| {
+            let r = &rows[site.last];
+            let first = edits
+                .range(..site.end)
+                .next_back()
+                .map_or(r.first, |(_, &(_, b))| r.first.max(b));
+            let last = edits
+                .range(site.end..)
+                .next()
+                .map_or(r.last, |(_, &(a, _))| r.last.min(a));
+            (first, last)
+        };
         let mut next: Vec<_> = std::mem::take(&mut self.body.intervals)
             .into_iter()
             .map(|v| v.into_iter().peekable())
@@ -494,7 +569,10 @@ impl Figure {
         let mut first = vec![usize::MAX; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
-            first[slot] = first[slot].min(dot.row);
+            first[slot] = first[slot].min(dot.y);
+            if let Some(k) = dot.item.install {
+                dates.insert(Fact::Event(k), dot.y);
+            }
             // The triangle dates the drop even when the single
             // receipt caption also describes the arriving value.
             if let Some(id) = dot.item.drop {
@@ -509,8 +587,8 @@ impl Figure {
             }
         }
         // A semicolon or brace can change the selected binding without
-        // a dot on this column. Only its row is known. Stop on both
-        // edges, even if the spelling is lost and regained on one row.
+        // a dot on this column. Stop on both sides of the phase
+        // containing the change, even if the spelling is restored.
         let mut switches: Vec<_> = self
             .body
             .columns
@@ -518,19 +596,21 @@ impl Figure {
             .zip(first)
             .map(|(col, first)| {
                 let mut changes = BTreeMap::new();
-                let mut switch = |row: usize, hide| {
-                    changes.insert(rows[row].first, false);
-                    changes.insert(rows[row].last, hide);
+                let mut switch = |site, hide| {
+                    let (first, last) = phase(site);
+                    changes.insert(first, false);
+                    changes.insert(last, hide);
                 };
                 if let Some((decl, _)) = &col.scope {
-                    if first < decl.last {
-                        switch(decl.last, false);
+                    if first < phase(*decl).0 {
+                        switch(*decl, false);
                     }
                 }
                 // On one row a temporary shadow ends before a
                 // permanent one starts.
-                col.hidden
-                    .sort_unstable_by_key(|&(start, end)| (start, end.unwrap_or(usize::MAX)));
+                col.hidden.sort_unstable_by_key(|&(start, end)| {
+                    (start.end, end.map_or(usize::MAX, |s| s.end))
+                });
                 for &(start, end) in &col.hidden {
                     switch(start, true);
                     if let Some(row) = end {
@@ -563,7 +643,8 @@ impl Figure {
         // the direct borrow, even on another column.
         let mut returns = vec![std::collections::BTreeSet::new(); self.x.len()];
         for route in &self.arrows {
-            for &s in &route.item.arrow.returns {
+            for &(s, k) in &route.item.arrow.returns {
+                dates.insert(Fact::Release(k), route.y);
                 returns[s].insert(route.y);
             }
         }
@@ -584,7 +665,7 @@ impl Figure {
                 let scope_end = self.body.columns[slot]
                     .scope
                     .as_ref()
-                    .map_or(0, |(decl, _)| rows[decl.last].first);
+                    .map_or(0, |(decl, _)| phase(*decl).0);
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
@@ -595,6 +676,13 @@ impl Figure {
                         // Look for changes on both sides. The end of an
                         // answer can cut the stroke without changing it.
                         let mut below = points.peek().map_or(dot.y, |&(at, _)| at.min(dot.y));
+                        if let Some(y) = wait {
+                            if y <= start {
+                                above = above.max(y);
+                            } else {
+                                below = below.min(y);
+                            }
+                        }
                         let paint = if invalid <= start {
                             above = above.max(invalid);
                             Brush::Missing
@@ -602,10 +690,7 @@ impl Figure {
                             below = below.min(invalid);
                             if hidden[slot] && brush != Brush::Missing {
                                 Brush::Hidden
-                            } else if let Some(y) =
-                                wait.filter(|&y| start < y && brush == Brush::Full)
-                            {
-                                below = below.min(y);
+                            } else if wait.is_some_and(|y| start < y && brush == Brush::Full) {
                                 Brush::Double
                             } else {
                                 brush
@@ -624,16 +709,24 @@ impl Figure {
                             let last = rows[rows.partition_point(|r| r.last < above)].last;
                             let at = start.max(last);
                             let next = doubts[slot].partition_point(|&(_, end)| end <= at);
-                            match doubts[slot].get(next) {
-                                _ if below <= last => Purpose::Unsettled,
+                            let settled = match doubts[slot].get(next) {
+                                _ if below <= last => false,
                                 Some(&(from, to)) if from <= at => {
                                     bottom = bottom.min(to);
-                                    Purpose::Unsettled
+                                    false
                                 }
                                 next => {
                                     bottom = next.map_or(bottom, |&(from, _)| bottom.min(from));
-                                    Purpose::Settled
+                                    true
                                 }
+                            };
+                            Purpose::Connection {
+                                settled,
+                                first: rows.partition_point(|r| r.last < start),
+                                last: rows.partition_point(|r| r.last < bottom),
+                                word: self.body.columns[slot]
+                                    .inside
+                                    .word(&dates, rows, start, bottom, invalid),
                             }
                         };
                         self.lines.push(Stroke {
@@ -646,13 +739,13 @@ impl Figure {
                         start = bottom;
                     }
                 };
-                while next[slot]
-                    .peek()
-                    .is_some_and(|g| rows[g.last].first <= dot.y)
-                {
+                let span = |g: &Interval| match g.inline {
+                    Some(p) => edits[&p],
+                    None => (rows[g.first - 1].last, rows[g.last].first),
+                };
+                while next[slot].peek().is_some_and(|g| span(g).1 <= dot.y) {
                     let gap = next[slot].next().unwrap();
-                    let begin = rows[gap.first - 1].last;
-                    let end = rows[gap.last].first;
+                    let (begin, end) = span(&gap);
                     stroke(begin, None);
                     stroke(end, Some(gap));
                 }
@@ -664,7 +757,7 @@ impl Figure {
     }
 }
 
-pub(super) fn place(file: &File, bodies: Vec<(Body, &History)>) -> Scene {
+pub(super) fn place(file: &File, bodies: Vec<(Body, &History)>) -> anyhow::Result<Scene> {
     let mut width = 128;
     let mut rows: Vec<_> = (0..=file.lines.len()).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
@@ -680,7 +773,11 @@ pub(super) fn place(file: &File, bodies: Vec<(Body, &History)>) -> Scene {
         }
         let left = occupied.last().map_or(MARGIN, |&(_, right)| right);
         let last = body.bottom;
-        let (plan, right) = Plan::build(body, h, &mut rows, left);
+        let (plan, right, placed) = drawing::one(body.owner, move || {
+            let (plan, right) = Plan::build(body, h, &mut rows, left);
+            Ok((plan, right, rows))
+        })?;
+        rows = placed;
         occupied.push((last, right));
         width = width.max(right + MARGIN);
         plans.push(plan);
@@ -700,11 +797,14 @@ pub(super) fn place(file: &File, bodies: Vec<(Body, &History)>) -> Scene {
         row.last = row.first + 2 * half;
         previous = Some((row.last, half));
     }
-    let figures = plans.into_iter().map(|p| p.finish(&rows)).collect();
-    Scene {
+    let figures = plans
+        .into_iter()
+        .map(|p| drawing::one(p.body.owner, || Ok(p.finish(&rows))))
+        .collect::<anyhow::Result<_>>()?;
+    Ok(Scene {
         rows,
         figures,
         width,
         height: previous.map_or(50, |(last, _)| last + 30),
-    }
+    })
 }

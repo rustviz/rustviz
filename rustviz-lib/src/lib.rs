@@ -496,6 +496,8 @@ pub enum Decision {
     Author { line: usize, hidden: bool },
     Outside,
     Unchecked,
+    /// RustViz failed while drawing or checking this function.
+    InternalError,
     Crowded { line: usize, transfers: usize, limit: usize },
     TooLarge { dimension: String, measured: usize, limit: usize },
 }
@@ -521,6 +523,7 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+    InternalError,
 }
 
 /// A rendered RustViz visualization: the code panel, the timeline
@@ -538,9 +541,16 @@ pub struct Rustviz {
     notes: Vec<String>,
     inventory: Vec<Function>,
     author_warnings: Vec<(usize, String)>,
+    internal_errors: Vec<(usize, String)>,
 }
 
 impl Rustviz {
+    /// Failures of individual drawings, by physical source line. These
+    /// come from the plugin's stderr and belong in the host's build log.
+    pub fn internal_errors(&self) -> &[(usize, String)] {
+        &self.internal_errors
+    }
+
     /// Advice on ineffective directives, by physical source line.
     /// Build tools can add the author's filename. These messages
     /// belong in the build output, outside the student's page.
@@ -577,7 +587,7 @@ impl Rustviz {
                 ))));
             }
         };
-        parse_output(&raw)
+        read_page(raw)
     }
 
     /// Run the local backend with an already selected plugin command.
@@ -591,7 +601,7 @@ impl Rustviz {
             local_compile_timeout(),
             &AtomicBool::new(false),
         )?;
-        parse_output(&raw)
+        read_page(raw)
     }
 
     /// SVG markup for the code panel — the source listing with
@@ -642,7 +652,7 @@ fn runner_backend() -> Result<String, Box<dyn Error>> {
 /// Docker path (local dev; formerly Fly production): spawn a sandboxed container,
 /// pipe the user's source on stdin, capture stdout. Container flags must be
 /// kept in sync with the guarantees described in playground/SECURITY.md.
-fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Output, Box<dyn Error>> {
     let image = env::var("RV_RUNNER_IMAGE").unwrap_or_else(|_| DEFAULT_RUNNER_IMAGE.to_string());
     let mut cmd = Command::new("docker");
     cmd.args([
@@ -650,6 +660,7 @@ fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn
         "--rm",
         "-i",
         "--network=none",
+        "--env=RUSTVIZ_STRICT",
         "--read-only",
         "--memory=512m",
         "--memory-swap=512m",
@@ -680,7 +691,7 @@ fn run_docker(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn
 ///
 /// Fails closed: an unset or empty `RV_SANDBOX_CMD` is a configuration
 /// error, never "run unsandboxed".
-fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_sandbox(code_str: &str, cancelled: &AtomicBool) -> Result<Output, Box<dyn Error>> {
     let prefix = env::var("RV_SANDBOX_CMD").unwrap_or_default();
     let mut argv = prefix.split_whitespace();
     let program = argv.next().ok_or_else(|| {
@@ -706,7 +717,7 @@ fn run_sandboxed(
     code_str: &str,
     what: &str,
     cancelled: &AtomicBool,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+) -> Result<Output, Box<dyn Error>> {
     cmd.arg(MAX_STREAM_BYTES.to_string());
     let output = run_with_deadline(cmd, code_str, RUNNER_TIMEOUT, MAX_STREAM_BYTES, Some(what), cancelled)?;
     // Some launchers report success even on failure of the program.
@@ -718,7 +729,7 @@ fn run_sandboxed(
         }
         return Err(Box::new(classify_failure(&stderr)));
     }
-    Ok(output.stdout)
+    Ok(output)
 }
 
 /// Drain even after overflow so the child can finish. Never hand out
@@ -852,7 +863,7 @@ fn kill_process_group(child: &std::process::Child) {
 
 /// Run the local plugin against a temporary crate. Proc macros in user
 /// code execute with the same permissions as the host process.
-fn run_local(code_str: &str, cancelled: &AtomicBool) -> Result<Vec<u8>, Box<dyn Error>> {
+fn run_local(code_str: &str, cancelled: &AtomicBool) -> Result<Output, Box<dyn Error>> {
     run_local_in(tempdir()?, code_str, plugin_command, local_compile_timeout(), cancelled)
 }
 
@@ -862,9 +873,9 @@ fn run_local_in(
     plugin: impl FnOnce(&Path) -> Command,
     timeout: Duration,
     cancelled: &AtomicBool,
-) -> Result<Vec<u8>, Box<dyn Error>> {
+) -> Result<Output, Box<dyn Error>> {
     let root = tempdir.path();
-    let result = (|| -> Result<Vec<u8>, Box<dyn Error>> {
+    let result = (|| -> Result<Output, Box<dyn Error>> {
         let cwd = prepare_local_crate(root, code_str)?;
         // Trusted local callers can render figures larger than the
         // sandbox output limit.
@@ -873,7 +884,7 @@ fn run_local_in(
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(Box::new(classify_failure(&stderr)));
         }
-        Ok(output.stdout)
+        Ok(output)
     })();
     let path = root.display().to_string();
     match (result, tempdir.close()) {
@@ -941,6 +952,23 @@ struct PluginOutput {
     author_warnings: Vec<(usize, String)>,
 }
 
+// Both local and sandboxed hosts have a snippet, not a file named
+// src/lib.rs. Keep only the plugin's own lines for omitted drawings.
+// The inventory alone determines whether a drawing was omitted.
+fn read_page(output: Output) -> Result<Rustviz, Box<dyn Error>> {
+    let mut page = parse_output(&output.stdout)?;
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        let Some((row, why)) = line.strip_prefix("rustviz: snippet:").and_then(|s| s.split_once(": ")) else {
+            continue;
+        };
+        let Ok(row) = row.parse::<usize>() else { continue };
+        if page.inventory.iter().any(|f| f.heading.first == row && f.decision == Decision::InternalError) {
+            page.internal_errors.push((row, why.into()));
+        }
+    }
+    Ok(page)
+}
+
 fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
     if stdout.iter().all(u8::is_ascii_whitespace) {
         // Not a version mismatch (an old plugin prints something): cargo
@@ -966,6 +994,7 @@ fn parse_output(stdout: &[u8]) -> Result<Rustviz, Box<dyn Error>> {
         notes: out.notes,
         inventory: out.inventory,
         author_warnings: out.author_warnings,
+        internal_errors: Vec::new(),
     })
 }
 
@@ -1016,6 +1045,33 @@ mod tests {
         assert_eq!(f.decision, Decision::Inside);
         assert!(!f.drawn);
         assert_eq!(f.notice, Some(Notice::Unchecked));
+    }
+
+    #[test]
+    fn snippet_diagnostics_have_original_rows_and_do_not_enter_the_notice() {
+        let note = "Not drawn because of an error in RustViz: `lend`.";
+        let page = serde_json::json!({
+            "code_panel": "<svg/>", "timeline_panel": "<svg/>", "height": 42,
+            "notes": [note],
+            "inventory": [{
+                "owner": 3, "name": "lend", "decision": "InternalError", "drawn": false,
+                "notice": "InternalError", "heading": {"first": 4, "last": 4, "start": 9, "end": 16}
+            }]
+        });
+        let detail = "couldn't draw lend (internal error at steps/page/svg/mod.rs:45: missing label).";
+        let output = Output {
+            status: Default::default(),
+            stdout: page.to_string().into_bytes(),
+            stderr: format!("warning: unused\nrustviz: snippet:2: other\nrustviz: snippet:4: {detail}\n").into_bytes(),
+        };
+        let received = read_page(output).unwrap();
+        assert_eq!(received.notes(), &[note]);
+        assert_eq!(received.internal_errors(), &[(4, detail.to_owned())]);
+        let strict = classify_failure(&format!(
+            "error: {UNSUPPORTED_PREFIX}RustViz couldn’t verify this page (internal error at steps/page/svg/mod.rs:45: missing label). Please report it.\nerror: could not compile due to 1 previous error"
+        ));
+        assert_eq!(strict.kind(), ErrorKind::Unsupported);
+        assert!(strict.to_string().contains("internal error at steps/page/svg/mod.rs:45"));
     }
 
     #[test]
@@ -1100,7 +1156,7 @@ mod tests {
                     let error = result.unwrap_err();
                     assert_eq!(error_kind(error.as_ref()), kind, "{error}");
                 }
-                None => assert_eq!(result.unwrap(), b"result"),
+                None => assert_eq!(result.unwrap().stdout, b"result"),
             }
             assert!(!root.exists(), "render left {} behind", root.display());
         }

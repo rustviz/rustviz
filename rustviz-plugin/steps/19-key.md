@@ -33,8 +33,9 @@ Copying a value leaves it there. Apply the four line rows at
 a break where a statement can be added. As in [2](2-values.md),
 finish a tail of type `()` with a semicolon before inserting the
 statement. By the [partition of the strokes](delivery-proof.md),
-each such answer has full ink and a hover. Within an expression
-even a full join can have no hover, as on p above line 8 of
+each such answer has full ink and a hover. Every [join](19-strokes.md) has a hover too. Within an
+expression it gives a fact without offering an edit. This holds
+even where the join has full ink, as on p above line 8 of
 [through](18/store_tracks.rs). A faded stroke gives no permission
 information. It can still locate a declaration's semicolon.
 
@@ -44,8 +45,7 @@ and again just above 143. Between the two, the dashes above 141
 are at full strength. The first argument of keep has taken the
 String and the assignment has yet to restore it. Neither nearby
 answer applies. The [test](page.rs) tries a use there on both
-sides of the line break. The two rows that mention a line's hover
-promise it only where a statement can be added.
+sides of the line break. The two rows that mention a line's hover promise the edit explanation only where a statement can be added.
 
 At a break take the [reader's derivation](../src/steps/audit/contract/basis/permissions.rs)
 of the contents and the restrictions still needed. Call a value

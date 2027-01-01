@@ -629,6 +629,19 @@ for (const sig of [{ gpc: true }, { dnt: true }]) {
   assert.equal(evb.props.state, 'full_privilege');
   assert.equal(evb.props.line_end, 7);
   assert.equal(evb.props.event_kind, undefined);
+  for (const kind of ['line', 'connector', 'scope']) {
+    const stroke = new FakeEl('g', ['tooltip-trigger']);
+    stroke.appendChild(new FakeEl('polyline'));
+    Object.assign(stroke.attrs, { 'data-rv-id': 'b3m7', 'data-rv-kind': kind,
+                                  'data-rv-line': '4', 'data-rv-line-end': '4' });
+    t(env).tooltipHover('ex2', stroke, 1763370005200, 1763370005300);
+    const item = q(env).filter((e: any) => e.event === 'tooltip_dwell').pop();
+    assert.deepEqual(item.props, {
+      figure_id: '0123456789abcdef', element_id: 'b3m7', element_kind: 'line',
+      enter_ts: 1763370005200, leave_ts: 1763370005300, dwell_ms: 100,
+      line: 4, line_end: 4,
+    });
+  }
   // a hover that never moved (no start time) is still logged, as 0 ms
   const arrow = new FakeEl('polyline', ['tooltip-trigger']);
   t(env).tooltipHover('ex2', arrow, null, 1763370004000);

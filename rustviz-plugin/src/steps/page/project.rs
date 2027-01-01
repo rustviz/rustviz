@@ -49,7 +49,13 @@ impl Groups {
     fn fact(&self, h: &History, f: Fact) -> usize {
         use Fact::*;
         match f {
-            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
+            Heading(s)
+            | Fixed(s)
+            | Scope(s)
+            | End(s)
+            | Gap(_, s)
+            | Between(s, _)
+            | Departure(s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
                 self.events + i
             }
@@ -128,7 +134,7 @@ impl Groups {
                     // even if no visible binding keeps either value.
                     self.join(at, self.fixed);
                 }
-                for &s in &a.returns {
+                for &(s, _) in &a.returns {
                     self.join(at, s);
                 }
                 self.word(h, at, &a.word);

@@ -91,6 +91,15 @@ whole component, including every input to either call. Thus
 restriction can neither remove a competing input nor create
 adjacency.
 
+[An edit on the same row](19-strokes.md) can intervene with no
+intervening operation. Assign the arrow to the supplier's side
+of that edit. Require a fresh sign on the other side even for a
+chain. On line 41 of [strokes](19/strokes.rs) it is the result
+of pass that must lie below the two edits. On line 42 it is an
+input to pass that must lie above the edit. The dates of the
+two calls alone would leave both readings open. Measure each
+shaft before checking the ends of the strokes.
+
 The single input condition alone would not suffice. On line 9
 of [arrivals](19/arrivals.rs) sharing the ƒ next to s would pull
 the second pair to the left of Ada's. An outgoing result to a
@@ -170,7 +179,9 @@ disconnected pairs by receiving call, count arguments with no
 arrow, identify a repeated spelling or order two independent
 column inputs. Read the underlined occurrences for these questions.
 The x coordinate of a result beside a variable says nothing about
-when the arguments were delivered.
+when the arguments were delivered. Colour is a cue. The twelve
+colours cycle with the event number, including events with no ƒ.
+Even two calls on a row can therefore share one colour.
 
 ## At a later path split
 

@@ -65,6 +65,7 @@ pub fn command_at(plugin: &Path) -> Command {
     add_toolchain_libs(&mut cmd);
     // rustc_plugin expects Cargo's external-subcommand argv.
     cmd.arg("rv-plugin")
+        .env("RUSTVIZ_STRICT", "1")
         .env_remove("CARGO_TARGET_DIR")
         .env_remove("CARGO_BUILD_TARGET_DIR")
         .env_remove("CARGO_BUILD_BUILD_DIR");

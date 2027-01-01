@@ -97,6 +97,7 @@ pub(super) fn write(
     args: &RVPluginArgs,
     file: &File,
     text: String,
+    mut warnings: String,
 ) -> io::Result<()> {
     let source = file.path.as_deref();
     let save = if args.write_to_cwd {
@@ -108,7 +109,6 @@ pub(super) fn write(
     };
     // Standalone hosts know the author's actual filename. For
     // Cargo, stage diagnostics with the one target that may answer.
-    let mut warnings = String::new();
     if !args.snippet && text.starts_with('{') && !file.author.ends.is_empty() {
         #[derive(serde::Deserialize)]
         struct Feedback {

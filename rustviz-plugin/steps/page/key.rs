@@ -67,7 +67,7 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             mark.attribute("data-rv-state").unwrap()
         }
         // Where its state is settled a join looks like an answer. The
-        // page check decides where. Only an answer promises a hover.
+        // page check decides where. Only a line answers an edit.
         "connector" if !mark.has_attribute("opacity") => mark.attribute("data-rv-state").unwrap(),
         "scope" | "connector" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
@@ -790,6 +790,12 @@ fn full_ink_inside_a_call_cannot_repeat_either_neighbouring_answer() {
     // a_join_keeps_its_ink_exactly_where_rustc_agrees tries the edits.
     let full = ("full_privilege", Some("name owns a String."));
     assert_eq!(above(139), full);
-    assert_eq!(above(141), ("full_privilege_uninit", None));
+    assert_eq!(
+        above(141),
+        (
+            "full_privilege_uninit",
+            Some("name moved into keep on L140. It has no value here.")
+        )
+    );
     assert_eq!(above(143), full);
 }

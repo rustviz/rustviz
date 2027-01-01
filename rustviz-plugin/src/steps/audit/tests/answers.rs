@@ -313,3 +313,108 @@ fn the_name_beside_a_pointer_must_name_the_object_it_reaches() {
         "sentence contradicts the answer",
     );
 }
+
+#[test]
+fn even_identical_answers_belong_to_one_statement_boundary() {
+    reject(
+        "19/strokes",
+        "same_cut",
+        |h| {
+            let mut inline = h.gaps.iter_mut().filter(|g| g.inline.is_some());
+            let left = inline.next().unwrap();
+            let right = inline.next().unwrap();
+            assert_eq!((left.cut, &left.slots), (right.cut, &right.slots));
+            assert_ne!(left.inline, right.inline);
+            std::mem::swap(&mut left.inline, &mut right.inline);
+        },
+        "wrong permissions at break",
+        None,
+    );
+    reject(
+        "4/order",
+        "swap",
+        |h| {
+            let i = h.gaps.iter().position(|g| g.inline.is_some()).unwrap();
+            h.gaps.remove(i);
+        },
+        "missing or extra statement break",
+        Some("t owns a String"),
+    );
+}
+
+#[test]
+fn a_value_restored_below_a_stroke_does_not_pay_for_its_hover() {
+    with_compiler("4/order", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let m = doc
+            .descendants()
+            .find(|n| {
+                n.attribute("data-rv-kind") == Some("connector")
+                    && n.attribute("data-rv-label") == Some("x")
+                    && n.attribute("data-rv-line") == Some("26")
+            })
+            .unwrap();
+        let text = m.attribute("data-tooltip-text").unwrap();
+        assert_eq!(text, "x moved into keep on L26. It has no value here.");
+        let group = &xml[m.range()];
+        let reject = |bad: &str, why: &str| {
+            let mut p = draft();
+            assert_ne!(bad, group);
+            p.timeline_panel.replace_range(m.range(), bad);
+            Document::parse(&p.timeline_panel).unwrap();
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(format!("{err:#}").contains(why), "{err:#}");
+        };
+        // Both the title and the structured sentence agree.
+        reject(&group.replace(text, "x owns a String."), "wrong sentence");
+        reject(&group.replace(text, "You can read x."), "wrong sentence");
+        reject(&group.replace("Between", "Gap"), "wrong fact");
+        reject(&group.replace("tooltip-trigger", ""), "class");
+        reject(
+            &group.replace("stroke-width=\"13\"", "stroke-width=\"1\""),
+            "lines of column",
+        );
+        reject(
+            &group.replace("data-rv-line-end=\"26\"", "data-rv-line-end=\"27\""),
+            "lines of column",
+        );
+    });
+}
+
+#[test]
+fn two_identical_sentences_on_one_row_cannot_trade_evidence() {
+    with_compiler("19/strokes", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let xml = &p.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let lines: Vec<_> = doc
+            .descendants()
+            .filter(|n| {
+                n.attribute("data-rv-kind") == Some("line")
+                    && n.attribute("data-rv-line") == Some("17")
+                    && n.attribute("data-rv-line-end") == Some("17")
+            })
+            .collect();
+        let [l, r] = lines[..] else {
+            panic!("two inline edits")
+        };
+        assert_eq!(
+            l.attribute("data-tooltip-text"),
+            r.attribute("data-tooltip-text")
+        );
+        let a = l.attribute_node("data-rv-details").unwrap().range();
+        let b = r.attribute_node("data-rv-details").unwrap().range();
+        let other = xml[b].to_owned();
+        assert_ne!(&xml[a.clone()], other);
+        p.timeline_panel.replace_range(a, &other);
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(format!("{err:#}").contains("wrong fact"), "{err:#}");
+    });
+}

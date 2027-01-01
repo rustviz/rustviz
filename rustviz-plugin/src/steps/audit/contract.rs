@@ -21,6 +21,7 @@ use super::super::{
 };
 use super::captions::{Fact, Sentence};
 use super::*;
+use crate::steps::file::Listing as File;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +75,7 @@ pub(super) struct Change {
 }
 
 pub(super) struct Interval {
+    pub inline: Option<usize>,
     pub first: usize,
     pub last: usize,
     pub word: Sentence,
@@ -87,9 +89,9 @@ pub(super) struct Column {
     pub scope: Option<(Site, Sentence)>,
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
-    pub shadows: Vec<(usize, Option<usize>)>,
+    pub shadows: Vec<(Site, Option<Site>)>,
     // The row of a change's dot and that of the change, if they
-    // differ. Nothing in between has an answer to show.
+    // differ. The join has a fact but offers no edit.
     pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
@@ -161,8 +163,10 @@ pub(super) struct Contract {
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
+    pub loans_inside: BTreeMap<Id, Sentence>,
+    pub conflicts: BTreeMap<Slot, Sentence>,
     pub groups: BTreeMap<Fact, Fact>,
-    fresh: BTreeMap<Id, (Id, written::Place)>,
+    pub(super) fresh: BTreeMap<Id, (Id, written::Place)>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
 }
@@ -677,12 +681,7 @@ impl Contract {
                         && b.declared.end <= v.declared.start
                         && v.declared.end < b.scope.end
                 })
-                .map(|v| {
-                    (
-                        v.declared.last,
-                        (v.scope.end < b.scope.end).then_some(v.scope.last),
-                    )
-                })
+                .map(|v| (v.declared, (v.scope.end < b.scope.end).then_some(v.scope)))
                 .collect();
             // The two compiler walks have agreed on the end of this
             // declaration. Require the actual terminator on the page.

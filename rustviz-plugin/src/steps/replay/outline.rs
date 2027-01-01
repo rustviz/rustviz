@@ -41,6 +41,7 @@ pub(super) struct Var {
 }
 
 pub(super) struct Between {
+    pub siblings: bool,
     pub start: usize,
     pub row: usize,
     pub next: Site,
@@ -353,8 +354,13 @@ impl Outline {
                     S::Item(_) => return Err(Error::Source),
                 };
                 let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
+                intervals.push(Between {
+                    start,
+                    row,
+                    next,
+                    siblings: !statements.is_empty(),
+                });
                 statements.push(next);
-                intervals.push(Between { start, row, next });
                 (start, row) = (next.end, next.last);
                 match s.kind {
                     S::Let(l) => {
@@ -370,8 +376,13 @@ impl Outline {
             if let Some(e) = frame.expr {
                 let anchor = site(file, e.span.source_callsite())?;
                 let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
+                intervals.push(Between {
+                    start,
+                    row,
+                    next,
+                    siblings: !statements.is_empty(),
+                });
                 statements.push(next);
-                intervals.push(Between { start, row, next });
                 (start, row) = (next.end, next.last);
                 // A statement can intercept an inner block's unit
                 // tail. This is a property of the result and its
@@ -385,7 +396,12 @@ impl Outline {
                 && frame.expr.is_none_or(|e| types.expr_ty(e).is_unit())
             {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
-                intervals.push(Between { start, row, next });
+                intervals.push(Between {
+                    start,
+                    row,
+                    next,
+                    siblings: false,
+                });
             }
         }
         intervals.sort_by_key(|g| g.start);

@@ -2,7 +2,8 @@
 //! Classification owns the inventory. A mark cannot add an owner.
 use super::words::Notice;
 use super::{
-    file::{File, Site},
+    drawing,
+    file::{Listing as File, Site},
     history::{self, History, Id},
     written::{Function, Slot},
     Decision, Kind, Record,
@@ -75,14 +76,14 @@ impl<'a> Headings<'a> {
 
 #[cfg(test)]
 pub(super) fn render<'a>(file: &File, records: &'a [Record]) -> Page<'a> {
-    offer(file, records, &BTreeMap::new())
+    offer(file, records, &BTreeMap::new()).unwrap()
 }
 
 pub(super) fn offer<'a>(
     file: &File,
     records: &'a [Record],
     limits: &BTreeMap<u32, Decision>,
-) -> Page<'a> {
+) -> anyhow::Result<Page<'a>> {
     let headings = Headings::new(records);
     let mut bodies = Vec::new();
     let mut inventory = Vec::new();
@@ -105,6 +106,7 @@ pub(super) fn offer<'a>(
             } => Some(Notice::PageLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
+            Decision::InternalError => Some(Notice::InternalError),
             Decision::Inside => match (
                 &r.written,
                 r.values
@@ -114,9 +116,12 @@ pub(super) fn offer<'a>(
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut body = describe::body(file, r.owner, r.heading, f, h);
-                    project::excerpt(file, f, h, &mut body);
-                    bodies.push((body, h));
+                    bodies.push(drawing::one(r.owner, || {
+                        let mut body = describe::body(file, r.owner, r.heading, f, h);
+                        project::excerpt(file, f, h, &mut body);
+                        describe::divide(h, &mut body);
+                        Ok((body, h))
+                    })?);
                     None
                 }
                 _ => Some(Notice::Unchecked),
@@ -141,14 +146,14 @@ pub(super) fn offer<'a>(
         .into_iter()
         .map(|(reason, names)| reason.say(&names))
         .collect();
-    let scene = layout::place(file, bodies);
-    let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene);
-    Page {
+    let scene = layout::place(file, bodies)?;
+    let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene)?;
+    Ok(Page {
         code_panel,
         timeline_panel,
         group_bytes,
         height: scene.height,
         notes,
         inventory,
-    }
+    })
 }

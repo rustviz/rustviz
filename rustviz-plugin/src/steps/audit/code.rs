@@ -28,17 +28,20 @@ impl Row {
     }
 }
 
+#[derive(Default)]
 pub(super) struct Grid {
     rows: Vec<Row>,
     // Heights with a checked access through a reference.
     pub stars: BTreeSet<Px>,
-    // Two measured dots on a column still awaiting its semicolon.
-    pub scope_pairs: BTreeSet<(Px, Px)>,
+    // A statement break has no track in its interior.
+    pub inline: BTreeSet<(Px, Px)>,
+    // Leave 16 px after the two endpoint dots on a column.
+    pub pairs: BTreeSet<(Px, Px)>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
 impl Grid {
-    pub fn new(file: &File) -> Self {
+    pub fn new(file: &Listing) -> Self {
         let rows = file
             .text
             .split('\n')
@@ -66,7 +69,8 @@ impl Grid {
         Self {
             rows,
             stars: BTreeSet::new(),
-            scope_pairs: BTreeSet::new(),
+            inline: BTreeSet::new(),
+            pairs: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
     }
@@ -95,6 +99,13 @@ impl Grid {
     }
 
     pub fn complete(&self) -> Result<()> {
+        for &(a, b) in &self.inline {
+            let row = &self.rows[self.row(a) - 1];
+            ensure!(
+                row.tracks.range(a..=b).count() == 2,
+                "intervening track at inline edit"
+            );
+        }
         for (i, r) in self.rows.iter().enumerate() {
             ensure!(
                 r.count == r.tracks.len().max(1) as Px
@@ -113,7 +124,7 @@ impl Grid {
                         // A returning arrowhead is the tight
                         // case in delivery-proof.md.
                         28
-                    } else if self.scope_pairs.contains(&(at, y)) {
+                    } else if self.pairs.contains(&(at, y)) {
                         12 + 16
                     } else {
                         22
@@ -216,9 +227,9 @@ struct Links {
 }
 
 impl Links {
-    fn gather(file: &File, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
-        let mut links = Self::default();
-        for m in bodies {
+    fn gather(file: &Listing, bodies: &[Member<'_>], grid: &mut Grid) -> Result<Self> {
+        type Colors = BTreeMap<usize, usize>;
+        let gather = |m: &Member<'_>, mut links: Self, mut colors: Colors| {
             let mut add = |at: usize, subject: Subject| {
                 if matches!(subject, Subject::Slot(s) if m.contract.omitted.contains(&s)) {
                     return;
@@ -281,7 +292,7 @@ impl Links {
                         add(source.token.start, Subject::Slot(source.slot))
                     }
                     Call { path, .. } if m.contract.calls.contains_key(&id) => {
-                        grid.call_colors
+                        colors
                             .entry(path.start)
                             .or_insert(Subject::Call(id).color());
                         let mut at = path.start;
@@ -301,11 +312,18 @@ impl Links {
                     _ => {}
                 }
             }
+            Ok((links, colors))
+        };
+        let mut links = Self::default();
+        let mut colors = Colors::new();
+        for m in bodies {
+            (links, colors) = drawing::one(m.owner, || gather(m, links, colors))?;
         }
+        grid.call_colors = colors;
         Ok(links)
     }
 }
-fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
+fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) -> Result<()> {
     let mut offset = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
     let mut row = 0;
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
@@ -385,7 +403,7 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
 }
 
 pub(super) fn inspect(
-    file: &File,
+    file: &Listing,
     doc: &Document<'_>,
     bodies: &[Member<'_>],
     grid: &mut Grid,

@@ -29,6 +29,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   RUST_BACKTRACE: 1
+  # Every test and example build must report a missing drawing as a failure.
+  RUSTVIZ_STRICT: '1'
 
 jobs:
   # Cross-platform build + test. Verifies that `cargo xtask setup` and the
@@ -182,7 +184,8 @@ jobs:
           curl -fsS -X POST http://127.0.0.1:8080/submit-code \
             -H 'Content-Type: application/json' \
             -d '{"code":"fn main(){let s=String::from(\"hi\");let t=s;println!(\"{}\",t);}"}' \
-            | grep -q '"code_panel"'
+            | jq -e '(.code_panel | startswith("<svg ")) and
+                     (.timeline_panel | contains("s moves into t.")) and .notes == []'
 
       - name: Smoke test rate limit (expects 429 after burst exhausted)
         if: runner.os == 'Linux'

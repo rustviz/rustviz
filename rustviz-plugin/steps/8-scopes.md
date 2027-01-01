@@ -113,26 +113,24 @@ A full hidden slot has round dots. Missing and moved ones retain short
 dashes. At insertion intervals their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)
 also checks the first name and the two names after “here” directly
 against the declarations, even if the vocabulary changes.
-For each new declaration,
-hide the previous winner from the bottom of the declaring row to the
-top of the closing row, or until its own end if both close together.
-There is no insertion within one row. These intervals cannot overlap
+Split a row into parts at the [same-row edits](19-strokes.md).
+A terminator belongs to the part immediately before the edit at
+that terminator, if any. For each new declaration, hide the previous winner
+from the bottom of the part containing the semicolon to the top of the part
+containing the closing brace, or until its own end if both close together.
+These intervals cannot overlap
 for the same prior winner, since each later declaration hides the
 then-current winner. Containing declarations begin only after their
 initializers. The [independent check](../src/steps/audit/marks.rs)
 takes the union of all later active declarations of that spelling.
-The union covers exactly the same breaks. For a row with a change,
-subtract all intervals ending there before counting those that begin
-there. Ignore intervals confined to the row in both counts but keep
-the row. If any interval spans the row, the old name stays hidden.
+The union covers exactly the same breaks. For a part with a change, subtract all intervals ending there before counting those that begin there. Ignore intervals confined to the part in both counts but keep the part. If any interval spans the part, the old name stays hidden.
 Otherwise it changes hands there, even if only temporarily. Indeed,
 lexical intervals nest or are disjoint. A covering interval that ends
-and one that starts on the row cannot overlap unless one contains
+and one that starts in the same part cannot overlap unless one contains
 the other. This gives the same two [stops](delivery-proof.md) as
 the previous winner rule. See `prices` and `twice` in
 [stops](15/stops.rs). Intersect this mask with
-the dot states and gap endpoints to check every stroke. An unfaded
-stroke with a hover gives an insertion answer. A [scope hover](4-page.md) on a
+the dot states and gap endpoints to check every stroke. Every insertion has an unfaded stroke with an answer. Every intervening stroke has its own fact. A [scope hover](4-page.md) on a
 faded stroke can explain where the binding begins. The [edit test](../../rustviz-lib/tests/common/page.rs)
 requires every hidden link to end at a selected declaration and probes
 that declaration with its original source token.

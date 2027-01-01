@@ -39,6 +39,10 @@ pub(super) struct Function {
     pub parameters: usize,
     pub bindings: Vec<Binding>,
     pub busiest: Option<(usize, usize)>,
+    /// Extra places to insert a statement, even in a run of `();`
+    /// which may require no MIR locations at all.
+    #[serde(skip)]
+    pub inline: usize,
 }
 
 #[derive(Serialize)]
@@ -554,6 +558,7 @@ struct Reader<'a, 'tcx> {
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
+    inline: usize,
     changes: Vec<usize>,
     references: BTreeSet<Slot>,
     // A later numerical read can be the first conflict on a
@@ -994,13 +999,25 @@ impl<'tcx> Reader<'_, 'tcx> {
                     .pop();
             }
         }
-        Ok(Scope {
+        let scope = Scope {
             block: site,
             statements,
             tail,
             outgoing: None,
             enclosure,
-        })
+        };
+        let items = scope
+            .statements
+            .iter()
+            .map(|s| s.site)
+            .chain(scope.tail_extent());
+        let extra = items
+            .clone()
+            .zip(items.skip(1))
+            .filter(|(a, b)| a.last == b.first)
+            .count();
+        self.inline = self.inline.saturating_add(extra);
+        Ok(scope)
     }
 
     fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
@@ -1258,6 +1275,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         locals: HashMap::new(),
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
+        inline: 0,
         changes: vec![],
         references: BTreeSet::new(),
         exposed: BTreeSet::new(),
@@ -1332,5 +1350,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         parameters: body.params.len(),
         bindings: r.bindings,
         busiest,
+        inline: r.inline,
     })
 }

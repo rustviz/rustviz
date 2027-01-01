@@ -385,3 +385,59 @@ fn two_named_columns_still_owe_their_actual_argument_positions() {
         );
     })
 }
+
+// A complete pair can cross an edit and keep both its labels,
+// the order of all supplied values and the row of the source.
+// Move a result up to its input, then an input down to its result.
+#[test]
+fn the_arrow_between_calls_belongs_on_one_side_of_the_edit() {
+    with_compiler("19/strokes", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        let original = draft().timeline_panel;
+        let doc = Document::parse(&original).unwrap();
+        for (row, to_earlier) in [("41", true), ("42", false)] {
+            let all = pairs(&doc, row);
+            let [pair] = &all[..] else {
+                panic!("one result handed on")
+            };
+            let mut ends = doc
+                .descendants()
+                .filter(|n| {
+                    n.attribute("data-rv-kind") == Some("line")
+                        && n.attribute("data-rv-line") == Some(row)
+                        && n.attribute("data-rv-line-end") == Some(row)
+                        && n.attribute("data-rv-label") == Some("x")
+                })
+                .flat_map(|n| {
+                    n.first_element_child()
+                        .unwrap()
+                        .attribute("points")
+                        .unwrap()
+                        .split_whitespace()
+                })
+                .map(|point| point.split_once(',').unwrap().1.parse::<Px>().unwrap())
+                .collect::<Vec<_>>();
+            ends.sort_unstable();
+            let first = ends[0];
+            let last = *ends.last().unwrap();
+            assert!(first < last);
+            let y = if to_earlier {
+                assert!(last <= pair.y);
+                first
+            } else {
+                assert!(pair.y <= first);
+                last
+            };
+            let mut page = draft();
+            apply(&mut page.timeline_panel, pair.translate(0, y - pair.y));
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("inline edit crosses an operation"),
+                "{err:#}"
+            );
+        }
+    });
+}

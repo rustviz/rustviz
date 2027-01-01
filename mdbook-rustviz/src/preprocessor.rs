@@ -350,7 +350,7 @@ fn rustviz_handler(
 	let example_dir = a_dir.join(&example_dir_str);
 	match Rustviz::new(code_string) {
 		Ok(rv) => {
-			for (row, why) in rv.author_warnings() {
+			for (row, why) in rv.internal_errors().iter().chain(rv.author_warnings()) {
 				eprintln!("rustviz: {}:{}: {why}", source.0.display(), source.1 + row);
 			}
 			let code = rv.code_panel_string();

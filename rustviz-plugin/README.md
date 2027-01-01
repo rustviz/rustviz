@@ -141,8 +141,13 @@ history and SVG fields. Identifiers are local to one output.
 
 ## If verification fails
 
-A failed compiler comparison stays visible in the inventory. A
-disagreement about the delivered panels blocks publication. Report
-such a failure with the source, toolchain and command. For the
+A failed compiler comparison stays visible in the inventory. If a
+single drawing fails, RustViz names the function in a notice, reports
+the error on standard error and [checks the page again](steps/19-errors.md)
+without that drawing. A verified page exits successfully. Set
+`RUSTVIZ_STRICT=1` to fail the command on any such internal error.
+A failure of the whole page always stops publication.
+
+Report a failure with the source, toolchain and command. For the
 original panic diagnostics when debugging the plugin, set
 `RUSTVIZ_DEBUG=1` or `RUST_BACKTRACE=1`.

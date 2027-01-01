@@ -12,6 +12,7 @@ fn run(root: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
         .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join("target"))
+        .env("RUSTVIZ_STRICT", "1")
         .env("CARGO_NET_OFFLINE", "true")
         .arg("rv-plugin")
         .args(args)

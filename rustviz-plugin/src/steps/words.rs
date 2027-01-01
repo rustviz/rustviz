@@ -477,8 +477,86 @@ pub enum Line {
     },
 }
 
+/// One fact inside an expression. This vocabulary has neither
+/// permissions nor an edit position.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Stretch {
+    Parameter(Kind),
+    Full(Kind),
+    Receiving(Kind),
+    Building,
+    Empty,
+    Moved { line: usize, call: Option<String> },
+    Borrow { access: Borrowing, until: usize },
+    Reserved { through: bool, call: String },
+    Conflict(Change, usize),
+    Temporary(usize),
+    Returning,
+}
+
+fn holding(x: &str, ty: &Kind) -> String {
+    format!("{x} {} {}.", ty.possession(), ty.at_gap())
+}
+
+impl Stretch {
+    fn say(&self, x: &str) -> String {
+        match self {
+            Self::Parameter(ty) => format!("{x} is a parameter of type {}.", ty.spelling()),
+            Self::Full(ty) => holding(x, ty),
+            Self::Receiving(ty) => format!("This assignment gives {x} {}.", ty.at_gap()),
+            Self::Building => format!("The value for {x} is still being built."),
+            Self::Empty => format!("{x} has no value yet."),
+            Self::Moved { line, call } => {
+                let to = call
+                    .as_ref()
+                    .map_or(String::new(), |f| format!(" into {f}"));
+                format!("{x} moved{to} on L{line}. It has no value here.")
+            }
+            Self::Borrow { access, until } => {
+                let kind = if access.kind == BorrowKind::Shared {
+                    "immutable"
+                } else {
+                    "mutable"
+                };
+                format!(
+                    "This {kind} borrow of {} ends on L{until}.",
+                    access.target(x)
+                )
+            }
+            Self::Reserved { through, call } => {
+                let what = if *through {
+                    format!("what {x} points to")
+                } else {
+                    x.to_owned()
+                };
+                format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
+            }
+            Self::Conflict(cause, line) => {
+                let what = match cause {
+                    Change::Move => "move",
+                    Change::Assignment => "assignment",
+                    Change::End => "closing brace",
+                    Change::Borrow => "mutable borrow",
+                    Change::Activation(Some(call)) => return format!(
+                        "Once {call}’s arguments are ready on L{line}, the borrow behind {x} can’t continue."
+                    ),
+                    Change::Activation(None) => "call",
+                    Change::Read => "read",
+                    Change::Update => "update",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Reservation => "reservation",
+                };
+                format!("The borrow behind {x} can’t extend past this {what} on L{line}.")
+            }
+            Self::Temporary(end) => format!("The value in {x} is dropped on L{end}."),
+            Self::Returning => format!("{x} goes out of scope as the function returns."),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Between(String, Stretch),
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
@@ -610,7 +688,7 @@ impl Line {
     fn say(&self, allowed: Permissions) -> String {
         use Line::*;
         match self {
-            Empty(x) => format!("{x} has no value yet."),
+            Empty(x) => Stretch::Empty.say(x),
             Reference(name, referent) | MutableReference(name, referent) => {
                 let object = match referent {
                     Referent::Local(x) => x.clone(),
@@ -730,7 +808,7 @@ impl Line {
                 sentence.push('.');
                 sentence
             }
-            Full(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
+            Full(x, ty) => holding(x, ty),
             Lost { name, line } => {
                 format!("{name} moved on L{line}, {}.", unavailable(name, allowed))
             }
@@ -756,6 +834,7 @@ impl Claim {
         use Claim::*;
         match self {
             AtBreak(line, allowed) => line.say(*allowed),
+            Between(x, fact) => fact.say(x),
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
@@ -950,7 +1029,7 @@ impl Claim {
                 "{last} isn’t used after L{line}, so {}",
                 end_of_borrow(owner, *access, *still)
             ),
-            Empty(x) => format!("{x} has no value yet."),
+            Empty(x) => Stretch::Empty.say(x),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
             }
@@ -1045,10 +1124,16 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+    InternalError,
 }
 
 impl Notice {
     pub fn say(self, names: &[String]) -> String {
+        let list = names
+            .iter()
+            .map(|n| format!("`{n}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
         let one = names.len() == 1;
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
@@ -1075,12 +1160,10 @@ impl Notice {
             Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",
+            Self::InternalError => {
+                return format!("Not drawn because of an error in RustViz: {list}.")
+            }
         };
-        let list = names
-            .iter()
-            .map(|n| format!("`{n}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
         format!("Not drawn, because {reason}: {list}.")
     }
 }
@@ -1675,6 +1758,11 @@ mod tests {
                 Notice::TooLong,
                 "Not drawn, because it’s too long: `a`.",
                 "Not drawn, because they’re too long: `a`, `m::b`.",
+            ),
+            (
+                Notice::InternalError,
+                "Not drawn because of an error in RustViz: `a`.",
+                "Not drawn because of an error in RustViz: `a`, `m::b`.",
             ),
             (
                 Notice::Unchecked,

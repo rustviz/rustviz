@@ -220,7 +220,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
 
 // The addresses of all homonyms in the excerpt must be recovered
 // before grouping the refusals. Keep the inventory's raw name.
-pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> {
+pub(super) fn notices(file: &Listing, records: &[Record]) -> BTreeMap<u32, String> {
     let mut groups = BTreeMap::<&str, Vec<&Record>>::new();
     for r in records {
         groups.entry(&r.name).or_default().push(r);

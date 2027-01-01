@@ -12,11 +12,21 @@ impl Basis<'_> {
         keepers: &[Need],
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
-        for &blocks::Break { first, last, cut } in breaks {
+        for &blocks::Break {
+            first,
+            last,
+            inline,
+            cut,
+        } in breaks
+        {
             let mut visible = BTreeMap::new();
             let mut active = Vec::new();
             for (slot, b) in self.f.bindings.iter().enumerate() {
-                if b.declared.last < first && first <= b.scope.last {
+                let live = match inline {
+                    Some(p) => b.declared.end <= p && p < b.scope.end,
+                    None => b.declared.last < first && first <= b.scope.last,
+                };
+                if live {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }
@@ -108,6 +118,7 @@ impl Basis<'_> {
             }
             ensure!(waiting.is_empty(), "loan without a live owner");
             gaps.push(Gap {
+                inline,
                 first,
                 last,
                 cut,
