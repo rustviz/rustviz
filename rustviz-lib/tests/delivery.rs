@@ -3620,6 +3620,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "bytes_in_a_slice",
+            include_str!("../../rustviz-plugin/steps/76/bytes_in_a_slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "trim_a_slice",
+            include_str!("../../rustviz-plugin/steps/76/trim_a_slice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "a_slice_in_one_arm",
+            include_str!("../../rustviz-plugin/steps/76/a_slice_in_one_arm.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "start_with_a_slice",
+            include_str!("../../rustviz-plugin/steps/76/start_with_a_slice.rs"),
+            (3, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

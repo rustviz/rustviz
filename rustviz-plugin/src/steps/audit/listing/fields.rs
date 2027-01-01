@@ -95,7 +95,15 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        visit(file, types, &syntax, &path.value, result.as_ref(), &locate)?;
+        visit(
+            tcx,
+            file,
+            types,
+            &syntax,
+            &path.value,
+            result.as_ref(),
+            &locate,
+        )?;
     }
     Ok(())
 }
@@ -303,11 +311,90 @@ fn returned(
     Ok(())
 }
 
+// A written & can borrow an indexed place. For method syntax check
+// how Rust borrows the slice and which result the method consumes.
+fn indexed_borrow<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    types: &ty::TypeckResults<'tcx>,
+    proof: &crate::steps::replay::Proof,
+    e: &hir::Expr<'tcx>,
+    call: usize,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<bool> {
+    use ty::adjustment::{Adjust, Adjustment, AutoBorrow, AutoBorrowMutability};
+    let hir::Node::Expr(parent) = tcx.parent_hir_node(e.hir_id) else {
+        return Ok(false);
+    };
+    let segment = match parent.kind {
+        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
+            return Ok(place.hir_id == e.hir_id);
+        }
+        E::MethodCall(segment, receiver, [], _) if receiver.hir_id == e.hir_id => segment,
+        _ => return Ok(false),
+    };
+    let method = types
+        .type_dependent_def_id(parent.hir_id)
+        .context("method on slice")?;
+    let callee = locate(segment.ident.span).context("slice method token")?;
+    let [Adjustment {
+        kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+        target,
+    }] = types.expr_adjustments(e)
+    else {
+        bail!("wrong adjustment on indexed receiver")
+    };
+    let trim = Some(method) == proof.str_trim;
+    let owner = tcx
+        .inherent_impl_of_assoc(method)
+        .context("expected inherent method")?;
+    ensure!(
+        types.expr_ty(e).is_str()
+            && matches!(*target.kind(), ty::Ref(_, t, hir::Mutability::Not) if t.is_str())
+            && !method.is_local()
+            && tcx
+                .type_of(owner)
+                .instantiate_identity()
+                .skip_norm_wip()
+                .is_str()
+            && (trim || tcx.item_name(method) == rustc_span::sym::len),
+        "expected len or trim on a string slice"
+    );
+    let mut uses = proof
+        .observed
+        .events
+        .iter()
+        .skip(call + 1)
+        .filter_map(|event| match &event.action {
+            Action::Call {
+                path,
+                args,
+                requires,
+                definition,
+                ..
+            } if *path == callee => Some((args, requires, definition)),
+            _ => None,
+        });
+    let (args, requires, definition) = uses.next().context("method on indexed receiver")?;
+    let required = match requires.as_slice() {
+        [r] => trim && r.position == 0 && Some(r.site) == locate(e.span),
+        [] => !trim,
+        _ => false,
+    };
+    ensure!(
+        uses.next().is_none()
+            && definition == &tcx.def_path_str(method)
+            && args.as_slice() == [Input::From(call)]
+            && required,
+        "wrong use of indexed receiver"
+    );
+    Ok(true)
+}
+
 // A subscript has one receiver and either an index or a range.
 // Identify even two occurrences of the same bound by their source spans.
 fn subscript<'tcx>(
+    tcx: TyCtxt<'tcx>,
     types: &ty::TypeckResults<'tcx>,
-    syntax: &Expressions<'tcx>,
     proof: &crate::steps::replay::Proof,
     e: &hir::Expr<'tcx>,
     call: usize,
@@ -413,11 +500,7 @@ fn subscript<'tcx>(
         (_, [position], None) => check(key, position)?,
         _ => bail!("wrong index arguments"),
     }
-    let borrowed = syntax.0.iter().any(|p| {
-        matches!(p.kind,
-            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x)
-            if x.hir_id == e.hir_id)
-    });
+    let borrowed = indexed_borrow(tcx, types, proof, e, call, locate)?;
     let raw = &proof.loans.instructions;
     let copied = raw.elements.values().any(|(date, _, span)| {
         raw.points.get(call + 1) == Some(date)
@@ -428,6 +511,7 @@ fn subscript<'tcx>(
 }
 
 fn visit<'tcx>(
+    tcx: TyCtxt<'tcx>,
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
@@ -526,7 +610,7 @@ fn visit<'tcx>(
                         && types.type_dependent_def_id(e.hir_id) == proof.index,
                     "wrong subscript or completion"
                 );
-                subscript(types, syntax, proof, e, call, locate)?;
+                subscript(tcx, types, proof, e, call, locate)?;
             }
         }
         // Find the name in the callee, independently of the grouping

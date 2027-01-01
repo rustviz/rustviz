@@ -2,6 +2,59 @@
 use super::*;
 
 #[test]
+fn trim_needs_the_slice_as_its_argument() {
+    use history::{Action, Input};
+    // Both inputs are &str and have the same supplier. Check which
+    // one is used even when both histories give the same answer.
+    for change_operand in [true, false] {
+        with_compiler("76/start_with_a_slice", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            listing::inspect(tcx, &file, &records).unwrap();
+            let record = records.iter_mut().find(|r| r.name == "first").unwrap();
+            let h = record
+                .values
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            let other = &mut record
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed;
+            for history in [&mut *h, &mut *other] {
+                let Action::Call { args, requires, .. } = &history.events[5].action else {
+                    panic!()
+                };
+                assert_eq!(args[0], Input::From(2));
+                let line = requires[0].site;
+                let Action::Call { args, requires, .. } = &mut history.events[7].action else {
+                    panic!()
+                };
+                assert_eq!(args.as_slice(), [Input::From(5)]);
+                assert_ne!(requires[0].site, line);
+                if change_operand {
+                    args[0] = Input::From(2);
+                } else {
+                    requires[0].site = line;
+                }
+            }
+            assert_eq!(h, other);
+            let why = listing::inspect(tcx, &file, &records).unwrap_err();
+            assert!(
+                format!("{why:#}").contains("wrong use of indexed receiver"),
+                "{why:#}"
+            );
+        });
+    }
+}
+
+#[test]
 fn the_two_books_have_the_same_type_and_lifetime_but_different_addresses() {
     alter_both(
         "57/other_title",

@@ -12,7 +12,16 @@ impl<'tcx> Reader<'_, 'tcx> {
         else {
             return Err((Projection, e.span));
         };
-        self.plain(e)?;
+        if self.positions.entry(e)? == Entry::Receiver {
+            // For s[..n].len() the place is str. Its sole adjustment
+            // supplies the same shared address as the & in &s[..n].
+            let (place, access) = self.autoref(e)?;
+            if !place.is_str() || access != BorrowKind::Shared {
+                return Err((Adjustment, e.span));
+            }
+        } else {
+            self.plain(e)?;
+        }
         let tcx = self.cx;
         let method = self
             .types

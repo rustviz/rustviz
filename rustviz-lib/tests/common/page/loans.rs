@@ -8,6 +8,24 @@ mod edits;
 type Token = [usize; 3];
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
 
+// A function symbol can give its result to another function. A
+// named reference can also be copied, without such a delivery.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Argument {
+    Name,
+    Loan(Token),
+    Nested,
+}
+impl Argument {
+    fn issue(self) -> Option<Token> {
+        if let Self::Loan(site) = self {
+            Some(site)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Results<'a> {
     pub mutable: BTreeMap<Token, Token>,
@@ -16,13 +34,43 @@ pub(super) struct Results<'a> {
     pub origins: BTreeMap<&'a str, Token>,
     pub calls: BTreeMap<Token, (&'a str, Option<String>)>,
     // A shared result can keep more than one argument alive.
-    pub(super) required: BTreeSet<(&'a str, u32, &'a str, Option<Token>)>,
+    pub(super) required: BTreeSet<(&'a str, u32, &'a str, Argument)>,
 }
 
 impl<'a> Results<'a> {
     pub fn link(&mut self, function: &'a str, site: Token, name: &'a str, owners: Option<String>) {
         assert!(self.origins.insert(function, site).is_none());
         assert!(self.calls.insert(site, (name, owners)).is_none());
+    }
+
+    // Follow just the inputs marked on this return. A nested result
+    // must be given to this call on the same visit. Stop at names.
+    fn borrowed_inputs(&self, via: Token, visit: u32) -> BTreeSet<(&'a str, Token)> {
+        let mut pending = self
+            .origins
+            .iter()
+            .filter_map(|(&id, &site)| (site == via).then_some(id))
+            .collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        let mut loans = BTreeSet::new();
+        while let Some(call) = pending.pop() {
+            if !seen.insert(call) {
+                continue;
+            }
+            for &(to, v, from, input) in &self.required {
+                if to != call || v != visit {
+                    continue;
+                }
+                match input {
+                    Argument::Loan(issue) => {
+                        loans.insert((from, issue));
+                    }
+                    Argument::Nested => pending.push(from),
+                    Argument::Name => {}
+                }
+            }
+        }
+        loans
     }
 
     // Read the required arguments from the result mark, independently
@@ -58,6 +106,13 @@ impl<'a> Results<'a> {
             }
             let d = caption(mark, source);
             let site = d.pieces[0][0];
+            let input = if nested {
+                Argument::Nested
+            } else if borrow {
+                Argument::Loan(site)
+            } else {
+                Argument::Name
+            };
             if nested
                 || mark
                     .attribute("data-rv-to")
@@ -68,7 +123,7 @@ impl<'a> Results<'a> {
                     given
                         .entry((head, visit))
                         .or_default()
-                        .push((from, site, borrow));
+                        .push((from, site, input));
                 }
             }
             if returned {
@@ -86,10 +141,9 @@ impl<'a> Results<'a> {
                             .any(|[n, start, end]| row == n && start <= a && b <= end)
                     });
                     // String literals have no variable or local borrow.
-                    if let Some(&(from, site, borrow)) = matches.next() {
+                    if let Some(&(from, site, input)) = matches.next() {
                         assert!(matches.next().is_none(), "two inputs at {site:?}");
-                        self.required
-                            .insert((function, visit, from, borrow.then_some(site)));
+                        self.required.insert((function, visit, from, input));
                     }
                 }
             }
@@ -104,9 +158,16 @@ pub(super) fn indexed<'a>(source: &Source<'_>, call: &'a str, sites: &[Token]) -
     assert!(!base.is_empty() && key.ends_with(']'));
     let raw = sites.iter().map(|s| source.token(*s)).collect::<String>();
     assert!(raw.starts_with('[') && raw.ends_with(']'));
-    if raw.chars().all(|c| c.is_whitespace() || c.is_alphanumeric() || "_#.[]()+-*".contains(c)) {
+    if raw
+        .chars()
+        .all(|c| c.is_whitespace() || c.is_alphanumeric() || "_#.[]()+-*".contains(c))
+    {
         let compact: String = raw.split_whitespace().collect();
-        let short = if compact.chars().count() <= 40 { &compact } else { "[…]" };
+        let short = if compact.chars().count() <= 40 {
+            &compact
+        } else {
+            "[…]"
+        };
         assert_eq!(call, format!("{base}{short}"));
     }
     base
@@ -362,7 +423,12 @@ impl<'a> Loans<'a> {
                     .suppliers
                     .iter()
                     .map(|(&(to, v), &(from, site))| (to, v, from, site));
-                for (to, v, from, issue) in direct.chain(self.returns.required.iter().copied()) {
+                let required = self
+                    .returns
+                    .required
+                    .iter()
+                    .map(|&(to, v, from, input)| (to, v, from, input.issue()));
+                for (to, v, from, issue) in direct.chain(required) {
                     if to == destination && visit.is_none_or(|i| v == i) {
                         stack.push(from);
                         if let Some(at) = issue {
@@ -403,8 +469,10 @@ impl<'a> Loans<'a> {
             "full_privilege_uninit" => (false, false),
             s => panic!("unknown line state {s}"),
         };
-        let via_pointer = sentence.contains(&format!(" keeps what {name} points to borrowed mutably"));
-        let requires_result = via_pointer || sentence.contains(&format!(" keeps {name} borrowed mutably"));
+        let via_pointer =
+            sentence.contains(&format!(" keeps what {name} points to borrowed mutably"));
+        let requires_result =
+            via_pointer || sentence.contains(&format!(" keeps {name} borrowed mutably"));
         if requires_result {
             let via = details.pieces[2 + usize::from(other.is_some())][0];
             let (call, owner) = &self.returns.calls[&via];
@@ -412,21 +480,38 @@ impl<'a> Loans<'a> {
                 // The result can be a view through a mutable reference.
                 // Follow the required input and its own borrowing arrows
                 // on this visit all the way to the protected owner.
-                let through = owner.as_deref()
+                let through = owner
+                    .as_deref()
                     .and_then(|s| s.strip_prefix("what "))
                     .and_then(|s| s.strip_suffix(" points to"))
                     .expect("missing immediate owner");
-                assert!(self.returns.required.iter().any(|&(f, v, input, issue)| {
-                    visits.contains(&v)
-                        && self.returns.origins.get(f) == Some(&via)
-                        && issue.is_some_and(|i| !self.exclusive.contains(&i))
-                        && headers.get(input).is_some_and(|h| h.1 == through && h.4)
-                        && self.actual(source, input, std::iter::once(v), headers).path.iter().any(|site| {
-                            self.issues.get(slot).is_some_and(|loans| loans.iter().any(|loan| {
-                                self.exclusive.contains(loan) && source.bytes(*loan) == *site
-                            }))
-                        })
-                }), "missing chain to {name} in {sentence}");
+                let protected = self.issues[slot]
+                    .iter()
+                    .filter(|&loan| self.exclusive.contains(loan))
+                    .map(|loan| source.bytes(*loan))
+                    .collect::<Vec<_>>();
+                let reaches = |v| {
+                    for (input, issue) in self.returns.borrowed_inputs(via, v) {
+                        if self.exclusive.contains(&issue)
+                            || !self
+                                .issues
+                                .get(input)
+                                .is_some_and(|sites| sites.contains(&issue))
+                            || !headers.get(input).is_some_and(|h| h.1 == through && h.4)
+                        {
+                            continue;
+                        }
+                        let origin = self.actual(source, input, std::iter::once(v), headers);
+                        if origin.path.iter().any(|site| protected.contains(site)) {
+                            return true;
+                        }
+                    }
+                    false
+                };
+                assert!(
+                    visits.iter().copied().any(reaches),
+                    "missing chain to {name} in {sentence}"
+                );
                 assert_eq!(via_pointer, pointer);
             }
             if source.token(via).starts_with('[') {

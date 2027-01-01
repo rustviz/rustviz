@@ -901,6 +901,11 @@ impl Outline {
             if e.span.from_expansion() || matches!(receiver.kind, E::AddrOf(..)) {
                 continue;
             }
+            // For a string slice MIR passes the reference returned by
+            // indexing. The loan on the base has its own site.
+            if matches!(receiver.kind, E::Index(..)) && types.expr_ty(receiver).is_str() {
+                continue;
+            }
             let method = types
                 .type_dependent_def_id(e.hir_id)
                 .ok_or(Error::Binding)?;

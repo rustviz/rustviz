@@ -471,6 +471,15 @@ impl<'tcx> Reader<'_, 'tcx> {
             .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
         let arg = match self.types.expr_ty(receiver).kind() {
             ty::Ref(_, _, hir::Mutability::Not) => self.expr(receiver)?,
+            ty::Str if matches!(receiver.kind, E::Index(..)) => {
+                self.positions.require(receiver, Entry::Receiver)?;
+                Expr {
+                    site: self.file.written(receiver.span)?,
+                    ungrouped: self.file.ungrouped(receiver)?,
+                    ty: Kind::STR,
+                    form: self.subscript(receiver)?,
+                }
+            }
             _ => self.string_receiver(receiver)?,
         };
         let expected = if trim {

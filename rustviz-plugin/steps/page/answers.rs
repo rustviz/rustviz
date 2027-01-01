@@ -147,6 +147,45 @@ fn copying_an_item_and_passing_a_slice_have_different_results() {
 }
 
 #[test]
+fn a_slice_can_supply_a_number_or_a_view() {
+    let page = draw("76/bytes_in_a_slice");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, method) in [("5", "len"), ("11", "str::len")] {
+        let borrow = answer(&doc, "arrow", row, "line");
+        assert_eq!(borrow["items"][0]["text"],
+            format!("Rust borrows line immutably through line[..2] for {method}. This borrow ends on L{row}."));
+    }
+    let src = include_str!("../76/bytes_in_a_slice.rs");
+    check_insertion(src, 6, "line.push('!');", true, &[]);
+    let page = draw("76/trim_a_slice");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let borrow = answer(&doc, "arrow", "5", "text");
+    assert_eq!(
+        borrow["pieces"],
+        json!([[[5, 15, 19]], [[5, 19, 24]], [[5, 25, 29]], [[6, 4, 12]]])
+    );
+    assert_eq!(
+        borrow["items"][0]["text"],
+        "Rust borrows text immutably through text[..2] for trim. This borrow ends on L6."
+    );
+    let result = answer(&doc, "arrow", "5", "trim");
+    assert_eq!(
+        result["pieces"],
+        json!([[[5, 25, 29]], [[5, 8, 12]], [[5, 15, 24]]])
+    );
+    let src = include_str!("../76/trim_a_slice.rs");
+    check_insertion(src, 6, "text.push('!');", false, &[("E0502", 6, 5)]);
+    check_insertion(src, 7, "text.push('!');", true, &[]);
+    // The shared reborrow supplies the brackets, whose result goes
+    // to trim. The write conflicts with the earlier exclusive loan.
+    let parent = answer(&doc, "line", "18", "text");
+    assert_eq!(parent["items"][0]["text"],
+        "By trim’s signature, using word keeps text borrowed mutably, so you can’t use text here. This borrow ends on L19.");
+    check_insertion(src, 19, "text.push('!');", false, &[("E0499", 19, 17)]);
+    check_insertion(src, 20, "text.push('!');", true, &[]);
+}
+
+#[test]
 fn the_result_needs_both_whole_inputs_even_with_one_owner() {
     let example = "56/two_positions";
     let page = draw(example);
