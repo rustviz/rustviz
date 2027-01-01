@@ -961,10 +961,14 @@ fn accounting(
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
         "choose_reference" => {
-            assert!(gap(r, "result", 16) && !gap(r, "result", 17));
+            assert!(gap(r, "result", 14) && gap(r, "result", 15));
+            assert!(!gap(r, "result", 16));
+            assert!(gap(r, "b", 15) && !gap(r, "b", 16));
         }
         "returned_bound" => {
-            assert!(gap(r, "text", 10) && !gap(r, "text", 11));
+            assert!(gap(r, "text", 8) && gap(r, "text", 9));
+            assert!(!gap(r, "text", 10));
+            assert!(gap(r, "a", 9) && !gap(r, "a", 10));
         }
         "trimmed" => {
             assert!(gap(r, "word", 6) && !gap(r, "word", 7));

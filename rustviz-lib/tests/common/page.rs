@@ -677,14 +677,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the pointer. Match the actual receiving dot by occurrence,
     // even on a row with several transfers to the same name.
     let mut stars = BTreeSet::new();
+    let mut reads_through = BTreeSet::new();
     for dot in group.children().filter(|n| {
         n.attribute("data-rv-kind") == Some("dot") && n.children().any(|m| m.has_tag_name("path"))
     }) {
         let slot = dot.attribute("data-rv-var").unwrap();
         assert!(pointers.contains(slot));
         let d = caption(dot, source);
-        let id = d.items[0].fact["Event"].as_u64().unwrap();
-        assert!(stars.insert((slot, id)));
+        if dot.has_attribute("data-rv-ways") {
+            // A choice can read through a shared parameter in
+            // its test. This dot supplies a scalar, never a store.
+            // Its source occurrence is common to all these paths.
+            let start = source.bytes(d.pieces[0][0]).start;
+            assert_eq!(d.items[0].fact["At"], start);
+            let name = dot.attribute("data-rv-label").unwrap();
+            assert!(d.items[0]
+                .text
+                .starts_with(&format!("What {name} points to is copied ")));
+            for visit in visits(dot) {
+                assert!(reads_through.insert((slot, start, visit)));
+            }
+        } else {
+            let id = d.items[0].fact["Event"].as_u64().unwrap();
+            assert!(stars.insert((slot, id)));
+        }
     }
     for mark in group
         .children()
