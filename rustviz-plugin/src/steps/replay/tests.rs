@@ -910,7 +910,7 @@ fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
         let family = values::evaluate(&f).unwrap();
         let program = || lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         check(tcx, &file, def, &f, &family, &program()).unwrap();
-        for n in 0..7 {
+        for n in 0..8 {
             let mut p = program();
             let pair = p.pair.as_mut().unwrap();
             match n {
@@ -920,6 +920,7 @@ fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
                 3 => pair.owners.swap(0, 1),
                 4 => pair.owners[1] = pair.owners[0],
                 5 => pair.issues.swap(0, 1),
+                6 => pair.joint.swap(0, 1),
                 _ => p.pair = None,
             }
             assert!(check(tcx, &file, def, &f, &family, &p).is_err(), "{n}");

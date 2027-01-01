@@ -7,14 +7,74 @@ use std::collections::{BTreeMap, BTreeSet};
 type Sites = BTreeMap<usize, super::super::Site>;
 type Needs = BTreeMap<Id, BTreeMap<(Slot, Id), Sites>>;
 
+/// A transfer of a named address is a constraint on the whole body.
+/// This is independent of the actual object selected on one visit.
+/// Keep the edge even on a visit supplying a parameter or a literal.
+#[derive(Default)]
+struct Transfers(BTreeMap<Slot, BTreeSet<Slot>>);
+
+impl Transfers {
+    fn collect(paths: &Paths<History>) -> Check<Self> {
+        let mut graph = Self::default();
+        for path in paths.iter() {
+            let h = &path.value;
+            for (&receipt, r) in &h.shared.references {
+                let Write {
+                    input: Input::From(k),
+                    ..
+                } = h.events[receipt].action
+                else {
+                    continue;
+                };
+                for operand in h.shared.contributors(k) {
+                    let from = match h.events[operand].action {
+                        Read { source, .. } => source.slot,
+                        Borrow { source, access, .. } if access.through => source.slot,
+                        Borrow { .. } => continue,
+                        _ => return Err(Error::Carrier),
+                    };
+                    graph.0.entry(from).or_default().insert(r.slot);
+                }
+            }
+        }
+        Ok(graph)
+    }
+
+    // The IDs in this closure belong exclusively to h. Alternative
+    // assignments can make cycles, even with no loop in the function.
+    fn reaching(&self, shared: &Shared) -> BTreeMap<Slot, BTreeSet<Id>> {
+        let mut pending: Vec<_> = shared
+            .references
+            .values()
+            .flat_map(|r| {
+                shared
+                    .obligations(r.origin)
+                    .into_iter()
+                    .map(move |i| (r.slot, i))
+            })
+            .collect();
+        let mut reached = BTreeMap::<Slot, BTreeSet<Id>>::new();
+        while let Some((slot, i)) = pending.pop() {
+            if reached.entry(slot).or_default().insert(i) {
+                if let Some(next) = self.0.get(&slot) {
+                    pending.extend(next.iter().map(|&dest| (dest, i)));
+                }
+            }
+        }
+        reached
+    }
+}
+
 // Group by the sequence of arms taken *before* this test. At such
 // a prefix, all local event numbers through dispatch agree. Distinct
 // arrivals at the same written test need not have the same receipts.
 pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
+    let transfers = Transfers::collect(paths)?;
     let mut tests = BTreeMap::<Vec<usize>, Needs>::new();
     let mut uses = BTreeMap::<usize, BTreeSet<Slot>>::new();
     for p in paths.iter() {
         let h = &p.value;
+        let supplied = transfers.reaching(&h.shared);
         let mut prefix = Vec::new();
         for t in &h.turns {
             let need = tests.entry(prefix.clone()).or_default();
@@ -54,12 +114,8 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                 if receipt >= t.start {
                     continue;
                 }
-                if let Some(Reference {
-                    origin: Origin::Issue(issue),
-                    ..
-                }) = h.shared.references.get(&receipt)
-                {
-                    for link in h.shared.lineage(*issue) {
+                if let Some(issues) = supplied.get(&source.slot) {
+                    for &link in issues {
                         need.entry(link)
                             .or_default()
                             .entry((source.slot, receipt))
@@ -79,6 +135,7 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
     }
 
     for h in paths.values_mut() {
+        let supplied = transfers.reaching(&h.shared);
         let mut prefix = Vec::new();
         let retired: BTreeMap<_, _> = h
             .events
@@ -162,14 +219,14 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                     }
                     State::Empty => return Err(Error::Carrier),
                 };
-                let Some(Reference {
-                    origin: Origin::Issue(issue),
-                    ..
-                }) = h.shared.references.get(&receipt)
-                else {
+                if h.shared
+                    .references
+                    .get(&receipt)
+                    .is_none_or(|r| r.slot != slot)
+                {
                     return Err(Error::Carrier);
-                };
-                for issue in h.shared.lineage(*issue) {
+                }
+                for &issue in supplied.get(&slot).into_iter().flatten() {
                     let owner = h.shared.loans[&issue].owner;
                     if g.active.binary_search(&owner).is_ok() {
                         needed.entry(owner).or_default().push(Demand {
@@ -195,4 +252,48 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn global_transfers_preserve_both_directions_even_when_only_one_value_has_a_loan() {
+    // Both p→q and q→p are written. On this visit p is installed
+    // from an input and q has two public issues on its actual path.
+    let mut shared = Shared::default();
+    let plain = Origin::Parameter(1);
+    shared.references.insert(2, Reference::new(2, plain));
+    let later = Origin::Issue(6);
+    shared.loans.insert(
+        4,
+        Loan {
+            owner: 0,
+            receipt: 0,
+            parent: None,
+        },
+    );
+    shared
+        .references
+        .insert(5, Reference::new(5, Origin::Issue(4)));
+    shared.loans.insert(
+        6,
+        Loan {
+            owner: 5,
+            receipt: 5,
+            parent: Some(4),
+        },
+    );
+    shared.references.insert(7, Reference::new(3, later));
+    let arcs = Transfers(BTreeMap::from([
+        (2, BTreeSet::from([3, 8])),
+        (3, BTreeSet::from([2])),
+        (9, BTreeSet::from([2])),
+    ]));
+    let reaching = arcs.reaching(&shared);
+    let both = BTreeSet::from([4, 6]);
+    assert_eq!(reaching[&2], both);
+    assert_eq!(reaching[&3], both);
+    assert_eq!(reaching[&8], both);
+    assert_eq!(reaching[&5], BTreeSet::from([4]));
+    assert!(!reaching.contains_key(&9));
+    assert!(shared.obligations(plain).is_empty());
+    assert_eq!(shared.obligations(later), both);
 }

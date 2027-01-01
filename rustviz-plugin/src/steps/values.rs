@@ -1119,12 +1119,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                     None => continue,
                 },
             };
-            if let Some(Reference {
-                origin: Origin::Issue(issue),
-                ..
-            }) = shared.references.get(&receipt)
-            {
-                for k in shared.lineage(*issue) {
+            if let Some(r) = shared.references.get(&receipt) {
+                for k in shared.obligations(r.origin).into_iter().rev() {
                     let owner = shared.loans[&k].owner;
                     if cut.active.binary_search(&owner).is_ok() {
                         waiting.entry(owner).or_default().push(Demand {

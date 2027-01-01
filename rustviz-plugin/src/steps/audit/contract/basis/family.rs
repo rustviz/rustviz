@@ -76,7 +76,7 @@ impl Basis<'_> {
                     let Some(r) = s.references.get(&receipt) else {
                         continue;
                     };
-                    if !matches!(r.origin, Origin::Issue(_)) {
+                    if s.obligations(r).is_empty() {
                         continue;
                     }
                     ensure!(
@@ -115,10 +115,9 @@ pub(super) fn entries(s: &Sources, later: &Later) -> Result<BTreeMap<(Id, usize)
     let mut departing = BTreeMap::<(Id, usize), Vec<Departed>>::new();
     for (&receipt, edge) in later {
         let r = &s.references[&receipt];
-        let Origin::Issue(issue) = r.origin else {
-            bail!("missing incoming issue")
-        };
-        for &link in &s.paths[&issue] {
+        let due = s.obligations(r);
+        ensure!(!due.is_empty(), "missing incoming issue");
+        for &link in due {
             departing
                 .entry((link, edge.turn))
                 .or_default()

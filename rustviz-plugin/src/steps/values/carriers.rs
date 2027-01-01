@@ -242,10 +242,8 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         if r.slot != slot {
             return Err(Error::Carrier);
         }
-        if let Origin::Issue(head) = r.origin {
-            for issue in shared.lineage(head) {
-                final_use.insert(issue, (id, Holder::Named { slot, receipt }));
-            }
+        for issue in shared.obligations(r.origin) {
+            final_use.insert(issue, (id, Holder::Named { slot, receipt }));
         }
     }
     if final_use.keys().ne(shared.loans.keys()) {
@@ -277,14 +275,13 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     // each link, including the death of a direct owner.
     let mut barriers = vec![];
     for (&id, r) in &shared.references {
-        let Origin::Issue(head) = r.origin else {
-            continue;
-        };
         if latest[r.slot] != Some(id) {
             continue;
         }
         let obstacle = shared
-            .lineage(head)
+            .obligations(r.origin)
+            .into_iter()
+            .rev()
             .filter_map(|k| {
                 let owner = shared.loans[&k].owner;
                 if let Some(&(at, cause)) = losses.get(&k) {

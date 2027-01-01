@@ -19,6 +19,17 @@ pub(super) struct Sources {
     pub retired: BTreeMap<Slot, Id>,
 }
 
+impl Sources {
+    /// Public loans along the actual inputs to this receipt.
+    /// The page reader obtains these paths from the operations.
+    pub(super) fn obligations(&self, r: &Reference) -> &[Id] {
+        match r.origin {
+            Origin::Parameter(_) | Origin::Literal => &[],
+            Origin::Issue(head) => &self.paths[&head],
+        }
+    }
+}
+
 pub(super) struct Need {
     pub demand: Demand,
     pub from: Id,
@@ -377,9 +388,6 @@ impl Basis<'_> {
             *end = (*end).max((until, by));
         };
         for (&receipt, r) in &s.references {
-            let Origin::Issue(head) = r.origin else {
-                continue;
-            };
             let by = Holder::Named {
                 slot: r.slot,
                 receipt,
@@ -390,7 +398,7 @@ impl Basis<'_> {
             let last = later
                 .get(&receipt)
                 .map_or(actual, |edge| edge.at.max(actual));
-            for &issue in &s.paths[&head] {
+            for &issue in s.obligations(r) {
                 owe(issue, by, receipt, last);
             }
         }

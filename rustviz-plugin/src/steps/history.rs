@@ -6,6 +6,7 @@ use super::{
     Kind, Site,
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 pub(super) use super::answer::{Answer, Demand, Holder, Id, Loss, Requirement, State, Through};
 
@@ -459,6 +460,22 @@ impl Shared {
     // Allocation order gives a decreasing index even after pointer moves.
     pub fn lineage(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
         std::iter::successors(Some(head), |&k| self.loans[&k].parent)
+    }
+
+    /// Issues needed by this particular incoming value. This is a
+    /// set, independent of the number of operands which require it.
+    pub fn obligations(&self, origin: Origin) -> BTreeSet<Id> {
+        match origin {
+            Origin::Issue(head) => self.lineage(head).collect(),
+            Origin::Literal | Origin::Parameter(_) => BTreeSet::new(),
+        }
+    }
+
+    /// Reference operands contributing to the delivered address.
+    /// Keep even transfers of an address with no local obligation.
+    /// On a direct delivery the operand is its own contributor.
+    pub fn contributors(&self, operand: Id) -> BTreeSet<Id> {
+        BTreeSet::from([operand])
     }
 
     pub fn kept(&self, operand: Waiting) -> impl Iterator<Item = Id> + '_ {
