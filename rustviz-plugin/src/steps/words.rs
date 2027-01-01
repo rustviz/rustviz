@@ -476,7 +476,10 @@ pub enum Claim {
     Move(String, To),
     Copy(String, To),
     SliceRead(String, To),
-    FieldBorrow(String),
+    FieldBorrow {
+        field: String,
+        as_slice: bool,
+    },
     UnusedCopy(String),
     UnusedMove(String),
     UnusedResult(String, Kind),
@@ -943,8 +946,17 @@ impl Claim {
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
-            FieldBorrow(field) => {
+            FieldBorrow {
+                field,
+                as_slice: false,
+            } => {
                 format!("The caller receives an immutable reference to self.{field}.")
+            }
+            FieldBorrow {
+                field,
+                as_slice: true,
+            } => {
+                format!("The caller receives a slice of the String in self.{field}.")
             }
             SliceRead(x, to) => format!(
                 "A slice of the String that {x} refers to goes {}.",
@@ -1346,7 +1358,8 @@ mod tests {
             (Copy(x(), To::DiscardingCall("id".into())), "x is copied into id. The reference it returns isn’t used."),
             (Move(x(), To::DiscardingCall("take".into())), "x moves into take. The reference it returns isn’t used."),
             (SliceRead(x(), To::DiscardingCall("pass".into())), "A slice of the String that x refers to goes into pass. The reference it returns isn’t used."),
-            (FieldBorrow("n".into()), "The caller receives an immutable reference to self.n."),
+            (FieldBorrow { field: "n".into(), as_slice: false }, "The caller receives an immutable reference to self.n."),
+            (FieldBorrow { field: "name".into(), as_slice: true }, "The caller receives a slice of the String in self.name."),
             (Copy(x(), To::Caller), "x is copied to the caller."),
             (UnusedCopy(x()), "x is copied, but the copy isn’t used."),
             (Move(x(), into_y()), "x moves into y."),

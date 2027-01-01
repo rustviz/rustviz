@@ -335,12 +335,17 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             text == format!("{s} moves into {name}. The reference it returns isn’t used."),
             "wrong move into a call"
         ),
-        Claim::FieldBorrow(name) => ensure!(
-            text.strip_prefix("The caller receives an immutable reference to self.")
-                .and_then(|s| s.strip_suffix('.'))
-                == Some(name.as_str()),
-            "wrong field in returned reference"
-        ),
+        Claim::FieldBorrow { field, as_slice } => {
+            let start = if *as_slice {
+                "The caller receives a slice of the String in self."
+            } else {
+                "The caller receives an immutable reference to self."
+            };
+            ensure!(
+                text.strip_prefix(start).and_then(|s| s.strip_suffix('.')) == Some(field.as_str()),
+                "wrong field or conversion in returned reference"
+            );
+        }
         Claim::SliceRead(s, to) => {
             let destination = match to {
                 To::Caller => "to the caller".to_owned(),

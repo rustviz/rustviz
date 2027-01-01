@@ -498,28 +498,73 @@ fn a_dashed_arrow_to_the_caller_names_and_underlines_the_projected_field() {
         ),
         ("41/field_bound", "n", json!([[[7, 9, 13]], [[7, 14, 15]]])),
     ] {
-        let page = draw(case);
-        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
         let text = format!("The caller receives an immutable reference to self.{name}.");
-        let mut arrows = marks(&doc, "arrow")
-            .filter(|a| a.attribute("data-tooltip-text") == Some(text.as_str()));
-        let arrow = arrows.next().unwrap();
-        assert!(arrows.next().is_none());
-        assert_eq!(arrow.attribute("data-rv-label"), Some("self"));
-        assert_eq!(arrow.attribute("data-rv-event"), Some("borrow"));
-        assert_eq!(arrow.attribute("data-rv-to-label"), Some("caller"));
-        assert_eq!(details(arrow)["pieces"], spans);
-        let path = arrow
-            .children()
-            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
-            .unwrap();
-        assert_eq!(path.attribute("stroke-width"), Some("2"));
-        assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
-        assert!(
-            !marks(&doc, "arrow").any(|a| a.attribute("data-rv-event") == Some("end_borrow")
-                && a.attribute("data-rv-to-label") == Some("self"))
-        );
+        check_field_arrow(case, &text, spans);
     }
+}
+
+#[test]
+fn the_caller_can_receive_a_slice_or_a_reference_to_the_string_itself() {
+    for (case, text, pieces) in [
+        (
+            "50/book_name",
+            "The caller receives a slice of the String in self.name.",
+            json!([[[9, 30, 34]], [[9, 35, 39]]]),
+        ),
+        (
+            "50/book_name",
+            "The caller receives an immutable reference to self.author.",
+            json!([[[10, 35, 39]], [[10, 40, 46]]]),
+        ),
+        (
+            "50/title_slice",
+            "The caller receives a slice of the String in self.1.",
+            json!([[[8, 13, 17]], [[8, 18, 19]]]),
+        ),
+        (
+            "50/saved_name",
+            "The caller receives a slice of the String in self.name.",
+            json!([[[9, 13, 17]], [[10, 17, 21]]]),
+        ),
+        (
+            "50/choice_name",
+            "The caller receives a slice of the String in self.name.",
+            json!([[[7, 16, 20]], [[7, 21, 25]]]),
+        ),
+    ] {
+        check_field_arrow(case, text, pieces);
+    }
+}
+
+fn check_field_arrow(case: &str, text: &str, spans: Value) {
+    let page = draw(case);
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut arrows =
+        marks(&doc, "arrow").filter(|a| a.attribute("data-tooltip-text") == Some(text));
+    let arrow = arrows.next().unwrap();
+    assert!(arrows.next().is_none());
+    assert_eq!(arrow.attribute("data-rv-label"), Some("self"));
+    assert_eq!(arrow.attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(arrow.attribute("data-rv-to-label"), Some("caller"));
+    assert_eq!(
+        arrow
+            .attribute("data-rv-line")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap(),
+        spans[0][0][0].as_u64().unwrap()
+    );
+    assert_eq!(details(arrow)["pieces"], spans);
+    let path = arrow
+        .children()
+        .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+        .unwrap();
+    assert_eq!(path.attribute("stroke-width"), Some("2"));
+    assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
+    assert!(
+        !marks(&doc, "arrow").any(|a| a.attribute("data-rv-event") == Some("end_borrow")
+            && a.attribute("data-rv-to-label") == Some("self"))
+    );
 }
 
 #[test]

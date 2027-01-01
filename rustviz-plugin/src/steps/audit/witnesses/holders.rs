@@ -19,6 +19,9 @@ struct Value {
     // For an anonymous pointer this is the public operation that
     // supplied it. Copies from a name start a new operand.
     operand: Option<Id>,
+    // Whether this operand passed through String's Deref since
+    // its public source. A new read of a name starts afresh.
+    slice: bool,
     name: Option<(Slot, Id)>,
 }
 
@@ -38,6 +41,7 @@ fn names<'a>(proof: &'a Proof, held: &mut Vec<Holding<'a>>) -> Result<BTreeMap<u
     let mut locals = BTreeMap::<usize, Value>::new();
     for ptr in &proof.loans.instructions.pointers {
         let at = ptr.defined;
+        let mut slice = false;
         let (origin, operand) = match ptr.from {
             Source::Parameter => (
                 Origin::Parameter(ptr.slot.context("unnamed parameter")?),
@@ -56,7 +60,7 @@ fn names<'a>(proof: &'a Proof, held: &mut Vec<Holding<'a>>) -> Result<BTreeMap<u
                 )?;
                 (Origin::Result(k), Some(k))
             }
-            Source::Local(l) => {
+            Source::Local(l) | Source::Conversion(l) => {
                 let parent = locals.get(&l).context("undefined reference supplier")?;
                 let input = if let Some((slot, r)) = parent.name {
                     Some(event(
@@ -65,14 +69,24 @@ fn names<'a>(proof: &'a Proof, held: &mut Vec<Holding<'a>>) -> Result<BTreeMap<u
                         |a| matches!(a, Read { source, receipt, .. } if source.slot == slot && *receipt == r),
                     )?)
                 } else {
+                    slice = parent.slice;
                     parent.operand
                 };
+                if matches!(ptr.from, Source::Conversion(_)) {
+                    let id = input.context("missing slice operand")?;
+                    ensure!(
+                        !slice && h.shared.slices.contains(&id),
+                        "wrong slice operand"
+                    );
+                    slice = true;
+                }
                 (parent.origin, input)
             }
         };
         let mut value = Value {
             origin,
             operand,
+            slice,
             name: None,
         };
         if let Some(slot) = ptr.slot {
@@ -367,6 +381,26 @@ pub(super) fn verify(file: &File, proof: &Proof) -> Result<()> {
     }
     let mut held = vec![];
     let locals = names(proof, &mut held)?;
+    // The private addresses may include a conversion. Follow them
+    // through to _0 even though no loan of the slot self is issued.
+    for (id, e) in h.events.iter().enumerate() {
+        if matches!(
+            e.action,
+            Read {
+                mode: Mode::Field(_),
+                ..
+            }
+        ) {
+            let result = locals.get(&0).context("missing field reference")?;
+            ensure!(
+                result.origin == Origin::Parameter(0)
+                    && result.operand == Some(id)
+                    && result.name.is_none()
+                    && result.slice == h.shared.slices.contains(&id),
+                "wrong field reference in the return place"
+            );
+        }
+    }
     operands(proof, &locals, &mut held)?;
     ends(file, proof, &held)?;
     gaps(h, &held)

@@ -51,7 +51,14 @@ For [an explicit String::as_str](../steps/38-views.md) the input arrow
 has event `copy` on a saved shared reference or `borrow` on a named
 owner. An assignment of the result has event `copy` from this call.
 Its pieces identify the callee, destination and sole argument.
-The `slice` event is for an implicit conversion.
+The `slice` event delivers a slice through an existing shared
+reference to a String.
+
+For [an address of a field](../steps/50-field-slices.md), the
+arrow from self to the caller has event `borrow`. Its two pieces
+are the receiver and the field name or tuple index. When the
+address is converted to a string slice, the same arrow explains
+the conversion. The read of the field is then in `shared.slices`.
 
 For a [method in the program](../steps/39-methods.md) the receiver
 is argument zero. A dot call links the method name and a path call

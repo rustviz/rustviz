@@ -25,6 +25,93 @@ fn reject_word_change(case: &str, original: &str, changed: &str) {
 }
 
 #[test]
+fn the_return_arrow_identifies_the_field_and_the_conversion() {
+    for (from, to) in [
+        (
+            "a slice of the String in self.name.",
+            "an immutable reference to self.name.",
+        ),
+        (
+            "a slice of the String in self.name.",
+            "a slice of the String in self.author.",
+        ),
+        (
+            "an immutable reference to self.author.",
+            "a slice of the String in self.author.",
+        ),
+    ] {
+        reject_word_change("50/book_name", from, to);
+    }
+
+    alter_both(
+        "50/book_name",
+        "Book::name",
+        "wrong implicit conversions",
+        |h| {
+            assert_eq!(h.shared.slices.len(), 1);
+            h.shared.slices.clear();
+        },
+    );
+    alter_both(
+        "50/book_name",
+        "Book::author",
+        "wrong implicit conversions",
+        |h| {
+            let id = h
+                .events
+                .iter()
+                .position(|e| {
+                    matches!(
+                        e.action,
+                        history::Action::Read {
+                            mode: history::Mode::Field(_),
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            assert!(h.shared.slices.insert(id));
+        },
+    );
+}
+
+#[test]
+fn the_pointer_in_the_return_place_must_come_through_the_conversion() {
+    use crate::steps::replay::Source;
+    with_compiler("50/title_slice", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(&file, &records, page::render(&file, &records)).unwrap();
+        let proof = records[0]
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut();
+        // Keep both histories and every dated region constraint.
+        // Replace the implicit call with an ordinary reborrow.
+        let ptr = proof
+            .loans
+            .instructions
+            .pointers
+            .iter_mut()
+            .find(|p| matches!(p.from, Source::Conversion(_)))
+            .unwrap();
+        let Source::Conversion(input) = ptr.from else {
+            unreachable!()
+        };
+        ptr.from = Source::Local(input);
+        let err = publish(&file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong field reference in the return place"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
 fn the_keyword_and_operand_do_not_leave_a_place_for_an_insertion() {
     alter_both("49/last_reference", "text", "extra insertion point", |h| {
         let [gap] = &mut h.gaps[..] else {

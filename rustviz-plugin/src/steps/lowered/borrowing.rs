@@ -71,10 +71,19 @@ fn check_field<'tcx>(
         .get(*i)
         .ok_or(bad)?
         .ty(tcx, args);
+    // The projected address always has the declared field type.
+    // Only a private &String can supply a different return type.
+    let ty::Ref(_, result, mir::Mutability::Not) = *b.return_ty().kind() else {
+        return Err(bad);
+    };
+    let slice = dst != mir::RETURN_PLACE
+        && result.is_str()
+        && matches!(declared.kind(), ty::Adt(adt, args)
+            if args.is_empty() && Some(adt.did()) == tcx.lang_items().string());
     if *field != declared
-        || [b.local_decls[dst].ty, b.return_ty()].iter().any(
-            |t| !matches!(*t.kind(),ty::Ref(_, target,mir::Mutability::Not) if target==declared),
-        )
+        || !matches!(*b.local_decls[dst].ty.kind(), ty::Ref(_, target, mir::Mutability::Not)
+            if target == declared)
+        || (result != declared && !slice)
     {
         return Err(bad);
     }

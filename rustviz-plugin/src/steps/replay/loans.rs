@@ -913,7 +913,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             Call { .. } => Origin::Result(supplier),
             Read {
                 receipt,
-                mode: Mode::Copy,
+                mode: Mode::Copy | Mode::Field(_),
                 ..
             } => h.shared.references[&receipt].origin,
             _ => return Err(bad(i, "unexpected slice source")),
@@ -1309,12 +1309,18 @@ fn each_loan_needs_its_own_compiler_evidence() {
 
 #[test]
 fn taking_a_slice_needs_both_edges_at_the_implicit_call() {
+    require_slice_edges("34/coerced_inputs", "compare", 2);
+    require_slice_edges("50/title_slice", "::title", 1);
+}
+
+#[cfg(test)]
+fn require_slice_edges(case: &str, function: &str, count: usize) {
     use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("34/coerced_inputs", |tcx| {
+    with_compiler(case, |tcx| {
         let file = File::select(tcx, None).unwrap();
         let def = tcx
             .hir_body_owners()
-            .find(|&d| tcx.def_path_str(d) == "compare")
+            .find(|&d| tcx.def_path_str(d).ends_with(function))
             .unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let inspect = |change: &dyn Fn(&mut PoloniusInput)| {
@@ -1330,8 +1336,10 @@ fn taking_a_slice_needs_both_edges_at_the_implicit_call() {
             .values()
             .map(|a| &proof.flows[&a.output])
             .collect();
-        assert_eq!(paths.len(), 2);
-        assert_ne!(paths[0][1], paths[1][1]);
+        assert_eq!(paths.len(), count);
+        if let [first, second] = &paths[..] {
+            assert_ne!(first[1], second[1]);
+        }
         for path in paths {
             let [_, formal, _] = path[..] else {
                 panic!("expected one method lifetime")
@@ -1445,12 +1453,18 @@ fn a_borrowed_clone_needs_the_right_call_issue_and_retained_drop() {
 
 #[test]
 fn a_field_reborrow_needs_the_edge_from_the_shared_receiver() {
+    require_receiver_edge("41/named_fields", "::right");
+    require_receiver_edge("50/title_slice", "::title");
+}
+
+#[cfg(test)]
+fn require_receiver_edge(case: &str, method: &str) {
     use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("41/named_fields", |tcx| {
+    with_compiler(case, |tcx| {
         let file = File::select(tcx, None).unwrap();
         let def = tcx
             .hir_body_owners()
-            .find(|&d| tcx.def_path_str(d).ends_with("::right"))
+            .find(|&d| tcx.def_path_str(d).ends_with(method))
             .unwrap();
         let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
         let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();

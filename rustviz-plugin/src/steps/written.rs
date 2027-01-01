@@ -1047,7 +1047,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Form::Read(place)
             }
             E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
-                if usage == Use::Return && !slice && matches!(place.kind, E::Field(..)) =>
+                if usage == Use::Return && matches!(place.kind, E::Field(..)) =>
             {
                 self.field_address(place)?
             }
@@ -1124,7 +1124,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if slice {
             if !matches!(
                 value.form,
-                Form::Borrow { .. } | Form::Read(_) | Form::Call { .. }
+                Form::Borrow { .. } | Form::Read(_) | Form::Call { .. } | Form::FieldAddress { .. }
             ) {
                 return Err((Adjustment, e.span));
             }

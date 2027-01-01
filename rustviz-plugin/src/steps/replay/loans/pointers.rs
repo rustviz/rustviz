@@ -36,6 +36,9 @@ pub(in crate::steps) enum Source {
     Borrow,
     Call,
     Local(usize),
+    // The private call changes &String to &str. Ordinary copies
+    // and reborrows preserve the referent type.
+    Conversion(usize),
 }
 
 impl Walk<'_, '_> {
@@ -113,7 +116,7 @@ impl Walk<'_, '_> {
                     let [arg] = &args[..] else {
                         return Err(bad(i, "conversion operand"));
                     };
-                    Source::Local(
+                    Source::Conversion(
                         arg.node
                             .place()
                             .ok_or(bad(i, "conversion input"))?

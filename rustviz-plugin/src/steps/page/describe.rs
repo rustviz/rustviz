@@ -965,7 +965,10 @@ impl Book<'_> {
         {
             Word::new(
                 Fact::Event(id),
-                Claim::FieldBorrow(field.name.clone()),
+                Claim::FieldBorrow {
+                    field: field.name.clone(),
+                    as_slice: self.h.shared.slices.contains(&id),
+                },
                 token,
             )
             .also(field.token)

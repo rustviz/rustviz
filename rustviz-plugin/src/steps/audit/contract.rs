@@ -305,8 +305,15 @@ impl Contract {
                 dest == Caller && from == Slot(0) && who == "self" && !moves,
                 "field destination"
             );
-            Sentence::event(id, Claim::FieldBorrow(field.name.clone()), origin)
-                .to(Some(field.token))
+            Sentence::event(
+                id,
+                Claim::FieldBorrow {
+                    field: field.name.clone(),
+                    as_slice: h.shared.slices.contains(&id),
+                },
+                origin,
+            )
+            .to(Some(field.token))
         } else if let Some(word) = self.results.get(&id).or_else(|| self.extended.get(&id)) {
             word.clone()
         } else {
@@ -1357,16 +1364,24 @@ impl Contract {
                 Return {
                     input: Input::From(k),
                 } => {
-                    let written = f.body.result().and_then(|e| match &e.form {
-                        written::Form::FieldAddress { source, field } => Some((source, field)),
-                        _ => None,
+                    let written = f.body.result().and_then(|e| {
+                        let (value, slice) = match &e.form {
+                            written::Form::Slice(v) => (&v.form, true),
+                            other => (other, false),
+                        };
+                        match value {
+                            written::Form::FieldAddress { source, field } => {
+                                Some((source, field, slice))
+                            }
+                            _ => None,
+                        }
                     });
                     let supplied = match &h.events[*k].action {
                         Read {
                             source,
                             mode: Mode::Field(field),
                             ..
-                        } => Some((source, field)),
+                        } => Some((source, field, h.shared.slices.contains(k))),
                         _ => None,
                     };
                     ensure!(supplied == written, "returned field");

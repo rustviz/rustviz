@@ -3,6 +3,97 @@
 use super::*;
 
 #[test]
+fn a_slice_of_a_field_still_needs_every_input_in_the_signature() {
+    let src = include_str!("50/book_name.rs");
+    let rows = checked("50/book_name");
+    let h = &rows[2]["values"]["Ok"];
+    check_edit(src, h, 16, 2, "read", "let check = copy;", &[]);
+    check_edit(
+        src,
+        h,
+        17,
+        2,
+        "read",
+        "let check = copy;",
+        &[("E0506", 16, 14)],
+    );
+    check_edit(src, h, 17, 0, "read", "let check = &book;", &[]);
+    let src = include_str!("50/title_slice.rs");
+    let rows = checked("50/title_slice");
+    check_edit(
+        src,
+        &rows[0]["values"]["Ok"],
+        7,
+        0,
+        "read",
+        "let check = self;",
+        &[],
+    );
+    check_edit(
+        src,
+        &rows[1]["values"]["Ok"],
+        13,
+        0,
+        "read",
+        "let again = c;",
+        &[],
+    );
+    let src = include_str!("50/saved_name.rs");
+    let rows = checked("50/saved_name");
+    check_edit(
+        src,
+        &rows[0]["values"]["Ok"],
+        9,
+        1,
+        "read",
+        "let check = &label;",
+        &[],
+    );
+    let h = &rows[1]["values"]["Ok"];
+    check_edit(src, h, 19, 2, "read", "let check = view;", &[]);
+    check_edit(
+        src,
+        h,
+        20,
+        2,
+        "read",
+        "let check = view;",
+        &[("E0505", 19, 16)],
+    );
+    check_edit(
+        src,
+        h,
+        20,
+        1,
+        "read",
+        "let check = owner;",
+        &[("E0505", 19, 16)],
+    );
+    let src = include_str!("50/choice_name.rs");
+    let rows = checked("50/choice_name");
+    let h = &rows[1]["values"]["Ok"];
+    check_edit(src, h, 13, 2, "read", "let check = text;", &[]);
+    check_edit(
+        src,
+        h,
+        14,
+        2,
+        "read",
+        "let check = text;",
+        &[("E0506", 13, 12)],
+    );
+    check_edit(
+        src,
+        h,
+        15,
+        2,
+        "read",
+        "let check = text;",
+        &[("E0506", 13, 12), ("E0505", 14, 12)],
+    );
+}
+
+#[test]
 fn the_final_return_keeps_the_loan_and_the_move_of_the_operand() {
     let src = include_str!("49/last_reference.rs");
     let rows = checked("49/last_reference");

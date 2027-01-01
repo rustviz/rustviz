@@ -13,12 +13,17 @@ fn drawn(name: &str) -> Vec<Value> {
 
 #[test]
 fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
-    for (name, row, index, field) in [
-        ("41/named_fields", 0usize, 0, "left"),
-        ("41/named_fields", 1, 1, "right"),
-        ("41/spelled_field", 0, 1, "r#type"),
-        ("41/saved_field", 0, 1, "1"),
-        ("41/field_bound", 0, 0, "n"),
+    for (name, row, index, field, slice) in [
+        ("41/named_fields", 0usize, 0, "left", false),
+        ("41/named_fields", 1, 1, "right", false),
+        ("41/spelled_field", 0, 1, "r#type", false),
+        ("41/saved_field", 0, 1, "1", false),
+        ("41/field_bound", 0, 0, "n", false),
+        ("50/book_name", 0, 0, "name", true),
+        ("50/book_name", 1, 1, "author", false),
+        ("50/title_slice", 0, 1, "1", true),
+        ("50/saved_name", 0, 1, "name", true),
+        ("50/choice_name", 0, 0, "name", true),
     ] {
         let rows = drawn(name);
         let r = &rows[row];
@@ -47,6 +52,20 @@ fn the_getter_reads_the_incoming_reference_and_returns_the_selected_field() {
         assert_eq!(projections.len(), 1);
         assert_eq!(projections[0]["source"], 1);
         assert_eq!(projections[0]["field"], index);
+        if slice {
+            assert_eq!(h["shared"]["slices"], json!([k]));
+            let call = &proof["slices"][k.to_string()];
+            let output = call["output"].as_u64().unwrap().to_string();
+            let conversion = proof["flows"][output].as_array().unwrap();
+            assert_eq!(conversion.len(), 3);
+            let input = call["input"].as_u64().unwrap().to_string();
+            assert_eq!(
+                proof["flows"][input].as_array().unwrap().last(),
+                conversion.first()
+            );
+        } else {
+            assert!(proof.get("slices").is_none());
+        }
         assert_eq!(
             proof["promise"][0],
             *proof["flows"]["0"].as_array().unwrap().last().unwrap()
@@ -163,7 +182,9 @@ impl Data{
     fn saved(&self)->&u8{ let r=&self.n; r }
     fn borrowed_mut(&mut self)->&u8{ &self.n }
     fn slice(&self)->&str{ &self.s }
+    fn saved_slice(&self)->&str{ let value: &str = &self.s; value }
     fn other(p:&Self)->&u8{ &p.n }
+    fn other_slice(p:&Self)->&str{ &p.s }
 }
 impl Pair { fn nested(&self)->&u8{ &self.first.n } }
 fn free(p:&Data)->&u8 { &p.n }
@@ -175,8 +196,10 @@ fn free(p:&Data)->&u8 { &p.n }
             ("Data::direct", "Inside"),
             ("Data::saved", "Outside"),
             ("Data::borrowed_mut", "Outside"),
-            ("Data::slice", "Outside"),
+            ("Data::slice", "Inside"),
+            ("Data::saved_slice", "Outside"),
             ("Data::other", "Outside"),
+            ("Data::other_slice", "Outside"),
             ("Pair::nested", "Outside"),
             ("free", "Outside"),
         ]

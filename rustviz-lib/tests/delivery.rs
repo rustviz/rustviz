@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "book_name",
+            include_str!("../../rustviz-plugin/steps/50/book_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "title_slice",
+            include_str!("../../rustviz-plugin/steps/50/title_slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "saved_name",
+            include_str!("../../rustviz-plugin/steps/50/saved_name.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "choice_name",
+            include_str!("../../rustviz-plugin/steps/50/choice_name.rs"),
+            (2, 0, 0),
+        ),
+        (
             "last_reference",
             include_str!("../../rustviz-plugin/steps/49/last_reference.rs"),
             (4, 0, 0),
