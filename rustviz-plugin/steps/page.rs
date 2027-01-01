@@ -835,6 +835,35 @@ fn omitted_drawings_keep_all_rows_and_all_original_dates() {
 }
 
 #[test]
+fn the_test_uses_both_numbers_and_each_arm_returns_only_its_own_address() {
+    let page = draw("53/larger_number");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (name, via, point, address) in [("a", "1", 8, 17), ("b", "2", 13, 28)] {
+        let dot = marks(&doc, "dot")
+            .find(|&n| at(n, "4", name) && n.attribute("data-rv-ways") == Some("3"))
+            .unwrap();
+        assert!(dot.children().any(|n| n.has_tag_name("path")));
+        assert_eq!(details(dot)["pieces"], json!([[[4, point, point + 1]]]));
+        let returned = marks(&doc, "arrow").find(|&n| at(n, "4", name)).unwrap();
+        assert_eq!(returned.attribute("data-rv-ways"), Some(via));
+        assert_eq!(returned.attribute("data-rv-to"), Some("caller"));
+        assert_eq!(
+            details(returned)["pieces"],
+            json!([[[4, address, address + 1]]])
+        );
+    }
+    for (line, name) in [("15", "first"), ("19", "n")] {
+        let dot = marks(&doc, "dot").find(|&n| at(n, line, name)).unwrap();
+        assert_eq!(dot.attribute("data-rv-ways"), Some("3"));
+        assert!(dot.children().any(|n| n.has_tag_name("path")));
+        assert_eq!(
+            dot.attribute("data-tooltip-text").unwrap(),
+            format!("What {name} points to is copied for this test.")
+        );
+    }
+}
+
+#[test]
 fn trim_names_the_owner_and_the_call_that_finishes_using_it() {
     let page = draw("52/length");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

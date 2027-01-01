@@ -2124,6 +2124,112 @@ fn one_exclusive_use_cannot_stand_in_for_another_on_a_result() {
 }
 
 #[test]
+fn the_star_belongs_to_the_test_and_the_copy_to_one_arm() {
+    with_compiler("53/larger_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for omit in [true, false] {
+            let mut draft = page::render(&file, &records);
+            let s = &mut draft.timeline_panel;
+            let doc = Document::parse(s).unwrap();
+            let dot = |ways| {
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("dot")
+                            && n.attribute("data-rv-label") == Some("a")
+                            && n.attribute("data-rv-line") == Some("4")
+                            && n.attribute("data-rv-ways") == Some(ways)
+                    })
+                    .unwrap()
+            };
+            let star = dot("3")
+                .children()
+                .find(|n| n.has_tag_name("path"))
+                .unwrap()
+                .range();
+            let after = dot("1")
+                .children()
+                .find(|n| n.has_tag_name("circle"))
+                .unwrap()
+                .range()
+                .end;
+            if omit {
+                s.replace_range(star, "");
+            } else {
+                let extra = s[star].to_owned();
+                s.insert_str(after, &extra);
+            }
+            Document::parse(s).unwrap();
+            let err = publish(tcx, &file, &records, draft).unwrap_err();
+            let reason = if omit {
+                "missing star"
+            } else {
+                "extra shape on dot"
+            };
+            assert!(format!("{err:#}").contains(reason), "{err:#}");
+        }
+    });
+}
+
+#[test]
+fn the_copy_to_the_caller_belongs_to_the_selected_arm() {
+    with_compiler("53/larger_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        // Substitute b for a in both accounts, including the
+        // receipt and token. The row and the lifetimes agree.
+        let r = &mut records[0];
+        let histories = r.values.as_mut().unwrap().as_mut().unwrap();
+        let proofs = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let source = histories
+            .iter()
+            .find_map(|p| {
+                if p.via[0].arm != 1 {
+                    return None;
+                }
+                p.value.events.iter().find_map(|e| match e.action {
+                    history::Action::Read {
+                        source,
+                        receipt,
+                        mode: history::Mode::Copy,
+                    } => Some((source, receipt)),
+                    _ => None,
+                })
+            })
+            .unwrap();
+        let change = |h: &mut History| {
+            for e in &mut h.events {
+                if let history::Action::Read {
+                    source: s,
+                    receipt,
+                    mode: history::Mode::Copy,
+                } = &mut e.action
+                {
+                    assert_eq!((s.slot, source.0.slot), (0, 1));
+                    assert_eq!(s.token.first, source.0.token.first);
+                    (*s, *receipt) = source;
+                    return;
+                }
+            }
+            panic!("missing returned copy")
+        };
+        for (h, proof) in histories.values_mut().zip(proofs.values_mut()) {
+            if h.turns[0].arm == 0 {
+                change(h);
+                change(&mut proof.observed);
+                assert_eq!(*h, proof.observed);
+            }
+        }
+        let error = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("wrong parameter at return"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
 fn a_result_cannot_lose_one_input_or_certify_a_target() {
     with_compiler("30/longest", |tcx, mut file| {
         let mut records = read(tcx, &mut file);

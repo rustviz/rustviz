@@ -174,6 +174,19 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool)
     Ok(y)
 }
 
+// A release can share the event index of the last access.
+// Only the change for the access carries the star.
+fn pointed_access(history: &History, slot: Slot, change: &Change) -> bool {
+    if !matches!(change.words[0].fact, Fact::Event(_)) {
+        return false;
+    }
+    match &history.events[change.order].action {
+        history::Action::Load { source, .. } => source.slot == slot,
+        history::Action::Store { target, .. } => target.slot == slot,
+        _ => false,
+    }
+}
+
 // Match whole changes, allowing adjacent changes to share a dot
 // on their common row. A replacement must accompany its receipt.
 fn dots(
@@ -226,19 +239,7 @@ fn dots(
         // The consumer gives us the installation date and the
         // source instruction gives us the access date. Require
         // exactly one star on that column and no unrelated dot.
-        // A release is ordered immediately after its last use. The
-        // two can therefore have the same event index. Only the
-        // event's own change can pay for its access to the pointee.
-        let through = group.iter().any(|c| {
-            let Fact::Event(_) = c.words[0].fact else {
-                return false;
-            };
-            match &history.events[c.order].action {
-                history::Action::Load { source, .. } => source.slot == slot,
-                history::Action::Store { target, .. } => target.slot == slot,
-                _ => false,
-            }
-        });
+        let through = group.iter().any(|c| pointed_access(history, slot, c));
         ensure!(!through || group.len() == 1, "combined indirect accesses");
         let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
         grid.use_track(row, y)?;

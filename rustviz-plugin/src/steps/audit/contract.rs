@@ -1622,6 +1622,21 @@ impl Contract {
                                 col.full,
                             );
                         }
+                        Load {
+                            source,
+                            result,
+                            implicit: false,
+                            ..
+                        } => {
+                            let test = turn.fork.test;
+                            ensure!(
+                                scalar(result)
+                                    && test.start <= source.token.start
+                                    && source.token.end <= test.end,
+                                "wrong read for test"
+                            );
+                            c.load(h, k, ReadFor::Test, None)?;
+                        }
                         Call { result, .. } if !scalar(result) => {
                             ensure!(
                                 dropped_tests.remove(&n) == drops(result),

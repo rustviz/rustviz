@@ -78,17 +78,17 @@ fn a_repeated_argument_is_two_routes_but_a_repeated_borrow_is_two_loans() {
 }
 
 #[test]
-fn an_opaque_body_does_not_hide_the_return_rule() {
+fn the_caller_uses_the_signature_on_both_paths() {
     let rows = checked("30/longest");
     assert_eq!(
         ledger(&rows),
         [
-            ("longest", "Outside"),
+            ("longest", "Inside"),
             ("caller", "Inside"),
             ("replace", "Inside")
         ]
     );
-    assert_eq!(rows[0]["written"]["Err"]["reason"], "SecondReference");
+    assert_eq!(rows[0]["values"]["Ok"].as_array().unwrap().len(), 2);
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(h["shared"]["arguments"]["11"]["issues"], json!([11, 2, 3]));
     for k in [0, 1] {

@@ -2145,6 +2145,7 @@ fn after(x:i32) -> i32 { x }
 
 mod associated;
 mod bounds;
+mod chosen;
 mod coercions;
 mod constraints;
 mod construction;

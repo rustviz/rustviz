@@ -314,6 +314,57 @@ fn call_borrow(arg: &Expr, path: Site, args: &[Expr]) -> bool {
     }
 }
 
+// Here all names are parameters. A test may read through a
+// shared parameter or pass it to a call returning a scalar. It
+// creates no owner or loan to carry through the dispatch.
+fn simple_test(e: &Expr) -> bool {
+    if e.ty.is_reference() || e.ty.marked_result() {
+        return false;
+    }
+    match &e.form {
+        Form::Literal(_) | Form::Read(_) | Form::Load(_) => true,
+        Form::Calculate { args, .. } => args.iter().all(simple_test),
+        Form::Call { args, .. } => args.iter().all(|a| {
+            matches!(a.ty, Kind::Shared(_)) && matches!(a.form, Form::Read(_) | Form::Share(_))
+        }),
+        _ => false,
+    }
+}
+
+// A shared parameter is copied straight to the caller. A leg
+// cannot install a value in a local, borrow one, or carry an
+// argument over a choice. Reuse the ordinary path and lane costs.
+fn incoming(e: &Expr, result: &Kind) -> Option<Cost> {
+    if &e.ty != result {
+        return None;
+    }
+    match &e.form {
+        Form::Read(_) => Some(Cost::ONE),
+        Form::Block(b) if b.statements.is_empty() => incoming(b.tail.as_ref()?, result),
+        Form::Choose { test, arms } if simple_test(test) => {
+            let mut cost = Cost::default();
+            for arm in arms {
+                cost.arm(incoming(arm.body.as_ref()?, result)?);
+            }
+            Some(cost)
+        }
+        _ => None,
+    }
+}
+
+fn returned(body: &Scope, bindings: &[Binding]) -> Option<Cost> {
+    let e = body.tail.as_ref()?;
+    if !matches!(e.ty, Kind::Shared(_))
+        || !body.statements.is_empty()
+        || bindings
+            .iter()
+            .any(|b| b.ty.moves() || b.ty.marked_result())
+    {
+        return None;
+    }
+    incoming(e, &e.ty)
+}
+
 fn expression(
     e: &Expr,
     position: Position,
@@ -521,12 +572,16 @@ pub(super) fn check(
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position, bindings).map_err(|(why, site)| {
-        // Keep the exact expression for the independent HIR
-        // witness of a construct-specific notice.
-        let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);
-        (why, at.with_lo(pos(site.start)).with_hi(pos(site.end)))
-    })?;
+    let Cost { ways, lanes } = if let Some(cost) = returned(body, bindings) {
+        cost
+    } else {
+        scope(body, position, bindings).map_err(|(why, site)| {
+            // Keep the exact expression for the independent HIR
+            // witness of a construct-specific notice.
+            let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);
+            (why, at.with_lo(pos(site.start)).with_hi(pos(site.end)))
+        })?
+    };
     for (dimension, measured, limit) in [("ways", ways, MAX_WAYS), ("lanes", lanes, MAX_LANES)] {
         if measured > limit {
             return Err((

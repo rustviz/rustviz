@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 
 // Outlives edges are instantiated at this one application. Start with
 // the destination itself and repeatedly close under the declarations.
-fn sources(bounds: &[[usize; 2]], destination: usize) -> BTreeSet<usize> {
+pub(super) fn sources(bounds: &[[usize; 2]], destination: usize) -> BTreeSet<usize> {
     let mut set = BTreeSet::from([destination]);
     loop {
         let n = set.len();

@@ -712,6 +712,7 @@ impl Reader<'_> {
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {
                     ReadFor::Transfer(to) => (Some(to), ""),
+                    ReadFor::Test => (None, " for this test"),
                     ReadFor::Calculation => (None, " for this calculation"),
                     ReadFor::Unused => (None, " and the copy isn’t kept"),
                     ReadFor::Assignment => (None, " before the assignment"),

@@ -459,6 +459,7 @@ fn replacement(owner: Option<&str>, transfer: String) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum ReadFor {
     Transfer(To),
+    Test,
     Calculation,
     Assignment,
     Unused,
@@ -787,6 +788,7 @@ impl Claim {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
                 }
+                ReadFor::Test => format!("{} for this test.", purpose.copied("")),
                 ReadFor::Calculation => format!("{} for this calculation.", purpose.copied("")),
                 ReadFor::Assignment => format!("{} before the assignment.", purpose.copied("")),
                 ReadFor::Unused => format!("{} and the copy isn’t kept.", purpose.copied("")),

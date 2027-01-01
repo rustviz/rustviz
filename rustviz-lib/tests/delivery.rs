@@ -960,6 +960,12 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
+        "choose_reference" => {
+            assert!(gap(r, "result", 16) && !gap(r, "result", 17));
+        }
+        "returned_bound" => {
+            assert!(gap(r, "text", 10) && !gap(r, "text", 11));
+        }
         "trimmed" => {
             assert!(gap(r, "word", 6) && !gap(r, "word", 7));
             assert!(gap(r, "line", 6) && !gap(r, "line", 7));
@@ -2615,7 +2621,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "longest",
             include_str!("../../rustviz-plugin/steps/30/longest.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "positions",
@@ -2655,7 +2661,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "two_inputs",
             include_str!("../../rustviz-plugin/steps/32/two_inputs.rs"),
-            (1, 0, 1),
+            (2, 0, 0),
         ),
         (
             "slice",
@@ -2695,7 +2701,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "coerced_inputs",
             include_str!("../../rustviz-plugin/steps/34/coerced_inputs.rs"),
-            (1, 0, 1),
+            (2, 0, 0),
         ),
         (
             "first",
@@ -3016,6 +3022,26 @@ fn moves_and_omissions_reach_the_library() {
             "choice_name",
             include_str!("../../rustviz-plugin/steps/50/choice_name.rs"),
             (2, 0, 0),
+        ),
+        (
+            "choose_reference",
+            include_str!("../../rustviz-plugin/steps/53/choose_reference.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "larger_number",
+            include_str!("../../rustviz-plugin/steps/53/larger_number.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "three_inputs",
+            include_str!("../../rustviz-plugin/steps/53/three_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "returned_bound",
+            include_str!("../../rustviz-plugin/steps/53/returned_bound.rs"),
+            (2, 0, 1),
         ),
         (
             "trimmed",

@@ -40,7 +40,7 @@ fn both_strings_in_the_second_book_call_stay_borrowed_until_the_print() {
     let file =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/book/c10_07_longest_inner_scope.rs");
     let rows = trace_path("checked", "c10_07_longest_inner_scope", &file);
-    assert_eq!(ledger(&rows), [("longest", "Outside"), ("main", "Inside")]);
+    assert_eq!(ledger(&rows), [("longest", "Inside"), ("main", "Inside")]);
     conversions(&rows[1], &[4, 5]);
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(h["shared"]["results"], json!({"7":[4,5]}));

@@ -574,6 +574,48 @@ fn string_deref<'tcx>(
         && classify(tcx, file, dest, at) == Ok(Kind::STR)
 }
 
+// The return place has no local holder. Several assignments
+// are possible across the body if exactly one copy of a
+// shared parameter reaches each ordinary return. A second copy
+// on a single visit, even of the same parameter, fails the test.
+fn shared_returns(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> bool {
+    if paths.len() < 2 || !matches!(b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Not)) {
+        return false;
+    }
+    paths.iter().all(|path| {
+        let mut copied = false;
+        for &index in &path.value {
+            let block = &b[mir::BasicBlock::from_usize(index)];
+            for stmt in &block.statements {
+                let S::Assign(pair) = &stmt.kind else { continue };
+                if pair.0.local != mir::RETURN_PLACE {
+                    continue;
+                }
+                // At a shorter lifetime rustc can first make a
+                // shared reborrow through exactly this parameter.
+                let p = match pair.1 {
+                    Rvalue::Use(Operand::Copy(p)) if p.as_local().is_some() => p,
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
+                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) => p,
+                    _ => return false,
+                };
+                if copied
+                    || pair.0.as_local().is_none()
+                    || !(1..=b.arg_count).contains(&p.local.index())
+                    || !matches!(b.local_decls[p.local].ty.kind(), ty::Ref(_, _, mir::Mutability::Not))
+                {
+                    return false;
+                }
+                copied = true;
+            }
+            if matches!(block.terminator().kind, T::Call { destination, .. } if destination.local == mir::RETURN_PLACE) {
+                return false;
+            }
+        }
+        copied
+    })
+}
+
 /// Read each instruction once, including shared suffixes and cleanup.
 fn instructions<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -584,6 +626,7 @@ fn instructions<'tcx>(
     forms: &Formats,
     vectors: &Vectors,
     controls: &BTreeSet<mir::Location>,
+    copying_to_caller: bool,
 ) -> Check<(Interfaces, Option<(mir::Local, Span)>)> {
     let mut second = None;
     let mut interfaces = Interfaces::new();
@@ -615,6 +658,7 @@ fn instructions<'tcx>(
                 if pair.0.projection.is_empty()
                     && b.local_decls[dst].ty.is_ref()
                     && !installed.insert(dst)
+                    && !(copying_to_caller && dst == mir::RETURN_PLACE && !cleanup)
                     && second.replace((dst, s.source_info.span)).is_some()
                 {
                     return Err((SecondReference, s.source_info.span));
@@ -845,6 +889,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &formats,
         &vectors,
         &routes.controls,
+        shared_returns(b, &routes.paths),
     )?;
     interfaces.insert(id.local_def_index.as_u32(), own);
     let pair = second
@@ -873,6 +918,32 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_returns_on_a_single_path_are_not_two_alternatives() {
+        use crate::steps::compiler_test::with_compiler;
+        with_compiler("53/larger_number", |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d).ends_with("larger"))
+                .unwrap();
+            let program = read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            let b = &facts.body;
+            assert!(shared_returns(b, &program.normal));
+            let twice = program
+                .normal
+                .try_map::<_, ()>(|p| Ok(p.value.repeat(2)))
+                .unwrap();
+            assert!(!shared_returns(b, &twice));
+            let mut missing = program
+                .normal
+                .try_map::<_, ()>(|p| Ok(p.value.clone()))
+                .unwrap();
+            missing.values_mut().next().unwrap().clear();
+            assert!(!shared_returns(b, &missing));
+        });
+    }
 
     #[test]
     fn inclusive_bounds_and_saturation() {
@@ -980,6 +1051,7 @@ mod tests {
                     &Formats::default(),
                     &Vectors::default(),
                     &BTreeSet::new(),
+                    false,
                 )
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()

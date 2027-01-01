@@ -51,7 +51,16 @@ pub(super) fn inspect(
     };
     let types = tcx.typeck(record.def);
     let mut syntax = Expressions::default();
-    syntax.visit_body(tcx.hir_body_owned_by(record.def));
+    let body = tcx.hir_body_owned_by(record.def);
+    syntax.visit_body(body);
+    let params = tcx
+        .fn_sig(record.def)
+        .instantiate_identity()
+        .skip_norm_wip()
+        .skip_binder()
+        .output()
+        .is_ref()
+        .then_some(body.params);
     for path in proof.iter() {
         let h = &path.value.observed;
         ensure!(
@@ -61,7 +70,7 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        visit(file, types, &syntax, h, &locate)?;
+        visit(file, types, &syntax, &path.value, params, &locate)?;
     }
     Ok(())
 }
@@ -70,11 +79,11 @@ pub(super) fn inspect(
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
 fn choice<'tcx>(
-    e: &hir::Expr<'tcx>,
+    e: &'tcx hir::Expr<'tcx>,
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
     locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<Option<Site>> {
+) -> Result<Option<&'tcx hir::Expr<'tcx>>> {
     let fork = &t.fork;
     ensure!(t.arm < fork.arms.len(), "unknown alternative");
     let body = |index: usize, written: &hir::Expr<'_>| -> Result<()> {
@@ -121,19 +130,89 @@ fn choice<'tcx>(
     if matches!(source.kind, E::If(..) | E::Match(..)) {
         Ok(None)
     } else {
-        Ok(Some(
-            locate(source.span).context("missing result expression")?,
-        ))
+        Ok(Some(source))
     }
+}
+
+// Check the occurrence at the end of the selected arm against
+// rustc, independently of both histories. The same name can
+// occur twice on one row, even in the test and both answers.
+fn parameter(
+    args: &[hir::Param<'_>],
+    e: &hir::Expr<'_>,
+    site: Site,
+    proof: &crate::steps::replay::Proof,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let E::Path(hir::QPath::Resolved(None, path)) = e.kind else {
+        bail!("missing parameter path")
+    };
+    let hir::def::Res::Local(id) = path.res else {
+        bail!("expected a local")
+    };
+    let slot = args
+        .iter()
+        .position(
+            |p| matches!(p.pat.kind, hir::PatKind::Binding(_, binding, _, _) if binding == id),
+        )
+        .context("expected an incoming parameter")?;
+    let [name] = path.segments else {
+        bail!("expected a name")
+    };
+    let token = locate(name.ident.span).context("missing name")?;
+
+    let events = &proof.observed.events;
+    let mut returns = events
+        .iter()
+        .filter(|e| matches!(e.action, Action::Return { .. }));
+    let event = returns.next().context("missing return from a choice")?;
+    let Action::Return {
+        input: history::Input::From(k),
+    } = event.action
+    else {
+        bail!("missing operand of return")
+    };
+    let read = events.get(k).context("missing read")?;
+    let Action::Read {
+        source,
+        receipt,
+        mode: history::Mode::Copy,
+    } = read.action
+    else {
+        bail!("expected a copy to the caller")
+    };
+    ensure!(
+        returns.next().is_none()
+            && event.arm_value == Some(site)
+            && source.slot == slot
+            && source.token == token
+            && read.row == token.first
+            && event.row == read.row
+            && matches!(events.get(receipt).map(|e| &e.action), Some(Action::Enter { slot: p }) if *p == slot),
+        "wrong parameter at return"
+    );
+    let (from, to) = proof
+        .loans
+        .copied_regions(slot)
+        .context("wrong region at return")?;
+    let bounds = &proof.loans.assumptions;
+    ensure!(
+        witnesses::sources(bounds, to).contains(&from)
+            || witnesses::sources(bounds, 0).contains(&from),
+        "input does not outlive result"
+    );
+    Ok(())
 }
 
 fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
-    h: &History,
+    proof: &crate::steps::replay::Proof,
+    params: Option<&[hir::Param<'tcx>]>,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
+    let h = &proof.observed;
     let mut choices = BTreeMap::new();
     for t in &h.turns {
         ensure!(
@@ -237,7 +316,11 @@ fn visit<'tcx>(
         if matches!(e.kind, E::If(..) | E::Match(..)) {
             if let Some(t) = choices.remove(&at.start) {
                 ensure!(at == t.fork.extent, "incomplete choice");
-                if let Some(s) = choice(e, types, t, locate)? {
+                if let Some(value) = choice(e, types, t, locate)? {
+                    let s = locate(value.span).context("missing result expression")?;
+                    if let Some(args) = params.filter(|_| types.expr_ty(e).is_ref()) {
+                        parameter(args, value, s, proof, locate)?;
+                    }
                     ensure!(
                         suppliers.remove(&s.start) == Some(s),
                         "incomplete arm value"

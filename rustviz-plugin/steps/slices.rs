@@ -197,7 +197,7 @@ fn discarded_stored_and_inspected_slices_have_different_ends() {
 fn the_book_caller_uses_both_positions_but_only_one_local_loan() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/book/c10_06_longest.rs");
     let rows = trace_path("checked", "c10_06_longest", &file);
-    assert_eq!(ledger(&rows), [("longest", "Outside"), ("main", "Inside")]);
+    assert_eq!(ledger(&rows), [("longest", "Inside"), ("main", "Inside")]);
     let h = &rows[1]["values"]["Ok"];
     assert!(rows[1]["proof"]["Ok"].is_object());
     assert_eq!(h["events"][6]["slice_of"], 0);

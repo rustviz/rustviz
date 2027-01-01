@@ -71,7 +71,10 @@ Explore the alternatives of an
 [unused reference](steps/37-unused.md), hover over the call's ƒ.
 Compare [the end of a borrow with the loss of a returned reference](steps/51-joined.md)
 when a call needs two inputs. Follow [a slice through trim and len](steps/52-trim.md)
-when no name is given to the slice.
+when no name is given to the slice. Compare
+[the two paths in longest](steps/53-choices.md) with its caller.
+Each path returns one address. A use of the result can keep
+both arguments borrowed.
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal

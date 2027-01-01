@@ -207,13 +207,20 @@ impl<'a> Ink<'a> {
                 .and_then(|d| d.attribute("cx"))
                 .context("no dot")?,
         )?;
-        let mut waits = due
-            .changes
-            .iter()
-            .map(|&(v, i)| family.visits[v].c.columns[s].changes[i].after == Some(Access::Waiting));
-        let waiting = waits.next().context("dot without a way")?;
-        ensure!(waits.all(|w| w == waiting), "dot with different roles");
-        let y = dot(m.el, x, destruction, waiting, false)?;
+        let mut roles = due.changes.iter().map(|&(v, i)| {
+            let visit = &family.visits[v];
+            let change = &visit.c.columns[s].changes[i];
+            (
+                change.after == Some(Access::Waiting),
+                pointed_access(visit.history, s, change),
+            )
+        });
+        let (waiting, through) = roles.next().context("dot without a way")?;
+        ensure!(
+            roles.all(|role| role == (waiting, through)),
+            "dot with different roles"
+        );
+        let y = dot(m.el, x, destruction, waiting, through)?;
         grid.use_track(row, y)?;
         let role = match (&words[0].claim, fact) {
             (Claim::Parameter(..), _) => Use::Entry,

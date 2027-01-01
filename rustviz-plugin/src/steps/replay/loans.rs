@@ -66,7 +66,7 @@ pub(in crate::steps) struct Evidence {
     promise: Option<[usize; 2]>,
     /// Declared non-reflexive bounds before adding static and body.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    assumptions: Vec<[usize; 2]>,
+    pub(in crate::steps) assumptions: Vec<[usize; 2]>,
     /// Actual item arguments, constraints and output at the terminator.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(in crate::steps) instances: Vec<instance::Application>,
@@ -86,6 +86,28 @@ pub(in crate::steps) struct Evidence {
 }
 
 impl Evidence {
+    // Incoming parameters are MIR locals 1..=arg_count in order.
+    // Two of them can have the same universal. Compare their
+    // local regions first, before recovering that universal.
+    pub(in crate::steps) fn copied_regions(&self, slot: usize) -> Option<(usize, usize)> {
+        let [input, from] = self.flows.get(&(slot + 1))?[..] else {
+            return None;
+        };
+        let [dest, output] = self.promise?;
+        let flow = self.flows.get(&0)?;
+        match self.reborrows.get(&0) {
+            None if flow[..] == [from, dest] => Some((input, output)),
+            Some(r)
+                if r.source == slot + 1
+                    && r.field.is_none()
+                    && matches!(flow[..], [a, _, b] if (a,b)==(from, dest)) =>
+            {
+                Some((input, output))
+            }
+            _ => None,
+        }
+    }
+
     // A private call with checked operand types, destinations and
     // region edges for each implicit conversion.
     pub(in crate::steps) fn conversions(&self) -> impl Iterator<Item = Id> + '_ {
@@ -1060,6 +1082,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
                 _ => return Err(bad(i, "unsupported supplier")),
             };
+            // An arm sending a shared name to the caller owes
+            // the edge at this assignment. In a reborrow, the
+            // check above has already verified the first edge.
+            if dest == mir::RETURN_PLACE
+                && !h.turns.is_empty()
+                && matches!(origin, Origin::Parameter(_))
+                && !input.subset_base.iter().any(|&(x, y, at)| {
+                    at.as_usize() == point && (x.as_usize(), y.as_usize()) == (from, region)
+                })
+            {
+                return Err(bad(i, "missing return edge"));
+            }
             let mut path = regions
                 .path(from, region)
                 .ok_or(bad(i, "unconnected regions"))?;
@@ -1793,6 +1827,56 @@ fn a_borrowed_clone_needs_the_right_call_issue_and_retained_drop() {
             })
         ));
     })
+}
+
+#[test]
+fn each_parameter_needs_its_own_return_edge_at_the_copy() {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler("53/larger_number", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).ends_with("larger"))
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = Runtime::new(tcx, &facts.body).unwrap();
+        assert_eq!(program.normal.len(), 2);
+        for path in program.normal.iter() {
+            let mut m = Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
+            let evidence = prove(&m, &raw, &mut h).unwrap();
+            let slot = path.via[0].arm;
+            assert_eq!(evidence.copied_regions(slot), Some((1, 1)));
+            assert_eq!(evidence.copied_regions(1 - slot), None);
+            let [from, to] = evidence.flows[&0][..] else {
+                panic!()
+            };
+            // The same two regions are still connected, but at
+            // the wrong instruction. Leave every other edge intact.
+            let edge = raw
+                .subset_base
+                .iter_mut()
+                .find(|(a, b, _)| (a.as_usize(), b.as_usize()) == (from, to))
+                .unwrap();
+            let loc = m
+                .facts
+                .location_table
+                .as_ref()
+                .unwrap()
+                .mid_index(m.path[0]);
+            assert_ne!(loc, edge.2);
+            edge.2 = loc;
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&m, &raw, &mut h),
+                Err(Error::Loan {
+                    reason: "missing return edge",
+                    ..
+                })
+            ));
+        }
+    });
 }
 
 #[test]
