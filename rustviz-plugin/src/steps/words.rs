@@ -404,16 +404,24 @@ impl Pointee {
     }
     fn receive(&self, verb: &str, drop: bool) -> String {
         let r = &self.pointer;
-        let (target, old) = match &self.owner {
-            Some(x) => (format!("{x} through {r}"), format!(" of {x}")),
-            None => (format!("what {r} points to"), String::new()),
+        let target = match &self.owner {
+            Some(x) => format!("{x} through {r}"),
+            None => format!("what {r} points to"),
         };
-        let mut text = format!("{verb} into {target}.");
+        let transfer = format!("{verb} into {target}.");
         if drop {
-            text.push_str(&format!(" The old value{old} is dropped first."));
+            replacement(self.owner.as_deref(), transfer)
+        } else {
+            transfer
         }
-        text
     }
+}
+
+// A combined claim orders the destruction and the installation.
+// Its supplier may already have moved out of the source binding.
+fn replacement(owner: Option<&str>, transfer: String) -> String {
+    let place = owner.map_or_else(String::new, |x| format!(" of {x}"));
+    format!("The old value{place} is dropped. Then {transfer}")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -735,16 +743,19 @@ impl Claim {
                 ReadFor::Unused => format!("{} and the copy isn’t kept.", purpose.copied("")),
             },
             IndirectWrite(target, ty, from) => {
+                let drop = ty.needs_drop();
                 let how = match from {
+                    WriteFrom::Binding(y) if drop => format!("the value from {y} moves"),
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
+                    WriteFrom::Call(f) if drop => format!("{} from {f} moves", ty.noun()),
                     WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
                     WriteFrom::Call(f) => format!("The result of {f} goes"),
                     WriteFrom::Literal => "This value goes".into(),
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
                 };
-                target.receive(&how, ty.needs_drop())
+                target.receive(&how, drop)
             }
             SavedCopy { pointer, owner } => {
                 format!("The copy read through {pointer} goes into {owner}.")
@@ -788,7 +799,7 @@ impl Claim {
                     }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
                     Delivery::Replace(x) => {
-                        format!("◇{number} moves into {x}. The old value of {x} is dropped first.")
+                        replacement(Some(x), format!("◇{number} moves into {x}."))
                     }
                     Delivery::Call(f) => format!("{complete} It {verb} to {f}."),
                     Delivery::Caller => format!("{complete} It {verb} to the caller."),
@@ -1832,7 +1843,7 @@ mod tests {
             ),
             (
                 finish(Delivery::Replace("x".into())),
-                "◇3 moves into x. The old value of x is dropped first.",
+                "The old value of x is dropped. Then ◇3 moves into x.",
             ),
             (
                 finish(Delivery::Named("x".into())),

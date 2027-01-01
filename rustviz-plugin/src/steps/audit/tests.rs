@@ -732,6 +732,19 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         publish(tcx, &file, &records, draft()).unwrap();
+        // Reverse the sentences everywhere at once. Even the first
+        // item of the two-item hover on the diamond still agrees
+        // with the arrow and the receipt.
+        let mut reversed = draft();
+        let text = "The old value of p is dropped. Then ◇1 moves into p.";
+        assert!(reversed.timeline_panel.contains(text));
+        reversed.timeline_panel = reversed.timeline_panel.replace(
+            text,
+            "◇1 moves into p. The old value of p is dropped first.",
+        );
+        Document::parse(&reversed.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, reversed).is_err());
+
         for (row, edit) in ["7", "12"]
             .into_iter()
             .flat_map(|row| ["destruction", "caption", "build", "link"].map(|kind| (row, kind)))
@@ -2594,21 +2607,43 @@ fn read_the_star_and_the_triangle_independently() {
             );
         }
         for (old, new) in [
-            ("y moves into x through r.", "y moves into r."),
             (
-                "The old value of x is dropped first.",
-                "The old value of r is dropped first.",
+                "The old value of x is dropped. Then the value from y moves into x through r.",
+                "y moves into x through r. The old value of x is dropped first.",
+            ),
+            (
+                "the value from y moves into x through r.",
+                "the value from y moves into r.",
+            ),
+            (
+                "The old value of x is dropped.",
+                "The old value of r is dropped.",
+            ),
+            (
+                "a String from String::new moves",
+                "the result of String::new moves",
+            ),
+            (
+                "a String from String::new moves into x through r.",
+                "a String from String::new moves into x through q.",
+            ),
+            (
+                "The old value is dropped. Then the value from y moves into what r points to.",
+                "The value from y moves into what r points to.",
             ),
             (
                 "You can’t move a String out through r.",
                 "You can copy a String through r.",
             ),
             (
-                "y moves into what r points to.",
-                "y moves into x through r.",
+                "the value from y moves into what r points to.",
+                "the value from y moves into x through r.",
             ),
             ("[[3,15,16]]", "[[3,26,27]]"),
-            ("x₂ moves into x₁ through r.", "x₂ moves into x₂ through r."),
+            (
+                "the value from x₂ moves into x₁ through r.",
+                "the value from x₂ moves into x₂ through r.",
+            ),
         ] {
             let mut p = draft();
             let s = &mut p.timeline_panel;

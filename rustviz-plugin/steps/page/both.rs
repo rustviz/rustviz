@@ -158,6 +158,14 @@ fn an_assignment_points_to_its_target_and_waits_for_its_value() {
                     && m.attribute("data-rv-drop") == Some("true")
             })
             .unwrap();
+        assert_eq!(
+            dot.attribute("data-tooltip-text"),
+            Some(if slot == "book" {
+                "The String that book owned is dropped here. a moves into book."
+            } else {
+                "The old value of book is dropped. Then a String from title moves into book through p."
+            })
+        );
         let y = center(dot);
         let z = ends(lost).0;
         // The release of p takes a second track after the drop.
@@ -236,4 +244,68 @@ fn the_larger_rules_for_pointers_do_not_spread_to_choices() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn the_drop_precedes_the_installation_even_through_a_pointer() {
+    fn check(doc: &Document<'_>, row: &str, pointer: &str, drop: bool, text: &str) {
+        let mut transfers = marks(doc, "arrow").filter(|n| {
+            n.attribute("data-rv-line") == Some(row)
+                && n.attribute("data-tooltip-text") == Some(text)
+        });
+        let transfer = details(transfers.next().unwrap());
+        assert!(transfers.next().is_none());
+        // A reborrow or its release may also occur on this line.
+        let mut incoming =
+            marks(doc, "dot").filter(|&n| at(n, row, pointer) && details(n) == transfer);
+        let dot = incoming.next().unwrap();
+        assert!(incoming.next().is_none());
+        assert_eq!(dot.attribute("data-tooltip-text"), Some(text));
+        assert_eq!(dot.has_attribute("data-rv-destruction"), drop);
+        assert_eq!(dot.attribute("data-rv-drop"), drop.then_some("true"));
+    }
+
+    let page = draw("18/through");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    check(
+        &doc,
+        "5",
+        "r",
+        true,
+        "The old value of x is dropped. Then the value from y moves into x through r.",
+    );
+    check(
+        &doc,
+        "11",
+        "r",
+        true,
+        "The old value is dropped. Then the value from y moves into what r points to.",
+    );
+    check(&doc, "34", "r", false, "next moves into what r points to.");
+
+    let page = draw("18/filling");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    check(
+        &doc,
+        "5",
+        "place",
+        true,
+        "The old value of boxful is dropped. Then ◇1 moves into boxful through place.",
+    );
+    for row in ["10", "14"] {
+        check(
+            &doc,
+            row,
+            "place",
+            true,
+            "The old value is dropped. Then ◇1 moves into what place points to.",
+        );
+    }
+    check(
+        &doc,
+        "24",
+        "r",
+        true,
+        "The old value of s is dropped. Then a String from give moves into s through r.",
+    );
 }

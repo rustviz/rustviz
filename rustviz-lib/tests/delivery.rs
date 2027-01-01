@@ -203,9 +203,9 @@ fn accounting(
         "through" => {
             assert!(!gap(r, "x", 5) && gap(r, "r", 5));
             assert!(gap(r, "x", 6) && gap(r, "r", 6));
-            assert!(rv
-                .timeline_panel_string()
-                .contains("y moves into x through r. The old value of x is dropped first."));
+            assert!(rv.timeline_panel_string().contains(
+                "The old value of x is dropped. Then the value from y moves into x through r."
+            ));
         }
         "sequence" => {
             assert!(!gap(r, "r", 5) && gap(r, "q", 5));

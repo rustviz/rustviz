@@ -366,7 +366,16 @@ impl Reader<'_> {
         Ok(())
     }
 
-    fn stored(&mut self, p: &Pointee, t: &Kind) -> Result<()> {
+    fn replacement(&mut self, owner: Option<&str>) -> Result<()> {
+        self.take("The old value")?;
+        if let Some(x) = owner {
+            self.take(" of ")?;
+            self.take(x)?;
+        }
+        self.take(" is dropped. Then ")
+    }
+
+    fn stored(&mut self, p: &Pointee) -> Result<()> {
         self.take(" into ")?;
         if let Some(x) = &p.owner {
             self.take(x)?;
@@ -374,14 +383,6 @@ impl Reader<'_> {
             self.take(&p.pointer)?;
         } else {
             self.target(&p.pointer, true)?;
-        }
-        if drops(t) {
-            self.take(". The old value")?;
-            if let Some(x) = &p.owner {
-                self.take(" of ")?;
-                self.take(x)?;
-            }
-            self.take(" is dropped first")?;
         }
         Ok(())
     }
@@ -419,19 +420,22 @@ impl Reader<'_> {
     }
 
     fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery) -> Result<()> {
+        match to {
+            Delivery::Through(p) if drops(t) => self.replacement(p.owner.as_deref())?,
+            Delivery::Replace(x) => {
+                ensure!(drops(t) && takes(t), "replacement without glue");
+                self.replacement(Some(x))?;
+            }
+            _ => {}
+        }
         self.take(format!("◇{n}"))?;
         match to {
             Delivery::Through(p) => {
                 self.take(" ")?;
                 self.take(verb(t))?;
-                return self.stored(p, t);
+                return self.stored(p);
             }
-            Delivery::Replace(x) => {
-                ensure!(drops(t), "replacement without glue");
-                return self.take(format!(
-                    " moves into {x}. The old value of {x} is dropped first"
-                ));
-            }
+            Delivery::Replace(x) => return self.take(format!(" moves into {x}")),
             Delivery::Unused => {
                 ensure!(!drops(t), "lost drop");
                 return self.take(" is complete and isn’t kept");
@@ -582,11 +586,24 @@ impl Reader<'_> {
                 self.take(rest)?;
             }
             IndirectWrite(p, t, from) => {
+                let drop = drops(t);
+                if drop {
+                    ensure!(takes(t), "copy with a destructor");
+                    self.replacement(p.owner.as_deref())?;
+                }
                 match from {
                     WriteFrom::Binding(x) => {
+                        if drop {
+                            self.take("the value from ")?;
+                        }
                         self.take(x)?;
                         self.take(if takes(t) { " moves" } else { " is copied" })?;
                     }
+                    WriteFrom::Call(f) if drop => {
+                        self.noun(t, false, false)?;
+                        self.take(format!(" from {f} moves"))?;
+                    }
+                    _ if drop => bail!("wrong supplier of replacement"),
                     WriteFrom::Call(f) if takes(t) => {
                         self.take(f)?;
                         self.take(" moves ")?;
@@ -597,7 +614,7 @@ impl Reader<'_> {
                     WriteFrom::Literal => self.take("This value goes")?,
                     WriteFrom::Saved(r) => self.take(format!("The copy read through {r} goes"))?,
                 }
-                self.stored(p, t)?;
+                self.stored(p)?;
             }
             SavedCopy { pointer, owner } => {
                 self.take(format!("The copy read through {pointer} goes into {owner}"))?;
