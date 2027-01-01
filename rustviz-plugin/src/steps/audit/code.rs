@@ -30,6 +30,8 @@ impl Row {
 
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Heights with a checked access through a reference.
+    pub stars: BTreeSet<Px>,
     // Two measured dots on a column still awaiting its semicolon.
     pub scope_pairs: BTreeSet<(Px, Px)>,
     pub call_colors: BTreeMap<usize, usize>,
@@ -63,6 +65,7 @@ impl Grid {
             .collect();
         Self {
             rows,
+            stars: BTreeSet::new(),
             scope_pairs: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
@@ -106,7 +109,11 @@ impl Grid {
                     let step: Px = y - at;
                     // The rectangles are disjoint, and moving the lower
                     // track two pixels up must violate a constraint.
-                    let floor = if self.scope_pairs.contains(&(at, y)) {
+                    let floor = if self.stars.contains(&y) {
+                        // A returning arrowhead is the tight
+                        // case in delivery-proof.md.
+                        28
+                    } else if self.scope_pairs.contains(&(at, y)) {
                         12 + 16
                     } else {
                         22

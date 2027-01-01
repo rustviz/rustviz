@@ -35,27 +35,66 @@ The reader does not see the receipt flag. It matches a dot to a nonempty consecu
 **Two tracks on one row leave room for both targets.** Measure
 above and below each centre, taking both maxima over all bodies on
 the row. Count the invisible hit strokes too. Reserve 6 units each
-way for a dot or straight shaft, 15 above a star, 14 above a bend
+way for a dot or straight shaft, 15 above a dot with a star, 14 above a bend
 to or from the caller and 16 each way for a loop (10 plus half the
 11-unit hit stroke, rounded up). Allow 13 each way for a function
 sign and 15 for a diamond, assuming the lettering fits as before.
 
 Take the least even step of at least 22 strictly greater than
 the sum of the upper track's downward reach and the lower track's
-upward reach. In [last](19/swap.rs) the arrow reaches down 5½
-towards the star 15 above the next dot. In [siblings](19/call_ends.rs)
-two 26-unit function targets need 28. Also require at least 28
-between adjacent dots of one column before the last row of its
-declaration. This leaves 16 units between their radii for the faded
-[scope explanation](17/last_loan.rs). This is a geometric clearance.
-It makes no claim about the accuracy of a finger.
+upward reach. In [siblings](19/call_ends.rs) two 26-unit function
+targets need 28. Require at least 28 also in two cases.
+
+* Between adjacent dots of one column before the last row of its
+  declaration. This leaves 16 units between their radii for the
+  faded [scope explanation](17/last_loan.rs).
+* Before a track bearing a star. In [last](19/swap.rs) line 29 the
+  read through b and the return are 22 apart. The following write
+  through a needs 28 from the return, so its star belongs visibly
+  to the write.
 
 The reader measures the tracks at the marks, including their
 checked shapes and targets, and recognizes pending declarations by
 their dates. It requires separation and the applicable minimum,
 then checks that two units less would fail one of these conditions.
 Horizontal packing, effect order and the partition into tracks are
-unchanged.
+unchanged. The largest possible step remains 34 (two loops).
+This is a geometric clearance. It makes no claim about the accuracy
+of a finger.
+
+**A star is closer to its own dot than to the ink on another
+event track.** Measure from the edge of the one-unit caps and
+strokes. At the six-unit dot the nearest ray ends at (7, −8)
+relative to its centre. The gap is √113 − 7, about 3.6. To
+another track require at least 9. Consider the one above, at
+distance 28 or more.
+
+* A straight shaft comes down at most 2, the star reaches up 15.
+  For a dot directly above, the top ray is closest at 28, with
+  gap √296 − 7. The tight case is an arrow arriving from the right.
+  Its lower corner is at (15, −23) when the step is 28. The nearest
+  point of the vertical ray is (10, −14), giving √106 − 1, about
+  9.3. To check the other two strokes, project on the normal
+  (−5, 9) of the sloping edge. Even their closest ends project
+  at least 104/√106 units beyond the edge before subtracting 1.
+  Increasing the step separates all these pairs further.
+* The loop and the opposite arrowhead lie to the left. Their
+  tips are at least 6 left of the axis. The loop shaft reaches
+  rightmost at its start near (−4, −3), well above the star.
+  A bend to the caller is on the left and a bend from the caller
+  is 34 to the right. Other columns are at least 104 away.
+  Signs on the right start at least 24 from the axis, checked
+  against every column, leaving 9 beyond the star's right edge at
+  15. Allow another 2 for a diamond's corner. On the left keep
+  more than 6 clear of the axis. Even the leftmost ray reaches
+  only to 6 on the right. As elsewhere we assume the lettering
+  fits its box.
+
+Below, 22 suffices since the star ends 5 above its centre and
+the next track reaches up at most 16. The same reasoning applies
+across rows. Bodies sharing a row have disjoint horizontal ranges,
+each reserving at least 52 around its columns. A new body with a
+column has a full heading band above it.
 
 **Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
 

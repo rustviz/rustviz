@@ -43,7 +43,9 @@ tracks of that source row. `data-rv-tracks` counts them. Exactly
 when the count exceeds one, `data-rv-spread` gives the distance
 from first to last. The steps in between can differ. Read the
 positions from the marks. Within a row allow at least 22 units,
-between rows at least 36. A heading needs another 36 above the
+at least 28 immediately above a track with a star and between
+[adjacent dots awaiting the semicolon](../steps/delivery-proof.md).
+Between rows allow at least 36. A heading needs another 36 above the
 first track.
 
 Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. An end arrow carries no value. A construction sign has a hit rectangle, a diamond and its number. Its label is ◇ followed by the number. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.

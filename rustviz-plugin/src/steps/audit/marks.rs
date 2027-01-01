@@ -206,6 +206,9 @@ fn dots(
         });
         ensure!(!through || group.len() == 1, "combined indirect accesses");
         let y = dot(mark.el, x, drop.is_some(), through)?;
+        if through {
+            grid.stars.insert(y);
+        }
         grid.use_track(row, y, if through { 15 } else { 6 }, 6)?;
         geo.dot(slot, y, group)?;
         ensure!(y > previous, "dots out of order");

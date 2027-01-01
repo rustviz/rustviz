@@ -568,7 +568,11 @@ impl Geometry {
             let mut previous = None;
             for (&x, &half) in xs {
                 ensure!(previous.is_none_or(|p| x - half >= p), "overlapping signs");
-                let i = positions.partition_point(|&c| c < x - half - 6);
+                // Leave 9 beyond a star's right edge, even on
+                // another track. A diamond's corner can project
+                // two units beyond its target at a sharp join.
+                let corner = if half == 10 { 0 } else { 2 };
+                let i = positions.partition_point(|&c| c + 15 + 9 + corner <= x - half);
                 ensure!(
                     positions.get(i).is_none_or(|&c| c > x + half + 6),
                     "sign obscures a column on track {y}"

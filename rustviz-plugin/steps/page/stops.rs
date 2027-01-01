@@ -6,8 +6,10 @@ use super::{at, center, draw, ends, faded, last_tracks, marks, Document};
 #[test]
 fn an_extra_track_leaves_room_for_the_marks_and_their_targets() {
     for (example, row, who, step) in [
-        // The write star below the return arrow.
-        ("19/swap", "29", "a", 22),
+        // The star at b is above the read, clear of the return.
+        // The star at a sits between the arrowhead and the write.
+        ("19/swap", "29", "b", 22),
+        ("19/swap", "29", "a", 28),
         // The two ƒ boxes beside r would overlap at 22.
         ("19/call_ends", "14", "r", 28),
         // Keep the scope explanation reachable between two dots.

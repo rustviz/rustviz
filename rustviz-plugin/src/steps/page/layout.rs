@@ -37,7 +37,7 @@ fn arm(port: Port, arrow: &Arrow) -> usize {
 struct Band {
     up: usize,
     down: usize,
-    scope_before: bool,
+    wide_before: bool,
     offset: usize,
 }
 
@@ -59,21 +59,18 @@ impl Row {
             self.bands.push(Band::default());
         }
         let b = &mut self.bands[index];
-        b.scope_before |= scope_before;
+        let star = t.dots.values().any(|d| d.through);
+        // Keep the star close to its own dot even under an
+        // arrowhead. This constrains the distance between centres,
+        // independently of the room taken by other targets.
+        b.wide_before |= scope_before || star;
         // Dots and straight paths need six each way. The star
         // reaches up only. A loop includes a wide hit stroke.
         let mut include = |up, down| {
             b.up = b.up.max(up);
             b.down = b.down.max(down);
         };
-        include(
-            if t.dots.values().any(|d| d.through) {
-                15
-            } else {
-                6
-            },
-            6,
-        );
+        include(if star { 15 } else { 6 }, 6);
         for a in &t.arrows {
             if a.start == a.end {
                 include(16, 16);
@@ -98,7 +95,7 @@ impl Row {
         let mut below = None;
         for b in &mut self.bands {
             if let Some(last) = below {
-                let floor = if b.scope_before { 28 } else { 22 };
+                let floor = if b.wide_before { 28 } else { 22 };
                 height += floor.max(2 * ((last + b.up) / 2 + 1));
             }
             b.offset = height;

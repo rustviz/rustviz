@@ -1904,6 +1904,53 @@ fn measured_tracks_have_to_realize_the_required_order_of_ends() {
 }
 
 #[test]
+fn the_star_belongs_to_the_write_below_the_return() {
+    with_compiler("19/swap", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        let bodies = members(&file, &records, &p, &BTreeMap::new()).unwrap();
+        let mut grid = Grid::new(&file);
+        code::inspect(
+            &file,
+            &Document::parse(&p.code_panel).unwrap(),
+            &bodies,
+            &mut grid,
+            p.height as Px,
+        )
+        .unwrap();
+        marks::inspect(
+            &Document::parse(&p.timeline_panel).unwrap(),
+            &bodies,
+            &mut grid,
+            p.height as Px,
+        )
+        .unwrap();
+
+        // Read through b, give back the borrow, write through a.
+        // The same target boxes fit in either order. Move just
+        // the star requirement and test both errors independently.
+        let (read, write) = (grid.first(29), grid.last(29));
+        let end = read + 22;
+        assert_eq!(write, end + 28);
+        assert!(grid.stars.contains(&read));
+        assert!(grid.stars.insert(end));
+        assert!(grid
+            .complete()
+            .unwrap_err()
+            .to_string()
+            .ends_with("line 29"));
+        grid.stars.remove(&end);
+        assert!(grid.stars.remove(&write));
+        assert!(grid
+            .complete()
+            .unwrap_err()
+            .to_string()
+            .ends_with("line 29"));
+    });
+}
+
+#[test]
 fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
     with_compiler("19/swap", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
