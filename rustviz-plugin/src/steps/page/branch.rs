@@ -8,6 +8,8 @@ mod gaps;
 mod order;
 mod qualifications;
 mod releases;
+#[cfg(test)]
+mod table;
 
 use super::{model::*, *};
 use crate::steps::{
@@ -111,7 +113,7 @@ struct Visit<'a> {
 // scopes and choices can all share the same instruction cut.
 fn steps(
     h: &History,
-    classes: &[order::Class],
+    sheet: &order::Sheet,
     moments: Vec<Moment>,
     columns: &[Column],
     lost: &mut BTreeMap<Fact, BTreeSet<Slot>>,
@@ -272,7 +274,7 @@ fn steps(
         sequence.push((
             index,
             match fact {
-                Fact::Release(id) => Next::End(classes[id], m),
+                Fact::Release(id) => Next::End(sheet.class(id), m),
                 _ => Next::Mark(m),
             },
         ));
@@ -1065,7 +1067,7 @@ pub(super) fn describe(
         let mut losses = BTreeMap::new();
         let sequence = steps(
             h,
-            &fold.plan.sheets[i].classes,
+            &fold.plan.sheets[i],
             std::mem::take(&mut b.moments),
             &b.columns,
             &mut losses,

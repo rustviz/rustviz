@@ -1,0 +1,244 @@
+//! Incidence of destruction, loss and expiry. The name receiving
+//! something, the old occupant and the loans using it can each
+//! have a different domain.
+use super::*;
+use history::{Cause, End, Holder, Input, Loss};
+use marks::Port;
+
+#[derive(Default)]
+pub(super) struct Payments {
+    // A close has one position for each departing name. A
+    // replacement necessarily has exactly one destination.
+    pub destroyed: BTreeMap<(Date, Slot), On<Id>>,
+    // More than one installation of the same reference may
+    // cite the same obstacle. Keep every actual receipt.
+    pub lost: BTreeMap<(Date, Slot), On<Vec<Id>>>,
+    pub ends: BTreeMap<Date, Vec<Expiry>>,
+    pub obstacles: BTreeMap<(Row, Id), Date>,
+}
+
+pub(super) struct Expiry {
+    pub owner: Slot,
+    pub debts: On<Id>,
+    // Before packing any direct loans into a call.
+    pub arrows: Ways,
+    pub from: Option<Port>,
+    pub reason: Reason,
+}
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Reason {
+    Last(Vec<Slot>),
+    Call,
+    Storage(Slot),
+    Changed(Option<Slot>),
+    Input,
+}
+
+// The ordering class fixes date, mode, owner and sender role.
+// Distinguish facts which could still require different words.
+// A continued restriction has a separate support, determined
+// after *all* of these payments.
+fn reason(h: &History, e: &history::LoanEnd) -> Reason {
+    let owner = h.shared.loans[&e.issue].owner;
+    match &e.point {
+        End::Entry { departed, .. } => Reason::Last(departed.iter().map(|d| d.slot).collect()),
+        End::Use(u) => match u.by {
+            Holder::Named { slot, .. }
+            | Holder::Lifetime {
+                slot,
+                argument: None,
+                ..
+            } => Reason::Last(vec![slot]),
+            Holder::Argument { .. }
+            | Holder::Lifetime {
+                argument: Some(_), ..
+            } => Reason::Call,
+            Holder::Storage { slot, .. } => Reason::Storage(slot),
+            Holder::Parameter { .. } => Reason::Input,
+            Holder::Replaced { .. } => {
+                Reason::Changed(h.events[e.issue + 1..u.after].iter().find_map(|event| {
+                    match event.action {
+                        Action::Write {
+                            target,
+                            input: Input::From(i),
+                        } if i == e.issue && target.slot != owner => Some(target.slot),
+                        _ => None,
+                    }
+                }))
+            }
+        },
+    }
+}
+
+impl Table<'_> {
+    // A reason for an end can apply even where the particular
+    // name or operand is no longer sending this address.
+    fn sender(&self, r: Row, id: Id) -> Result<Option<Port>> {
+        let h = self.history(r);
+        let e = &h.shared.ends[id];
+        Ok(match &e.point {
+            End::Entry { departed, .. } => {
+                let attached = departed.iter().all(|d| {
+                    d.receipt.is_some_and(|k| {
+                        h.shared
+                            .obligations(h.shared.references[&k].origin)
+                            .contains(&e.issue)
+                    })
+                });
+                attached.then(|| Port::Binding(departed[0].slot))
+            }
+            End::Use(u) => match u.by {
+                Holder::Named { slot, .. } => Some(Port::Binding(slot)),
+                Holder::Argument { operand, call } => {
+                    let Action::Borrow { access, .. } = h.events[e.issue].action else {
+                        bail!("end without issue")
+                    };
+                    if operand == e.issue && access.kind == history::BorrowKind::Shared {
+                        None
+                    } else {
+                        Some(Port::Function(self.date(r, Local::Event(call))?))
+                    }
+                }
+                Holder::Lifetime { .. }
+                | Holder::Storage { .. }
+                | Holder::Replaced { .. }
+                | Holder::Parameter { .. } => None,
+            },
+        })
+    }
+
+    pub(super) fn collect_payments(&mut self) -> Result<()> {
+        let sheets = order::sheets_for(
+            self.arrivals.iter().map(|a| (a.history, a.first)),
+            |i, _, e| {
+                let local = match e.point {
+                    End::Entry { turn, .. } => Local::Entrance(turn),
+                    End::Use(u) => Local::Event(u.after),
+                };
+                self.dates[i][&local]
+            },
+        );
+        let mut words = vec![];
+        for (i, sheet) in sheets.iter().enumerate() {
+            let row = Row(i);
+            let a = self.arrivals[i];
+            let h = a.history;
+            let mut closing = BTreeMap::new();
+            for (j, c) in h.closes.iter().enumerate() {
+                if c.cut >= a.first {
+                    for &s in &c.slots {
+                        closing.insert(s, Local::Close(j));
+                    }
+                }
+            }
+            let mut next = BTreeMap::new();
+            let mut activation = BTreeMap::new();
+            for (id, event) in h.events.iter().enumerate().skip(a.first).rev() {
+                let (place, slot) = match event.action {
+                    Action::Complete { call } => {
+                        activation.insert(call, id);
+                        continue;
+                    }
+                    Action::Write { target, .. } => {
+                        next.insert(target.slot, Local::Event(id));
+                        continue;
+                    }
+                    Action::Drop {
+                        cause: Cause::Replace(s),
+                        ..
+                    } => (*next.get(&s).context("missing installation")?, s),
+                    Action::Drop {
+                        cause: Cause::Exit(s),
+                        ..
+                    } => (*closing.get(&s).context("missing close")?, s),
+                    _ => continue,
+                };
+                let date = self.date(row, place)?;
+                self.dates[i].insert(Local::Event(id), date);
+                self.payments
+                    .destroyed
+                    .entry((date, slot))
+                    .or_default()
+                    .put(row, id)?;
+            }
+
+            let mut losses = BTreeMap::<_, Vec<Id>>::new();
+            for (&receipt, reference) in &h.shared.references {
+                let Some(loss) = reference.lost else { continue };
+                let site = match loss {
+                    Loss::Close(slot) => match closing.get(&slot) {
+                        Some(&close) => close,
+                        None if a.first != 0 && receipt < a.first => continue,
+                        None => bail!("loss at a missing close"),
+                    },
+                    Loss::Activation(call) => match activation.get(&call) {
+                        Some(&id) => Local::Event(id),
+                        None if call < a.first => continue,
+                        None => bail!("missing reservation activation"),
+                    },
+                    Loss::Read(k)
+                    | Loss::Borrow(k)
+                    | Loss::Move(k)
+                    | Loss::Replace(k)
+                    | Loss::SharedBorrow(k)
+                    | Loss::Update(k)
+                    | Loss::Reservation(k) => {
+                        if k < a.first {
+                            continue;
+                        }
+                        Local::Event(k)
+                    }
+                };
+                let at = self.date(row, site)?;
+                self.payments.obstacles.insert((row, receipt), at);
+                losses
+                    .entry((at, reference.slot))
+                    .or_default()
+                    .push(receipt);
+            }
+            for (key, receipts) in losses {
+                self.payments
+                    .lost
+                    .entry(key)
+                    .or_default()
+                    .put(row, receipts)?;
+            }
+            let mut ordered = vec![];
+            for &id in &sheet.ordered {
+                let e = &h.shared.ends[id];
+                ordered.push(((sheet.class(id), reason(h, e)), id));
+            }
+            words.push((row, ordered));
+        }
+        for ((class, reason), debts) in align(words)? {
+            let date = class.date;
+            let owner = debts
+                .unanimous(|r, &k| {
+                    let h = self.history(r);
+                    Some(h.shared.loans[&h.shared.ends[k].issue].owner)
+                })
+                .context("different owners at one payment")?;
+            let mut arrows = 0;
+            let mut from = None;
+            for (r, &id) in debts.iter() {
+                let Some(sender) = self.sender(r, id)? else {
+                    continue;
+                };
+                arrows |= r.bit();
+                ensure!(
+                    *from.get_or_insert(sender) == sender,
+                    "different senders of one return"
+                );
+            }
+            self.payments.ends.entry(date).or_default().push(Expiry {
+                owner,
+                debts,
+                arrows,
+                from,
+                reason,
+            });
+        }
+        Ok(())
+    }
+}
