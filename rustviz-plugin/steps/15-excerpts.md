@@ -13,7 +13,7 @@ only in ordinary end-of-line comment tokens. Allow space around
 the colon and text after the first word of the request. A
 documentation comment, a string containing the same bytes and a
 block comment have no such effect. Omit the directive comment
-starting at its two slashes. Keep every numbered row.
+starting at its two slashes. Keep that row unless the whole helper leaves.
 
 * `// rustviz: skip` on the start of a function omits its entire
   drawing, including nested functions. A call from outside that
@@ -43,16 +43,16 @@ to the type of a visible variable. An import can determine which
 macro a call invokes. Even matching every printed name would leave
 the question of changed implementations open.
 
-Preserve the compiler's entire sequence of source rows. Give every
-row of a hidden helper an empty prefix. [The helper rule](19-hide.md)
+Preserve the original coordinates. Omit the entire run of rows
+of a hidden helper. [The helper rule](19-hide.md)
 requires an isolated declaration, without attached attributes, whose
 removal cannot give a surviving name another meaning. Elsewhere
 retain the prefix before a directive or the full row. The omitted
 line comment supplies no item or expression. Its line break stays.
 All surviving statements retain their original positions and dates.
 The [source reader](../src/steps/audit/code.rs)
-requires exactly one row for each input row, in order, including
-blanks. It checks the UTF-16 ranges on these very rows. If any
+requires exactly one row for each remaining input row, in order,
+including blanks. It checks the UTF-16 ranges on these very rows. If any
 character needs a substitute for XML, the [file has no
 drawings](source-and-arrival.md). The
 [compiler edits](../../rustviz-lib/tests/common/page.rs) address
@@ -83,8 +83,8 @@ For `hide` the writer and reader share the [compiler test for
 eligibility](../src/steps/author/hide.rs). The writer checks the
 text before and after the function separately. The reader requires
 the entire run of rows, less whitespace and the directive, to equal
-the text of exactly one such compiler item. It checks the empty
-prefixes, the owner and the set of refused requests. The [tests](page/hide.rs)
+the text of exactly one such compiler item. It checks the omitted
+rows, the owner and the set of refused requests. The [tests](page/hide.rs)
 compare the surviving arrows with `skip`, the refused requests with
 inert directives and the proposed borrows with rustc.
 

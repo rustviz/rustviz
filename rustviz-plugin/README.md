@@ -71,7 +71,7 @@ to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.
 Use `// rustviz: hide` on the first line of a [simple helper at
 the crate root](steps/19-hide.md) to leave out both its code and
-drawing. The numbered rows stay blank. If the helper cannot be
+drawing. Later lines keep their numbers. If the helper cannot be
 omitted safely, RustViz keeps it and gives the author a warning.
 See the [rules for excerpts](steps/15-excerpts.md).
 

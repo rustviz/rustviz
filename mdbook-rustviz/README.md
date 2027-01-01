@@ -153,8 +153,8 @@ in ` ```rv ` blocks (the marker is stripped from the displayed code):
   declaration in it.
 - `// rustviz: hide` on a [simple helper at the crate
   root](../rustviz-plugin/steps/19-hide.md) omits its code and
-  drawing. Give the function separate lines. Its numbered rows
-  stay blank. Calls to it still refer to the original helper.
+  drawing. Give the function separate lines. Later lines keep
+  their numbers. Calls to it still refer to the original helper.
   If RustViz cannot establish that the omission is safe, it keeps
   the code and handles the drawing as usual.
 

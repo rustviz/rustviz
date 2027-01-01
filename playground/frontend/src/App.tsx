@@ -346,8 +346,8 @@ const Description: React.FC = () => (
       </li>
       <li>
         <code>// rustviz: hide</code> on the first line of a simple
-        helper at the crate root leaves its numbered rows blank and
-        omits its timeline. RustViz keeps the helper if removing it
+        helper at the crate root omits its code and timeline. Later
+        lines keep their numbers. RustViz keeps the helper if removing it
         could change how you read the remaining code.
       </li>
     </ul>
