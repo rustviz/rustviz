@@ -140,7 +140,7 @@ fn a_repeat_consumes_the_value_even_when_the_length_is_zero() {
         assert_eq!(e[1]["mode"], "Move");
         assert_eq!(
             e[2]["shape"]["constructor"],
-            json!({"Repeat":{"element":"String"}})
+            json!({"Repeat":{"element":"String","initialization":"Clone"}})
         );
         assert_eq!(e[2]["fields"][0]["element"], json!({"Produced":1}));
         assert_eq!(
@@ -672,4 +672,42 @@ fn an_overwritten_option_cannot_be_read_by_its_old_name() {
     assert_eq!(private["reserve"], json!([0, 10]));
     assert_eq!(proof["activations"][index], json!([0, 11]));
     panel("20/replacing_books");
+}
+
+#[test]
+fn a_copy_into_the_macro_and_an_element_clone_are_different_questions() {
+    let rows = inside("20/repeating_books");
+    for (name, methods) in [
+        ("shelves", vec!["Clone"]),
+        ("grid", vec!["TestZero", "Clone"]),
+        ("tickets", vec!["Clone"]),
+        ("choices", vec!["Clone", "Clone"]),
+        ("pairs", vec!["TestZero", "Clone"]),
+        ("lengths", vec!["TestZero", "Fill", "Fill"]),
+        ("bookmarks", vec!["TestZero"]),
+    ] {
+        let events = history(&rows, name)["events"].as_array().unwrap();
+        let observed: Vec<_> = events
+            .iter()
+            .filter_map(|e| e["shape"]["constructor"]["Repeat"]["initialization"].as_str())
+            .collect();
+        assert_eq!(observed, methods, "{name}");
+    }
+    assert_eq!(history(&rows, "tickets")["events"][1]["mode"], "Copy");
+    let xml = panel("20/repeating_books");
+    for line in [
+        "Two of them are clones of row.",
+        "Two of them are clones of ticket.",
+        "Two of them are clones of first.",
+        "Two of them are clones of the supplied reference.",
+        "One of them is a clone of page.",
+        "3 of them are clones of title.",
+        "At length zero, vec! drops the supplied value. Otherwise it keeps that value and clones it for the other positions.",
+        "For this element type, vec! can fill the list without calling clone.",
+        "vec! fills the list without calling clone.",
+        "Two of them are clones of the supplied value.",
+    ] {
+        assert!(xml.contains(line),"{line}");
+    }
+    assert!(!xml.contains("clones of name."));
 }

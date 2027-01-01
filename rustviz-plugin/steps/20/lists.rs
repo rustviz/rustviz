@@ -131,3 +131,27 @@ fn count_colors() {
     let n = vec!["red", "blue", "green"].len();
     println!("{n}");
 }
+
+fn best_book(a: String, b: String) {
+    let mut best = Some(&a);
+    best = Some(&b);
+    println!("{best:?}");
+    let shelf = vec![a, b];
+}
+
+fn take_two(a: String, b: String) {
+    let mut names = vec![&a, &b];
+    let mut last = names.pop();
+    last = names.pop();
+    println!("{last:?}");
+    let shelf = vec![a, b];
+}
+
+fn library(row: Vec<String>) {
+    let shelves = vec![row; 3];
+}
+
+fn grid() {
+    let rows = vec![vec![0; 3]; 3];
+    println!("{rows:?}");
+}

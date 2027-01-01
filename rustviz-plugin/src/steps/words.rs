@@ -354,6 +354,18 @@ pub struct Restriction {
     pub indirect: bool,
 }
 
+/// The explanation is an obligation, even if the input is Copy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Repetition {
+    Dropped,
+    Evaluated,
+    Kept,
+    Clones { count: u128, source: Option<String> },
+    CloneForLength,
+    Fill,
+    CanFill,
+}
+
 /// Only a construction with checked contents can claim a particular
 /// variant or an empty vector. An arbitrary call result has just a type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -366,7 +378,7 @@ pub enum Product {
         vector: Kind,
         element: Kind,
         length: Option<u128>,
-        source: Option<String>,
+        effect: Repetition,
     },
 }
 
@@ -399,25 +411,37 @@ impl Product {
                 vector,
                 element,
                 length,
-                source,
+                effect,
             } => {
+                use Repetition::*;
                 let mut text = length.map_or_else(|| vector.noun(), |n| with_length(vector, n));
-                match length {
-                    Some(0) if element.needs_drop() => text.push_str(". vec! drops the supplied value"),
-                    Some(0) => text.push_str(". vec! still evaluates the value once"),
-                    Some(1) => text.push_str(". vec! keeps the supplied value"),
-                    Some(n) if *element == Kind::STRING => {
-                        let name = source.as_deref().unwrap_or("the supplied String");
-                        let copies = match n - 1 {
+                match effect {
+                    Dropped => text.push_str(". vec! drops the supplied value"),
+                    Evaluated => text.push_str(". vec! still evaluates the value once"),
+                    Kept => text.push_str(". vec! keeps the supplied value"),
+                    Clones { count, source } => {
+                        let name = source.as_deref().unwrap_or(match element {
+                            Kind::Value(Ground::String) => "the supplied String",
+                            Kind::Shared(_) => "the supplied reference",
+                            _ => "the supplied value",
+                        });
+                        let copies = match count {
                             1 => "One of them is a clone".into(),
                             2 => "Two of them are clones".into(),
                             count => format!("{count} of them are clones"),
                         };
                         text.push_str(&format!(". {copies} of {name}"));
                     }
-                    None if *element == Kind::STRING => text.push_str(". At length zero, vec! drops the String. Otherwise it keeps the String and clones it for the other positions"),
-                    None if element.needs_drop() => text.push_str(". At length zero, vec! drops the supplied value"),
-                    _ => {}
+                    CloneForLength if *element == Kind::STRING => text.push_str(". At length zero, vec! drops the String. Otherwise it keeps the String and clones it for the other positions"),
+                    CloneForLength if element.needs_drop() => text.push_str(". At length zero, vec! drops the supplied value. Otherwise it keeps that value and clones it for the other positions"),
+                    CloneForLength => text.push_str(". For a nonempty list, vec! keeps the supplied value and clones it for the other positions"),
+                    Fill => text.push_str(". vec! fills the list without calling clone"),
+                    CanFill => {
+                        if length.is_none() && element.needs_drop() {
+                            text.push_str(". At length zero, vec! drops the supplied value");
+                        }
+                        text.push_str(". For this element type, vec! can fill the list without calling clone");
+                    }
                 }
                 text
             }

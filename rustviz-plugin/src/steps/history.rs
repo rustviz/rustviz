@@ -90,6 +90,14 @@ pub(super) struct Shape {
     pub constructor: Constructor,
 }
 
+/// Implementation selected by alloc for this repeat's element type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) enum Initialization {
+    Clone,
+    TestZero,
+    Fill,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Constructor {
     EmptyVector,
@@ -97,6 +105,7 @@ pub(super) enum Constructor {
     /// Position zero supplies one value, position one a usize length.
     Repeat {
         element: Kind,
+        initialization: Initialization,
     },
     Tuple,
     Struct,

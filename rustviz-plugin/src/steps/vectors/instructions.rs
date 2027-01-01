@@ -25,6 +25,7 @@ pub(in crate::steps) enum Arm {
     },
     Repeat {
         element: Kind,
+        initialization: crate::steps::history::Initialization,
     },
 }
 
@@ -207,6 +208,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 self.input(&count.node, slots)?;
                 Arm::Repeat {
                     element: lowered::classify(tcx, file, item, inv.span)?,
+                    initialization: super::repeat::initialization(tcx, f.params.type_at(0))
+                        .ok_or(bad)?,
                 }
             }
             (&[alloc, store, forward], [arg])

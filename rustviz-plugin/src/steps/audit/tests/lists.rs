@@ -165,3 +165,79 @@ fn dates_and_suppliers_in_the_borrowed_list_picture_must_be_readable_back() {
         }
     });
 }
+
+#[test]
+fn the_selected_body_can_disprove_three_matching_accounts_of_repetition() {
+    use crate::steps::{
+        history::{Constructor, Initialization},
+        written,
+    };
+    with_compiler("20/repeating_books", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        let good = draw();
+        assert!(good.inventory.iter().all(|x| x.drawn));
+        publish(tcx, &file, &records, good).unwrap();
+        for (before, after) in [
+            (". Two of them are clones of row", ""),
+            (
+                "One of them is a clone of page",
+                "Two of them are clones of page",
+            ),
+            ("clones of the supplied reference", "clones of name"),
+            (
+                "vec! fills the list without calling clone",
+                "vec! clones the supplied value",
+            ),
+            ("For this element type, vec! can fill", "vec! always fills"),
+        ] {
+            let mut page = draw();
+            assert!(page.timeline_panel.contains(before), "{before}");
+            page.timeline_panel = page.timeline_panel.replace(before, after);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err(), "{before}");
+        }
+
+        let r = records.iter_mut().find(|r| r.name == "shelves").unwrap();
+        let written::Action::Let {
+            value: Some(expr), ..
+        } = &mut r.written.as_mut().ok().unwrap().body.statements[0].action
+        else {
+            panic!()
+        };
+        let written::Form::Build { shape, .. } = &mut expr.form else {
+            panic!()
+        };
+        let change = |c: &mut Constructor| {
+            let Constructor::Repeat { initialization, .. } = c else {
+                panic!()
+            };
+            assert_eq!(*initialization, Initialization::Clone);
+            *initialization = Initialization::Fill;
+        };
+        change(&mut shape.constructor);
+        for h in [
+            r.values.as_mut().unwrap().as_mut().unwrap().single_mut(),
+            &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed,
+        ] {
+            let Action::Build { shape, .. } = &mut h.events[2].action else {
+                panic!()
+            };
+            change(&mut shape.constructor);
+        }
+        let wrong = page::render(&file, &records);
+        assert!(!wrong
+            .timeline_panel
+            .contains("Two of them are clones of row"));
+        let err = publish(tcx, &file, &records, wrong).unwrap_err();
+        assert!(format!("{err:#}").contains("wrong clone policy"), "{err:#}");
+    });
+}

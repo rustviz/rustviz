@@ -438,7 +438,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         let (constructor, values) = match &op.arm {
             Arm::Empty(_) => (Constructor::EmptyVector, Vec::new()),
-            Arm::Repeat { element } => {
+            Arm::Repeat {
+                element,
+                initialization,
+            } => {
                 let values = args
                     .iter()
                     .map(|a| self.argument(&a.node, a.span).map(Some))
@@ -446,6 +449,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 (
                     Constructor::Repeat {
                         element: element.clone(),
+                        initialization: *initialization,
                     },
                     values,
                 )

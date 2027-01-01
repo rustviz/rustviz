@@ -3,8 +3,8 @@
 //! up that input at the later instant when the product is complete.
 use super::*;
 use crate::steps::{
-    history::{Constructor, Contribution, Element, Literal, Shape},
-    words::{Assembly, Delivery, Product, Supply},
+    history::{Constructor, Contribution, Element, Initialization, Literal, Shape},
+    words::{Assembly, Delivery, Product, Repetition, Supply},
 };
 
 #[derive(Clone, Copy)]
@@ -90,7 +90,10 @@ fn product(book: &Book<'_>, id: Id, shape: &Shape, ty: &Kind, fields: &[Contribu
         Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
         Constructor::EmptyVector => Product::EmptyVector(ty.clone()),
         Constructor::List => Product::List(ty.clone(), fields.len()),
-        Constructor::Repeat { element } => {
+        Constructor::Repeat {
+            element,
+            initialization,
+        } => {
             let length = match &fields[1].element {
                 Element::Constant { value, .. } => match &value.value {
                     Literal::Scalar { bits, .. } => {
@@ -101,13 +104,13 @@ fn product(book: &Book<'_>, id: Id, shape: &Shape, ty: &Kind, fields: &[Contribu
                 Element::Produced(_) => None,
             };
             // With no intervening evaluation the old name unambiguously
-            // identifies the moved seed. Otherwise refer to the input.
+            // identifies the supplied value. Otherwise refer to the input.
             let source = match fields[0].element {
-                Element::Produced(k) if k + 1 == id && element == &Kind::STRING => {
+                Element::Produced(k) if k + 1 == id && !element.is_reference() => {
                     match book.h.events[k].action {
                         Read {
                             source,
-                            mode: Mode::Move,
+                            mode: Mode::Move | Mode::Copy,
                             ..
                         } => Some(book.f.bindings[source.slot].label.clone()),
                         _ => None,
@@ -115,8 +118,28 @@ fn product(book: &Book<'_>, id: Id, shape: &Shape, ty: &Kind, fields: &[Contribu
                 }
                 _ => None,
             };
+            let method = match (initialization, &fields[0].element) {
+                (Initialization::TestZero, Element::Constant { value, .. }) => match &value.value {
+                    Literal::Scalar { bits, .. } if bits == "0" => Initialization::Fill,
+                    Literal::Scalar { .. } => Initialization::Clone,
+                    _ => *initialization,
+                },
+                _ => *initialization,
+            };
+            let effect = match length {
+                Some(0) if element.needs_drop() => Repetition::Dropped,
+                Some(0) => Repetition::Evaluated,
+                Some(1) => Repetition::Kept,
+                _ if method == Initialization::Fill => Repetition::Fill,
+                _ if method == Initialization::TestZero => Repetition::CanFill,
+                Some(n) => Repetition::Clones {
+                    count: n - 1,
+                    source,
+                },
+                None => Repetition::CloneForLength,
+            };
             Product::Repeat {
-                source,
+                effect,
                 vector: ty.clone(),
                 element: element.clone(),
                 length,

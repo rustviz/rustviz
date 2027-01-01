@@ -4,8 +4,8 @@
 //! of their own, even ones without any input.
 use super::*;
 use crate::steps::{
-    history::{Constructor, Element, Literal},
-    words::{Assembly, Delivery, Product, Supply},
+    history::{Constructor, Element, Initialization, Literal},
+    words::{Assembly, Delivery, Product, Repetition, Supply},
 };
 
 fn product(columns: &[Column], h: &Facts<'_>, id: Id) -> Result<Product> {
@@ -28,7 +28,10 @@ fn product(columns: &[Column], h: &Facts<'_>, id: Id) -> Result<Product> {
             ensure!(!fields.is_empty() && drops(result), "invalid list");
             Product::List(result.clone(), fields.len())
         }
-        Constructor::Repeat { element } => {
+        Constructor::Repeat {
+            element,
+            initialization,
+        } => {
             let [_, count] = fields.as_slice() else {
                 bail!("repeat requires one value and one length")
             };
@@ -48,25 +51,59 @@ fn product(columns: &[Column], h: &Facts<'_>, id: Id) -> Result<Product> {
                 } => Some(u128::from_str_radix(bits, 16).context("invalid length")?),
                 _ => bail!("length must be a usize"),
             };
-            let source = match (&fields[0].element, element) {
-                (Element::Produced(k), Kind::Value(Ground::String))
-                    if Some(*k) == id.checked_sub(1) =>
-                {
-                    if let Action::Read {
-                        source,
-                        mode: Mode::Move,
+            let input = &fields[0].element;
+            let loop_used = match initialization {
+                Initialization::Clone => Some(true),
+                Initialization::Fill => Some(false),
+                Initialization::TestZero => match input {
+                    Element::Constant {
+                        value:
+                            history::Constant {
+                                value: Literal::Scalar { bits, .. },
+                                ..
+                            },
                         ..
-                    } = h.events[*k].action
-                    {
-                        Some(columns[source.slot].label.clone())
+                    } => Some(u128::from_str_radix(bits, 16).context("missing scalar bits")? != 0),
+                    _ => None,
+                },
+            };
+            let effect = match (length, loop_used) {
+                (Some(0), _) => {
+                    if drops(element) {
+                        Repetition::Dropped
                     } else {
-                        None
+                        Repetition::Evaluated
                     }
                 }
-                _ => None,
+                (Some(1), _) => Repetition::Kept,
+                (_, None) => Repetition::CanFill,
+                (_, Some(false)) => Repetition::Fill,
+                (None, Some(true)) => Repetition::CloneForLength,
+                (Some(n), Some(true)) => {
+                    let source = match input {
+                        Element::Produced(k)
+                            if Some(*k) == id.checked_sub(1)
+                                && matches!(element, Kind::Value(_)) =>
+                        {
+                            match h.events[*k].action {
+                                Action::Read {
+                                    source,
+                                    mode: Mode::Move | Mode::Copy,
+                                    ..
+                                } => Some(columns[source.slot].label.clone()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    Repetition::Clones {
+                        count: n - 1,
+                        source,
+                    }
+                }
             };
             Product::Repeat {
-                source,
+                effect,
                 vector: result.clone(),
                 element: element.clone(),
                 length,

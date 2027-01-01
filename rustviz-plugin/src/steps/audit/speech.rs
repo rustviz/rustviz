@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden, Line,
-    Pointee, Product, ReadFor, Referent, Restriction, Supply, To, WriteFrom,
+    Pointee, Product, ReadFor, Referent, Repetition, Restriction, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -206,39 +206,55 @@ impl Reader<'_> {
                 vector,
                 element,
                 length,
-                source,
+                effect,
             } => {
                 self.length(vector, *length)?;
-                if !matches!(length, Some(0 | 1))
-                    && !string(element)
-                    && (length.is_some() || !drops(element))
-                {
-                    return Ok(());
-                }
                 self.take(". ")?;
-                match length {
-                    Some(0) if drops(element) => self.take("vec! drops the supplied value"),
-                    Some(0) => self.take("vec! still evaluates the value once"),
-                    Some(1) => self.take("vec! keeps the supplied value"),
-                    Some(n) if string(element) => {
-                        match *n {
-                            2 => self.take("One of them is a clone")?,
-                            3 => self.take("Two of them are clones")?,
-                            _ => self.take(format!("{} of them are clones", n - 1))?,
+                match effect {
+                    Repetition::Dropped => self.take("vec! drops the supplied value"),
+                    Repetition::Evaluated => self.take("vec! still evaluates the value once"),
+                    Repetition::Kept => self.take("vec! keeps the supplied value"),
+                    Repetition::Clones { count, source } => {
+                        match *count {
+                            1 => self.take("One of them is a clone")?,
+                            2 => self.take("Two of them are clones")?,
+                            n => self.take(format!("{n} of them are clones"))?,
                         }
                         self.take(" of ")?;
-                        self.take(source.as_deref().unwrap_or("the supplied String"))
+                        if let Some(name) = source {
+                            return self.take(name);
+                        }
+                        self.take("the supplied ")?;
+                        self.take(if string(element) {
+                            "String"
+                        } else if matches!(element, Kind::Shared(_)) {
+                            "reference"
+                        } else {
+                            "value"
+                        })
                     }
-                    None if string(element) => {
-                        self.take("At length zero, vec! drops the String. ")?;
+                    Repetition::CloneForLength => {
+                        if drops(element) {
+                            self.take("At length zero, vec! drops the ")?;
+                            if string(element) {
+                                self.take("String. Otherwise it keeps the String")?;
+                            } else {
+                                self.take("supplied value. Otherwise it keeps that value")?;
+                            }
+                        } else {
+                            self.take("For a nonempty list, vec! keeps the supplied value")?;
+                        }
+                        self.take(" and clones it for the other positions")
+                    }
+                    Repetition::Fill => self.take("vec! fills the list without calling clone"),
+                    Repetition::CanFill => {
+                        if length.is_none() && drops(element) {
+                            self.take("At length zero, vec! drops the supplied value. ")?;
+                        }
                         self.take(
-                            "Otherwise it keeps the String and clones it for the other positions",
+                            "For this element type, vec! can fill the list without calling clone",
                         )
                     }
-                    None if drops(element) => {
-                        self.take("At length zero, vec! drops the supplied value")
-                    }
-                    _ => bail!("extra repetition explanation"),
                 }
             }
             Product::Plain(t) => self.noun(t, false, false),

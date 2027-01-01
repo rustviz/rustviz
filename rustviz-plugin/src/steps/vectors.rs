@@ -1,6 +1,7 @@
 //! The standard vector macro. Keep the expansion identity, even
 //! though invocations of the same arm share library locations.
 pub(super) mod instructions;
+pub(super) mod repeat;
 use super::{Check, Reason::Expansion, Span, TyCtxt};
 use rustc_hir::def_id::DefId;
 use rustc_span::{ExpnId, Symbol};

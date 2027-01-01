@@ -103,7 +103,15 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.ingredient(0, None, value, item)?,
                     self.ingredient(1, None, count, self.cx.types.usize)?,
                 ];
-                (Constructor::Repeat { element }, fields)
+                let initialization =
+                    vectors::repeat::initialization(self.cx, item).ok_or((Call, inv.span))?;
+                (
+                    Constructor::Repeat {
+                        element,
+                        initialization,
+                    },
+                    fields,
+                )
             }
             _ => return Err((Call, inv.span)),
         };

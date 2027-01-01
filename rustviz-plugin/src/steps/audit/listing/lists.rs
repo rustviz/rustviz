@@ -2,7 +2,7 @@
 //! history has lost all its inputs (or the entire construction).
 use super::*;
 use crate::steps::{
-    history::{Action, Constant, Constructor, Element, Literal},
+    history::{Action, Constant, Constructor, Element, Initialization, Literal},
     lowered,
     words::Ground,
     Kind,
@@ -136,12 +136,22 @@ pub(super) fn inspect(
                 ensure!(!items.is_empty(), "empty packed list");
                 items
             }
-            ("vec_from_elem", [value, length], Constructor::Repeat { element }) => {
+            (
+                "vec_from_elem",
+                [value, length],
+                Constructor::Repeat {
+                    element,
+                    initialization,
+                },
+            ) => {
                 ensure!(
                     classify(value).as_ref() == Some(element)
                         && types.expr_ty(length) == tcx.types.usize,
                     "wrong repeat types"
                 );
+                let body = crate::steps::vectors::repeat::selected(tcx, types.expr_ty(value))
+                    .context("missing repetition method")?;
+                check_loop(tcx, body, *initialization)?;
                 let observed = match &fields.get(1).context("missing length")?.element {
                     Element::Produced(_) => None,
                     Element::Constant {
@@ -176,5 +186,57 @@ pub(super) fn inspect(
         }
     }
     ensure!(wanted.is_empty(), "extra vector");
+    Ok(())
+}
+
+// The class in the history comes from the impl's bounds. Look for
+// the loop and any test which can bypass it in the actual method.
+fn check_loop(
+    tcx: TyCtxt<'_>,
+    method: rustc_hir::def_id::DefId,
+    claimed: Initialization,
+) -> Result<()> {
+    use rustc_middle::mir::{Operand, TerminatorKind::Call};
+    ensure!(tcx.is_mir_available(method), "missing library body");
+    let mut loops = 0;
+    let mut tests = 0;
+    for block in tcx.optimized_mir(method).basic_blocks.iter() {
+        let Call {
+            func: Operand::Constant(f),
+            ..
+        } = &block.terminator().kind
+        else {
+            continue;
+        };
+        let ty::FnDef(id, _) = *f.const_.ty().kind() else {
+            continue;
+        };
+        if method.krate != id.krate {
+            continue;
+        }
+        if let Some(t) = tcx.trait_of_assoc(id) {
+            if tcx.item_name(t).as_str() == "IsZero" && tcx.item_name(id).as_str() == "is_zero" {
+                tests += 1;
+            }
+        } else if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
+            let target = tcx.type_of(imp).instantiate_identity().skip_norm_wip();
+            if target
+                .ty_adt_def()
+                .is_some_and(|adt| tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()))
+                && tcx.item_name(id).as_str() == "extend_with"
+            {
+                loops += 1;
+            }
+        }
+    }
+    ensure!(
+        matches!(
+            (tests, loops, claimed),
+            (0, 1, Initialization::Clone)
+                | (1, 1, Initialization::TestZero)
+                | (0, 0, Initialization::Fill)
+        ),
+        "wrong clone policy for selected method"
+    );
     Ok(())
 }
