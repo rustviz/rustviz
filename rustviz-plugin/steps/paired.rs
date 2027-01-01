@@ -52,7 +52,11 @@ fn ancestors(r: &Value, owners: [usize; 2], row: u64, common: usize) {
         assert_eq!(q[owner]["exclusive"], false);
         assert_eq!(q[owner]["assign"], false);
         assert_eq!(q[owner]["take"], false);
-        assert!(q[3 - owner].get("demands").is_none());
+        for (slot, answer) in q.as_array().unwrap().iter().enumerate() {
+            if slot != owner {
+                assert!(answer.get("demands").is_none());
+            }
+        }
     }
     assert_eq!(observed, BTreeSet::from([0, 1]));
 }
@@ -152,4 +156,84 @@ fn fresh_arms_at_a_pattern_and_the_boundary_at_an_older_address() {
             ("show", "Inside")
         ]
     );
+}
+
+#[test]
+fn one_empty_holder_receives_a_borrow_at_the_common_assignment() {
+    let r = &checked("31/first_pointer")[0];
+    ancestors(r, [1, 2], 10, 3);
+    for i in 0..2 {
+        let h = &r["values"]["Ok"][i]["value"];
+        let end = h["turns"][0]["end"].as_u64().unwrap() as usize;
+        let issue = &h["events"][end - 2];
+        let write = &h["events"][end - 1];
+        let row = 6 + 2 * i as u64;
+        assert_eq!(issue["op"], "Borrow");
+        assert_eq!(write["op"], "Write");
+        assert_eq!(write["input"], json!({"From":end-2}));
+        assert_eq!(write["arm_value"]["first"], row);
+        assert_eq!(write["target"]["token"]["first"], 5);
+        assert_eq!(write["target"]["slot"], 3);
+        assert_eq!(write["row"], row);
+        for line in [5, row] {
+            let q = gap(h, line);
+            assert_eq!(q[3]["state"], "Empty");
+            assert_eq!(q[3]["read"], false);
+            assert_eq!(q[3]["assign"], false);
+        }
+        for s in [1, 2] {
+            assert_eq!(gap(h, 10)[s]["read"], true);
+            assert_eq!(gap(h, 10)[s]["exclusive"], false);
+            assert_eq!(gap(h, 11)[s]["exclusive"], true);
+        }
+    }
+}
+
+#[test]
+fn parameter_order_does_not_decide_the_issuing_arms() {
+    let r = checked("31/one_or_two_writes");
+    ancestors(&r[0], [0, 1], 10, 3);
+    both(&r[1], [0, 1], 20);
+    let r = checked("31/spelling_the_owner");
+    both(&r[0], [1, 0], 9);
+    ancestors(&r[1], [1, 0], 19, 3);
+    ancestors(&checked("31/common_address")[0], [0, 2], 9, 4);
+}
+
+#[test]
+fn a_move_of_the_other_string_precedes_the_chosen_borrow() {
+    for (file, owners, joint) in [
+        ("spend_the_other", [1, 0], 3),
+        ("twice_the_same", [0, 0], 4),
+    ] {
+        let r = &checked(&format!("31/{file}"))[0];
+        ancestors(r, owners, 12, joint);
+        for i in 0..2 {
+            let h = &r["values"]["Ok"][i]["value"];
+            let q = gap(h, 12);
+            let other = if file == "spend_the_other" {
+                1 - owners[i]
+            } else {
+                2
+            };
+            assert_eq!(q[other]["read"], false);
+            assert_eq!(q[other]["assign"], file == "twice_the_same");
+            assert_eq!(q[owners[i]]["read"], file == "twice_the_same");
+        }
+    }
+}
+
+#[test]
+fn neither_a_previous_borrow_nor_a_previous_write_is_a_first_address() {
+    let file = checked("31/previous_address");
+    assert_eq!(
+        ledger(&file),
+        [
+            ("again", "Outside"),
+            ("here", "Inside"),
+            ("earlier", "Outside"),
+            ("show", "Inside")
+        ]
+    );
+    ancestors(&file[1], [1, 2], 12, 3);
 }

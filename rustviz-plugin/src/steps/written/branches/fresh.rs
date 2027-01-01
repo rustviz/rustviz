@@ -15,7 +15,7 @@ fn owner(e: &Expr) -> Option<Slot> {
             source,
             access,
             forward: None,
-        } if access.direct_shared() && matches!(source.slot, 1 | 2) => Some(source.slot),
+        } if access.direct_shared() && source.slot < HOLDER => Some(source.slot),
         _ => None,
     }
 }
@@ -34,9 +34,9 @@ fn operation(s: &Statement) -> Option<&Expr> {
     }
 }
 
-fn arm(e: &Expr, initializer: bool) -> bool {
+fn arm(e: &Expr, result: bool, [left, right]: [Slot; 2]) -> bool {
     let supplies = |expr: &Expr| {
-        if initializer {
+        if result {
             owner(expr)
         } else {
             install(expr)
@@ -61,19 +61,20 @@ fn arm(e: &Expr, initializer: bool) -> bool {
     }
     // A move of the other String can precede a delivery or
     // follow a completed assignment. No call receives a choice.
-    let also = |e, call| supplies(e).is_some_and(|s| passes(call, if s == 1 { 2 } else { 1 }));
+    let also =
+        |e, call| supplies(e).is_some_and(|s| passes(call, if s == left { right } else { left }));
     match operations.as_slice() {
         [one] => supplies(one).is_some(),
-        [first, last] => also(last, first) || (!initializer && also(first, last)),
+        [first, last] => also(last, first) || (!result && also(first, last)),
         _ => false,
     }
 }
 
 pub(super) fn pair(body: &Scope, slots: &[Binding]) -> bool {
-    let [c, a, b, r] = slots else { return false };
-    if c.ty != Kind::Value(Ground::Bool)
-        || a.ty != Kind::STRING
-        || b.ty != Kind::STRING
+    let [inputs @ .., r] = slots else {
+        return false;
+    };
+    if inputs.len() != HOLDER
         || r.ty != Kind::Shared(Ground::String)
         || r.mutable
         || body.ends_in_return()
@@ -104,22 +105,40 @@ pub(super) fn pair(body: &Scope, slots: &[Binding]) -> bool {
     else {
         return false;
     };
-    let (choice, initializer) = match (value, rest) {
+    // Only direct writes in both arms can leave a statement
+    // between the installation and the join. Either form with
+    // a single left token requires an address in tail position.
+    let (choice, result) = match (value, rest) {
         (Some(e), []) => (e, true),
-        (None, [one]) => {
-            let Some(e) = operation(one) else {
-                return false;
-            };
-            (e, false)
-        }
+        (None, [one]) => match operation(one) {
+            Some(Expr {
+                form: Form::Assign { target, value },
+                ..
+            }) if target.slot == HOLDER => (value.as_ref(), true),
+            Some(e) => (e, false),
+            None => return false,
+        },
         _ => return false,
     };
     let Form::Choose { test, arms } = &choice.form else {
         return false;
     };
-    matches!(test.form, Form::Read(Place { slot: 0, .. }))
+    let Form::Read(c) = test.form else {
+        return false;
+    };
+    let [left, right] = match c.slot {
+        0 => [1, 2],
+        1 => [0, 2],
+        2 => [0, 1],
+        _ => return false,
+    };
+    inputs[c.slot].ty == Kind::Value(Ground::Bool)
+        && inputs[left].ty == Kind::STRING
+        && inputs[right].ty == Kind::STRING
         && arms.len() == 2
-        && arms
-            .iter()
-            .all(|a| a.body.as_ref().is_some_and(|e| arm(e, initializer)))
+        && arms.iter().all(|a| {
+            a.body
+                .as_ref()
+                .is_some_and(|e| arm(e, result, [left, right]))
+        })
 }

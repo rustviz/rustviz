@@ -523,6 +523,51 @@ fn accounting(
             );
             assert!(gap(r, "n", 15));
         }
+        "first_pointer" => {
+            assert!(!gap(r, "r", 4) && !gap(r, "r", 5) && !gap(r, "r", 7));
+            assert!(gap(r, "r", 9) && gap(r, "r", 10));
+            for s in ["a", "b"] {
+                for row in [9, 10] {
+                    let g = r.gaps.iter().find(|g| g.name == s && g.row == row).unwrap();
+                    assert!(g.full);
+                    assert_eq!(g.exclusive, row == 10);
+                }
+            }
+        }
+        "one_or_two_writes" => {
+            assert!(gap(r, "r", 9) && gap(r, "r", 16) && gap(r, "r", 18) && gap(r, "r", 19));
+            assert!(r
+                .gaps
+                .iter()
+                .all(|g| g.name != "r" || g.row >= 9 || !g.full));
+        }
+        "common_address" => assert!(gap(r, "r", 8) && gap(r, "r", 9)),
+        "spend_the_other" => {
+            assert!(!gap(r, "r", 6) && !gap(r, "r", 9) && gap(r, "r", 11));
+            assert!(!gap(r, "a", 11) && !gap(r, "b", 11) && !gap(r, "a", 12) && !gap(r, "b", 12));
+        }
+        "twice_the_same" => {
+            assert!(gap(r, "a", 11) && !gap(r, "b", 11) && gap(r, "r", 11));
+            assert!(r
+                .gaps
+                .iter()
+                .all(|g| g.row != 11 || g.name != "a" || !g.exclusive));
+        }
+        "spelling_the_owner" => {
+            assert!(gap(r, "r", 8) && !gap(r, "r", 13) && gap(r, "r", 18));
+            assert!(r.gaps.iter().all(|g| g.name != "r" || g.row >= 8));
+        }
+        "previous_address" => {
+            assert!(!gap(r, "r", 10) && gap(r, "r", 11));
+            assert_eq!(
+                rv.inventory()[0].notice,
+                Some(rustviz_lib::Notice::SecondReference)
+            );
+            assert_eq!(
+                rv.inventory()[2].notice,
+                Some(rustviz_lib::Notice::SecondReference)
+            );
+        }
         "either_owner" | "other_owner" => {
             let at = if name == "either_owner" { 9 } else { 11 };
             for s in ["a", "b"] {
@@ -1169,6 +1214,41 @@ fn moves_and_omissions_reach_the_library() {
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
             (3, 0, 3),
+        ),
+        (
+            "first_pointer",
+            include_str!("../../rustviz-plugin/steps/31/first_pointer.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "one_or_two_writes",
+            include_str!("../../rustviz-plugin/steps/31/one_or_two_writes.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "common_address",
+            include_str!("../../rustviz-plugin/steps/31/common_address.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "spend_the_other",
+            include_str!("../../rustviz-plugin/steps/31/spend_the_other.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "twice_the_same",
+            include_str!("../../rustviz-plugin/steps/31/twice_the_same.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "spelling_the_owner",
+            include_str!("../../rustviz-plugin/steps/31/spelling_the_owner.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "previous_address",
+            include_str!("../../rustviz-plugin/steps/31/previous_address.rs"),
+            (2, 0, 2),
         ),
         (
             "either_owner",

@@ -200,18 +200,36 @@ impl<'tcx> Machine<'_, 'tcx> {
 
     // A choice can end in a shared coercion of the entire result.
     // The arms have delivered their values to the first common local.
-    // A pure chain of reborrows immediately installs just that value
-    // in the binding. Include the delivery in the arm's public events
-    // but keep both the actual join and the actual write point.
-    pub(super) fn delivery(&mut self, dst: Local, receipt: Id) -> Check<()> {
+    // A declaration permits just shared reborrows. A separate
+    // assignment must end with the move out of anonymous storage.
+    // In both cases retain the physical join and actual write
+    // point even when one public delivery covers the whole chain.
+    pub(super) fn delivery(
+        &mut self,
+        dst: Local,
+        receipt: Id,
+        assignment: Option<Site>,
+    ) -> Check<()> {
         let Some(pair) = &self.program.pair else {
-            return Ok(());
+            return if assignment.is_none() {
+                Ok(())
+            } else {
+                Err(Error::Destination)
+            };
         };
-        let Some(&first) = pair.joint.first() else {
+        if assignment.is_some() != self.outline.vars[pair.holder].uninitialized {
+            return Err(Error::Destination);
+        }
+        // The final local is the call argument, after the delivery.
+        let &[first, ref common @ .., _] = pair.joint.as_slice() else {
             return Err(Error::Destination);
         };
         if first == dst {
-            return Ok(());
+            return if assignment.is_none() && common.is_empty() {
+                Ok(())
+            } else {
+                Err(Error::Destination)
+            };
         }
         let [visit] = self.visits.as_slice() else {
             return Err(Error::Choices);
@@ -229,6 +247,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         };
         if target.slot != pair.holder
             || e.arm_value.is_none()
+            || self.named[pair.holder].is_some()
             || turn.end != receipt
             || issue + 1 != receipt
             || !matches!(self.events[issue].action, Borrow { .. })
@@ -238,27 +257,67 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Order);
         }
         let mut from = first;
+        let mut suffix = common.iter();
+        let mut pending = assignment;
+        // A plain if can close its anonymous bool here. No
+        // named slot or carrier may be closed in the interval.
+        let mut condition = visit.first.checked_sub(1).and_then(|i| {
+            let bb = self.path[i].block;
+            if let T::SwitchInt {
+                discr: Operand::Move(p),
+                ..
+            } = self.body[bb].terminator().kind
+            {
+                p.as_local().filter(|&l| {
+                    self.outline.named(l).is_none() && self.body.local_decls[l].ty.is_bool()
+                })
+            } else {
+                None
+            }
+        });
         for loc in self
             .path
             .get(visit.after..self.points[receipt])
             .ok_or(Error::Order)?
         {
-            let Some(S::Assign(a)) = self.body[loc.block]
+            let stmt = self.body[loc.block]
                 .statements
                 .get(loc.statement_index)
-                .map(|s| &s.kind)
-            else {
-                return Err(Error::Destination);
-            };
-            let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = a.1 else {
-                return Err(Error::Destination);
-            };
-            if p.local != from || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) {
+                .ok_or(Error::Destination)?;
+            if let S::StorageDead(l) = stmt.kind {
+                if assignment.is_some() && condition.take() == Some(l) {
+                    continue;
+                }
                 return Err(Error::Destination);
             }
-            from = a.0.as_local().ok_or(Error::Destination)?;
+            let S::Assign(a) = &stmt.kind else {
+                return Err(Error::Destination);
+            };
+            let next = a.0.as_local().ok_or(Error::Destination)?;
+            if Some(&next) != suffix.next() {
+                return Err(Error::Destination);
+            }
+            if next == dst && pending.is_some() {
+                let Rvalue::Use(Operand::Move(p)) = a.1 else {
+                    return Err(Error::Destination);
+                };
+                if p.as_local() != Some(from)
+                    || Some(site(self.file, stmt.source_info.span)?) != pending.take()
+                {
+                    return Err(Error::Destination);
+                }
+            } else {
+                let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = a.1 else {
+                    return Err(Error::Destination);
+                };
+                if p.local != from || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                {
+                    return Err(Error::Destination);
+                }
+            }
+            from = next;
         }
-        if from != dst {
+        if from != dst || pending.is_some() || suffix.next().is_some() {
             return Err(Error::Destination);
         }
         turn.end = receipt + 1;

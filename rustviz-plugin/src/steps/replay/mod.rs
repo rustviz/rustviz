@@ -396,8 +396,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 },
             );
             self.events[receipt].arm_value = leaf;
-            if leaf.is_some() {
-                self.delivery(dst, receipt)?;
+            if leaf.is_some() || store.forward.is_some() {
+                self.delivery(dst, receipt, store.forward)?;
             }
             self.named[slot] = Some(receipt);
             self.last_store = Some((target.token, row));

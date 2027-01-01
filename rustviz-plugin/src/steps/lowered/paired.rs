@@ -98,12 +98,12 @@ pub(super) fn read(
     normal: &Paths<Vec<usize>>,
     lead: Local,
 ) -> Option<Pair> {
-    let [c, a, d, r] = roots else { return None };
+    let [params @ .., r] = roots else { return None };
     if normal.len() != 2
         || b.arg_count != 3
-        || c.ty != Kind::Value(Ground::Bool)
-        || a.ty != Kind::STRING
-        || d.ty != Kind::STRING
+        || params.len() != b.arg_count
+        || params.iter().filter(|p| p.ty == Kind::STRING).count() != 2
+        || !params.iter().any(|p| p.ty == Kind::Value(Ground::Bool))
         || r.ty != Kind::Shared(Ground::String)
         || r.mutable
     {

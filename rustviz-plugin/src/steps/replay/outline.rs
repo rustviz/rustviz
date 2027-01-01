@@ -58,6 +58,9 @@ pub(super) struct Receipt {
 pub(super) struct Store {
     pub place: Place,
     pub receipt: Receipt,
+    // A shared address forwarded after the join to an empty
+    // holder must end in a move at this assignment.
+    pub forward: Option<Site>,
 }
 
 pub(super) enum Receiver {
@@ -620,6 +623,7 @@ impl Outline {
             if let Some(rhs) = init.filter(|_| entered) {
                 stores.push(Store {
                     place: Place { slot: index, token },
+                    forward: None,
                     receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
                 });
             }
@@ -713,6 +717,21 @@ impl Outline {
             let place = Place { slot, token };
             if let E::Assign(_, rhs, _) = e.kind {
                 if route.selected.contains_key(&rhs.hir_id) {
+                    if vars[slot].kind.is_reference() {
+                        // The entire forwarding chain must reach the
+                        // first write of this declared, empty holder.
+                        if program.pair.as_ref().is_none_or(|p| p.holder != slot)
+                            || !vars[slot].uninitialized
+                        {
+                            return Err(Error::Destination);
+                        }
+                        stores.push(Store {
+                            place,
+                            receipt: receipt(file, &route, rhs, false, None)?,
+                            forward: Some(site(file, e.span)?),
+                        });
+                        continue;
+                    }
                     choices.push(Assignment {
                         local: vars[slot].local,
                         target: place,
@@ -731,6 +750,7 @@ impl Outline {
             }
             stores.push(Store {
                 place,
+                forward: None,
                 receipt: Receipt {
                     point: site(file, e.span)?.end,
                     brace: None,

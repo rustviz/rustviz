@@ -2870,3 +2870,50 @@ fn a_waiting_argument_does_not_occupy_its_previous_name() {
         .any(|n| n.attribute("data-rv-state") == Some("result")
             && n.attribute("data-rv-label") == Some("s")));
 }
+
+#[test]
+fn both_arms_give_their_address_to_one_occurrence_of_r() {
+    let page = draw("31/first_pointer");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let supplying = marks(&doc, "arrow")
+        .filter(|n| n.attribute("data-rv-to-label") == Some("r"))
+        .collect::<Vec<_>>();
+    assert_eq!(supplying.len(), 2);
+    for (n, (leg, owner, row)) in supplying.into_iter().zip([("1", "a", 6), ("2", "b", 8)]) {
+        assert_eq!(n.attribute("data-rv-event"), Some("borrow"));
+        assert_eq!(n.attribute("data-rv-ways"), Some(leg));
+        assert_eq!(n.attribute("data-rv-label"), Some(owner));
+        assert_eq!(details(n)["pieces"], json!([[[row, 9, 10]], [[5, 4, 5]]]));
+    }
+    let holder = marks(&doc, "fork")
+        .find(|n| n.attribute("data-rv-label") == Some("r"))
+        .unwrap();
+    assert_eq!(holder.children().filter(|n| n.is_element()).count(), 2);
+    let visits = marks(&doc, "line")
+        .filter(|n| n.attribute("data-rv-label") == Some("r"))
+        .map(|n| {
+            (
+                n.attribute("data-rv-line").unwrap(),
+                n.attribute("data-rv-ways").unwrap(),
+                n.attribute("data-rv-state").unwrap(),
+            )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(
+        visits,
+        std::collections::BTreeSet::from([
+            ("4", "3", "full_privilege_uninit"),
+            ("5", "1", "full_privilege_uninit"),
+            ("7", "2", "full_privilege_uninit"),
+            ("9", "3", "partial_privilege"),
+            ("10", "3", "partial_privilege"),
+        ])
+    );
+    assert_eq!(marks(&doc, "stem").count(), 1);
+    assert_eq!(
+        marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-event") == Some("end_borrow"))
+            .count(),
+        2
+    );
+}

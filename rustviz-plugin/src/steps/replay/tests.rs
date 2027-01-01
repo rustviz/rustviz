@@ -1140,3 +1140,59 @@ fn the_compiler_reader_checks_the_move_and_the_position_of_each_argument() {
         }
     });
 }
+
+#[test]
+fn the_common_chain_still_needs_its_last_move_and_its_named_destination() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("31/common_address", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "give")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let history = values::evaluate(&f).unwrap();
+        let program = || lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = program();
+        let [supply, temp, holder, _] = p.pair.as_ref().unwrap().joint[..] else {
+            panic!("expected a common reborrow and a move")
+        };
+        assert_eq!(holder.index(), p.roots[3].local);
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let join = p.switches.values().next().unwrap().join;
+        let stmts = &facts.body[join].statements;
+        let S::Assign(a) = &stmts[0].kind else {
+            panic!("expected a reborrow")
+        };
+        assert!(
+            a.0.as_local() == Some(temp)
+                && matches!(a.1,Rvalue::Ref(_,mir::BorrowKind::Shared,b) if b.local==supply)
+        );
+        let S::Assign(b) = &stmts[1].kind else {
+            panic!("expected a move")
+        };
+        assert!(
+            b.0.as_local() == Some(holder)
+                && matches!(b.1,Rvalue::Use(Operand::Move(src)) if src.as_local()==Some(temp))
+        );
+        check(tcx, &file, def, &f, &history, &p).unwrap();
+        for i in 0..4 {
+            let mut short = program();
+            short.pair.as_mut().unwrap().joint.remove(i);
+            assert!(check(tcx, &file, def, &f, &history, &short).is_err(), "{i}");
+        }
+        for leg in 0..2 {
+            let mut earlier = values::evaluate(&f).unwrap();
+            let h = earlier.values_mut().nth(leg).unwrap();
+            let i = h.turns[0].end - 1;
+            let Write { ref mut target, .. } = h.events[i].action else {
+                panic!("expected delivery")
+            };
+            target.token = f.bindings[3].token;
+            assert!(matches!(
+                check(tcx, &file, def, &f, &earlier, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}

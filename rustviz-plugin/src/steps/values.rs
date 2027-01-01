@@ -210,6 +210,24 @@ impl Frame<'_> {
                 return Ok(e.site.last);
             }
         }
+        if let Form::Choose { test, arms } = &e.form {
+            if e.ty.is_reference() {
+                // An empty holder, an address last in each arm and
+                // no intervening event or break. As for a coerced
+                // initializer, one delivery covers the whole chain.
+                if self.slots[target.slot] != State::Empty
+                    || self
+                        .branch(e, test, arms, Delivery::direct(Destination::Local(target)))?
+                        .is_some()
+                {
+                    return Err(Error::MissingResult);
+                }
+                let State::Full(id) = self.slots[target.slot] else {
+                    return Err(Error::MissingResult);
+                };
+                return Ok(self.events[id].row);
+            }
+        }
         let rhs = self.operand(e)?;
         Ok(self.install(target, rhs))
     }
