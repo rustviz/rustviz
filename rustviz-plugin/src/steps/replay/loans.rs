@@ -263,7 +263,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
 
 // Every entry of BorrowSet must have a witness on an ordinary
 // visit. Each walk also accounts for its exact subset in suppliers.
-// The branching rule has no private formatting array.
+// A record array has its own issue even on just one arm.
 pub(super) fn coverage<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &BodyWithBorrowckFacts<'tcx>,
@@ -283,6 +283,12 @@ pub(super) fn coverage<'tcx>(
             .issues
             .values()
             .chain(loans.forwarded.values().flatten())
+            .chain(
+                loans
+                    .formatting
+                    .iter()
+                    .filter_map(|call| call.array.as_ref()),
+            )
         {
             let (loc, _) = map.get_index(w.index).ok_or(bad(0, "unknown issue"))?;
             if position(*loc) != w.reserve {
@@ -291,7 +297,7 @@ pub(super) fn coverage<'tcx>(
             covered.insert(w.index);
         }
     }
-    if paths.len() > 1 && covered.len() != map.len() {
+    if covered.len() != map.len() {
         return Err(bad(0, "unvisited issue"));
     }
     if all.is_empty() && map.is_empty() {
@@ -1077,8 +1083,20 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let slot = self.outline.named(l).ok_or(Error::Binding)?;
                 let mut uses = Vec::new();
                 for p in self.live.from(l, self.path[switch]) {
-                    let span = self.facts.body.source_info(p).span;
-                    uses.push(super::token(self.file, span, false)?);
+                    let token = if let Some(&(
+                        id,
+                        crate::steps::formatting::instructions::Role::Address(j),
+                    )) = self.formats.steps.get(&p)
+                    {
+                        let input = &self.formats.calls[id].addresses[j];
+                        if input.source != l {
+                            return Err(bad(i, "wrong formatting use"));
+                        }
+                        input.token
+                    } else {
+                        super::token(self.file, self.facts.body.source_info(p).span, false)?
+                    };
+                    uses.push(token);
                 }
                 if uses.is_empty() || c.live(v.entry) {
                     return Err(bad(i, "no departing demand"));

@@ -23,6 +23,9 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
                 let (Read {
                     source, receipt, ..
                 }
+                | Borrow {
+                    source, receipt, ..
+                }
                 | Mention {
                     source,
                     receipt: Some(receipt),

@@ -476,9 +476,12 @@ impl Plan {
                 }
             }
             for e in &h.events {
-                if let Action::Read { source, .. } | Action::Mention { source, .. } = e.action {
+                if let Action::Read { source, .. }
+                | Action::Borrow { source, .. }
+                | Action::Mention { source, .. } = e.action
+                {
                     let last = result.last_read.entry(source.slot).or_default();
-                    *last = (*last).max(e.row);
+                    *last = (*last).max(source.token.first);
                 }
                 let Action::Write {
                     target,

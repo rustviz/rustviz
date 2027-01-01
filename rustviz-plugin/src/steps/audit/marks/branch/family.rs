@@ -391,6 +391,9 @@ fn check_departures(h: &History, visits: &[&History]) -> Result<()> {
                 let (Action::Read {
                     source, receipt, ..
                 }
+                | Action::Borrow {
+                    source, receipt, ..
+                }
                 | Action::Mention {
                     source,
                     receipt: Some(receipt),

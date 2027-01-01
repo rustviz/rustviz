@@ -376,7 +376,11 @@ fn expression(
         Form::Read(_) | Form::Literal(_) if e.ty.is_mutable_reference() => Err((Branch, e.site)),
         Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
         _ if e.ty.is_reference() => Err((Branch, e.site)),
-        Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err((Branch, e.site)),
+        // The direct expansion has no editable break or control
+        // transfer inside it. A String it returns is an ordinary
+        // closed operand, including at the end of an arm.
+        Form::Format { .. } => Ok(Cost::ONE),
+        Form::Borrow { .. } | Form::Build { .. } => Err((Branch, e.site)),
         Form::Call { path, args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.

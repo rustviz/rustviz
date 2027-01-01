@@ -78,7 +78,7 @@ fn choice<'tcx>(
     let fork = &t.fork;
     ensure!(t.arm < fork.arms.len(), "unknown alternative");
     let body = |index: usize, written: &hir::Expr<'_>| -> Result<()> {
-        let range = locate(written.span).context("missing arm body")?;
+        let range = locate(written.span.source_callsite()).context("missing arm body")?;
         ensure!(fork.arms[index].body == Some(range), "incomplete arm body");
         Ok(())
     };
@@ -122,7 +122,7 @@ fn choice<'tcx>(
         Ok(None)
     } else {
         Ok(Some(
-            locate(source.span).context("missing result expression")?,
+            locate(source.span.source_callsite()).context("missing result expression")?,
         ))
     }
 }

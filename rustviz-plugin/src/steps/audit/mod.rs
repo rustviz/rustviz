@@ -127,6 +127,7 @@ impl<'a> Member<'a> {
         for h in &visits {
             for event in &h.events {
                 if let history::Action::Read { source, .. }
+                | history::Action::Borrow { source, .. }
                 | history::Action::Mention { source, .. } = event.action
                 {
                     let through = &mut reads_through[source.slot];

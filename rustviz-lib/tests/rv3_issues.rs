@@ -606,7 +606,14 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
                 continue;
             }
             let full = match is.as_str() {
-                "own" => true,
+                "own" => {
+                    assert!(!g.borrowed_immutably && !g.borrowed_mutably, "{}", a.what);
+                    true
+                }
+                "shared" => {
+                    assert!(g.borrowed_immutably && !g.borrowed_mutably && !g.exclusive, "{}", a.what);
+                    true
+                }
                 "mut" => {
                     assert!(g.borrowed_mutably && !g.exclusive, "{}", a.what);
                     false
@@ -619,6 +626,47 @@ fn compare_states(case: &Case, report: &common::page::Report) -> usize {
         }
     }
     matched
+}
+
+/// #1560. For each written borrow, require exactly its ordinary
+/// returns, with all and only the continuations reaching each one.
+fn three_returns(case: &Case, rv: &rustviz_lib::Rustviz) {
+    assert_eq!(case.loan.len(), 3);
+    let mut owed = Vec::new();
+    for loan in &case.loan {
+        assert_eq!(loan.lender, "s");
+        assert_eq!(loan.kind.as_deref(), Some("shared"));
+        let holder = loan.holder.as_deref().unwrap();
+        for end in loan.ends.as_deref().unwrap() {
+            // The four outcomes, left to right, print on lines
+            // 7, 9, 11 or skip. Edge ends are drawn at the head
+            // of the arm, including the final empty else.
+            let (line, ways, from) = match end {
+                EndSpec::Row(7) => (7, 1, "println!"),
+                EndSpec::Row(9) => (9, 2, "println!"),
+                EndSpec::Row(11) => (11, 4, "println!"),
+                EndSpec::Edge([6, 7]) => (6, 1, holder),
+                EndSpec::Edge([8, 10]) => (10, 4 | 8, holder),
+                EndSpec::Edge([10, 13]) => (12, 8, holder),
+                _ => panic!("unexpected loan end {end:?}"),
+            };
+            owed.push((u64::from(loan.row), line, ways, from));
+        }
+    }
+    let panel = rv.timeline_panel_string();
+    let doc = roxmltree::Document::parse(&panel).unwrap();
+    let mut returns = Vec::new();
+    for a in doc.descendants().filter(|n| n.attribute("data-rv-event") == Some("end_borrow")) {
+        assert_eq!(a.attribute("data-rv-to-label"), Some("s"));
+        let details: serde_json::Value = serde_json::from_str(a.attribute("data-rv-details").unwrap()).unwrap();
+        let issue = details["pieces"][1][0][0].as_u64().unwrap();
+        let line = a.attribute("data-rv-line").unwrap().parse::<u32>().unwrap();
+        let ways = u32::from_str_radix(a.attribute("data-rv-ways").unwrap(), 16).unwrap();
+        returns.push((issue, line, ways, a.attribute("data-rv-label").unwrap()));
+    }
+    returns.sort_unstable();
+    owed.sort_unstable();
+    assert_eq!(returns, owed);
 }
 
 /// #1620. Read the events in *visual* order. Three receipts, two
@@ -716,6 +764,11 @@ fn rv3_issue_cases_against_pages() {
         let case: Case = toml::from_str(text).unwrap();
         let matched = compare_states(&case, report);
         match name {
+            "1560_three_returns_into_arm_dot" => {
+                assert_eq!(matched, case.oracle.as_ref().unwrap().states.len());
+                assert!(matched > 0);
+                three_returns(&case, rv);
+            }
             "1620_same_var_assign_oneline" => {
                 assert!(matched > 0, "missing evidence for the final value of s");
                 same_line(&case, rv);

@@ -24,6 +24,7 @@ pub struct Gap {
     pub full: bool,
     pub exclusive: bool,
     pub borrowed_mutably: bool,
+    pub borrowed_immutably: bool,
 }
 
 fn number(el: Node<'_, '_>, key: &str) -> usize {
@@ -1284,6 +1285,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         full: read,
                         exclusive,
                         borrowed_mutably: active_mut,
+                        borrowed_immutably: !question.active.is_empty()
+                            && sentence.contains(" is borrowed immutably by "),
                     });
                     // A numbered heading is a display label. The edit
                     // spells the actual declaration and can test only

@@ -25,7 +25,7 @@ pub(super) struct Proof {
     sink: [usize; 2],
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    array: Option<Witness>,
+    pub(super) array: Option<Witness>,
     transfers: Vec<Transfer>,
 }
 
@@ -39,6 +39,9 @@ struct Transfer {
 // Just the edges at the instruction that really fills each local.
 // A sibling argument or a later use cannot witness this transfer.
 struct Storage {
+    // Demand every producer and the sink for each package reached
+    // on this walk. A sibling package supplies neither.
+    reached: BTreeSet<usize>,
     steps: BTreeMap<Location, usize>,
     definitions: BTreeMap<Local, Location>,
     slots: BTreeMap<Local, Vec<usize>>,
@@ -55,7 +58,15 @@ impl Storage {
         let b = &w.facts.body;
         let table = w.facts.location_table.as_ref().ok_or(bad(0, "locations"))?;
         let mut slots = BTreeMap::new();
-        for &l in w.formats.private.keys() {
+        let reached = w
+            .path
+            .iter()
+            .filter_map(|loc| w.formats.steps.get(loc).map(|&(i, _)| i))
+            .collect::<BTreeSet<_>>();
+        for (&l, id) in &w.formats.private {
+            if !reached.contains(id) {
+                continue;
+            }
             let mut fields = vec![];
             tcx.for_each_free_region(&b.local_decls[l].ty, |r| fields.push(vid(r)));
             let fields = fields.into_iter().collect::<Check<Vec<_>>>()?;
@@ -110,6 +121,7 @@ impl Storage {
             }
         }
         Ok(Self {
+            reached,
             steps,
             definitions,
             slots,
@@ -300,7 +312,13 @@ impl<'tcx> Walk<'_, 'tcx> {
         let edges = calls::terminal_edges(raw);
         let mut hidden = BTreeSet::new();
         for (id, op) in program.calls.iter().enumerate() {
+            if !slots.reached.contains(&id) {
+                continue;
+            }
             let &until = slots.steps.get(&op.sink).ok_or(bad(0, "missing sink"))?;
+            if program.steps.get(&op.sink) != Some(&(id, Role::Consume)) {
+                return Err(bad(until, "wrong format consumer"));
+            }
             let call = self
                 .events(until)
                 .find(
@@ -488,5 +506,70 @@ fn formatting_needs_every_private_loan_and_each_argument_path() {
                 assert_eq!(check(&regions), "format use regions");
             }
         }
+    });
+}
+
+#[test]
+fn two_format_calls_share_a_destination_but_never_a_package() {
+    use super::{coverage, Error};
+    use crate::steps::{compiler_test::with_compiler, lowered, replay, values, written};
+    with_compiler("42/two_letters", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "letters")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let paths = values::evaluate(&f).unwrap();
+        let mut code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut proof = replay::check(tcx, &file, def, &f, &paths, &code).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let formats = &mut code.formats;
+        assert_eq!(formats.calls.len(), 2);
+        assert_eq!(formats.calls[0].to, formats.calls[1].to);
+        // Offer each instruction to the other invocation in turn.
+        // Even the private StorageDead and the generated Goto must
+        // be charged to precisely the visits of the original sink.
+        let mut storage = 0;
+        let mut jumps = 0;
+        for (at, (id, role)) in formats.steps.clone() {
+            if let Some(s) = facts.body[at.block].statements.get(at.statement_index) {
+                if matches!(s.kind, S::StorageLive(_) | S::StorageDead(_)) {
+                    storage += 1;
+                }
+            }
+            jumps += usize::from(role == Role::Leave);
+            formats.steps.insert(at, (1 - id, role));
+            let error = formats.visits(&facts.body, &code.normal).unwrap_err();
+            assert_eq!(error.1, facts.body.source_info(at).span);
+            formats.steps.insert(at, (id, role));
+        }
+        assert!(jumps > 0);
+        assert_eq!(storage, 2 * formats.private.len());
+        formats
+            .visits(&facts.body, &code.normal)
+            .map_err(|e| e.0)
+            .unwrap();
+
+        let mut hidden = BTreeSet::new();
+        for p in proof.iter() {
+            let [print] = p.value.loans.formatting.as_slice() else {
+                panic!()
+            };
+            assert!(hidden.insert(print.array.as_ref().unwrap().index));
+        }
+        for i in 0..2 {
+            let array = proof.values_mut().nth(i).unwrap().loans.formatting[0]
+                .array
+                .take();
+            assert!(matches!(
+                coverage(tcx, &facts, &proof),
+                Err(Error::Loan {
+                    reason: "unvisited issue",
+                    ..
+                })
+            ));
+            proof.values_mut().nth(i).unwrap().loans.formatting[0].array = array;
+        }
+        coverage(tcx, &facts, &proof).unwrap();
     });
 }

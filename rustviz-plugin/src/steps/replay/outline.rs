@@ -390,12 +390,14 @@ impl<'tcx> Route<'tcx> {
             for (i, (label, body)) in alternatives.into_iter().enumerate() {
                 arms.push(Arm {
                     label,
-                    body: body.map(|b| site(file, b.span)).transpose()?,
+                    body: body
+                        .map(|b| site(file, b.span.source_callsite()))
+                        .transpose()?,
                 });
                 if c.arm == i {
                     route.selected.insert(e.hir_id, body);
                 } else if let Some(body) = body {
-                    route.skipped.push(body.span);
+                    route.skipped.push(body.span.source_callsite());
                 }
             }
             route.tests.push_back((
@@ -414,7 +416,11 @@ impl<'tcx> Route<'tcx> {
         syntax.assignments.retain(|e| route.entered(e.span));
         syntax.addresses.retain(|e| route.entered(e.span));
         syntax.calculations.retain(|(e, _)| route.entered(e.span));
-        syntax.calls.retain(|e| route.entered(e.span));
+        // Inventory all generated invocations against the body,
+        // then expect a sink only on the selected visit.
+        syntax
+            .calls
+            .retain(|e| e.span.from_expansion() || route.entered(e.span));
         syntax.potential.retain(|e| route.entered(e.span));
         Ok(route)
     }
@@ -954,6 +960,9 @@ impl Outline {
             .iter()
             .map(|op| (op.site.start, op))
             .collect::<BTreeMap<_, _>>();
+        if generated.len() != formats.calls.len() {
+            return Err(Error::Operand);
+        }
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
@@ -975,18 +984,23 @@ impl Outline {
                     continue;
                 }
                 let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
+                if op.site != outer {
+                    return Err(Error::Operand);
+                }
+                if !route.entered(e.span) {
+                    continue;
+                }
                 let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
-                if op.site != outer
-                    || calls
-                        .insert(
-                            op.path.start,
-                            Call {
-                                point: outer.end,
-                                finish: outer.last,
-                                wait,
-                            },
-                        )
-                        .is_some()
+                if calls
+                    .insert(
+                        op.path.start,
+                        Call {
+                            point: outer.end,
+                            finish: outer.last,
+                            wait,
+                        },
+                    )
+                    .is_some()
                 {
                     return Err(Error::Operand);
                 }
@@ -1100,7 +1114,7 @@ impl Outline {
             borrows,
             loads,
             stores: stores.into(),
-            stages: stages(file, b, &slot, choices, arguments)?,
+            stages: stages(file, b, formats, &slot, choices, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -1144,6 +1158,7 @@ struct Argument {
 fn stages(
     file: &File,
     b: &Body<'_>,
+    formats: &crate::steps::formatting::instructions::Program,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
     arguments: Vec<Argument>,
@@ -1215,7 +1230,10 @@ fn stages(
 
         // The same call can receive several selected values. Require
         // the exact operand position as well as the call token.
-        if !by_call.is_empty() {
+        // No package operation consumes an argument choice. Its
+        // callee has a generated span and its operands belong to
+        // the expansion checked by the instruction reader.
+        if !by_call.is_empty() && !formats.steps.contains_key(&b.terminator_loc(block)) {
             let TerminatorKind::Call {
                 func: Operand::Constant(callee),
                 args,

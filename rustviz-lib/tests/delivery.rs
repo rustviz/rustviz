@@ -1633,6 +1633,31 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "read_aloud",
+            include_str!("../../rustviz-plugin/steps/42/read_aloud.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "two_letters",
+            include_str!("../../rustviz-plugin/steps/42/two_letters.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "print_twice",
+            include_str!("../../rustviz-plugin/steps/42/print_twice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "print_a_list",
+            include_str!("../../rustviz-plugin/steps/42/print_a_list.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "print_on_arrival",
+            include_str!("../../rustviz-plugin/steps/42/print_on_arrival.rs"),
+            (4, 0, 0),
+        ),
+        (
             "two_forks",
             include_str!("../../rustviz-plugin/steps/41/two_forks.rs"),
             (1, 0, 0),

@@ -451,6 +451,10 @@ The [combined rule](rustviz-plugin/steps/36-with-19.md) applies
 per function. For example, a call may take a mutable borrow inside
 a choice. A local mutable reference and a choice in the same
 function are still outside.
+In [announce](rustviz-plugin/steps/42/read_aloud.rs) the first
+`println!` needs `name` only on one arm.
+[Printing beside a choice](rustviz-plugin/steps/42-print.md)
+explains why the title can change on the other arm.
 In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
 compare the line of `price` under the lower ring. The two declarations
 [end on different rows](rustviz-plugin/steps/38-ink.md).
