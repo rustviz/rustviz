@@ -5,6 +5,7 @@ use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
 mod both;
+mod calls;
 mod choices;
 mod grouping;
 mod hide;
@@ -78,13 +79,15 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
-fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
+fn an_unkept_result_has_a_column_and_an_onward_move_has_an_arrow() {
     let page = draw("4/book");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert_eq!(marks(&timeline, "temporary").count(), 1);
-    assert!(
-        marks(&timeline, "fn").any(|n| n.attribute("data-tooltip-text")
-            == Some("s moves into keep. keep moves a String into take."))
+    calls::from_column(
+        &timeline,
+        "19",
+        "s moves into keep.",
+        "keep moves a String into take.",
     );
     let replacement = marks(&timeline, "dot").find(|&n| at(n, "14", "x")).unwrap();
     assert_eq!(replacement.attribute("data-rv-drop"), Some("true"));
@@ -207,14 +210,22 @@ fn nested_results_stand_by_the_call_they_feed() {
     let page = draw("2/results");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for row in ["8", "12", "16"] {
-        let sign = |name| {
-            let mark = marks(&timeline, "fn").find(|&n| at(n, row, name)).unwrap();
-            let text = mark.last_element_child().unwrap();
-            let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
-            (coord("x"), coord("y"))
+        let signs = |name| {
+            marks(&timeline, "fn")
+                .filter(move |&n| at(n, row, name))
+                .map(|mark| {
+                    let text = mark.last_element_child().unwrap();
+                    let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
+                    (coord("x"), coord("y"))
+                })
+                .collect::<Vec<_>>()
         };
-        let (x, y) = sign("id");
-        assert_eq!(sign("String::from"), (x + 24, y));
+        let from = signs("String::from");
+        assert_eq!(from.len(), 1);
+        let (x, y) = from[0];
+        let ends = signs("id");
+        assert_eq!(ends.len(), 2);
+        assert!(ends.contains(&(x + 44, y)));
     }
 }
 
@@ -475,30 +486,23 @@ fn forwarding_does_not_step_over_an_assignment() {
     assert!(page.get("notes").is_none());
     let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let result = |row, text| {
-        let n = marks(&tl, "fn")
-            .find(|n| {
-                n.attribute("data-rv-line") == Some(row)
-                    && n.attribute("data-tooltip-text") == Some(text)
-            })
-            .unwrap();
-        n.last_element_child()
-            .unwrap()
-            .attribute("y")
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
-            - 6
+        calls::height(
+            marks(&tl, "arrow")
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(row)
+                        && n.attribute("data-tooltip-text") == Some(text)
+                })
+                .unwrap(),
+        )
     };
     let dot = |row, text| {
-        marks(&tl, "dot")
-            .find(|&n| at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text))
-            .unwrap()
-            .first_element_child()
-            .unwrap()
-            .attribute("cy")
-            .unwrap()
-            .parse::<i32>()
-            .unwrap()
+        center(
+            marks(&tl, "dot")
+                .find(|&n| {
+                    at(n, row, "s") && n.attribute("data-tooltip-text").unwrap().contains(text)
+                })
+                .unwrap(),
+        )
     };
     let after = result("7", "keep moves a String into keep.");
     let receipt = dot("7", "String::from moves a String into s.");
@@ -618,8 +622,9 @@ fn a_silent_call_still_separates_an_input_from_the_forwarded_result() {
     for (mark, text, fact) in [
         (arrow, "s moves into with.", json!({"Event":1})),
         (signs[0], "with", json!({"Function":3})),
+        (signs[1], "with", json!({"Function":3})),
         (
-            signs[1],
+            marks(&tl, "arrow").find(|&n| at(n, "21", "with")).unwrap(),
             "with moves a String into take.",
             json!({"Event":3}),
         ),
@@ -835,17 +840,23 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
 }
 
 #[test]
-fn a_close_without_a_drop_still_separates_two_signs() {
+fn the_column_and_caller_each_have_their_own_sign() {
     let p = draw("8/operands");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    for (line, count) in [("35", 3), ("39", 2)] {
-        let signs = marks(&doc, "fn")
+    // L35 has a column, one pair and the return. On L39
+    // the two pairs continue through the inner call before
+    // the block closes. The outer sign still occurs twice.
+    for (line, expected) in [("35", &[4, 4, 9, 9][..]), ("39", &[4, 4, 22][..])] {
+        let mut starts = marks(&doc, "fn")
             .filter(|&n| at(n, line, "pass"))
+            .map(|n| {
+                let info = details(n);
+                assert_eq!(info["items"].as_array().unwrap().len(), 1);
+                info["pieces"][0][0][1].as_u64().unwrap()
+            })
             .collect::<Vec<_>>();
-        assert_eq!(signs.len(), count);
-        assert!(signs
-            .iter()
-            .all(|&n| details(n)["items"].as_array().unwrap().len() == 1));
+        starts.sort_unstable();
+        assert_eq!(starts, expected);
     }
 }
 
@@ -1108,19 +1119,14 @@ fn a_joint_mark_never_crosses_a_move() {
         "x",
         "pass has returned, so this immutable borrow of x ends here.",
     );
-    let result = marks(&doc, "fn")
-        .find(|n| {
-            n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
-                && n.attribute("data-rv-line") == Some("32")
-        })
-        .unwrap()
-        .last_element_child()
-        .unwrap()
-        .attribute("y")
-        .unwrap()
-        .parse::<usize>()
-        .unwrap()
-        - 6;
+    let result = calls::height(
+        marks(&doc, "arrow")
+            .find(|n| {
+                n.attribute("data-tooltip-text") == Some("pass moves a String into take.")
+                    && n.attribute("data-rv-line") == Some("32")
+            })
+            .unwrap(),
+    );
     assert!(start <= moved && moved < end && end < result);
 }
 
@@ -3652,10 +3658,12 @@ fn skip_is_closed_under_every_mark_link_and_name() {
     assert!(group("preserved")
         .children()
         .any(|n| n.attribute("data-rv-kind") == Some("temporary")));
-    assert!(group("joint")
-        .children()
-        .any(|n| n.attribute("data-tooltip-text")
-            == Some("t moves into relay. relay moves a String into take.")));
+    calls::from_column(
+        &timeline,
+        "15",
+        "t moves into relay.",
+        "relay moves a String into take.",
+    );
     assert!(group("diamonds")
         .children()
         .any(|n| n.attribute("data-rv-label") == Some("◇2")));

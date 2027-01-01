@@ -750,7 +750,7 @@ pub(super) fn read(
     }
     lines.verify(grid, &edits, &family, ink.stems, &ink.signs)?;
     for visit in family.visits {
-        let bounds = visit.geo.finish()?;
+        let bounds = visit.geo.finish(&visit.c)?;
         area.include(bounds.left, bounds.right);
     }
     Ok(area)

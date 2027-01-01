@@ -899,7 +899,6 @@ impl Loans<'_> {
             };
             ensure!(source.slot == owner, "wrong release owner");
             let label = f.bindings[owner].label.clone();
-            let mut sign = vec![];
             let (row, word, from) = match &end.point {
                 history::End::Entry { turn, departed } => {
                     let t = &h.turns[*turn];
@@ -1128,7 +1127,7 @@ impl Loans<'_> {
                                 matches!(h.events[l.after].action,Action::Complete{call:c} if c==call),
                                 "wrong call end"
                             );
-                            let (name, path) = &c.calls[&call];
+                            let (name, _) = &c.calls[&call];
                             let claim = Claim::Returned {
                                 access,
                                 still,
@@ -1198,11 +1197,6 @@ impl Loans<'_> {
                             if k == operand && access.kind == BorrowKind::Shared {
                                 (word, None)
                             } else {
-                                sign.push(Sentence::at(
-                                    Fact::Function(call),
-                                    Claim::Function(name.clone()),
-                                    *path,
-                                ));
                                 (word, Some(Subject::Call(call)))
                             }
                         }
@@ -1221,7 +1215,6 @@ impl Loans<'_> {
                         to: Subject::Slot(owner),
                         moves: false,
                         word,
-                        sign,
                     },
                 );
             }

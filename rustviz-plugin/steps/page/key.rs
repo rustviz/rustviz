@@ -560,7 +560,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("possible", "Dropped here on some of the ways, not on all."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
-        ("fn", "A function call. One call can have several."),
+        ("fn", "A function call. One call can have several signs. A ƒ without an arrow means the result isn't kept."),
         ("build", "A value that's being put together, for example a struct or a tuple."),
         ("header header", "Two variables with the same name, numbered in the order of their declarations."),
     ] {

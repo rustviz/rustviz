@@ -92,9 +92,10 @@ inert directives and the proposed borrows with rustc.
 
 Freeze the complete obligation account of one admitted, verified
 function **before placement**. In particular, combine an immediate
-argument with its release or combine an input and a forwarded result
-on one sign using the *full* event order. Neither operation may be
-repeated after deletion.
+argument with its release using the *full* event order. A [result
+arrow](19-arrows.md) already has both its endpoints. When placing
+it, test adjacency on the original indices and retain every cut.
+Deleting a transfer can never make distant events consecutive.
 
 Form an undirected relation on occurrences. Identify a binding by
 its slot, a call and a construction by their event indices and
@@ -124,8 +125,8 @@ a result passed from one call to another, a constructed result
 passed directly to a call and an anonymous result with its own
 unkept sign. A call whose result goes only to one new variable can
 go with the variable. For example, `String::from("a")` in the
-initializer of t can go. In `relay(String::from("a"))` one
-sentence about the two calls is due even if t goes.
+initializer of t can go. In `relay(String::from("a"))` the
+arrow between calls is due and keeps that component.
 
 Write `C(X)` for all vertices in a component meeting X. The exact
 exception to E is
@@ -137,7 +138,8 @@ its whole shared sign, its reasons and its links. The same is true
 of each newly required occurrence. Induction on the length of a walk
 forces every vertex reachable from K. A component disjoint from Q has
 no author request. Thus no further deletion is authorized. In
-[joint](15/groups.rs) the sign on t's input to relay also says
+[joint](15/groups.rs) the arrow from t to relay and the arrow
+from relay to take have separate signs for the same call. The second arrow says
 “relay moves a String into take.” A test for t's name on x alone
 would miss that sentence. A test of only immediate neighbors would
 miss the last move in `chain`.
@@ -171,8 +173,8 @@ these ports nor these equivalence classes. It starts with the
 consumer obligations obtained from the replay. It indexes token
 positions from the binding and instruction occurrences, relates
 each sentence to its required carriers and adds the relations from
-loan origins and held arguments. A second sentence required on an
-input sign, a free result and a completion without a recipient
+loan origins and held arguments. A delivery between calls, an unkept
+result and a completion without a recipient
 supply independent roots. Two walks of this graph compute `C(Q)`
 and `C(K)`. A vertex is visited at most once per walk. Induction on
 discovery gives a path from a root. Conversely the predecessor of

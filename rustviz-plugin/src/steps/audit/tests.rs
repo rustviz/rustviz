@@ -5,6 +5,7 @@ use super::*;
 use history::History;
 
 mod answers;
+mod calls;
 mod claims;
 
 fn first(s: &mut String, old: &str, new: &str) {
@@ -216,43 +217,6 @@ fn a_second_receipt_cannot_hide_on_the_first_dot() {
         let error = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{error:#}").contains("write on an occupied dot"),
-            "{error:#}"
-        );
-    });
-}
-
-#[test]
-fn a_forwarding_sentence_dates_the_result() {
-    with_compiler("5/forward", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        let mut page = page::render(&file, &records);
-        // Move only the result to the earlier input's height. It is
-        // still on the right line, in free space with a matching hit box.
-        let range = {
-            let doc = Document::parse(&page.timeline_panel).unwrap();
-            doc.descendants()
-                .find(|node| {
-                    node.attribute("data-rv-kind") == Some("fn")
-                        && node.attribute("data-tooltip-text")
-                            == Some("keep moves a String into keep.")
-                })
-                .unwrap()
-                .range()
-        };
-        let mut sign = page.timeline_panel[range.clone()].to_owned();
-        let offsets: Vec<_> = sign.match_indices(" y=\"").map(|(i, _)| i + 4).collect();
-        assert_eq!(offsets.len(), 2);
-        for start in offsets.into_iter().rev() {
-            let end = start + sign[start..].find('"').unwrap();
-            let y = sign[start..end].parse::<usize>().unwrap();
-            // Both tracks have a function sign, 26 units high.
-            sign.replace_range(start..end, &(y - 28).to_string());
-        }
-        page.timeline_panel.replace_range(range, &sign);
-        let error = publish(tcx, &file, &records, page).unwrap_err();
-        assert!(
-            format!("{error:#}").contains("effects out of order"),
             "{error:#}"
         );
     });

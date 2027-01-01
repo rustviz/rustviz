@@ -375,9 +375,10 @@ the stated endpoints, row and mode. Check all loan ends against
 the half-open interval. This last premise followed from the
 operand rule in 11. Here a copy through q can use up the last
 demand on q even though the call receives only an integer.
-For a result passed directly to another call, the same test of
-endpoints and row identifies an immediately preceding input that
-can share the result sign. That input need not be a copy. Neither
+For a result passed directly to another call, the endpoints,
+other inputs, row and [intervening cuts](19-arrows.md) determine
+whether the only input arrow can meet that result. Both arrows
+must be between calls. Neither
 test requires a second classification of expression forms.
 
 ### Reading through a pointer

@@ -173,22 +173,18 @@ impl Obligations {
             self.require(key, &t.word);
             self.endpoint(key, t.from);
             self.endpoint(key, t.to);
-            for w in &t.sign {
-                self.require(key, w);
-            }
-            // The second sentence on an input sign reports an
-            // independent delivery. So does a product sent to a call.
-            if t.sign.len() > 1 || matches!((t.from, t.to), (Subject::Build(..), Subject::Call(_)))
-            {
+            // A call receives a result even when neither call
+            // gives a value to a visible binding.
+            if matches!(
+                (t.from, t.to),
+                (Subject::Build(..) | Subject::Call(_), Subject::Call(_))
+            ) {
                 self.root(key);
             }
         }
         for sign in c.free.values() {
             self.root(Call(sign.call));
             self.require(Call(sign.call), &sign.word);
-            if let Some(to) = sign.consumer {
-                self.pair(Call(sign.call), Call(to));
-            }
         }
         for (&key, (to, _, word)) in &c.loose {
             self.require(key, word);

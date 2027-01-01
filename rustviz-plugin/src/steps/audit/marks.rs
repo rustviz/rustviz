@@ -4,7 +4,7 @@ mod branch;
 mod connections;
 use super::*;
 use super::{
-    captions::{Caption, Fact},
+    captions::{Caption, Fact, Sentence},
     tracks::{Bounds, Geometry},
 };
 use crate::steps::file::Listing as File;
@@ -740,17 +740,22 @@ fn signs(
         )?;
         let row = if let Some(event) = geo.sign(Subject::Call(id), x, y)? {
             let tr = &c.transfers[&event];
-            mark.caption()?.verify(grid, &tr.sign)?;
-            // A bare ƒ dates the operand. An explicit result sentence
-            // also dates the later call, even without an outgoing arrow.
-            for sentence in &tr.sign {
-                match sentence.fact {
-                    Fact::Event(k) => geo.date(k, y)?,
-                    fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
-                        geo.date(c.printed[&fact], y)?
-                    }
-                    _ => {}
-                }
+            if c.explained.contains(&event)
+                && (tr.to == Subject::Call(id) || matches!(tr.word.claim, Claim::Tested { .. }))
+            {
+                mark.caption()?.verify(grid, [&tr.word])?;
+            } else {
+                let (name, site) = &c.calls[&id];
+                let title = Sentence::at(
+                    if c.printed.is_empty() {
+                        Fact::Function(id)
+                    } else {
+                        Fact::Function(site.start)
+                    },
+                    Claim::Function(name.clone()),
+                    *site,
+                );
+                mark.caption()?.verify(grid, [&title])?;
             }
             tr.row
         } else {
@@ -769,7 +774,6 @@ fn signs(
             );
             caption.verify(grid, [&sign.word])?;
             geo.date(event, y)?;
-            geo.forward(event, sign.consumer, sign.row, x, y);
             sign.row
         };
         grid.use_track(row, y, 13, 13)?;
@@ -879,7 +883,7 @@ fn body(
         .with_context(|| format!("lines of column {slot}"))?;
     }
     ensure!(losses.is_empty(), "unpaid loss on missing column");
-    geo.finish()
+    geo.finish(contract)
 }
 
 pub(super) fn inspect(

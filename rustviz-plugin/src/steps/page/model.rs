@@ -200,6 +200,7 @@ pub(super) struct Arrow {
     pub moved: bool,
     // The final input dates these direct returns, even when it is a copy.
     pub returns: Vec<(Slot, Id)>,
+    pub continuation: bool,
     pub word: Word,
 }
 

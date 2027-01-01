@@ -11,14 +11,16 @@ use unicode_width::UnicodeWidthStr;
 const PITCH: usize = 36;
 const SIDE: usize = 34;
 const MARGIN: usize = 12;
-const NEXT_SIGN: usize = 24;
+const CALL_RADIUS: usize = 10;
+
+pub(super) mod calls;
 
 // A numbered diamond needs room for the digits even halfway
 // between its centre and either tip. Its hit box includes the ink.
 pub(super) fn radius(port: Port) -> usize {
     match port {
         Port::Build(_, n) => 15 + 6 * n.ilog10() as usize,
-        Port::Function(_) => 10,
+        Port::Function(_) => CALL_RADIUS,
         _ => 6,
     }
 }
@@ -274,6 +276,7 @@ struct Track {
     edit_after: Option<usize>,
     ways: Ways,
     closed: bool,
+    free_input: bool,
     spans: BTreeMap<usize, usize>,
     dots: BTreeMap<usize, Dot>,
     arrows: Vec<Route>,
@@ -291,6 +294,19 @@ impl Route {
             (Column(s), Column(t)) => (x[s], x[t]),
             (Function(_) | Build(..) | Caller, Column(t)) => (x[t] + arm(a.from, &a), x[t]),
             (Column(s), Function(_) | Build(..) | Caller) => (x[s], x[s] - arm(a.to, &a)),
+            (Function(_), Function(_)) => {
+                // All such pairs are free. On a continuation the
+                // preceding endpoint is still the rightmost sign.
+                let room = CALL_RADIUS + 5;
+                let start = if a.continuation {
+                    *edge - room
+                } else {
+                    *edge + room
+                };
+                let end = start + 2 * CALL_RADIUS + 24;
+                *edge = end + room;
+                (start, end)
+            }
             (Build(..), Caller) => {
                 let end = *edge + 10;
                 let start = end + arm(a.from, &a);
@@ -316,6 +332,11 @@ impl Route {
             end,
             upper: None,
         }
+    }
+
+    // A delivery to a call is tied to a column or free at the right.
+    fn input(&self) -> Option<Port> {
+        matches!(self.arrow.to, Port::Function(_)).then_some(self.arrow.from)
     }
 
     fn extent(&self) -> (usize, usize) {
@@ -395,6 +416,12 @@ impl Track {
                 .is_some_and(|(_, &b)| b > lo)
         };
         if let Some(r) = route {
+            // A column input following a free one would put the
+            // later arrival on its left. Two columns carry their
+            // own names and need no such separation.
+            if self.free_input && matches!(r.input(), Some(Port::Column(_))) {
+                return true;
+            }
             let (lo, hi) = r.extent();
             if crosses(lo, hi)
                 || self
@@ -440,10 +467,10 @@ impl Track {
                 self.dots.insert(at, d);
             }
         }
-        for (i, sign) in signs.into_iter().enumerate() {
+        for sign in signs {
             let at = match &route {
                 Some(r) if sign.port == r.arrow.to => r.end,
-                Some(r) => r.start + i * NEXT_SIGN,
+                Some(r) => r.start,
                 None => {
                     let room = radius(sign.port) + 5;
                     *edge += 2 * room;
@@ -453,6 +480,7 @@ impl Track {
             self.signs.push((at, sign));
         }
         if let Some(r) = route {
+            self.free_input |= matches!(r.input(), Some(Port::Function(_) | Port::Build(..)));
             let (lo, hi) = r.extent();
             self.spans.insert(lo, hi);
             self.arrows.push(r);
@@ -461,16 +489,14 @@ impl Track {
 }
 
 // A sign needs room beside the *lane it belongs to*, including
-// on a branch of the outermost column. A group of result signs
-// can extend still farther to the right.
+// on a branch of the outermost column.
 #[derive(Clone, Copy)]
 struct Room {
     side: usize,
-    extra: usize,
 }
 
 impl Room {
-    const MIN: Self = Self { side: 52, extra: 0 };
+    const MIN: Self = Self { side: 52 };
 
     fn include(all: &mut [Self], m: &Moment) {
         use Port::*;
@@ -479,9 +505,6 @@ impl Room {
         | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
         {
             all[s].side = all[s].side.max(arm(p, a) + radius(p) + 4);
-        }
-        if let (Function(_), Column(s)) = (a.from, a.to) {
-            all[s].extra = all[s].extra.max((m.signs.len() - 1) * NEXT_SIGN);
         }
     }
 
@@ -526,12 +549,14 @@ impl Plan {
             }
             let half = room.half(col);
             x.push(right + half);
-            right += 2 * half + room.extra;
+            right += 2 * half;
         }
         let end = right;
         rows[body.top].header |= right > left;
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
+        // A divider can separate consecutive events. Decide which
+        // pairs must meet before assigning a track to either one.
         let mut edits = std::mem::take(&mut body.dividers).into_iter().peekable();
         let mut moments = std::mem::take(&mut body.moments).into_iter();
         for i in 0..=moments.len() {
@@ -547,15 +572,14 @@ impl Plan {
                     .is_some_and(|id| body.columns[d.slot].invalid.range(..id).next().is_some())
             });
             let edge = extras.entry(m.row).or_insert(end);
+            let continuation = m.arrow.as_ref().is_some_and(|a| a.continuation);
             let route = m.arrow.map(|a| Route::new(a, &x, edge));
-            if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
-                *edge += m.signs.len().saturating_sub(1) * NEXT_SIGN;
-            }
             let tracks = bands.entry(m.row).or_default();
             if tracks.last().is_none_or(|t| {
                 (!t.dots.is_empty() || !t.arrows.is_empty() || !t.signs.is_empty())
                     && (single || resume || t.busy(&m.dots, route.as_ref(), &x))
             }) {
+                debug_assert!(!continuation);
                 tracks.push(Track::default());
             }
             let track = tracks.last_mut().unwrap();

@@ -235,6 +235,7 @@ struct Drawing<'a> {
     pen: Vec<Option<Pen>>,
     lost: BTreeMap<Fact, std::collections::BTreeSet<Slot>>,
     no_variable: usize,
+    free: BTreeMap<usize, usize>,
     edits: std::collections::BTreeSet<usize>,
     edge: usize,
     right: usize,
@@ -260,19 +261,33 @@ impl Drawing<'_> {
     }
 
     fn point(&mut self, m: Moment, ways: Ways, support: Ways) {
-        let mut edge = self.edge;
+        let free = m.arrow.as_ref().is_some_and(|a| {
+            matches!(
+                (a.from, a.to),
+                (
+                    Port::Function(_) | Port::Build(..),
+                    Port::Function(_) | Port::Build(..)
+                )
+            )
+        });
+        let mut edge = if free {
+            *self.free.get(&m.row).unwrap_or(&self.edge)
+        } else {
+            self.edge
+        };
         let route = m.arrow.map(|a| Route::new(a, &self.x, &mut edge));
-        if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
-            edge += m.signs.len().saturating_sub(1) * NEXT_SIGN;
+        if free {
+            self.free.insert(m.row, edge);
         }
         // Callers deliver all parameters together. Give each other
         // effect its own track, including across sibling arms.
         let parameter = route.as_ref().is_some_and(|a| a.arrow.from == Port::Caller);
         let previous = self.bands.get(&m.row).and_then(|b| b.last());
-        let when = if parameter
-            && previous.is_some_and(|t| {
-                !t.arrows.is_empty() && t.arrows.iter().all(|a| a.arrow.from == Port::Caller)
-            }) {
+        let when = if route.as_ref().is_some_and(|r| r.arrow.continuation)
+            || parameter
+                && previous.is_some_and(|t| {
+                    !t.arrows.is_empty() && t.arrows.iter().all(|a| a.arrow.from == Port::Caller)
+                }) {
             Tick {
                 row: m.row,
                 track: self.bands[&m.row].len() - 1,
@@ -586,7 +601,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     space(&branches.root, &mut pad);
     // An adjacent stroke has its own hit width. Reserve eight
     // pixels past the sign's padded box on either side.
-    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8) + r.extra).collect();
+    let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8)).collect();
     let mut x = vec![];
     for (s, room) in pad.iter().enumerate() {
         if body.omitted.contains(&s) {
@@ -600,7 +615,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         let core = body.columns.get(s).map_or(room.side, |c| room.half(c));
         let half = core + (count - 1) * pitch[s] / 2;
         x.push(right + half);
-        right += 2 * half + room.extra;
+        right += 2 * half;
     }
     let mut d = Drawing {
         rows,
@@ -610,6 +625,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         pen: vec![None; x.len()],
         lost: std::mem::take(&mut branches.lost),
         no_variable,
+        free: BTreeMap::new(),
         edits: body
             .intervals
             .iter()

@@ -4,6 +4,8 @@
 use super::captions::Fact;
 use super::*;
 
+mod calls;
+
 type Point = (Px, Px);
 // At a common byte and cut, an entire close precedes the fork.
 // Ranks within it cannot double as another kind of boundary.
@@ -73,10 +75,11 @@ pub(super) struct Geometry {
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
     signs: BTreeMap<Px, BTreeMap<Px, Px>>,
     pending: BTreeMap<Point, (Subject, Id)>,
-    // Calls with a result sign, keyed independently of the incoming
-    // arrows. A free sign can be adjacent to a later result sign.
-    results: BTreeMap<(Id, usize), Point>,
-    free: Vec<(Id, Option<Id>, usize, Point)>,
+    // Measured centres in source and target order. Event order
+    // can differ from the document order of the arrow elements.
+    endpoints: BTreeMap<Id, (Px, Px)>,
+    /// Later of two successive transfers meeting at one sign -> call.
+    meetings: BTreeMap<Id, Id>,
 }
 
 impl Geometry {
@@ -172,7 +175,19 @@ impl Geometry {
             storage: BTreeSet::new(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
-            barriers: c.barriers.clone(),
+            barriers: h
+                .closes
+                .iter()
+                .map(|c| c.cut)
+                .chain(h.gaps.iter().map(|g| g.cut))
+                .chain(
+                    h.shared
+                        .ends
+                        .iter()
+                        .filter_map(|e| e.last().map(|u| u.after + 1)),
+                )
+                .chain(h.turns.iter().flat_map(|t| [t.start, t.end]))
+                .collect(),
             closing: h
                 .closes
                 .iter()
@@ -187,8 +202,8 @@ impl Geometry {
             spans: BTreeMap::new(),
             signs: BTreeMap::new(),
             pending: BTreeMap::new(),
-            results: BTreeMap::new(),
-            free: vec![],
+            endpoints: BTreeMap::new(),
+            meetings: BTreeMap::new(),
         })
     }
 
@@ -476,26 +491,28 @@ impl Geometry {
             ensure!(port == expected, "wrong arrow sign");
             Ok(Some(id))
         } else {
-            if matches!(port, Subject::Build(..)) {
-                ensure!(
-                    self.last_lane().is_none_or(|c| c + 52 < x - half),
-                    "floating construction among columns"
-                );
-            }
+            // A construction without an incoming transfer and
+            // an unkept result each stand on their own at the edge.
+            ensure!(
+                self.last_lane().is_none_or(|c| c + 52 < x - half),
+                "detached sign among columns"
+            );
             Ok(None)
         }
     }
 
-    pub fn forward(&mut self, call: Id, dest: Option<Id>, row: usize, x: Px, y: Px) {
-        self.results.insert((call, row), (x, y));
-        self.free.push((call, dest, row, (x, y)));
-    }
-
     fn anchor(&mut self, port: Subject, event: Id, x: Px, y: Px) -> Result<()> {
-        ensure!(
-            self.pending.insert((x, y), (port, event)).is_none(),
-            "two arrows need one sign"
-        );
+        if let Some((old, prior)) = self.pending.insert((x, y), (port, event)) {
+            let Subject::Call(id) = port else {
+                bail!("two arrows at one diamond")
+            };
+            ensure!(
+                old == port
+                    && prior.abs_diff(event) == 1
+                    && self.meetings.insert(prior.max(event), id).is_none(),
+                "invalid shared sign"
+            );
+        }
         Ok(())
     }
 
@@ -602,14 +619,24 @@ impl Geometry {
                 let (x, y) = self.axis(d, id)?;
                 ((x + arm(t.from, &t.word.claim), y), x)
             }
+            (Call(source), Call(target)) => {
+                let [(x, y), (u, v)] = points[..] else {
+                    bail!("bent call transfer")
+                };
+                ensure!(
+                    id == source
+                        && id < target
+                        && (t.word.fact == Fact::Event(id) || matches!(t.word.fact, Fact::At(_)))
+                        && v == y
+                        && u - x == 24,
+                    "short, reversed or misplaced call transfer"
+                );
+                ((x - 10, y), u + 10)
+            }
             (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
                 let &(x, y) = points.first().context("empty sign transfer")?;
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
-                ensure!(
-                    self.last_lane().is_none_or(|c| c + 52 < b - cut(t.to)),
-                    "signs among columns"
-                );
                 ((a, y), b)
             }
             (Literal | Call(_) | Build(..), Caller) => {
@@ -628,6 +655,10 @@ impl Geometry {
             }
             _ => bail!("invalid endpoints"),
         };
+        ensure!(
+            self.endpoints.insert(id, (a, b)).is_none(),
+            "repeated transfer"
+        );
         self.date(id, y)?;
         let (lo, hi, angle) = if a == b {
             let outline = [
@@ -688,13 +719,6 @@ impl Geometry {
                 self.anchor(port, id, x, y)?;
             }
         }
-        if let Call(call) = t.from {
-            if !matches!(t.word.fact, Fact::Release(_) | Fact::ReleaseAt(..))
-                && !matches!(t.word.claim, Claim::Contribute { .. })
-            {
-                self.results.insert((call, t.row), (a, y));
-            }
-        }
         Ok(y)
     }
 
@@ -719,7 +743,7 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn finish(mut self) -> Result<Bounds> {
+    pub fn finish(mut self, c: &Contract) -> Result<Bounds> {
         use std::ops::Bound::Excluded;
         ensure!(self.pending.is_empty(), "missing sign");
         ensure!(self.joint.is_none(), "unspent return stem");
@@ -779,27 +803,7 @@ impl Geometry {
                 previous = Some(x + half);
             }
         }
-        for &(call, consumer, row, (x, y)) in &self.free {
-            if let Some(&(u, v)) = consumer
-                .filter(|&dest| dest == call + 1 && !self.barriers.contains(&dest))
-                .and_then(|dest| self.results.get(&(dest, row)))
-            {
-                let previous = self.signs[&y]
-                    .range(..x)
-                    .next_back()
-                    .context("isolated result")?
-                    .0;
-                ensure!(
-                    y == v && x > u && matches!(x - previous, 24 | 30),
-                    "detached result sign"
-                );
-            } else {
-                ensure!(
-                    self.last_lane().is_none_or(|c| x > c + 52),
-                    "unpaired sign among columns"
-                );
-            }
-        }
+        self.calls(c)?;
         for (y, spans) in &mut self.spans {
             spans.sort_unstable();
             let mut end = 0;

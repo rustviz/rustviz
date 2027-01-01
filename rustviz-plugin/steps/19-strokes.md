@@ -166,13 +166,15 @@ the next cut. The detailed order of ties remains that of
 A mark spanning both sides would defeat this order. A shared
 receipt and transfer are within one delivery. [Grouped payments](14-construction.md)
 and [direct returns](11-calls.md) exclude an intervening break.
-Apply the same condition both to attaching a call result to its
-last input and to grouping consecutive results. Event adjacency
-alone fails twice in `before_the_result` in [strokes](19/strokes.rs).
-The move of x into pass must precede the two edits while the result
-of pass follows both. On the next line String::new must deliver
-its input before the edit while pass returns after it. In each
-case the block can cost zero operations.
+For [results given to another call](19-arrows.md), date the
+transfer at the supplier. Never share a sign across a break.
+Event adjacency alone fails twice in `before_the_result` in
+[strokes](19/strokes.rs). The move of x into pass must precede
+the two edits. The arrow from pass to keep follows both. On the
+next line String::new must deliver its input before the edit
+while pass returns after it. Each block costs zero operations.
+The page reader dates the arrows and the signs before it checks
+the two sides of the edit.
 
 The [writer](../src/steps/page/describe.rs) merges retained moments
 with the ordered inline positions having a surviving active slot.
