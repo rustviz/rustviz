@@ -149,9 +149,27 @@ fn each_borrow_needs_the_end_of_its_own_storage() {
                         assert_eq!(input.loan_invalidated_at.len() + 1, n);
                     }
                     let error = prove(&m, &input, &mut h).unwrap_err();
-                    let Error::Loan { reason, .. } = error else {
+                    let Error::Loan { step, reason } = error else {
                         panic!("{error:?}")
                     };
+                    if through {
+                        // The missing fact also affects the last
+                        // visit. A failure there alone would allow
+                        // the *first* borrow to reach the next write.
+                        let original = m.facts.input_facts.as_deref().unwrap();
+                        let end = m
+                            .path
+                            .iter()
+                            .position(|&loc| {
+                                deaths.contains(&loc)
+                                    && original
+                                        .loan_killed_at
+                                        .iter()
+                                        .any(|&(_, p)| p == table.mid_index(loc))
+                            })
+                            .unwrap();
+                        assert_eq!(step, end + 1);
+                    }
                     assert_eq!(
                         reason,
                         match (through, visits) {

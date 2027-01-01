@@ -109,3 +109,11 @@ These checks exercise the account through the input to the picture.
 The dates for immediate fields matter here too. Multiple constructions
 at one head and conflicts at a repeated issue still need the picture
 and its reader to use separate occurrences. Those are the next step.
+
+One alteration to a private copy showed why the date matters
+even in a negative test. Allow a write in a later lifetime to
+take precedence over a pointer's storage end. Remove the static
+kill at that end. The checker still failed for the expected
+reason on the last visit. It had missed the first visit. The
+test now requires the first occurrence of the removed endpoint
+as well as the reason.
