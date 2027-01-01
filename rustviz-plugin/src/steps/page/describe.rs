@@ -2067,11 +2067,14 @@ impl Book<'_> {
                     }
                     if let Destination::Argument(call) = self.to[id] {
                         let word = self.sent(id, *source, call);
-                        let dot = self.named(
-                            source.slot,
-                            word.clone(),
-                            self.access(source.slot, (id, None)),
-                        );
+                        // This view leaves no local end at which to
+                        // restore write access through the parameter.
+                        let after = if h.shared.returned == Some(id) {
+                            Brush::Double
+                        } else {
+                            self.access(source.slot, (id, None))
+                        };
+                        let dot = self.named(source.slot, word.clone(), after);
                         self.transfer(
                             row,
                             Port::Column(source.slot),

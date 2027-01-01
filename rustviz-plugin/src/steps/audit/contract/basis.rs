@@ -165,7 +165,11 @@ impl<'a> Facts<'a> {
                 } else if got.slices != shared.slices {
                     "wrong slice adjustments"
                 } else if got.returned != shared.returned {
-                    "wrong mutable return"
+                    if matches!(f.result, Kind::Shared(_)) {
+                        "wrong shared return"
+                    } else {
+                        "wrong mutable return"
+                    }
                 } else if got.references != shared.references {
                     "wrong reference or first obstacle"
                 } else if got.loans != shared.loans {

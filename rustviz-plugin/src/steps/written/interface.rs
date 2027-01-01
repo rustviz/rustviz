@@ -161,6 +161,7 @@ pub(super) fn signature(
         _ => return Err((FunctionItem, span)),
     };
     source(tcx, id, span)?;
+    let definition = root.is_some();
     if let Some(bangs) = root {
         syntax(tcx, site, bangs)?;
     }
@@ -204,9 +205,16 @@ pub(super) fn signature(
         hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
         _ => None,
     };
-    // An exclusive result can depend on one mutable argument.
-    // Resolve both lifetime names before inspecting any body.
-    if result.is_mutable_reference() {
+    // A reference returned through &mut must have that parameter's
+    // lifetime. The body check distinguishes the two kinds of result.
+    let mutable = signature
+        .inputs()
+        .iter()
+        .any(|t| matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)));
+    if !definition && mutable && matches!(result, Kind::Shared(_)) {
+        return Err((Call, sig.span));
+    }
+    if result.is_mutable_reference() || (mutable && result.is_reference()) {
         if !matches!(output, Some(Name::Parameter(_)))
             || !lifetimes.outlives.is_empty()
             || inputs.iter().flatten().count() != 1
@@ -216,14 +224,7 @@ pub(super) fn signature(
         {
             return Err((Type, sig.decl.output.span()));
         }
-    } else if signature
-        .inputs()
-        .iter()
-        .any(|t| matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)))
-    {
-        if result.is_reference() {
-            return Err((Type, sig.decl.output.span()));
-        }
+    } else if mutable {
         if !lifetimes.outlives.is_empty()
             || lifetimes.declared.len() != generics.params.len()
             || !generics.predicates.is_empty()

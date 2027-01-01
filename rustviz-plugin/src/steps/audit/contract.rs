@@ -896,7 +896,9 @@ impl Contract {
                     id,
                     row,
                     word.clone(),
-                    if moves || h.shared.returned == Some(id) {
+                    if h.shared.returned == Some(id) && matches!(dest, Call(_)) {
+                        Access::Read
+                    } else if moves || h.shared.returned == Some(id) {
                         Access::None
                     } else {
                         col.full

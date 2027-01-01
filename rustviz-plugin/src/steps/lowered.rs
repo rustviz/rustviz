@@ -775,6 +775,18 @@ fn instructions<'tcx>(
                     if params.iter().any(|arg| arg.as_region().is_none()) {
                         return Err((Call, at));
                     }
+                    // The caller would need the loan of a mutable
+                    // argument to continue through a shared result.
+                    if matches!(result.kind(), ty::Ref(_, _, mir::Mutability::Not))
+                        && args.iter().any(|a| {
+                            matches!(
+                                a.node.ty(&b.local_decls, tcx).kind(),
+                                ty::Ref(_, _, mir::Mutability::Mut)
+                            )
+                        })
+                    {
+                        return Err((Call, at));
+                    }
                     let declared = signature(tcx, file, id, at).map_err(|_| (Call, at))?;
                     interfaces.insert(id.index.as_u32(), declared);
                 }

@@ -537,6 +537,46 @@ enum Supplier {
 }
 
 impl Reader<'_, '_> {
+    // Admit a shared result through &mut only for a direct standard
+    // operation. Its receiver has a fresh shared loan, and any bounds
+    // are ordinary scalar copies. Nothing else may borrow the input.
+    fn returned_view(&self, node: &hir::Expr<'_>, value: &Expr) -> bool {
+        let Form::Call { args, selected, .. } = &value.form else {
+            return false;
+        };
+        let operation = match node.kind {
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p) => {
+                matches!(p.kind, E::Index(..))
+            }
+            E::MethodCall(..) => self
+                .types
+                .type_dependent_def_id(node.hir_id)
+                .is_some_and(|id| {
+                    !id.is_local()
+                        && (self.on_str(id)
+                            || self.cx.is_diagnostic_item(
+                                rustc_span::Symbol::intern("string_as_str"),
+                                id,
+                            ))
+                }),
+            _ => false,
+        };
+        let Some((receiver, bounds)) = args.split_first() else {
+            return false;
+        };
+        operation
+            && selected == &[0]
+            && self.shared_input(receiver)
+            && self.supplier(receiver) == Supplier::ThroughMutable
+            && self
+                .bindings
+                .iter()
+                .all(|b| b.ty.is_mutable_reference() || b.ty == Kind::Value(Ground::Usize))
+            && bounds
+                .iter()
+                .all(|e| matches!(e.form, Form::Read(_) | Form::Literal(_)))
+    }
+
     // A fresh shared issue has a dated edge of its own to the
     // formal input. The place can be reached through a mutable
     // reference. This is different from passing a mutable borrow.
@@ -1131,7 +1171,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => (e, Enclosure::TailStatement(extent)),
             };
-            (Some(self.expr_in(operand, Some(usage))?), Some(enclosure))
+            let value = self.expr_in(operand, Some(usage))?;
+            if outer
+                && matches!(value.ty, Kind::Shared(_))
+                && self.bindings[..self.parameters]
+                    .iter()
+                    .any(|b| b.ty.is_mutable_reference())
+                && (!statements.is_empty() || !self.returned_view(operand, &value))
+            {
+                return Err((Type, operand.span));
+            }
+            (Some(value), Some(enclosure))
         } else {
             (None, None)
         };

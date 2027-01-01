@@ -914,8 +914,49 @@ pub(super) fn verify(
                 && raw.returned_parameter(source.slot, k),
             "wrong mutable return"
         );
+    } else if let Some(k) = h.shared.returned {
+        let output = locals.get(&0).context("missing return place")?;
+        let Origin::Result(call) = output.origin else {
+            bail!("missing returned operation")
+        };
+        ensure!(
+            k < call && h.shared.loans.contains_key(&k),
+            "missing returned receiver"
+        );
+        let Borrow {
+            source,
+            receipt,
+            access,
+        } = h.events[k].action
+        else {
+            bail!("missing loan of the receiver")
+        };
+        ensure!(
+            matches!(f.result, Kind::Shared(_))
+                && h.shared.loans.len() == 1
+                && h.turns.is_empty()
+                && source.slot < f.parameters
+                && matches!(f.bindings[source.slot].ty, Kind::Mutable(_))
+                && access.through
+                && access.kind == BorrowKind::Shared
+                && matches!(h.events[receipt].action, Enter { slot } if slot == source.slot)
+                && output.operand == Some(call)
+                && output.name.is_none()
+                && !output.slice
+                && matches!(h.events.last().map(|e| &e.action), Some(Return { input: Input::From(i) }) if *i == call)
+                && h.gaps.iter().all(|g| g.cut <= k)
+                && issues(h, &output.origin)? == [k]
+                && raw.returned_view(source.slot, k, call),
+            "wrong shared return"
+        );
     } else {
-        ensure!(h.shared.returned.is_none(), "unpromised mutable loan");
+        ensure!(
+            !matches!(f.result, Kind::Shared(_))
+                || !f.bindings[..f.parameters]
+                    .iter()
+                    .any(|b| matches!(b.ty, Kind::Mutable(_))),
+            "missing returned loan"
+        );
     }
     // For a choice, even a literal may go through several unnamed
     // pointers. Recover the last public operand from their definitions

@@ -191,6 +191,18 @@ impl Application<'_> {
         }
         if let Some(c) = result {
             let to = self.target(saved.call, &c.to)?;
+            if matches!(c.to, Receipt::Caller) {
+                ensure!(
+                    to.is_none()
+                        && !c.slice_result
+                        && !joined
+                        && h.shared.returned == Some(k)
+                        && c.until == BorrowDate::Return
+                        && word.sites == [source.token, path],
+                    "wrong evidence of a returned loan"
+                );
+                return Ok(());
+            }
             let holder = Holder::Argument {
                 call: saved.call,
                 operand: k,

@@ -316,9 +316,10 @@ impl Basis<'_> {
             held,
         } = reasons;
         ensure!(
-            per_issue
+            per_issue.keys().eq(s
+                .loans
                 .keys()
-                .eq(s.loans.keys().filter(|&&k| Some(k) != s.returned)),
+                .filter(|&&k| Some(k) != s.returned || arguments.contains_key(&k))),
             "missing final demand"
         );
         let spans = edits::spans(&per_issue);
@@ -331,6 +332,21 @@ impl Basis<'_> {
         for (issue, needs) in per_issue {
             let slot = s.loans[&issue].owner;
             let (when, _, by) = checked.sweep(issue, needs)?;
+            if s.returned == Some(issue) {
+                // The operand lasts through the operation. Its result
+                // then carries the loan out of this function.
+                let Holder::Argument { operand, call } = by else {
+                    bail!("returned loan without an argument")
+                };
+                ensure!(
+                    operand == issue
+                        && when == operation(call - 1)
+                        && matches!(self.events.last().map(|e| &e.action),
+                            Some(Return { input: Input::From(k) }) if *k == call),
+                    "wrong last local demand on a returned borrow"
+                );
+                continue;
+            }
             let last = if when.1 == usize::MAX {
                 Requirement::Use(when.0)
             } else {

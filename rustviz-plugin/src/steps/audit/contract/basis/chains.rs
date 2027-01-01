@@ -70,6 +70,10 @@ impl Basis<'_> {
         let mut loans = BTreeMap::new();
         let mut results = history::Results::new();
         let mut contributing = BTreeMap::<Id, BTreeSet<Id>>::new();
+        let view = matches!(f.result, Kind::Shared(_))
+            && f.bindings[..f.parameters]
+                .iter()
+                .any(|b| matches!(b.ty, Kind::Mutable(_)));
         let mut returned = None;
         let mut returned_by = BTreeMap::<Id, Id>::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
@@ -319,6 +323,34 @@ impl Basis<'_> {
                     continue;
                 }
                 Return {
+                    input: Input::From(call),
+                } if view => {
+                    ensure!(call < id, "forward result");
+                    let Call {
+                        ref args,
+                        ref requires,
+                        ..
+                    } = self.events[call].action
+                    else {
+                        bail!("missing operation on the parameter")
+                    };
+                    let Some(&Input::From(k)) = args.first() else {
+                        bail!("missing receiver")
+                    };
+                    ensure!(
+                        k < call
+                            && id + 1 == self.events.len()
+                            && requires.len() == 1
+                            && requires[0].position == 0
+                            && matches!(self.events[k].action, Borrow { source, access, receipt }
+                                if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
+                                && matches!(self.events[receipt].action, Enter { slot } if slot == source.slot))
+                            && returned.replace(k).is_none(),
+                        "wrong returned view"
+                    );
+                    continue;
+                }
+                Return {
                     input: Input::From(k),
                 } if matches!(f.result, Kind::Mutable(_)) => {
                     ensure!(
@@ -409,7 +441,7 @@ impl Basis<'_> {
         }
         ensure!(due.is_empty(), "missing named destruction");
         ensure!(
-            returned.is_some() == matches!(f.result, Kind::Mutable(_)),
+            returned.is_some() == (matches!(f.result, Kind::Mutable(_)) || view),
             "missing final reborrow"
         );
         let exit = changes

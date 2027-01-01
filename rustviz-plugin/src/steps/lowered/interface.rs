@@ -107,7 +107,13 @@ pub(in crate::steps) fn signature<'tcx>(
         .map(|&t| lifetime(t))
         .collect::<Check<Vec<_>>>()?;
     let output = lifetime(sig.output())?;
-    if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
+    let mutable = sig
+        .inputs()
+        .iter()
+        .any(|t| matches!(t.kind(), ty::Ref(_, _, mir::Mutability::Mut)));
+    if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut))
+        || (mutable && sig.output().is_ref())
+    {
         // Match a single late-bound region on the direct mutable input.
         let mut pointers = sig.inputs().iter().filter(|t| t.is_ref());
         if !matches!(output, Some(Formal::Late(_)))
@@ -118,14 +124,9 @@ pub(in crate::steps) fn signature<'tcx>(
         {
             return Err((Type, at));
         }
-    } else if sig
-        .inputs()
-        .iter()
-        .any(|t| matches!(t.kind(), ty::Ref(_, _, mir::Mutability::Mut)))
-    {
+    } else if mutable {
         let mut seen = BTreeSet::new();
-        if sig.output().is_ref()
-            || g.count() != 0
+        if g.count() != 0
             || !incoming.is_empty()
             || inputs
                 .iter()

@@ -141,27 +141,38 @@ impl Contract {
                                         || f.bindings[source.slot].ty.is_mutable_reference())),
                             "result needs a shared loan of the selected place"
                         );
-                        let end = shared
-                            .ends
-                            .iter()
-                            .find(|end| end.issue == k)
-                            .context("untimed argument")?;
-                        let at = end.at(&h.turns);
-                        ensure!(
-                            at.0 < i || !matches!(to, Receipt::Unused),
-                            "discard prolonged a borrow"
-                        );
-                        let (until, mark) = if let Some(t) =
-                            h.turns.iter().find(|t| t.start > i && t.start <= at.0)
-                        {
-                            let test = t.fork.test;
-                            (BorrowDate::AtChoice { line: test.first }, test)
+                        let end = shared.ends.iter().find(|end| end.issue == k);
+                        let (until, mark) = if shared.returned == Some(k) {
+                            ensure!(
+                                end.is_none()
+                                    && matches!(to, Receipt::Caller)
+                                    && access.through
+                                    && access.kind == BorrowKind::Shared
+                                    && source.slot < f.parameters
+                                    && requires.len() == 1
+                                    && r.position == 0
+                                    && !shared.slices.contains(&i),
+                                "unexpected returned loan"
+                            );
+                            (BorrowDate::Return, None)
                         } else {
-                            let last = end.last().context("missing intervening test")?.after;
-                            (
-                                BorrowDate::End(h.events[last].row),
-                                Self::last_token(file, f, h, last)?,
-                            )
+                            let end = end.context("untimed argument")?;
+                            let at = end.at(&h.turns);
+                            ensure!(
+                                at.0 < i || !matches!(to, Receipt::Unused),
+                                "discard prolonged a borrow"
+                            );
+                            if let Some(t) = h.turns.iter().find(|t| t.start > i && t.start <= at.0)
+                            {
+                                let test = t.fork.test;
+                                (BorrowDate::AtChoice { line: test.first }, Some(test))
+                            } else {
+                                let last = end.last().context("missing intervening test")?.after;
+                                (
+                                    BorrowDate::End(h.events[last].row),
+                                    Some(Self::last_token(file, f, h, last)?),
+                                )
+                            }
                         };
                         let continuation = Continuation {
                             slice_result: shared.slices.contains(&i),
@@ -183,7 +194,7 @@ impl Contract {
                         let word = Sentence::event(k, claim, source.token)
                             .to(Some(*path))
                             .to(target)
-                            .to(Some(mark));
+                            .to(mark);
                         ensure!(
                             self.extended.insert(k, word).is_none(),
                             "shared argument site"
@@ -209,7 +220,10 @@ impl Contract {
             );
             let owners = h.result_owners(f, i)?;
             if matches!(to, Receipt::Caller) {
-                ensure!(owners.is_empty(), "local borrow escaped");
+                ensure!(
+                    owners.len() == issues.len() && issues.into_iter().eq(shared.returned),
+                    "local borrow escaped"
+                );
             }
             if matches!(to, Receipt::Unused) {
                 self.unused.insert(i);

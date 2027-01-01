@@ -175,6 +175,81 @@ impl Evidence {
         None
     }
 
+    // Match the result region of the actual call to its first
+    // parameter, then walk from that saved operand back to the
+    // borrow of *input. A deref conversion and a shared reborrow
+    // can stand between the operand and that loan.
+    pub(in crate::steps) fn returned_view(&self, slot: Slot, issue: Id, call: Id) -> bool {
+        let Some((Origin::Result(k), out, promise)) = self.returned_regions() else {
+            return false;
+        };
+        let [formal] = &self.formals[..] else {
+            return false;
+        };
+        let Some(mut local) = formal.local() else {
+            return false;
+        };
+        let Some(loan) = self.issues.get(&issue) else {
+            return false;
+        };
+        if k != call
+            || formal.call != k
+            || formal.argument != 0
+            || formal.region != out
+            || self.arguments.get(&issue) != Some(&local)
+            || !matches!(&self.instances[..], [a] if a.at == formal.at && a.call == k)
+        {
+            return false;
+        }
+        let mut next = None;
+        for p in self
+            .instructions
+            .pointers
+            .iter()
+            .rev()
+            .filter(|p| p.defined < self.instructions.points[call])
+        {
+            if p.local != local {
+                continue;
+            }
+            let Some(&[base, _, to]) = self.flows.get(&local).map(Vec::as_slice) else {
+                return false;
+            };
+            if next.is_some_and(|r| r != to) || p.defined == 0 {
+                return false;
+            }
+            let Some(at) = self.instructions.path.get(p.defined - 1) else {
+                return false;
+            };
+            let from = |source| {
+                self.reborrows
+                    .get(&local)
+                    .is_some_and(|b| b.source == source && b.field.is_none() && b.at == *at)
+            };
+            match p.from {
+                pointers::Source::Borrow(Some(l)) => {
+                    return l == slot + 1
+                        && self.flows.get(&l).is_some_and(|v| v == &[promise, base])
+                        && self.instructions.points[issue] == p.defined
+                        && *at == loan.reserve
+                        && from(l)
+                }
+                pointers::Source::Reborrow(l) if from(l) => local = l,
+                pointers::Source::Conversion(l)
+                    if self
+                        .slices
+                        .get(&issue)
+                        .is_some_and(|s| s.input == l && s.output == local && s.at == *at) =>
+                {
+                    local = l
+                }
+                _ => return false,
+            }
+            next = Some(base);
+        }
+        false
+    }
+
     // From _0, follow the actual assignments backwards. Each
     // reborrow is dated by its own issue. Consecutive constraints
     // must meet at that temporary's region, even when all these
@@ -1262,6 +1337,36 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(c.first, "mutable return supplier"));
             }
             h.shared.returned = Some(k);
+        } else if b.return_ty().is_ref()
+            && b.args_iter().any(|l| {
+                matches!(
+                    b.local_decls[l].ty.kind(),
+                    ty::Ref(_, _, mir::Mutability::Mut)
+                )
+            })
+        {
+            // A shared result of a standard operation must carry
+            // exactly the receiver's loan into the return place.
+            let c = self
+                .carriers
+                .get(&mir::RETURN_PLACE)
+                .ok_or(bad(0, "missing return place"))?;
+            let Origin::Result(call) = c.origin else {
+                return Err(bad(c.first, "missing returned operation"));
+            };
+            let &[k] = h.shared.results[&call].as_slice() else {
+                return Err(bad(c.first, "returned loans"));
+            };
+            if c.operand != Some(call)
+                || c.last != Some(self.path.len() - 1)
+                || self.issued.len() != 1
+                || !matches!(h.events[k].action, Borrow { source, access, .. }
+                    if access.through && access.kind == BorrowKind::Shared && source.slot < b.arg_count)
+                || !matches!(h.events.last().map(|e| &e.action),Some(Return { input: Input::From(i) }) if *i == call)
+            {
+                return Err(bad(c.first, "shared return supplier"));
+            }
+            h.shared.returned = Some(k);
         }
         relations::origins(self, input, &regions, &h.shared)?;
         for c in self.carriers.values() {
@@ -2166,6 +2271,69 @@ fn each_mutable_result_edge_must_arrive_at_its_own_instruction() {
 fn index_reborrows_need_both_edges_at_the_right_instruction() {
     require_reborrows("55/first_item", "first", false);
     require_reborrows("55/text_range", "part", false);
+}
+
+#[test]
+fn the_view_needs_every_edge_and_its_own_saved_operand() {
+    require_view("76/item_then_push", "first", 0);
+    require_view("76/borrow_the_entry", "lend", 1);
+    require_view("76/whole_or_trimmed", "trimmed", 0);
+    require_view("76/whole_or_trimmed", "whole", 0);
+}
+
+#[cfg(test)]
+fn require_view(case: &str, name: &str, slot: usize) {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler(case, |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).rsplit("::").next() == Some(name))
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = Runtime::new(tcx, &facts.body).unwrap();
+        let mut m = Machine::for_path(tcx, &file, def, &program, &[], &runtime).unwrap();
+        let mut h = m.trace().unwrap();
+        let original = m.facts.input_facts.as_deref().unwrap();
+        let mut proof = prove(&m, original, &mut h).unwrap();
+        let k = h.shared.returned.unwrap();
+        let call = proof.formals[0].call;
+        assert!(proof.returned_view(slot, k, call));
+        assert!(!proof.returned_view(slot + 1, k, call));
+        assert!(!proof.returned_view(slot, k, call - 1));
+        let table = m.facts.location_table.as_ref().unwrap();
+        for (&local, r) in &proof.reborrows {
+            let here = table.mid_index(*m.path.iter().find(|&&loc| position(loc) == r.at).unwrap());
+            let [base, via, dest] = proof.flows[&local][..] else {
+                panic!()
+            };
+            for expected in [(base, via), (via, dest)] {
+                let mut raw = original.clone();
+                let n = raw.subset_base.len();
+                raw.subset_base
+                    .retain(|&(a, b, p)| (a.as_usize(), b.as_usize()) != expected || p != here);
+                assert!(raw.subset_base.len() < n);
+                h.shared = Shared::default();
+                assert!(matches!(
+                    prove(&m, &raw, &mut h),
+                    Err(Error::Loan {
+                        reason: "reborrow constraints",
+                        ..
+                    })
+                ));
+            }
+        }
+        let local = proof.arguments.insert(k, slot + 1).unwrap();
+        assert!(!proof.returned_view(slot, k, call));
+        proof.arguments.insert(k, local);
+        let formal = proof.formals[0].region;
+        proof.formals[0].region = proof.promise.unwrap()[1];
+        assert!(!proof.returned_view(slot, k, call));
+        proof.formals[0].region = formal;
+        let base = proof.flows.get_mut(&(slot + 1)).unwrap();
+        base.swap(0, 1);
+        assert!(!proof.returned_view(slot, k, call));
+    });
 }
 
 #[cfg(test)]

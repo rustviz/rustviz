@@ -291,6 +291,24 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 }
                 continue;
             }
+            Return {
+                input: Input::From(call),
+            } if matches!(f.result, Kind::Shared(_)) => {
+                if let Some(loans) = shared.results.get(call).filter(|ks| !ks.is_empty()) {
+                    let &[k] = loans.as_slice() else {
+                        return Err(Error::Carrier);
+                    };
+                    if !matches!(events[k].action, Borrow { source, receipt, access }
+                        if source.slot < f.parameters && access.through && access.kind == BorrowKind::Shared
+                        && matches!(events[receipt].action, Enter {slot} if slot == source.slot))
+                        || shared.loans.len() != 1
+                        || shared.returned.replace(k).is_some()
+                    {
+                        return Err(Error::Carrier);
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;

@@ -3,6 +3,75 @@
 use super::*;
 
 #[test]
+fn returning_a_view_preserves_the_loan_of_the_parameter() {
+    for (case, name, slot) in [
+        ("76/borrow_the_entry", "lend", 1),
+        ("76/send_a_range", "send", 0),
+        ("76/whole_or_trimmed", "whole", 0),
+        ("76/whole_or_trimmed", "trimmed", 0),
+    ] {
+        let rows = checked(case);
+        let row = rows.iter().find(|r| r["name"] == name).unwrap();
+        let h = &row["values"]["Ok"];
+        let events = h["events"].as_array().unwrap();
+        let shared = &h["shared"];
+        let k = shared["returned"].as_u64().unwrap() as usize;
+        let call = events.last().unwrap()["input"]["From"].as_u64().unwrap() as usize;
+        assert_eq!(events[k]["source"]["slot"], slot);
+        assert_eq!(events[k]["access"], json!({"kind":"Shared","through":true}));
+        assert_eq!(events[call]["args"][0]["From"], k);
+        assert_eq!(shared["results"][call.to_string()], json!([k]));
+        assert!(shared.get("ends").is_none());
+        let proof = &row["proof"]["Ok"]["loans"];
+        assert_eq!(
+            proof["flows"][(slot + 1).to_string()][0],
+            proof["promise"][1]
+        );
+        assert_eq!(
+            proof["formals"][0]["region"],
+            proof["instances"][0]["result"]
+        );
+    }
+}
+
+#[test]
+fn returning_a_view_does_not_allow_a_mutable_call_or_a_second_lifetime() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("from_mut.rs");
+    std::fs::write(
+        &path,
+        r#"#![allow(unused)]
+fn first(v:&mut Vec<i32>)->&i32 { &v[0] }
+fn call(mut v:Vec<i32>) {
+    let x = first(&mut v);
+    println!("{x}");
+}
+fn saved(p:&mut String)->&str { let view = p.trim(); view }
+fn shorter<'a:'b,'b>(p:&'a mut String)->&'b str { p.trim() }
+fn two<'a>(p:&'a mut String,q:&'a String)->&'a str { p.trim() }
+fn forward(p:&mut String)->&String { p }
+fn nested(p:&mut String)->&str { p[..1].trim() }
+"#,
+    )
+    .unwrap();
+    let rows = trace_path("checked", "from_mut", &path);
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("first", "Inside"),
+            ("call", "Outside"),
+            ("saved", "Outside"),
+            ("shorter", "Outside"),
+            ("two", "Outside"),
+            ("forward", "Outside"),
+            ("nested", "Outside")
+        ]
+    );
+    assert_eq!(rows[1]["written"]["Err"]["reason"], "Call");
+    assert_eq!(rows[1]["lowered"]["Err"]["reason"], "Call");
+}
+
+#[test]
 fn a_later_push_conflicts_only_if_the_view_is_used_again() {
     let bodies = checked("76/item_then_push");
     let h = &bodies[0]["values"]["Ok"];

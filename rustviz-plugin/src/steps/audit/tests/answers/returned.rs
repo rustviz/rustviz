@@ -8,6 +8,77 @@ use crate::steps::{
 use history::Action::Call;
 
 #[test]
+fn a_returned_view_has_no_local_end() {
+    const CASE: &str = "76/item_then_push";
+    reject(
+        CASE,
+        "first",
+        |h| {
+            assert_eq!(h.shared.returned.take(), Some(1));
+        },
+        "wrong shared return",
+        None,
+    );
+    reject(
+        CASE,
+        "first",
+        |h| {
+            h.shared.ends.push(history::LoanEnd::used(
+                1,
+                2,
+                Holder::Argument {
+                    operand: 1,
+                    call: 3,
+                },
+            ));
+        },
+        "wrong last demand",
+        None,
+    );
+    wrong_delivery(
+        CASE,
+        "first",
+        1,
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            assert_eq!(c.until, crate::steps::words::BorrowDate::Return);
+            c.until = crate::steps::words::BorrowDate::End(11);
+            c.to = crate::steps::words::Receipt::Binding("first".into());
+        },
+        "This borrow ends on L11.",
+        "wrong result destination",
+    );
+    wrong_delivery(
+        CASE,
+        "first",
+        1,
+        |w| {
+            w.sites.pop().unwrap();
+        },
+        "This borrow stays active through the return.",
+        "wrong evidence of a returned loan",
+    );
+    wrong_delivery(
+        "76/whole_or_trimmed",
+        "trimmed",
+        3,
+        |w| {
+            let Claim::ReferenceResult { owners, .. } = &mut w.claim else {
+                panic!()
+            };
+            assert_eq!(owners.pop().unwrap(), "what line points to");
+        },
+        "goes to the caller.",
+        "missing or wrong result owner",
+    );
+}
+
+#[test]
 fn a_shared_view_needs_both_loans_but_they_have_different_jobs() {
     const CASE: &str = "76/through_a_name";
     reject(

@@ -476,7 +476,11 @@ pub enum ResultForm {
 #[serde(untagged)]
 pub enum BorrowDate {
     End(usize),
-    AtChoice { line: usize },
+    AtChoice {
+        line: usize,
+    },
+    /// The function returns a reference requiring this loan.
+    Return,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -1415,11 +1419,12 @@ impl Claim {
                                 return format!("Rust borrows {target} immutably until it copies {call} into {name} on L{line}.");
                             }
                             Receipt::Unused => return format!("Rust borrows {target} immutably for {call}. The reference isn’t used."),
-                            Receipt::Caller => unreachable!("a local loan cannot escape"),
+                        Receipt::Caller => format!("Rust borrows {target} immutably through {call}"),
                         };
                         return match until {
                             BorrowDate::End(row) => format!("{action}. This borrow ends on L{row}."),
-                            BorrowDate::AtChoice { line } => format!("{action}. The borrow is still active at the test on L{line}."),
+                        BorrowDate::AtChoice { line } => format!("{action}. The borrow is still active at the test on L{line}."),
+                        BorrowDate::Return => format!("{action}. This borrow stays active through the return."),
                         };
                     }
                     let sent = match to {
@@ -1435,7 +1440,7 @@ impl Claim {
                         Receipt::Unused => {
                             return format!("{call} {}{how} until it returns.", access.action(owner))
                         }
-                        Receipt::Caller => unreachable!("a local loan cannot escape"),
+                    Receipt::Caller => return format!("{call} {}{how}. This borrow stays active through the return.", access.action(owner)),
                     };
                     let what = if *slice_result {
                         "Rust takes a slice through the returned reference. That slice"
@@ -1444,7 +1449,8 @@ impl Claim {
                     };
                     let date = match until {
                         BorrowDate::End(row) => format!(", so this borrow ends on L{row}"),
-                        BorrowDate::AtChoice { line } => format!(". The borrow is still active at the test on L{line}"),
+                    BorrowDate::AtChoice { line } => format!(". The borrow is still active at the test on L{line}"),
+                    BorrowDate::Return => unreachable!("returned result handled above"),
                     };
                     if access.kind == BorrowKind::Mutable {
                         return format!("{owner} is borrowed mutably by {call}. {what} {sent}{date}.");
@@ -1586,8 +1592,8 @@ impl Claim {
                     match to {
                         Receipt::Binding(name) if *brackets => text.push_str(&format!(" Using {name}")),
                         Receipt::Binding(name) => text.push_str(&format!(" By {call}’s signature, using {name}")),
-                        Receipt::Argument(_) => text.push_str(" Using it"),
-                        Receipt::Caller | Receipt::Unused | Receipt::Element(_) => return text,
+                        Receipt::Argument(_) | Receipt::Caller => text.push_str(" Using it"),
+                        Receipt::Unused | Receipt::Element(_) => return text,
                     }
                     if !owners.is_empty() {
                         text.push_str(&format!(" keeps {} borrowed",conjunction(owners)));

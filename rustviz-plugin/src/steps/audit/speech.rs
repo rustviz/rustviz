@@ -855,7 +855,13 @@ impl Reader<'_> {
         if !owners.is_empty() || !alternatives.is_empty() {
             match to {
                 Receipt::Unused | Receipt::Element(_) => return Ok(()),
-                Receipt::Caller => bail!("local owners on an escaping result"),
+                Receipt::Caller => {
+                    ensure!(
+                        owners.len() == 1 && alternatives.is_empty(),
+                        "expected one returned loan"
+                    );
+                    self.take(". Using it")?;
+                }
                 Receipt::Binding(x) if brackets => self.take(format!(". Using {x}"))?,
                 Receipt::Binding(x) => self.take(format!(". By {call}’s signature, using {x}"))?,
                 Receipt::Argument(_) => self.take(". Using it")?,
@@ -967,6 +973,7 @@ impl Reader<'_> {
                 self.take(". The borrow is still active at the test on L")?;
                 line
             }
+            BorrowDate::Return => bail!("unexpected return date"),
         };
         self.take(line.to_string())
     }
@@ -981,6 +988,18 @@ impl Reader<'_> {
         joined: bool,
         still: Option<Remaining>,
     ) -> Result<()> {
+        if matches!(c.to, Receipt::Caller) || c.until == BorrowDate::Return {
+            ensure!(
+                matches!(c.to, Receipt::Caller)
+                    && c.until == BorrowDate::Return
+                    && access.through
+                    && access.kind == BorrowKind::Shared
+                    && !joined
+                    && still.is_none()
+                    && !c.slice_result,
+                "wrong receiver for returned loan"
+            );
+        }
         if call.ends_with(']') {
             ensure!(
                 !joined
@@ -993,10 +1012,9 @@ impl Reader<'_> {
             );
             match &c.to {
                 Receipt::Binding(x) => self.take(format!("{x} borrows "))?,
-                Receipt::Element(_) | Receipt::Argument(_) | Receipt::Unused => {
+                Receipt::Element(_) | Receipt::Argument(_) | Receipt::Unused | Receipt::Caller => {
                     self.take("Rust borrows ")?
                 }
-                Receipt::Caller => bail!("local index loan escapes"),
             }
             self.target(owner, access.through)?;
             self.take(" immutably")?;
@@ -1021,6 +1039,7 @@ impl Reader<'_> {
                 BorrowDate::AtChoice { line } => self.take(format!(
                     ". The borrow is still active at the test on L{line}"
                 )),
+                BorrowDate::Return => self.take(". This borrow stays active through the return"),
             };
         }
         match &c.to {
@@ -1075,7 +1094,15 @@ impl Reader<'_> {
                     self.take(" until it returns")
                 }
             }
-            Receipt::Caller => bail!("loan passed to caller"),
+            Receipt::Caller => {
+                self.take(call)?;
+                self.take(" ")?;
+                self.borrowing(owner, access)?;
+                if slice {
+                    self.take(" as a string slice")?;
+                }
+                self.take(". This borrow stays active through the return")
+            }
         }
     }
 

@@ -120,8 +120,8 @@ impl Book<'_> {
         let (name, path) = &self.body.calls[&call];
         let mut links = vec![];
         let readers = self.readers(issue, call, &mut links);
-        let release = &self.h.shared.ends[self.until[&issue]];
-        let end = release.last();
+        let release = self.until.get(&issue).map(|&i| &self.h.shared.ends[i]);
+        let end = release.and_then(|e| e.last());
         let result = self
             .h
             .shared
@@ -131,8 +131,12 @@ impl Book<'_> {
             .map(|_| {
                 let (to, target) = self.receipt_of(call);
                 links.extend(target);
-                let until = if let Some(turn) = self.h.turns.iter().find(|t| {
-                    call < t.start && (t.start, t.fork.test.end) <= release.at(&self.h.turns)
+                let until = if self.h.shared.returned == Some(issue) {
+                    BorrowDate::Return
+                } else if let Some(turn) = self.h.turns.iter().find(|t| {
+                    call < t.start
+                        && (t.start, t.fork.test.end)
+                            <= release.expect("local loan").at(&self.h.turns)
                 }) {
                     links.push(turn.fork.test);
                     BorrowDate::AtChoice {

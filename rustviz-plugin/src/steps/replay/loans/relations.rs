@@ -426,20 +426,21 @@ pub(super) fn origins(
     }
     let all = &w.origins;
     let none = BTreeSet::new();
-    // At a mutable return, all the reborrows on the path
+    // At a return borrowing through &mut, all the reborrows
     // from the parameter to _0 have its one promised lifetime.
     // Their common component also reaches the earlier carriers.
     // The instruction walk checks generation, kills and the full
     // set at every point. Older carriers have a prefix of the path.
     let outgoing = if let Some(k) = shared.returned {
         let output = &w.carriers[&mir::RETURN_PLACE];
-        let [r, promise] = w
-            .evidence
-            .promise
-            .ok_or(bad(0, "missing mutable promise"))?;
+        let [r, promise] = w.evidence.promise.ok_or(bad(0, "missing return promise"))?;
         if promise == 0
             || output.region != r
-            || output.origin != Origin::Issue(k)
+            || !match output.origin {
+                Origin::Issue(v) => v == k,
+                Origin::Result(call) => shared.results.get(&call).is_some_and(|ks| ks == &[k]),
+                Origin::Literal | Origin::Parameter(_) => false,
+            }
             || output.trail.iter().copied().collect::<BTreeSet<_>>() != w.reserved
         {
             return Err(bad(0, "wrong loans at the return place"));

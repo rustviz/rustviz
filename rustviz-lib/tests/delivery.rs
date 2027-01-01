@@ -3582,17 +3582,17 @@ fn moves_and_omissions_reach_the_library() {
         (
             "item_then_push",
             include_str!("../../rustviz-plugin/steps/76/item_then_push.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "part_of_text",
             include_str!("../../rustviz-plugin/steps/76/part_of_text.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "without_spaces",
             include_str!("../../rustviz-plugin/steps/76/without_spaces.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "through_a_name",
@@ -3637,6 +3637,21 @@ fn moves_and_omissions_reach_the_library() {
         (
             "start_with_a_slice",
             include_str!("../../rustviz-plugin/steps/76/start_with_a_slice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "borrow_the_entry",
+            include_str!("../../rustviz-plugin/steps/76/borrow_the_entry.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "send_a_range",
+            include_str!("../../rustviz-plugin/steps/76/send_a_range.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "whole_or_trimmed",
+            include_str!("../../rustviz-plugin/steps/76/whole_or_trimmed.rs"),
             (3, 0, 0),
         ),
         (

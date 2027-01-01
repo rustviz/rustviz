@@ -246,7 +246,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Type, at));
         }
-        // A shared result still cannot borrow through a mutable input.
+        // This caller would need the lifetime of the callee's mutable
+        // argument. A fresh shared receiver loan does not suffice.
         if matches!(result, Kind::Shared(_))
             && rest.iter().any(|arg| {
                 matches!(
