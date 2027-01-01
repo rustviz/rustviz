@@ -3,7 +3,7 @@
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
 use super::{bad, Check, Kind, PoloniusInput, Walk};
-use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode};
+use crate::steps::history::{Action, Cause, History, Id, Input, Loss, Mode};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
 use std::collections::BTreeMap;
@@ -139,14 +139,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let Some((at, count)) = at else {
                     // Return invalidates every loan of a whole local.
                     // A loan through a pointer can have no later conflict.
-                    if place.projection.is_empty()
-                        && h.piece.as_ref().is_none_or(|p| p.to.is_none())
-                    {
-                        return Err(bad(issue, "no invalidation through return"));
+                    if place.projection.is_empty() {
+                        if self.death(place.local, start).is_some() {
+                            return Err(bad(issue, "no invalidation through storage end"));
+                        }
+                        if h.piece.as_ref().is_none_or(|p| p.to.is_none()) {
+                            return Err(bad(issue, "no invalidation through return"));
+                        }
                     }
                     continue;
                 };
-                let conflict = self.describe_conflict(h, loan, place, exclusive, at, count)?;
+                let conflict = self.describe_conflict(h, issue, place, exclusive, at, count)?;
                 if first.insert(issue, conflict).is_some() {
                     return Err(bad(issue, "two indices for one issue"));
                 }
@@ -158,7 +161,7 @@ impl<'tcx> Walk<'_, 'tcx> {
     fn describe_conflict(
         &self,
         h: &History,
-        loan: &Loan,
+        issue: Id,
         place: mir::Place<'tcx>,
         exclusive: bool,
         step: usize,
@@ -170,9 +173,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         let loc = self.path[step];
         let block = &self.facts.body[loc.block];
+        let loan = &h.shared.loans[&issue];
         let owner = loan.owner;
         let var = &self.outline.vars[owner];
-        if self.dead.get(&var.local).is_some_and(|&end| step >= end) {
+        let end = self.death(var.local, self.points[issue]);
+        if end.is_some_and(|end| step >= end) {
             return Err(bad(step, "invalidation after storage end"));
         }
         let direct = place.projection.is_empty();
@@ -183,7 +188,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     || !direct
                     || local != var.local
                     || var.kind.needs_drop()
-                    || self.dead.get(&local) != Some(&(step + 1))
+                    || end != Some(step + 1)
                 {
                     return Err(bad(step, "wrong end of borrowed local"));
                 }

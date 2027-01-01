@@ -9,6 +9,10 @@ library = here.parents[2] / "rustviz-lib/src"
 folder = Path(sys.argv[1])
 
 examples = [
+    ("borrow_a_local", "Borrowing a local",
+     "Look at the dot for book on line 9. Compare the one on line 80. Which book does Rust drop even when the body is skipped?"),
+    ("borrow_again", "Borrowing through a reference",
+     "Look at r just before and just after line 8. What makes it possible to use r on line 9?"),
     ("where_the_use_is", "Where is the next use?",
      "Try moving s just above line 7. Which line still needs it? Compare the same edit before lines 64 and 71."),
     ("borrow_in_while", "The next iteration",
@@ -116,9 +120,13 @@ for i, (stem, name, question) in enumerate(examples):
     print(f'<div class="lesson tl_panel">{page["timeline_panel"]}</div>')
     print('</template>')
 print("""<section id="errors">
-<h2>Eight loops the compiler rejects</h2>
+<h2>Ten loops the compiler rejects</h2>
 <p>Open a program to see its helper functions and the error Rust reports. The line numbers in a drawing refer to its own group.</p><div class="cards">""")
 for stem, skip, answers in [
+    ("keep_a_local", 2, [
+        ("E0505", "The call to read needs the borrow of book. Moving book before that call would take away the borrowed value."),
+        ("E0597", "The next call to touch can use r after the local book has gone out of scope."),
+    ]),
     ("borrow_lasts_too_long", 3, [
         ("E0506", "A later iteration can pass r to read. The assignment to b would change a borrowed value."),
         ("E0505 and E0382", "The next call to read keeps a borrowed, and the next call to take would need a again after the move."),

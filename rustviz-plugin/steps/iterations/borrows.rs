@@ -69,6 +69,8 @@ fn edits_at_each_break_of_a_while() {
         ("tests_in_while", 11, 735, 382),
         ("borrow_kept_by_a_copy", 4, 600, 274),
         ("where_the_use_is", 11, 394, 222),
+        ("borrow_a_local", 11, 576, 364),
+        ("borrow_again", 4, 463, 258),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("steps/86/{example}.rs"));
         let original = std::fs::read_to_string(&path).unwrap();
@@ -190,4 +192,19 @@ fn the_call_after_the_loop_needs_the_book() {
         writeln!(copies, "fn {name}{example}").unwrap();
     }
     check_batch(dir.path(), &copies, &expected);
+}
+
+#[test]
+fn borrowing_a_local_in_a_loop() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let code = include_str!("../86/keep_a_local.rs");
+    let mut expected = BTreeMap::new();
+    for (name, error) in [
+        ("move_before_the_call", "E0505"),
+        ("use_after_the_body", "E0597"),
+    ] {
+        let start = code.find(&format!("fn {name}(")).unwrap();
+        expected.insert(start, (name.to_owned(), Some(error)));
+    }
+    check_batch(dir.path(), code, &expected);
 }

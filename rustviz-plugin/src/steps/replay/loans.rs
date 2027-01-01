@@ -252,8 +252,8 @@ struct Walk<'a, 'tcx> {
     starts: BTreeMap<usize, Vec<usize>>,
     paid: usize,
     active: Vec<BTreeMap<usize, BTreeSet<Id>>>,
-    /// First place outside each local's storage on the ordinary path.
-    dead: &'a BTreeMap<Local, usize>,
+    /// One end per occurrence of a local's storage, in walk order.
+    deaths: BTreeMap<Local, Vec<usize>>,
     /// The compiler's public and private issues on this ordinary walk.
     reserved: BTreeSet<usize>,
     issued: BTreeMap<usize, Id>,
@@ -381,12 +381,19 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         saved: BTreeMap::new(),
         writes: BTreeMap::new(),
         last_operand: LastOperand::default(),
-        dead: &m.dead,
+        deaths: BTreeMap::new(),
         reserved,
         issued: BTreeMap::new(),
         evidence: Evidence::default(),
     };
     for (i, loc) in m.path.iter().enumerate() {
+        if let Some(S::StorageDead(l)) = m.body[loc.block]
+            .statements
+            .get(loc.statement_index)
+            .map(|s| &s.kind)
+        {
+            walk.deaths.entry(*l).or_default().push(i + 1);
+        }
         if let Some((index, _, _)) = map.get_full(loc) {
             walk.starts.entry(index).or_default().push(i);
         }
@@ -922,15 +929,16 @@ impl<'tcx> Walk<'_, 'tcx> {
             let step = self.points[issue]
                 .checked_sub(1)
                 .ok_or(bad(issue, "no reserve instruction"))?;
-            if let Some(next) = self.carriers.next(place.local, step) {
-                if !kills.contains(&(index, table.mid_index(self.path[next - 1])))
-                    || self
-                        .killed
-                        .insert((index, step), next)
-                        .is_some_and(|stop| stop <= next)
-                {
+            // A definition in a later storage lifetime cannot kill
+            // this dereference again. The earlier of the two stops
+            // determines which subsequent conflicts concern the base.
+            let replacement = self.carriers.next(place.local, step);
+            let stop = self.killed.get(&(index, step)).copied();
+            if let Some(next) = stop.into_iter().chain(replacement).min() {
+                if !kills.contains(&(index, table.mid_index(self.path[next - 1]))) {
                     return Err(bad(next, "missing pointer kill"));
                 }
+                self.killed.insert((index, step), next);
             }
         }
         h.shared.caller_bound = relations::origins(self, input, &regions)?;
@@ -1595,7 +1603,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                             | Loss::Reservation(k)
                             | Loss::SharedBorrow(k)
                             | Loss::Update(k) => self.points[k] <= lo,
-                            Loss::Close(s) => self.dead[&self.outline.vars[s].local] <= lo,
+                            Loss::Close(s) => {
+                                let r = &h.shared.references[&id];
+                                let Origin::Issue(head) = r.origin else {
+                                    return Err(bad(id, "closing a base without an issue"));
+                                };
+                                let issue = r.ancestor.unwrap_or(head);
+                                self.death(self.outline.vars[s].local, self.points[issue])
+                                    .ok_or(bad(issue, "no end of borrowed local"))?
+                                    <= lo
+                            }
                         };
                         if past {
                             a.invalid = Some(lost);

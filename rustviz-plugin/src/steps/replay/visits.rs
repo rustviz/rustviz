@@ -120,7 +120,7 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
             }
             start = m.path.len();
             choices.extend_from_slice(&word.via);
-            let mut all = runtime.drops(m.body, program, &choices)?;
+            let mut all = runtime.drops(m.body, program, &choices, i)?;
             for &bb in &kept {
                 if all.pop_front() != Some(bb) {
                     return Err(Error::RuntimeDrop);
@@ -323,6 +323,8 @@ fn compiler_and_source_pay_the_same_operations() {
         "86/borrow_in_while",
         "86/borrow_across_iterations",
         "86/choices_in_while",
+        "86/borrow_a_local",
+        "86/borrow_again",
     ] {
         with_compiler(fixture, |tcx, mut file| {
             let records = read(tcx, &mut file);
@@ -396,4 +398,75 @@ fn compiler_and_source_pay_the_same_operations() {
             assert!(failures.is_empty(), "{}", failures.join("\n"));
         });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_local_is_dropped_once_per_visit_to_its_block() {
+    use crate::steps::{audit, compiler_test::with_compiler, evidence, page, read, Trace};
+    with_compiler("86/borrow_a_local", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|entry| entry.drawn));
+        audit::publish(tcx, &file, &records, good).unwrap();
+        for (name, counts) in [
+            ("print_a_local", [0, 1, 0, 2, 1]),
+            ("read_at_the_test", [0, 1, 1, 2, 2]),
+        ] {
+            let r = records.iter().find(|r| r.name == name).unwrap();
+            let proofs = r.proof.as_ref().unwrap().as_ref().unwrap();
+            assert!(proofs.iter().map(|p| p.value.drops.len()).eq(counts));
+            let block = proofs.iter().nth(1).unwrap().value.drops[0];
+            for proof in proofs.iter() {
+                assert!(proof.value.drops.iter().all(|&d| d == block));
+            }
+        }
+        // The two marks have the same words but sit on different
+        // edges. Either must still describe the end of its own book.
+        let end = "book goes out of scope. The String it owns is dropped here.";
+        for line in [9, 80] {
+            let mut page = draft();
+            let xml = roxmltree::Document::parse(&page.timeline_panel).unwrap();
+            let line = line.to_string();
+            let dot = xml
+                .descendants()
+                .find(|e| {
+                    e.attribute("data-rv-kind") == Some("dot")
+                        && e.attribute("data-rv-line") == Some(&line)
+                        && e.attribute("data-tooltip-text") == Some(end)
+                })
+                .unwrap();
+            let range = dot
+                .attribute_node("data-tooltip-text")
+                .unwrap()
+                .range_value();
+            page.timeline_panel
+                .replace_range(range, "book goes out of scope.");
+            audit::publish(tcx, &file, &records, page).unwrap_err();
+        }
+        let page = draft();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "read_at_the_test")
+            .unwrap();
+        let second = r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .nth(3)
+            .unwrap();
+        assert!(second.drops.pop().is_some());
+        let error = audit::publish(tcx, &file, &records, page).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("checking the loop in read_at_the_test"),
+            "{error:#}"
+        );
+    });
 }

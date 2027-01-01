@@ -17,6 +17,7 @@ pub(super) struct Runtime<'tcx> {
     // Indices in the private source-scope table to original blocks.
     labels: BTreeMap<usize, BasicBlock>,
     flags: BTreeSet<Local>,
+    header: Option<BasicBlock>,
 }
 
 impl<'tcx> Runtime<'tcx> {
@@ -77,8 +78,25 @@ impl<'tcx> Runtime<'tcx> {
                 _ => return Err(Error::RuntimePath),
             }
         }
+        // The cleanup pass can fold an empty header into its real
+        // successor. Locate the destination of all returning edges
+        // in the elaborated graph itself. The input has one loop.
+        let mut seen = BTreeSet::new();
+        let mut header = None;
+        for &bb in body.basic_blocks.reverse_postorder() {
+            if body[bb].is_cleanup {
+                continue;
+            }
+            seen.insert(bb);
+            for target in body[bb].terminator().successors() {
+                if seen.contains(&target) && *header.get_or_insert(target) != target {
+                    return Err(Error::RuntimePath);
+                }
+            }
+        }
         Ok(Self {
             body,
+            header,
             labels,
             flags,
         })
@@ -89,7 +107,11 @@ impl<'tcx> Runtime<'tcx> {
         original: &Body<'tcx>,
         program: &lowered::Program,
         via: &[Choice],
+        mut arrivals: usize,
     ) -> Check<VecDeque<BasicBlock>> {
+        if program.iteration.is_some() != self.header.is_some() {
+            return Err(Error::RuntimePath);
+        }
         let mut choices = via.iter();
         let mut flags = BTreeMap::new();
         let mut bb = mir::START_BLOCK;
@@ -97,8 +119,17 @@ impl<'tcx> Runtime<'tcx> {
         let mut spent = BTreeSet::new();
         let mut kept = VecDeque::new();
         loop {
+            if self.header == Some(bb) {
+                if arrivals == 0 {
+                    if choices.next().is_some() {
+                        return Err(Error::RuntimePath);
+                    }
+                    return Ok(kept);
+                }
+                arrivals -= 1;
+            }
             let block = &self.body[bb];
-            if block.is_cleanup || !seen.insert((bb, choices.len())) {
+            if block.is_cleanup || !seen.insert((bb, choices.len(), arrivals)) {
                 return Err(Error::RuntimePath);
             }
             for s in &block.statements {
@@ -126,7 +157,7 @@ impl<'tcx> Runtime<'tcx> {
                 } => *target,
                 T::Drop { place, target, .. } => {
                     let source = label().ok_or(Error::RuntimeDrop)?;
-                    if !spent.insert((source, choices.len()))
+                    if !spent.insert((source, choices.len(), arrivals))
                         || !matches!(&original[source].terminator().kind, T::Drop { place: expected, .. } if place == expected)
                     {
                         return Err(Error::RuntimeDrop);
@@ -137,14 +168,6 @@ impl<'tcx> Runtime<'tcx> {
                 T::SwitchInt { discr, targets } => {
                     let source = label().ok_or(Error::RuntimePath)?;
                     if let Some(switch) = program.switches.get(&source) {
-                        if choices.len() == 0
-                            && program
-                                .iteration
-                                .as_ref()
-                                .is_some_and(|p| switch.test == p.syntax.test)
-                        {
-                            return Ok(kept);
-                        }
                         let edge = *choices.next().ok_or(Error::RuntimePath)?;
                         switch.target(targets, edge).ok_or(Error::RuntimePath)?
                     } else {
@@ -155,7 +178,7 @@ impl<'tcx> Runtime<'tcx> {
                         targets.target_for_value(u128::from(set))
                     }
                 }
-                T::Return if choices.next().is_none() => return Ok(kept),
+                T::Return if arrivals == 0 && choices.next().is_none() => return Ok(kept),
                 _ => return Err(Error::RuntimePath),
             }
         }
