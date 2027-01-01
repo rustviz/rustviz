@@ -890,3 +890,45 @@ fn comparing_pointers_preserves_both_the_pointer_and_its_older_borrow() {
     assert!(panel("20/finding_titles")
         .contains("== receives an immutable reference. b is borrowed mutably until == returns."));
 }
+
+#[test]
+fn two_operands_can_refer_to_one_ticket_but_occupy_different_slots() {
+    let rows = checked("20/one_ticket");
+    let h = history(&rows, "main");
+    assert_eq!(
+        h["events"][8]["views"],
+        json!({"0":"Pointer","1":"Pointer"})
+    );
+    assert_eq!(
+        h["events"][13]["views"],
+        json!({"0":"Pointer","1":"SavedPointer"})
+    );
+    let name = "20/one_ticket";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/20/one_ticket.rs");
+    let p = output("page", name, &path);
+    let main = p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "main")
+        .unwrap();
+    assert_eq!(main["drawn"], true);
+    check_arrows(
+        p["timeline_panel"].as_str().unwrap(),
+        &[
+            (
+                "== borrows first immutably until it returns.",
+                "2",
+                Some("5 3"),
+                2,
+            ),
+            (
+                "< borrows first immutably until it returns.",
+                "2",
+                Some("5 3"),
+                1,
+            ),
+            ("first is copied into <.", "2", None, 1),
+        ],
+    );
+}

@@ -127,3 +127,32 @@ the two boundaries of the proof. The code that recognizes
 a particular promotion shape on this nightly and the
 choice of human words for a double reference still need
 review.
+
+## Can a program tell?
+
+Yes. Run [one_ticket](20/one_ticket.rs) with the pinned
+compiler, edition 2024. Both comparisons use `first` twice.
+The safe function `std::ptr::eq` tests the addresses of the
+two pointer slots in the comparison. In equality they are
+the same slot. In the ordering the right pointer occupies
+a different slot. The two assertions pass. Both slots
+still contain pointers to the very same Ticket.
+
+Why the extra implementation for &mut Ticket? Rustc tries
+to find the expected type of the right operand before checking
+that operand. With only the first equality implementation
+rustc makes a reborrow even for equality. Adding the second
+leaves a choice, as in core's two equality implementations
+for &A. The program's check depends on that set of choices
+and this compiler. The rule in the lesson follows the
+adjustments and actual addresses in each program.
+
+In the particular case of two shared String references
+I know of no statement a student could insert to distinguish
+the two treatments of the right variable. A comparison
+method on another type can tell. For a mutable String
+reference, even rustc can tell without a method of our
+own. In `fn same(a: &mut String) { let equal = a == a; }`
+the two slot borrows can coexist. Changing the operation
+to `a < a` asks for a mutable reborrow through a during the
+first slot borrow. Rustc rejects that change with E0502.
