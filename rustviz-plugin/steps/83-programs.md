@@ -41,3 +41,21 @@ receiver work. Predictions are for the whole file.
 
 These are particular classroom examples. Their frequencies
 cannot predict frequencies in other courses or submissions.
+## First pass
+
+All twenty ran. Eleven drew in full, as predicted. None had
+an admitted function that failed to check. The most frequent
+specific notice was comparison of text (two programs). A third
+program with a comparison of text, word_game, got the notice for
+an early return. The other specific notices were about a binding
+in a pattern, a vector literal with elements, a field supplied
+directly to println! and a loop. The general notice in menu and
+spare_label has two different causes, the reference conversion
+and the unnamed result respectively.
+
+The notice selects a verified obstacle in source order among
+those for which this version has words. It can differ from the
+first failure of the source or instruction reader. For example
+answer already needs trim and garden already reads fields in the
+test. Changing just the operation named by the notice need not
+admit the rest of such a function.
