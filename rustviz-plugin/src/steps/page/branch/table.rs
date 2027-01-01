@@ -21,13 +21,14 @@ mod position;
 mod questions;
 mod schedule;
 mod stops;
+mod storage;
 mod structure;
 #[cfg(test)]
 mod tests;
 mod view;
 use consequences::Consequences;
 use delivery::Deliveries;
-use incidence::{align, On, Row};
+use incidence::{align, conjoin, On, Row};
 pub(super) use labels::Labels;
 use marks::Marks;
 use packing::Packing;

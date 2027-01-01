@@ -155,6 +155,25 @@ on a common closing dot groups the stated consequence on the
 indicated visits. Count the total incidences of storage ends on
 those visits. The uniform `StorageAt` counts on one visit.
 
+At the [end of a pointer's storage](../steps/68-kept.md),
+`shared.at_retirement` maps a local `Retire` event to public issues
+and their active users. Include the reborrows ending there and the
+original loan of the object behind the last receipt if still required.
+A temporary awaiting installation can leave an empty list.
+Omit empty issue maps.
+
+For a common close let `V` be the visits paying for ends and `W`
+the visits with a continuing need for the selected object.
+A `StorageAt` item has both sets equal to the domain of the dot.
+With `StorageOn` the sets are equal to its mask. When the need
+extends to other visits, `StorageAcross([slot,count,V,W])` charges
+the total number of ends on `V` and speaks for `W`.
+A `StorageFor([slot,mask])` item gives additional users on precisely
+that proper subset of `W`. It pays no end. The common explanation
+includes the users supported throughout `W`. As in `StorageOn`,
+masks within facts are JSON integers. The attributes of a mark
+use hexadecimal.
+
 The checked history distinguishes `Named` from `Lifetime`.
 The latter can keep an issue via a type constraint without
 receiving its address. A missing receipt in `Lifetime` means

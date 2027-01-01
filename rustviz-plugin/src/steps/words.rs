@@ -839,6 +839,67 @@ pub enum EndCause {
     Lifetime,
 }
 
+/// On leaving an intermediate pointer, distinguish a statement
+/// about its object from an extra reason on fewer arrivals.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Survival {
+    Certain {
+        owners: Vec<Option<String>>,
+        used: bool,
+    },
+    /// The possibility concerns which value, if any, p
+    /// pointed to. A named object may be needed either way.
+    Possible(String),
+    Reason,
+}
+
+impl Survival {
+    fn explain(&self, held: &[String], waiting: &[String]) -> String {
+        let mut parts = Vec::new();
+        let subject = match self {
+            Self::Certain { owners, .. } => {
+                let what = if matches!(owners.as_slice(), [None]) {
+                    "What it pointed to".to_owned()
+                } else {
+                    let alternatives = owners
+                        .iter()
+                        .map(|x| {
+                            x.clone()
+                                .unwrap_or_else(|| "a value borrowed from the caller".into())
+                        })
+                        .collect::<Vec<_>>();
+                    disjunction(&alternatives)
+                };
+                format!("{what} stays borrowed")
+            }
+            Self::Possible(p) => format!("{p} may have pointed to a value still borrowed"),
+            Self::Reason => "Rust may still need that value".into(),
+        };
+        if held.is_empty() {
+            if *self != Self::Reason {
+                parts.push(format!("{subject}."));
+            }
+        } else if matches!(self, Self::Certain { used: true, .. }) {
+            let verb = if held.len() == 1 { "is" } else { "are" };
+            parts.push(format!(
+                "{subject}, because {} {verb} still used.",
+                conjunction(held)
+            ));
+        } else {
+            parts.push(format!("{subject} for {}.", conjunction(held)));
+        }
+        let verb = if matches!(self, Self::Certain { .. }) {
+            "still needs"
+        } else {
+            "may still need"
+        };
+        for call in waiting {
+            parts.push(format!("{call} {verb} the reference."));
+        }
+        parts.join(" ")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     Between(String, Stretch),
@@ -892,9 +953,7 @@ pub enum Claim {
     OneReturn(String),
     SelectedEnd(String),
     Survives {
-        possible: bool,
-        owners: Vec<Option<String>>,
-        lifetime: bool,
+        how: Survival,
         held: Vec<String>,
         waiting: Vec<String>,
     },
@@ -1131,7 +1190,10 @@ impl Readers {
                     let mut text =
                         format!("Rust still needs {target} for {}", conjunction(certain));
                     if let Some(names) = groups.next() {
-                        text.push_str(&format!(", and may also need it for {}", conjunction(names)));
+                        text.push_str(&format!(
+                            ", and may also need it for {}",
+                            conjunction(names)
+                        ));
                     }
                     clauses.push(text);
                 }
@@ -1586,29 +1648,7 @@ impl Claim {
                 end_of_borrow(owner,*access,why,*still,issued),
             OneReturn(call) => format!("{call} has returned. One immutable borrow ends here."),
             SelectedEnd(owner) => format!("This immutable borrow of {owner} ends here."),
-            Survives { possible, owners, lifetime, held, waiting } => {
-                let what=if matches!(owners.as_slice(),[None]){
-                    "What it pointed to".to_owned()
-                }else{
-                    disjunction(&owners.iter().map(|x|x.clone().unwrap_or_else(||"a value borrowed from the caller".into())).collect::<Vec<_>>())
-                };
-                let mut text=if *possible {
-                    if held.is_empty(){format!("{what} may stay borrowed.")}
-                    else{format!("{what} may stay borrowed for {}.",conjunction(held))}
-                }else if held.is_empty(){
-                    format!("{what} stays borrowed.")
-                }else if *lifetime {
-                    format!("{what} stays borrowed for {}.",conjunction(held))
-                }else{
-                    let verb=if held.len()==1{"is"}else{"are"};
-                    format!("{what} stays borrowed, because {} {verb} still used.",conjunction(held))
-                };
-                for call in waiting{
-                    let verb=if *possible{"may still need"}else{"still needs"};
-                    text.push_str(&format!(" {call} {verb} the reference."));
-                }
-                text
-            }
+            Survives { how, held, waiting } => how.explain(held, waiting),
             Read(x) => format!("{x} is read here."),
             Test(x) => format!("{x} is read here."),
             Mention { name, reference, pointer_moves } => {

@@ -1,4 +1,4 @@
-//! Corrupt both readings alike. Look for the particular check that
+//! Alter both readings alike. Look for the particular check that
 //! refuses the result, including evidence unused by the drawing.
 use super::*;
 use history::{Action, End, History, State};
@@ -1152,6 +1152,143 @@ fn shared_subjects_and_certain_readers_have_their_own_witnesses() {
             ),
             ("left or right stays borrowed", "left stays borrowed"),
             ("reference to red or blue.", "reference to blue or red."),
+        ],
+    );
+}
+
+#[test]
+fn the_original_issue_can_survive_without_any_payment_on_the_pointer() {
+    use history::Holder;
+    // Require both the compiler reader and the page reader to
+    // reject the same change, including at a close without an end.
+    refused(
+        "68/on_leaving",
+        "vary",
+        |v, h| {
+            if v == 3 {
+                let across = h.shared.at_retirement.remove(&15).unwrap();
+                assert_eq!(across.len(), 1);
+                assert_eq!(across[&6].len(), 2);
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+    refused(
+        "68/on_leaving",
+        "mixed",
+        |v, h| {
+            if v == 1 {
+                let users = h
+                    .shared
+                    .at_retirement
+                    .get_mut(&13)
+                    .unwrap()
+                    .get_mut(&5)
+                    .unwrap();
+                assert!(matches!(users[1], Holder::Lifetime { slot: 4, .. }));
+                users[1] = Holder::Named {
+                    slot: 4,
+                    receipt: 12,
+                };
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+    refused(
+        "68/closing",
+        "sibling",
+        |v, h| {
+            if v == 0 {
+                let users = h
+                    .shared
+                    .at_retirement
+                    .get_mut(&13)
+                    .unwrap()
+                    .get_mut(&3)
+                    .unwrap();
+                assert!(matches!(users.remove(0), Holder::Named { slot: 3, .. }));
+            }
+            None
+        },
+        "wrong demands at storage death",
+    );
+}
+
+#[test]
+fn closing_words_keep_their_own_subject_qualifier_and_links() {
+    refuse_phrases(
+        "17/surviving",
+        &[
+            (
+                "text stays borrowed, because first and last are still used.",
+                "text stays borrowed, because last is still used.",
+            ),
+            (
+                "[2,3,4,5,6],&quot;fact&quot;:{&quot;Storage&quot;:[0,1]",
+                "[2,4,5,6],&quot;fact&quot;:{&quot;Storage&quot;:[0,1]",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/on_leaving",
+        &[
+            (
+                "a stays borrowed for x and y.",
+                "a may stay borrowed for x and y.",
+            ),
+            (
+                "a stays borrowed for x and y.",
+                "a stays borrowed, because x and y are still used.",
+            ),
+            (
+                "StorageAcross&quot;:[6,4,7,15]",
+                "StorageAcross&quot;:[6,4,15,7]",
+            ),
+            (
+                "StorageAcross&quot;:[6,4,7,15]",
+                "StorageAcross&quot;:[6,4,7,7]",
+            ),
+            ("StorageAcross&quot;:[6,4,7,15]", "StorageOn&quot;:[6,4,7]"),
+            ("StorageOn&quot;:[5,3,3]", "StorageOn&quot;:[5,2,3]"),
+            (
+                "[2,3,4,5,6,7],&quot;fact&quot;:{&quot;StorageAcross",
+                "[2,3,4,5,6],&quot;fact&quot;:{&quot;StorageAcross",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/closing",
+        &[
+            (
+                "Rust may still need that value for left.",
+                "Rust still needs that value for left.",
+            ),
+            (
+                "Rust may still need that value for left.",
+                "Rust may still need a for left.",
+            ),
+            (
+                "p may have pointed to a value still borrowed for left and x.",
+                "a may stay borrowed for left and x.",
+            ),
+            (
+                "read still needs the reference.",
+                "read may still need the reference.",
+            ),
+            ("[[45,34,35]]", "[[45,21,22]]"),
+            (
+                "a stays borrowed for x.",
+                "a stays borrowed, because x is still used.",
+            ),
+            ("b stays borrowed.", "b stays borrowed for x."),
+            ("StorageFor&quot;:[6,2]", "StorageFor&quot;:[6,1]"),
+            ("StorageFor&quot;:[5,1]", "StorageAt&quot;:[5,1]"),
+            (
+                "[2,6,7],&quot;fact&quot;:{&quot;StorageFor",
+                "[5,6,7],&quot;fact&quot;:{&quot;StorageFor",
+            ),
         ],
     );
 }

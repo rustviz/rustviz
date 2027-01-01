@@ -126,6 +126,40 @@ impl<T> On<T> {
     }
 }
 
+/// One verb applies to exactly these subjects. Callers provide
+/// one entry per declaration or call in the desired reading order.
+/// A projection can delete or identify classes by restricting
+/// their visits, never simply by forgetting the visits.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Group<M, T> {
+    pub mode: M,
+    pub support: Ways,
+    pub names: Vec<T>,
+}
+
+pub(super) fn conjoin<M: Copy + Ord, T>(
+    terms: impl IntoIterator<Item = (M, Ways, T)>,
+) -> Vec<Group<M, T>> {
+    let mut indices = BTreeMap::new();
+    let mut out = Vec::new();
+    for (mode, support, name) in terms {
+        if support == 0 {
+            continue;
+        }
+        let i = *indices.entry((mode, support)).or_insert_with(|| {
+            let i = out.len();
+            out.push(Group {
+                mode,
+                support,
+                names: vec![],
+            });
+            i
+        });
+        out[i].names.push(name);
+    }
+    out
+}
+
 /// Extend the consecutive pairs of all rows to a single order.
 /// The first appearance of a key, in written arm order, breaks
 /// ties. Extra edges between the same two positions are harmless.

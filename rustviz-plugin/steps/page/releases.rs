@@ -187,9 +187,8 @@ fn a_direct_payment_does_not_disappear_from_the_shared_order() {
             assert_eq!(m.attribute("data-rv-to-label"), Some(name));
             assert_eq!(support(m), visits);
         }
-        let mut direct = marks(&d, "arrow").filter(|&m| {
-            at(m, line, "a") && m.attribute("data-rv-event") == Some("borrow")
-        });
+        let mut direct = marks(&d, "arrow")
+            .filter(|&m| at(m, line, "a") && m.attribute("data-rv-event") == Some("borrow"));
         let paid = direct.next().unwrap();
         assert!(direct.next().is_none());
         assert_eq!(support(paid), 3);

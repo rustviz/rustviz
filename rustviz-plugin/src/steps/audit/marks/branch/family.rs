@@ -6,6 +6,7 @@ mod gaps;
 pub(in crate::steps::audit::marks) use gaps::Gap;
 mod payments;
 mod remaining;
+mod storage;
 use super::*;
 use crate::steps::{
     answer::Permissions,
@@ -93,7 +94,7 @@ impl Dot {
     ) -> Result<(usize, Vec<Sentence>)> {
         let mut before = None;
         let mut last_field: Option<Option<Sentence>> = None;
-        let mut storage = Vec::<(Ways, Sentence)>::new();
+        let mut storage = Vec::<(usize, Sentence)>::new();
         let mut main: Option<(usize, Sentence)> = None;
         let mut exits = Losses::default();
         for &(v, i) in &self.changes {
@@ -105,7 +106,7 @@ impl Dot {
                     .next_if(|w| matches!(w.fact, Fact::Storage(..)))
                     .map(|w| w.printed(&visit.history));
                 if let Some(w) = remains {
-                    storage.push((1 << v, w));
+                    storage.push((v, w));
                 }
             }
             let word = visit.caption(s, iter.next().context("empty change")?)?;
@@ -214,7 +215,7 @@ impl Dot {
             };
             word.claim = Claim::Leaves(b.label.clone(), b.ty.clone(), why);
             let mut wording = vec![exits.link(word)];
-            wording.extend(payments::survivors(s, self.ways, storage)?);
+            wording.extend(storage::survivors(f, s, self.ways, &storage, visits)?);
             wording
         } else if let Some(mut old) = before {
             let b = f.bindings.get(s).context("replacing an unnamed result")?;

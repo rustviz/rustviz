@@ -522,6 +522,9 @@ borrow of `a` for the first argument has no arrow back?
 In [all](rustviz-plugin/steps/68/reserving.rs), which of
 `p` and `q` [still needs](rustviz-plugin/steps/68-sentences.md)
 `a` when `push` reserves its mutable borrow?
+In [mixed](rustviz-plugin/steps/68/on_leaving.rs), `p`
+goes out of scope. Why does `a` [stay borrowed for both
+names](rustviz-plugin/steps/68-kept.md) even when `y` points to `b`?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

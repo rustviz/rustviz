@@ -204,7 +204,15 @@ impl<'a> Ink<'a> {
             .items
             .iter()
             .rev()
-            .find(|i| !matches!(i.fact, Fact::StorageAt(..) | Fact::StorageOn(..)))
+            .find(|i| {
+                !matches!(
+                    i.fact,
+                    Fact::StorageAt(..)
+                        | Fact::StorageOn(..)
+                        | Fact::StorageAcross(..)
+                        | Fact::StorageFor(..)
+                )
+            })
             .context("missing dot occurrence")?
             .fact;
         let (group, crossing, track) = if fact.branch_end() {

@@ -20,6 +20,7 @@ struct Drafts {
 }
 
 struct Page<'t, 'h> {
+    f: &'t Function,
     table: &'t Table<'h>,
     drafts: Drafts,
     code: BTreeSet<(usize, Ways)>,
@@ -79,6 +80,7 @@ impl Table<'_> {
         }
         let mut b = common.context("no arrivals")?;
         let mut page = Page {
+            f,
             table: self,
             strokes: vec![vec![None; b.columns.len()]; walks.len()],
             drafts,
@@ -87,7 +89,7 @@ impl Table<'_> {
             legs: BTreeMap::new(),
         };
         let all = self.rows().fold(0, |v, (r, _)| v | r.bit());
-        let mut root = page.trail(&self.structure.main, all, f, file)?;
+        let mut root = page.trail(&self.structure.main, all, file)?;
         root.control(&self.labels, b.columns.len(), false);
         ensure!(
             page.drafts.points.is_empty(),
@@ -155,7 +157,8 @@ impl Page<'_, '_> {
         }
     }
 
-    fn trail(&mut self, dates: &[Date], ways: Ways, f: &Function, file: &File) -> Result<Trail> {
+    fn trail(&mut self, dates: &[Date], ways: Ways, file: &File) -> Result<Trail> {
+        let f = self.f;
         let t = self.table;
         let mut out = Trail {
             ways,
@@ -181,7 +184,7 @@ impl Page<'_, '_> {
                     let mut split = BTreeSet::new();
                     for (i, &start) in t.structure.forks[&span].entrances.iter().enumerate() {
                         let arm =
-                            self.trail(&t.structure.arms[&(span, i)], t.crossing(start), f, file)?;
+                            self.trail(&t.structure.arms[&(span, i)], t.crossing(start), file)?;
                         self.body_rows(file, &fork.arms[i], arm.ways);
                         let (claim, token) = entrance(file, &fork, i);
                         self.legs.insert(

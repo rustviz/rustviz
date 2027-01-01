@@ -43,6 +43,11 @@ pub(super) enum Fact {
     /// On a forked page each local run belongs to one closing column.
     StorageAt(Slot, usize),
     StorageOn(Slot, usize, u64),
+    /// A run on fewer arrivals than the surviving restriction.
+    StorageAcross(Slot, usize, u64, u64),
+    /// A subset of the payment with its own readers. Does not
+    /// count any of the same ends a second time.
+    StorageFor(Slot, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -174,7 +179,11 @@ impl Dot {
         // At a pointer's storage death an additional item can describe
         // a surviving loan. It belongs to that same scope exit.
         match self.words.last().unwrap().fact {
-            Fact::Storage(..) | Fact::StorageAt(..) | Fact::StorageOn(..) => self.words[0].fact,
+            Fact::Storage(..)
+            | Fact::StorageAt(..)
+            | Fact::StorageOn(..)
+            | Fact::StorageAcross(..)
+            | Fact::StorageFor(..) => self.words[0].fact,
             payment => payment,
         }
     }

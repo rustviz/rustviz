@@ -128,6 +128,8 @@ impl<'a> Facts<'a> {
                     "wrong needs at dispatch"
                 } else if got.at_reservation != shared.at_reservation {
                     "incomplete group of readers at reservation"
+                } else if got.at_retirement != shared.at_retirement {
+                    "wrong demands at storage death"
                 } else if got.caller_bound != shared.caller_bound {
                     "wrong lifetime bound on a replacement"
                 } else if got.contents != shared.contents {
@@ -228,6 +230,7 @@ impl<'a> Basis<'a> {
         } = self.coverage(&sources, &turns, &later, &all)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
+        let at_retirement = self.retirements(&sources, &turns, &ends, &keepers)?;
         let carried = later
             .iter()
             .filter_map(|(&id, edge)| {
@@ -273,6 +276,7 @@ impl<'a> Basis<'a> {
                     carried,
                     arguments,
                     at_reservation,
+                    at_retirement,
                     contents,
                     writable,
                 },

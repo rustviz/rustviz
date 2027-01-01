@@ -222,7 +222,8 @@ fn continuations(t: &Table<'_>, r: Row) {
     }
     assert!(pending.is_empty());
     for (&(at, s), ends) in &t.consequences.storage {
-        if let Some(survives) = ends.get(r) {
+        retirement(t, r, s, ends);
+        if let Some(survives) = ends.runs.get(r) {
             assert!(t.structure.closes[&at].contains(&s));
             for &i in &survives.issues {
                 assert!(storage.remove(&(s, i)));
@@ -248,4 +249,78 @@ fn continuations(t: &Table<'_>, r: Row) {
         }
     }
     assert!(readers.is_empty());
+}
+
+// The payment domain can be smaller than the object domain.
+// Project the latter and the full relation from user to issues.
+pub(super) fn retirement(t: &Table<'_>, r: Row, s: Slot, ends: &storage::Retirement) {
+    use crate::steps::words::KeptBy;
+    use history::Holder;
+    let h = t.history(r);
+    let actual = h
+        .shared
+        .at_retirement
+        .range(t.arrivals[r.0].first..)
+        .find(|&(&k, _)| matches!(h.events[k].action, Action::Retire{slot} if slot==s));
+    let o = ends.objects.get(r);
+    let mut users = ends
+        .needed
+        .iter()
+        .filter_map(|(k, ds)| ds.get(r).map(|d| (*k, d.issues.clone())))
+        .collect::<BTreeMap<_, _>>();
+    if let Some((_, reasons)) = actual {
+        let obj = o.unwrap();
+        assert!(obj.sources.keys().eq(reasons.keys()));
+        for (&k, ds) in reasons {
+            let mut i = k;
+            while let Some(p) = h.shared.loans[&i].parent {
+                i = p;
+            }
+            let loan = &h.shared.loans[&i];
+            assert_eq!(loan.owner, obj.place);
+            let owner = match h.shared.references.get(&loan.receipt) {
+                Some(reference) => {
+                    let history::Origin::Parameter(s) = reference.origin else {
+                        panic!()
+                    };
+                    s
+                }
+                None => loan.owner,
+            };
+            assert_eq!(owner, obj.owner);
+            let Action::Borrow { source, .. } = h.events[k].action else {
+                panic!()
+            };
+            assert_eq!(obj.sources[&k], source.token);
+            let names = ds
+                .iter()
+                .map(|d| match *d {
+                    Holder::Named { slot, .. }
+                    | Holder::Lifetime {
+                        slot,
+                        argument: None,
+                        ..
+                    }
+                    | Holder::Parameter { slot } => KeptBy::Name(slot),
+                    Holder::Argument { call, .. }
+                    | Holder::Lifetime {
+                        argument: Some((_, call)),
+                        ..
+                    } => {
+                        let Action::Call { path, .. } = h.events[call].action else {
+                            panic!()
+                        };
+                        KeptBy::Call(path.start)
+                    }
+                    _ => panic!(),
+                })
+                .collect::<BTreeSet<_>>();
+            for name in names {
+                assert!(users.get_mut(&name).unwrap().remove(&k));
+            }
+        }
+    } else {
+        assert!(o.is_none());
+    }
+    assert!(users.values().all(BTreeSet::is_empty));
 }

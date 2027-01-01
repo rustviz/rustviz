@@ -206,58 +206,12 @@ impl<'a> View<'a> {
 
     // Storage and the names which survive it share one dot.
     // The number of actual expiries still belongs to this row.
-    pub fn storage(
-        self,
-        f: &Function,
-        slot: Slot,
-        calls: &BTreeMap<Id, (String, Site)>,
-    ) -> Option<super::super::Word> {
-        use super::super::{Claim, Fact, Word};
-        let d = self.table.structure.closing[&slot];
-        let remains = self
-            .table
-            .consequences
-            .storage
-            .get(&(d, slot))?
-            .get(self.row)?;
-        let base = &f.bindings[remains.owner];
-        let owner = (!base.ty.is_mutable_reference()).then(|| base.label.clone());
-        let held = remains
-            .held
-            .keys()
-            .map(|&s| f.bindings[s].label.clone())
-            .collect();
-        let waiting = remains
-            .pending
-            .iter()
-            .map(|&date| calls[&self.event(date)].0.clone())
-            .collect();
-        let claim = Claim::Survives {
-            possible: false,
-            owners: vec![owner],
-            lifetime: remains.held.values().any(|&used| !used),
-            held,
-            waiting,
-        };
-        let first = self.until()[remains.issues.first().unwrap()];
-        let mut w = Word::new(
-            Fact::Storage(first, remains.issues.len()),
-            claim,
-            base.token,
-        );
-        for &k in &remains.issues {
-            let Action::Borrow { source, .. } = self.history().events[k].action else {
-                unreachable!()
-            };
-            w = w.also(source.token);
-        }
-        for &s in remains.held.keys() {
-            w = w.also(f.bindings[s].token);
-        }
-        for &date in &remains.pending {
-            w = w.also(calls[&self.event(date)].1);
-        }
-        Some(w)
+    pub fn storage(self, f: &Function, slot: Slot) -> Option<super::super::Word> {
+        let at = self.table.structure.closing[&slot];
+        let runs = self.table.consequences.storage.get(&(at, slot))?;
+        let mut words = runs.words(self.table, f, slot, Some(self.row));
+        assert!(words.len() <= 1);
+        words.pop()
     }
 
     pub fn next(self, id: Id, slots: impl Iterator<Item = Slot>) -> (NextValue, Option<Site>) {

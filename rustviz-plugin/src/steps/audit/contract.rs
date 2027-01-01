@@ -200,6 +200,7 @@ pub(super) struct FreeSign {
 
 #[derive(Default)]
 pub(super) struct Contract {
+    pub after: BTreeMap<Slot, loans::After>,
     pub columns: Vec<Column>,
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,

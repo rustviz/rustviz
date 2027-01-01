@@ -135,6 +135,68 @@ impl Basis<'_> {
         Ok(gaps)
     }
 
+    // Stop at the death of each local pointer. Work from the
+    // last installation and independent coverage, including the
+    // first issue even if no reborrow expires at that position.
+    pub(super) fn retirements(
+        &self,
+        s: &Sources,
+        turns: &[history::Turn],
+        ends: &[LoanEnd],
+        keepers: &[Need],
+    ) -> Result<BTreeMap<Id, history::AcrossStorage>> {
+        let mut observations = BTreeMap::new();
+        for (&slot, &at) in s.retired.range(self.f.parameters..) {
+            let head = s.changes[slot].iter().rev().find_map(|&(_, state)| {
+                if let State::Full(id) = state {
+                    Some(id)
+                } else {
+                    None
+                }
+            });
+            let object = head.and_then(|id| s.obligations(&s.references[&id]).first().copied());
+            let mut on = history::AcrossStorage::new();
+            for end in ends {
+                let issue = end.issue;
+                if issue < at
+                    && end.at(turns) >= family::operation(at)
+                    && (s.loans[&issue].owner == slot || Some(issue) == object)
+                {
+                    on.insert(issue, Vec::new());
+                }
+            }
+            if on.is_empty() {
+                continue;
+            }
+            for &Need {
+                from,
+                until,
+                demand,
+            } in keepers
+            {
+                let Some(list) = on.get_mut(&demand.issue) else {
+                    continue;
+                };
+                if from < at && until >= family::operation(at) {
+                    match demand.by {
+                        Holder::Named { receipt, .. }
+                        | Holder::Lifetime {
+                            receipt: Some(receipt),
+                            argument: None,
+                            ..
+                        } if receipt > at => continue,
+                        _ => list.push(demand.by),
+                    }
+                }
+            }
+            ensure!(
+                observations.insert(at, on).is_none(),
+                "two pointer retirements at one event"
+            );
+        }
+        Ok(observations)
+    }
+
     // Two backwards questions. Which *loans* still have an end
     // after the reservation? Which earlier *receipts* still have
     // a use? A copied address can change only the second answer.

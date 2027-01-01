@@ -411,6 +411,10 @@ fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
 
+/// Public issues crossing a pointer's storage boundary. A value
+/// pending installation has no name yet and can leave a list empty.
+pub(super) type AcrossStorage = std::collections::BTreeMap<Id, Vec<Holder>>;
+
 /// Receipts, loans and ends have independent identities. Each
 /// installation begins a new receipt. Each issue has exactly one
 /// end on each ordinary walk that visits its generation.
@@ -444,6 +448,10 @@ pub(super) struct Shared {
     /// including a requirement carried just by a lifetime.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub at_reservation: std::collections::BTreeMap<Id, Vec<Demand>>,
+    /// At each local retirement, reborrows paid here and the original
+    /// loan of the object if still required. One list per issue.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub at_retirement: std::collections::BTreeMap<Id, AcrossStorage>,
     /// Dereferences, and ordinary uses whose contents no longer
     /// follow just from the slot receipt. A Store observes the old
     /// contents and starts a new version on normal completion.
@@ -531,6 +539,7 @@ impl Shared {
             && self.carried.is_empty()
             && self.arguments.is_empty()
             && self.at_reservation.is_empty()
+            && self.at_retirement.is_empty()
             && self.contents.is_empty()
             && self.writable.is_empty()
     }

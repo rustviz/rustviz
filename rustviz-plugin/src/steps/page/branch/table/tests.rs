@@ -77,6 +77,9 @@ fn no_arrival_chooses_the_page_for_another() {
         "68/separate_needs",
         "68/teams",
         "68/repeated_borrow",
+        "68/on_leaving",
+        "68/closing",
+        "17/surviving",
     ] {
         let mut count = 0;
         inspect(source, |_, _| count += 1);
@@ -145,7 +148,7 @@ fn each_part_of_a_sentence_has_its_own_arrivals() {
         assert_eq!(clauses.len(), 2);
         let read = clauses
             .iter()
-            .find(|c| c.access.kind == history::BorrowKind::Shared)
+            .find(|c| c.mode.kind == history::BorrowKind::Shared)
             .unwrap();
         assert_eq!(read.support, 1);
         assert_eq!(read.names.len(), 2);
@@ -380,4 +383,45 @@ fn a_shortened_return_still_orders_its_neighbours() {
         assert_eq!(c.dots, if r.name == "last" { 3 } else { 0 });
     });
     assert_eq!(seen, 2);
+}
+
+#[test]
+fn at_a_new_entry_a_prefix_issue_can_have_users_without_a_new_payment() {
+    with_compiler("68/on_leaving", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "vary").unwrap();
+        let f = record.written.as_ref().ok().unwrap();
+        let paths = record.values.as_ref().unwrap().as_ref().unwrap();
+        let arrivals = paths
+            .iter()
+            .enumerate()
+            .map(|(entry, p)| Arrival {
+                entry,
+                history: &p.value,
+                first: *p.value.shared.at_retirement.keys().next().unwrap(),
+            })
+            .collect();
+        let t = Table::new(&file, f, arrivals).unwrap();
+        assert_eq!(t.consequences.storage.len(), 1);
+        let (&(date, slot), retirement) = t.consequences.storage.first_key_value().unwrap();
+        assert_eq!(t.crossing(date), 15);
+        assert_eq!(retirement.objects.ways, 15);
+        assert_eq!(retirement.runs.ways, 7);
+        assert_eq!(retirement.needed.len(), 2);
+        for column in retirement.needed.values() {
+            assert_eq!(column.ways, 15);
+            assert!(!column.get(Row(3)).unwrap().value);
+        }
+        for (r, a) in t.rows() {
+            projection::retirement(&t, r, slot, retirement);
+            assert!(retirement
+                .objects
+                .get(r)
+                .unwrap()
+                .sources
+                .keys()
+                .all(|&i| i < a.first));
+        }
+    })
 }

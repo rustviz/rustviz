@@ -232,10 +232,19 @@ impl Page<'_, '_> {
         let mut words = vec![word];
         if let Some(items) = t.consequences.storage.get(&(at, slot)) {
             ensure!(
-                items.ways == ds.supporting(|_, d| d.words.len() > 1),
+                items.runs.ways == ds.supporting(|_, d| d.words.len() > 1),
                 "missing surviving demand"
             );
-            words.extend(storage(slot, ways, items, ds)?);
+            for (r, run) in items.runs.iter() {
+                let d = ds.get(r).context("missing departure")?;
+                ensure!(
+                    d.words.len() == 2
+                        && matches!(d.words[1].claim, Claim::Survives { .. })
+                        && d.words[1].fact == Fact::StorageAt(slot, run.issues.len()),
+                    "unpaid storage"
+                );
+            }
+            words.extend(items.words(t, self.f, slot, None));
         } else {
             ensure!(
                 ds.iter().all(|(_, d)| d.words.len() == 1),
@@ -244,92 +253,6 @@ impl Page<'_, '_> {
         }
         Ok(words)
     }
-}
-
-// Merge the statement about a surviving address only on
-// agreement about its actual holders and waiting calls.
-fn storage(
-    slot: Slot,
-    ways: Ways,
-    items: &On<consequences::Survivors>,
-    ds: &On<Dot>,
-) -> Result<Vec<Word>> {
-    let mut groups = BTreeMap::new();
-    for (r, remains) in items.iter() {
-        let w = &ds.get(r).context("missing departure")?.words[1];
-        let Claim::Survives { held, waiting, .. } = &w.claim else {
-            bail!("missing storage reason")
-        };
-        ensure!(
-            w.fact == Fact::StorageAt(slot, remains.issues.len()),
-            "unpaid storage"
-        );
-        let group = groups.entry((held, waiting)).or_insert_with(On::default);
-        group.put(r, w)?;
-    }
-    let mut ordered = vec![];
-    for ((held, waiting), g) in groups {
-        let mut total = 0;
-        let mut origins = BTreeMap::new();
-        let mut lifetime = false;
-        let mut pieces = vec![];
-        for (r, w) in g.iter() {
-            let Fact::StorageAt(_, n) = w.fact else {
-                unreachable!()
-            };
-            let Claim::Survives {
-                owners: local,
-                lifetime: need,
-                ..
-            } = &w.claim
-            else {
-                unreachable!()
-            };
-            total += n;
-            lifetime |= need;
-            let [root] = local.as_slice() else {
-                bail!("different roots on one arrival")
-            };
-            let slot = items.get(r).context("missing restriction")?.owner;
-            ensure!(
-                *origins.entry(slot).or_insert(root) == root,
-                "different roots for one declaration"
-            );
-            for &s in &w.pieces {
-                if !pieces.contains(&s) {
-                    pieces.push(s);
-                }
-            }
-        }
-        let mut owners = Vec::new();
-        for root in origins.into_values() {
-            // The generic wording for incoming borrows occurs once.
-            if !owners.contains(root) {
-                owners.push(root.clone());
-            }
-        }
-        let possible = g.ways != ways;
-        let fact = g
-            .unanimous(|_, w| (!possible).then_some(w.fact))
-            .unwrap_or(Fact::StorageOn(slot, total, g.ways));
-        let claim = Claim::Survives {
-            owners,
-            lifetime,
-            held: held.clone(),
-            waiting: waiting.clone(),
-            possible,
-        };
-        ordered.push((
-            g.ways.trailing_zeros(),
-            Word {
-                fact,
-                claim,
-                pieces,
-            },
-        ));
-    }
-    ordered.sort_by_key(|(index, _)| *index);
-    Ok(ordered.into_iter().map(|(_, w)| w).collect())
 }
 
 impl Page<'_, '_> {

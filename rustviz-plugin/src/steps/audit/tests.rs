@@ -2369,8 +2369,12 @@ fn a_pointer_close_can_end_a_different_loan_from_its_childs_last_use() {
                 "s stays borrowed, because r is still used",
             ),
             (
+                "text stays borrowed, because first and last are still used",
+                "first stays borrowed, because first and last are still used",
+            ),
+            (
+                "text stays borrowed, because first and last are still used",
                 "text stays borrowed, because last is still used",
-                "first stays borrowed, because last is still used",
             ),
             (
                 "x stays borrowed, because a and b are still used",

@@ -6,7 +6,7 @@ use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, EndCause, Exit,
     Ground, Hidden, Join, KeptBy, Line, Need, NextValue, Pointee, Product, ReadFor, Referent,
-    Remaining, Restriction, Supply, To, WriteFrom,
+    Remaining, Restriction, Supply, Survival, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -1492,48 +1492,53 @@ impl Reader<'_> {
             SelectedEnd(owner) => {
                 self.take(format!("This immutable borrow of {owner} ends here"))?
             }
-            Survives {
-                possible,
-                owners,
-                lifetime,
-                held,
-                waiting,
-            } => {
-                if matches!(owners.as_slice(), [None]) {
-                    self.take("What it pointed to")?;
-                } else {
-                    let mut alternatives = Vec::new();
-                    for name in owners {
-                        alternatives.push(match name {
-                            Some(n) => n.clone(),
-                            None => "a value borrowed from the caller".to_owned(),
-                        });
+            Survives { how, held, waiting } => {
+                let object = *how != Survival::Reason || !held.is_empty();
+                ensure!(object || !waiting.is_empty(), "empty survival");
+                match how {
+                    Survival::Certain { owners, .. } => {
+                        ensure!(!owners.is_empty(), "no subject");
+                        if matches!(owners.as_slice(), [None]) {
+                            self.take("What it pointed to")?;
+                        } else {
+                            let mut alternatives = Vec::new();
+                            for name in owners {
+                                alternatives.push(match name {
+                                    Some(n) => n.clone(),
+                                    None => "a value borrowed from the caller".to_owned(),
+                                });
+                            }
+                            self.alternatives(&alternatives)?;
+                        }
+                        self.take(" stays borrowed")?;
                     }
-                    self.alternatives(&alternatives)?;
+                    Survival::Possible(pointer) => {
+                        self.take(pointer)?;
+                        self.take(" may have pointed to a value still borrowed")?;
+                    }
+                    Survival::Reason if object => self.take("Rust may still need that value")?,
+                    Survival::Reason => {}
                 }
-                self.take(if *possible {
-                    " may stay borrowed"
-                } else {
-                    " stays borrowed"
-                })?;
                 if !held.is_empty() {
-                    if *possible || *lifetime {
-                        self.take(" for ")?;
-                        self.list(held)?;
-                    } else {
+                    if matches!(how, Survival::Certain { used: true, .. }) {
                         self.take(", because ")?;
                         self.list(held)?;
                         self.take(if held.len() == 1 { " is" } else { " are" })?;
                         self.take(" still used")?;
+                    } else {
+                        self.take(" for ")?;
+                        self.list(held)?;
                     }
                 }
-                for call in waiting {
-                    self.take(". ")?;
+                for (i, call) in waiting.iter().enumerate() {
+                    if object || i != 0 {
+                        self.take(". ")?;
+                    }
                     self.take(call)?;
-                    self.take(if *possible {
-                        " may still need"
-                    } else {
+                    self.take(if matches!(how, Survival::Certain { .. }) {
                         " still needs"
+                    } else {
+                        " may still need"
                     })?;
                     self.take(" the reference")?;
                 }

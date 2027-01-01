@@ -371,6 +371,27 @@ fn accounting(
                 assert!(entry.full && !entry.exclusive);
             }
         }
+        "on_leaving" => {
+            for row in [9, 20, 36, 47, 58, 69, 80] {
+                assert!(!gap(r, "a", row));
+                assert!(gap(r, "x", row) && gap(r, "y", row));
+            }
+            assert!(gap(r, "a", 70));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("a stays borrowed for x and y."));
+        }
+        "closing" => {
+            for row in [8, 26, 41, 76, 91, 106] {
+                assert!(!gap(r, "a", row));
+                assert!(gap(r, "x", row));
+            }
+            assert!(!gap(r, "a", 107));
+            assert!(gap(r, "a", 108));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("p may have pointed to a value still borrowed for left and x."));
+        }
         "same_line" => {
             assert!(gap(r, "score", 6) && !gap(r, "score", 8));
             assert!(gap(r, "p", 16) && !gap(r, "p", 18));
@@ -1973,6 +1994,16 @@ fn moves_and_omissions_reach_the_library() {
             "reserving",
             include_str!("../../rustviz-plugin/steps/68/reserving.rs"),
             (5, 0, 0),
+        ),
+        (
+            "on_leaving",
+            include_str!("../../rustviz-plugin/steps/68/on_leaving.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "closing",
+            include_str!("../../rustviz-plugin/steps/68/closing.rs"),
+            (11, 0, 0),
         ),
         (
             "same_line",

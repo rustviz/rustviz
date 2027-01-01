@@ -34,6 +34,8 @@ pub(super) enum Fact {
     Storage(Id, usize),
     StorageAt(Slot, usize),
     StorageOn(Slot, usize, u64),
+    StorageAcross(Slot, usize, u64, u64),
+    StorageFor(Slot, u64),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),

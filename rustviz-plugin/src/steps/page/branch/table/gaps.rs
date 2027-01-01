@@ -119,7 +119,7 @@ impl Table<'_> {
                     })
                     .collect();
                 Restriction {
-                    access: c.access,
+                    access: c.mode,
                     possible: c.support != ways,
                     holders,
                 }

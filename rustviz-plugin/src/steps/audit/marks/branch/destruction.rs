@@ -155,10 +155,24 @@ pub(super) fn check(
             })
             .collect::<Vec<_>>();
         let mut charged = 0;
+        let mut required = 0;
+        let mut reasons = BTreeSet::new();
         for item in &caption.items[1..] {
-            let (slot, n, ways) = match item.fact {
-                Fact::StorageAt(slot, n) => (slot, n, dot.ways),
-                Fact::StorageOn(slot, n, w) => (slot, n, w),
+            if let Fact::StorageFor(slot, on) = item.fact {
+                ensure!(
+                    slot == s
+                        && on != 0
+                        && on != required
+                        && on & !required == 0
+                        && reasons.insert(on),
+                    "repeated or unsupported reader at storage death"
+                );
+                continue;
+            }
+            let (slot, n, ways, support) = match item.fact {
+                Fact::StorageAt(slot, n) => (slot, n, dot.ways, dot.ways),
+                Fact::StorageOn(slot, n, w) => (slot, n, w, w),
+                Fact::StorageAcross(slot, n, w, on) if w != on => (slot, n, w, on),
                 _ => bail!("additional end claim"),
             };
             ensure!(
@@ -167,8 +181,9 @@ pub(super) fn check(
                     && slot == s
                     && n != 0
                     && ways != 0
-                    && ways & !dot.ways == 0
-                    && charged & ways == 0,
+                    && ways & !support == 0
+                    && support & !dot.ways == 0
+                    && charged == 0,
                 "wrong storage loss"
             );
             let runs = due
@@ -188,6 +203,13 @@ pub(super) fn check(
                 );
             }
             charged |= ways;
+            required = support;
+            for &(v, _) in &dot.changes {
+                ensure!(
+                    visits[v].c.after.contains_key(&s) == (required & (1 << v) != 0),
+                    "wrong visits with a continuing restriction"
+                );
+            }
         }
         ensure!(
             charged == due.iter().fold(0, |m, x| m | x.0),

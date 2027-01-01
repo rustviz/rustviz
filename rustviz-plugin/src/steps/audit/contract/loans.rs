@@ -4,11 +4,14 @@
 mod conflicts;
 pub(in crate::steps::audit) use conflicts::extension;
 mod order;
+mod storage;
 use super::*;
 use crate::steps::words::{
-    Alternative, BorrowedPlace, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers, Remaining,
+    Alternative, BorrowedPlace, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers,
+    Remaining, Survival,
 };
 pub(in crate::steps::audit) use order::corresponding;
+pub(in crate::steps::audit) use storage::After;
 
 struct Loans<'a> {
     h: &'a Facts<'a>,
@@ -321,87 +324,6 @@ impl Loans<'_> {
     // Storage kills do not restore a permission on a later line.
     // Charge a whole run to the one close at this brace. Derive
     // surviving names from actual uses of the installed receipts.
-    fn storage(&self, c: &Contract) -> Result<BTreeMap<Slot, Sentence>> {
-        let (h, f) = (self.h, self.f);
-        let mut runs = BTreeMap::<Slot, Vec<Id>>::new();
-        for (id, end) in h.shared.ends.iter().enumerate() {
-            if let Some(Holder::Storage { slot, .. }) = end.last().map(|u| u.by) {
-                runs.entry(slot).or_default().push(id)
-            }
-        }
-        let mut out = BTreeMap::new();
-        if runs.is_empty() {
-            return Ok(out);
-        }
-        for (s, ids) in runs {
-            let first = ids[0];
-            let at = h.shared.ends[first]
-                .last()
-                .context("missing storage end")?
-                .after;
-            let mut roots = BTreeSet::new();
-            let mut links = vec![];
-            let mut names = BTreeSet::new();
-            let mut calls = BTreeSet::new();
-            let mut lifetime = false;
-            for (offset, &id) in ids.iter().enumerate() {
-                let end = &h.shared.ends[id];
-                ensure!(
-                    id == first + offset && completion(h, end) == (at, usize::MAX),
-                    "split storage ends"
-                );
-                let Action::Borrow { source, .. } = h.events[end.issue].action else {
-                    bail!("no issue")
-                };
-                links.push(source.token);
-                for (&(call, issue), inputs) in &h.held {
-                    if issue == end.issue && at < call && inputs.iter().any(|&(k, _)| k < at) {
-                        calls.insert(call);
-                    }
-                }
-                let root = h.paths[&end.issue][0];
-                roots.insert(h.shared.loans[&root].owner);
-                for (&receipt, r) in h.shared.references.range(..at) {
-                    if let Origin::Issue(head) = r.origin {
-                        if h.named_after(receipt, at) && self.keeps(head, end.issue) {
-                            // A lifetime can outlast every value access,
-                            // including at an ignored match subject.
-                            lifetime |= !h.value_last.get(&receipt).is_some_and(|&k| {
-                                k > at && !matches!(h.events[k].action, Action::Inspect { .. })
-                            });
-                            names.insert(r.slot);
-                        }
-                    }
-                }
-            }
-            ensure!(roots.len() == 1, "different roots behind one pointer");
-            let base = &f.bindings[roots.pop_first().unwrap()];
-            let owner = match base.ty {
-                Kind::Mutable(_) => None,
-                _ => Some(base.label.clone()),
-            };
-            let held = names.iter().map(|&s| f.bindings[s].label.clone()).collect();
-            let mut word = Sentence::at(
-                Fact::Storage(first, ids.len()),
-                Claim::Survives {
-                    possible: false,
-                    owners: vec![owner],
-                    lifetime,
-                    held,
-                    waiting: calls.iter().map(|i| c.calls[i].0.clone()).collect(),
-                },
-                base.token,
-            );
-            links.extend(names.iter().map(|&s| f.bindings[s].token));
-            links.extend(calls.iter().map(|i| c.calls[i].1));
-            for link in links {
-                word = word.to(Some(link))
-            }
-            out.insert(s, word);
-        }
-        Ok(out)
-    }
-
     // The last demand can be later than the close of the pointer
     // through which the object was borrowed. Read its actual token.
     fn stretches(&self, c: &mut Contract) -> Result<()> {

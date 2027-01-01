@@ -4,7 +4,7 @@
 //! there is no returning arrow or no loss of storage.
 use super::*;
 use crate::steps::words::Readers;
-use history::{Demand, End, Holder, Origin, State};
+use history::{Demand, End, Holder, State};
 
 #[derive(Default)]
 pub(super) struct Consequences {
@@ -15,104 +15,32 @@ pub(super) struct Consequences {
     pub readers: BTreeMap<(Date, Slot), On<Vec<Demand>>>,
     pub reservations: BTreeMap<Date, Readers>,
     pub leaving: BTreeMap<(Date, Slot), On<State>>,
-    pub storage: BTreeMap<(Date, Slot), On<Survivors>>,
-}
-
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct Survivors {
-    pub owner: Slot,
-    pub issues: BTreeSet<Id>,
-    // Carrier -> whether its value is used again on this row.
-    // Retaining just the lifetime does not imply a later use.
-    pub held: BTreeMap<Slot, bool>,
-    pub pending: BTreeSet<Date>,
-}
-
-impl Survivors {
-    fn after(t: &Table<'_>, r: Row, at: Id, issues: BTreeSet<Id>) -> Result<Self> {
-        use Action::*;
-        let h = t.history(r);
-        let base = h
-            .shared
-            .lineage(*issues.first().context("no surviving obligation")?)
-            .last()
-            .unwrap();
-        let mut held = BTreeMap::new();
-        let mut note = |k: Id, value: bool| {
-            if k >= at {
-                return;
-            }
-            let Some(reference) = h.shared.references.get(&k) else {
-                return;
-            };
-            if let Origin::Issue(head) = reference.origin {
-                if h.shared.lineage(head).any(|i| issues.contains(&i)) {
-                    *held.entry(reference.slot).or_insert(false) |= value;
-                }
-            }
-        };
-        for (&id, &turn) in h.shared.carried.range(..at) {
-            if h.turns[turn].start > at {
-                note(id, false);
-            }
-        }
-        for e in &h.events[at + 1..] {
-            match e.action {
-                Read { receipt, .. }
-                | Load { receipt, .. }
-                | Borrow { receipt, .. }
-                | DropThrough { receipt, .. }
-                | Store { receipt, .. } => note(receipt, true),
-                Mention {
-                    receipt, former, ..
-                } => {
-                    if let Some(k) = receipt.or(former) {
-                        note(k, false)
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut pending = BTreeSet::new();
-        for (_, &arg) in h.shared.arguments.range(..at) {
-            if arg.call > at && h.shared.kept(arg).any(|i| issues.contains(&i)) {
-                pending.insert(t.date(r, Local::Event(arg.call))?);
-            }
-        }
-        Ok(Survivors {
-            issues,
-            owner: h.shared.loans[&base].owner,
-            held,
-            pending,
-        })
-    }
+    pub storage: BTreeMap<(Date, Slot), storage::Retirement>,
 }
 
 impl Consequences {
     // A name and a number of loans are independent predicates. A
     // copy can add a certain reader without adding a certain loan.
     fn before(&self, f: &Function, date: Date, all: Ways) -> Readers {
-        let mut certain = vec![];
-        let mut groups = BTreeMap::new();
-        let mut possible = Vec::<Vec<String>>::new();
         let mut lifetime = false;
         let mut charges = BTreeMap::<_, BTreeSet<Id>>::new();
-        for (&(_, slot), active) in self.readers.range((date, 0)..=(date, Slot::MAX)) {
-            let name = f.bindings[slot].label.clone();
-            if active.ways == all {
-                certain.push(name);
-            } else {
-                let i = *groups.entry(active.ways).or_insert_with(|| {
-                    possible.push(vec![]);
-                    possible.len() - 1
-                });
-                possible[i].push(name);
-            }
+        let readers = self.readers.range((date, 0)..=(date, Slot::MAX));
+        let classes = conjoin(readers.map(|(&(_, slot), active)| {
             for (r, demands) in active.iter() {
                 for d in demands {
                     lifetime |= matches!(d.by, Holder::Lifetime { .. });
                     charges.entry(r).or_default().insert(d.issue);
                 }
+            }
+            ((), active.ways, f.bindings[slot].label.clone())
+        }));
+        let mut possible = Vec::new();
+        let mut certain = Vec::new();
+        for group in classes {
+            if group.support == all {
+                certain = group.names;
+            } else {
+                possible.push(group.names);
             }
         }
         if possible.is_empty() {
@@ -254,13 +182,22 @@ impl Consequences {
             for (key, write) in following {
                 q.next.entry(key).or_default().put(r, write)?;
             }
-            for ((at, s, id), issues) in retired {
+            for (&id, across) in h.shared.at_retirement.range(a.first..) {
+                let Action::Retire { slot } = h.events[id].action else {
+                    bail!("no retirement")
+                };
+                let at = *t.structure.closing.get(&slot).context("no closing name")?;
+                let issues = retired.remove(&(at, slot, id)).unwrap_or_default();
                 q.storage
-                    .entry((at, s))
+                    .entry((at, slot))
                     .or_default()
-                    .put(r, Survivors::after(t, r, id, issues)?)?;
+                    .observe(h, f, r, id, issues, across)?;
             }
+            ensure!(retired.is_empty(), "unaccounted retirement");
         }
+        // Only a payment calls for a storage explanation. Once
+        // called for, it must account for all other arrivals too.
+        q.storage.retain(|_, r| r.runs.ways != 0);
         for at in q.readers.keys().map(|&(d, _)| d).collect::<BTreeSet<_>>() {
             let before = q.before(f, at, t.crossing(at));
             q.reservations.insert(at, before);

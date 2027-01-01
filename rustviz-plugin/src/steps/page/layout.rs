@@ -395,6 +395,8 @@ impl Track {
                         | Fact::Storage(..)
                         | Fact::StorageAt(..)
                         | Fact::StorageOn(..)
+                        | Fact::StorageAcross(..)
+                        | Fact::StorageFor(..)
                 )
             })
     }

@@ -1367,7 +1367,7 @@ impl Book<'_> {
                                 claim,
                                 last_byte(end.block),
                             ))
-                            .chain(self.view.storage(f, slot, &self.body.calls))
+                            .chain(self.view.storage(f, slot))
                             .collect(),
                             drop: self.view.exit(slot),
                             after: None,

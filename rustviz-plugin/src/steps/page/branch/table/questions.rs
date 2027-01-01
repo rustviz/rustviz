@@ -240,12 +240,7 @@ impl<'h> Questions<'h> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Clause {
-    pub access: Access,
-    pub support: Ways,
-    pub names: Vec<(KeptBy, Need)>,
-}
+pub(super) type Clause = incidence::Group<Access, (KeptBy, Need)>;
 
 impl Question<'_> {
     /// Read demands as conjunctions only on equal domains, in
@@ -255,30 +250,13 @@ impl Question<'_> {
     }
 
     pub fn on(&self, rows: Ways) -> Vec<Clause> {
-        let mut indices = BTreeMap::new();
-        let mut out = Vec::<Clause>::new();
-        for (&Reason { access, by, .. }, reasons) in &self.holders {
-            let support = rows & reasons.ways;
-            if support == 0 {
-                continue;
-            }
-            let i = *indices.entry((access, support)).or_insert_with(|| {
-                let i = out.len();
-                out.push(Clause {
-                    access,
-                    support,
-                    names: vec![],
-                });
-                i
-            });
+        conjoin(self.holders.iter().filter_map(|(key, reasons)| {
             let strength = reasons
                 .iter()
-                .filter(|(r, _)| r.bit() & support != 0)
+                .filter(|(r, _)| r.bit() & rows != 0)
                 .map(|(_, s)| s.need)
-                .max()
-                .unwrap();
-            out[i].names.push((by, strength));
-        }
-        out
+                .max()?;
+            Some((key.access, reasons.ways & rows, (key.by, strength)))
+        }))
     }
 }

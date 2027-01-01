@@ -237,3 +237,137 @@ fn reservation_readers_are_conjoined_exactly_on_equal_supports() {
         }
     }
 }
+
+#[test]
+fn the_debt_on_a_pointer_and_the_need_for_its_object_can_have_different_domains() {
+    let page = draw("68/on_leaving");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let close = |line| marks(&d, "dot").find(|&n| at(n, line, "p")).unwrap();
+    for (row, fact, why) in [
+        (
+            "9",
+            json!({"StorageOn":[5,3,3]}),
+            "a stays borrowed for x and y.",
+        ),
+        (
+            "20",
+            json!({"StorageAt":[5,1]}),
+            "a stays borrowed for x and y.",
+        ),
+        (
+            "36",
+            json!({"StorageAt":[5,1]}),
+            "a stays borrowed for x and y.",
+        ),
+        (
+            "47",
+            json!({"StorageAt":[5,1]}),
+            "a or b stays borrowed, because x and y are still used.",
+        ),
+        (
+            "58",
+            json!({"StorageOn":[7,6,15]}),
+            "a or b stays borrowed for x and y.",
+        ),
+        (
+            "69",
+            json!({"StorageAcross":[6,4,7,15]}),
+            "a stays borrowed for x and y.",
+        ),
+        (
+            "80",
+            json!({"StorageOn":[5,3,3]}),
+            "a stays borrowed for x and y.",
+        ),
+    ] {
+        let end = close(row);
+        assert_eq!(
+            end.attribute("data-tooltip-text").unwrap(),
+            format!("p goes out of scope. {why}")
+        );
+        let info = details(end);
+        assert_eq!(info["items"].as_array().unwrap().len(), 2);
+        assert_eq!(info["items"][1]["fact"], fact);
+    }
+    for (row, source) in [("9", 6), ("69", 66)] {
+        let info = details(close(row));
+        assert_eq!(info["items"][1]["pieces"], json!([2, 3, 4, 5, 6, 7]));
+        // Include the original issue when a reason is present
+        // without the corresponding reborrow through p.
+        assert_eq!(info["pieces"][6], json!([[source, 21, 22]]));
+    }
+}
+
+#[test]
+fn each_extra_need_at_a_close_has_its_own_domains_and_sites() {
+    let page = draw("68/closing");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let close = |line| marks(&d, "dot").find(|&n| at(n, line, "p")).unwrap();
+    let end = close("76");
+    assert_eq!(end.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(
+        details(end)["items"],
+        json!([
+            {"text":"p goes out of scope.","fact":{"End":6},"pieces":[1]},
+            {"text":"a or b stays borrowed, because x is still used.","fact":{"StorageAt":[6,1]},"pieces":[2,3,4,5]},
+            {"text":"Rust may still need that value for left.","fact":{"StorageFor":[6,1]},"pieces":[2,6,7]},
+            {"text":"Rust may still need that value for right.","fact":{"StorageFor":[6,2]},"pieces":[5,8,9]}
+        ])
+    );
+    for (line, text) in [
+        (
+            "8",
+            "a or b stays borrowed, because x is still used. Rust may still need that value for left.",
+        ),
+        (
+            "26",
+            "a or b stays borrowed, because x is still used. Rust may still need that value for outer.",
+        ),
+        ("41", "p may have pointed to a value still borrowed for x."),
+        ("52", "What it pointed to stays borrowed, because x and y are still used."),
+        ("65", "a stays borrowed, because x is still used."),
+        (
+            "91",
+            "a or b stays borrowed, because x is still used. read still needs the reference.",
+        ),
+        ("106", "p may have pointed to a value still borrowed for left and x."),
+    ] {
+        assert_eq!(
+            close(line).attribute("data-tooltip-text").unwrap(),
+            format!("p goes out of scope. {text}")
+        );
+    }
+    assert_eq!(
+        details(close("91"))["items"][1]["fact"],
+        json!({"StorageAt":[5,2]})
+    );
+    let incoming = details(close("52"));
+    assert_eq!(incoming["items"][1]["pieces"], json!([2, 3, 4, 5, 6, 7]));
+    assert_eq!(incoming["pieces"][1], json!([[45, 21, 22]]));
+    assert_eq!(incoming["pieces"][6], json!([[45, 34, 35]]));
+    let line = marks(&d, "line").find(|&n| at(n, "106", "a")).unwrap();
+    assert!(line
+        .attribute("data-tooltip-text")
+        .unwrap()
+        .starts_with("a is still borrowed mutably through left and x"));
+}
+
+#[test]
+fn inspection_can_need_an_installation_at_the_close_without_a_later_written_use() {
+    let page = draw("68/closing");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, name, text) in [
+        ("115", "p", "a stays borrowed for x."),
+        ("118", "q", "b stays borrowed."),
+        ("127", "p", "a stays borrowed."),
+        ("130", "q", "b stays borrowed."),
+    ] {
+        let close = marks(&d, "dot").find(|&n| at(n, row, name)).unwrap();
+        let info = details(close);
+        assert_eq!(info["items"][1]["text"], text);
+        assert_eq!(
+            info["pieces"].as_array().unwrap().len(),
+            if row == "115" { 4 } else { 3 }
+        );
+    }
+}
