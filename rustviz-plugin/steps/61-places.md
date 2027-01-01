@@ -1,0 +1,160 @@
+# 61 · What is left after a move?
+
+In [letters](61/letters.rs), stop before `let q = r`. The value
+from `p.note` is in `n`. The whole cannot be borrowed. Reading
+`p.name` and putting a new note in place both work. Taking the
+name or replacing `p` would cut off the borrow still required
+by `r`. Stop again below the copy. Both edits now work. The two
+strokes for `p` can be identical. Their explanations cannot.
+
+## A place in the fragment
+
+Keep the restriction to ordinary paths to return. Keep the
+[whole types](13-wholes.md), in particular no user destructor
+or contained references. Use the immediate named field of an
+owned local struct, as for [printing](60-print-fields.md).
+Admit it also as a by-value operand or the object of an explicit
+shared borrow. No intermediate adjustment or dereference. The
+resulting value or reference follows the preceding rules for its
+type. In particular a `Copy` field may come from a non-`Copy`
+owner. A root assignment can replace a partial value. Direct
+field assignment is an **edit question** here.
+
+Keep the binding number for scope, shadowing and order of close.
+For an immediate descendant add a declaration index. Two paths
+overlap exactly if the bindings agree and either one is the
+root or the indices agree. Resolve by definition. A use also
+has two source tokens, which may be on different lines. Keep
+both even when another field has the same type, the same name
+is shadowed, or the same owner supplies two arguments.
+
+Enumerate children from the declaration. A field never named
+can still accept an edit, outlast a sibling, and need destruction.
+An absent compiler move path says only that the analysis did not
+need a separate bit for that field.
+
+## A · Accounts of what is still there
+
+For each binding distinguish an absent root from an installed root
+with some or all of its children gone. A root receipt identifies the
+installation. A field receipt also identifies its position. A place
+is present when neither it nor any ancestor is missing. A present
+place is full when no descendant is missing. Keep one cause for
+each minimal hole. A use by value consumes the receipt of a full
+place. For a move, remove just this subtree. A copy or an address
+keeps it. Computing the other arguments does not change which
+receipt was taken. A fresh installation fills the subtree, after
+the right side, after any destruction, and before the next read.
+A mutable call may of course change the contents. An installation
+alone is no evidence that a particular String stayed unchanged.
+
+The proof by induction uses this invariant on entry, exit and at
+each transfer. A whole move makes all children absent with one
+cause. Moving all the children separately leaves the root present.
+They share no live contents with the original. At replacement
+or close, enumerate the remaining children needing destruction in
+declaration order. A wholly missing value owes none. Omit a
+triangle exactly when that list is empty.
+
+Follow the actual move of a projected operand in the instruction
+account. Check the position, field type and mode at the source,
+before any temporary. Follow the destination of that operand to
+its consumer. Check each materialized move path at each cut
+against rustc's initialization analyses, **including the root's
+own bit**. A missing child must have its own tracked path. For
+a field without such a path the bit at the root suffices, since
+no admitted instruction can remove just that field unobserved.
+For a borrow check the projection in the actual borrow set too.
+
+A possible whole Drop of the checking instructions may become no
+Drop, a whole Drop, or several projected Drops after elaboration.
+Retain its identity across that change. A surviving whole accounts
+for the type's ordered glue, a surviving projection only for the
+child it names. Demand exact equality to the ordered list above.
+One whole listing still accounts for just one occasion. The
+clearing of checking bits at a scheduled destruction is independent
+of whether there is anything to destroy.
+
+## B · An edit at a place
+
+Retain the [cuts and scope of a binding](19-answers.md). Require
+visibility of both names. For each place ask about a fresh
+statement with the **same continuation**, one edit at a time.
+A short borrow needs a full place. An exclusive one also needs
+writability. Test all overlapping loans, with the distinction
+between reservation and activation. Reading by value on `Copy`
+is a shared read. Direct assignment needs writability and present
+proper ancestors, plus the usual first initialization rule at
+the root. It conflicts with every overlapping loan. No source
+reference lives inside the value being replaced.
+
+For a move require fullness and no overlapping loan, then send
+the new hole forward. A read, a take or an address overlapping
+it is an obstruction. An assignment strictly below it would need
+a missing ancestor. A disjoint access preserves it. Installation
+at or above the hole repairs it only after the inputs. A close
+or destruction by itself requires no read. Thus the first
+obstruction suffices. Until then only the new missing subtree
+and the drops due for it can differ. If a new move creates a
+first rustc path for an otherwise untracked field, overlapping
+access is still exactly the same prefix test.
+
+## C · Does this reference still work?
+
+A reference keeps an issue, with one date of last demand and
+one of release as in [19](19-answers.md). An issue restricts a
+place. Preserve the issue's identity when collecting demands on
+a parent. Several receipts can keep one issue. A single receipt
+does not require two separate loans because it restricts both
+the selected path and the whole.
+
+The added use of an old reference needs a path to each original
+issue. At every link take the first incompatible overlapping
+access. A sibling is disjoint from a shared loan of `p.name`.
+Taking `p` or `p.name` stops its extension immediately. A refill
+cannot repair the lost grant. Even a copy of `p.age` can stop
+another use of an expired mutable reference to the whole. Follow
+rustc's actual regions and invalidations for these links. Check
+the same decisions from the operations alone at publication.
+The earlier argument about the final demand of a keeper applies
+because no field holds a reference.
+
+## D · Who is the sentence about?
+
+Recount the fields from the declaration before accepting the
+program as the basis of the check. Recover each written selector,
+its binding, type, position and use from the typed body. Derive
+the ledger from the operations. Neither reading supplies a list
+of siblings, a permission, a reason for loss or a choice of lines
+to the page checker. Retain all the earlier questions about the
+caller, evaluation order and each consumer.
+
+| Words | Obligation |
+|---|---|
+| `p.name` on a transfer | Source and destination, mode and receipt at this actual transfer. Link both name tokens and the consumer. |
+| “remains” at the dot | That receipt still occupies that field immediately after this event. |
+| “as a whole” and the missing name | This break has this partial root and the cited transfer made this hole. |
+| “can still read” | This place's own positive shared answer here, including visibility. |
+| “can move” or “can assign” | This place's own take or assignment answer at the same break. A binding's `mut` is insufficient. |
+| `p.name` in an end or loss | The dated issue on that field, or the first actual obstruction on the affected chain, as appropriate. |
+| A list beside a triangle | Exactly the surviving obligations here, in order and with their own receipts. |
+
+## E and F · When to open the group
+
+Decide **once for the scope**. Ask at every genuine break whether
+any immediate field's two short borrow answers differ from those
+of the whole. Also ask after each transfer whether any child is
+still there while the root is incomplete. If either test holds
+show the root and every field selected in the program, in
+declaration order. Construction labels do not select a field.
+Even a child nobody selects can make the second test true. With
+no second line the full field label belongs at its mark.
+
+The break test justifies sharing one stroke. It gives no
+permission to move one field from the copyability of another.
+The event test makes the distinction visible even on a single
+source row. Name what remains at the transfer dot. The whole
+stays a separate question throughout. At each close a single
+triangle stands for the nonempty ordered list. Give distinct
+occasions distinct heights in execution order. Read the actual
+headings, tracks, sentences and links back with those obligations.
