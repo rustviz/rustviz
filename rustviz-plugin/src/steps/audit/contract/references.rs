@@ -32,7 +32,7 @@ impl Contract {
                     if text.starts_with('[') && text.ends_with(']') {
                         self.subscripts.insert(i);
                     }
-                    let name = spelling(text, f);
+                    let name = callee(file, f, h, i)?;
                     self.calls.insert(i, (name.clone(), *path));
                     for input in args {
                         if let Input::From(k) = input {

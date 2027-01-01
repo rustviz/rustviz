@@ -86,8 +86,8 @@ fn a_single_bound_has_its_own_token_and_its_own_role() {
         ("4", "end", json!([[[4, 23, 29]], [[4, 20, 30]]])),
         ("5", "start", json!([[[5, 22, 28]], [[5, 21, 31]]])),
     ] {
-        let expected =
-            format!("Rust copies middle as the {side} of the range passed to Index::index.");
+        let range = if side == "start" { "middle.." } else { "..middle" };
+        let expected = format!("Rust copies middle as the {side} of the range in line[{range}].");
         for kind in ["arrow", "dot"] {
             let sign = marks(&doc, kind).find(|n| at(*n, row, "middle")).unwrap();
             assert_eq!(sign.attribute("data-tooltip-text"), Some(expected.as_str()));

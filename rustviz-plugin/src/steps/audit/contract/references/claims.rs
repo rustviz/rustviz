@@ -19,11 +19,8 @@ struct Application<'a> {
 }
 
 impl Application<'_> {
-    fn name(&self, path: Site) -> Result<String> {
-        Ok(spelling(
-            fragment(self.file, path).context("missing call name")?,
-            self.f,
-        ))
+    fn name(&self, call: Id) -> Result<String> {
+        callee(self.file, self.f, self.h, call)
     }
 
     fn target(&self, k: Id, to: &Receipt) -> Result<Option<Site>> {
@@ -36,7 +33,7 @@ impl Application<'_> {
         match (to, action) {
             (Receipt::Unused, None) | (Receipt::Caller, Some(Action::Return { .. })) => Ok(None),
             (Receipt::Argument(name), Some(Action::Call { path, .. }))
-                if *name == self.name(*path)? =>
+                if *name == self.name(user.context("missing consumer")?)? =>
             {
                 Ok(Some(*path))
             }
@@ -80,7 +77,7 @@ impl Application<'_> {
         };
         let h = self.h;
         ensure!(
-            *call == self.name(*path)? && *brackets == self.file.snippet(*path).starts_with('['),
+            *call == self.name(k)? && *brackets == self.file.snippet(*path).starts_with('['),
             "wrong function returning a reference"
         );
         let target = self.target(k, to)?;
@@ -170,7 +167,7 @@ impl Application<'_> {
             self.columns
                 .get(source.slot)
                 .is_some_and(|b| *owner == b.label)
-                && *call == self.name(path)?
+                && *call == self.name(saved.call)?
                 && *access == kind
                 && *as_slice == h.shared.slices.contains(&k)
                 && *weakened == h.shared.weakens(k)
@@ -246,9 +243,7 @@ impl Application<'_> {
         else {
             bail!("no call behind end")
         };
-        let Action::Call { path, .. } = h.events[call].action else {
-            bail!("missing call at release")
-        };
+
         let Action::Borrow {
             source,
             access: kind,
@@ -270,7 +265,7 @@ impl Application<'_> {
 
         ensure!(
             matches!(h.events[after].action,Action::Complete{call:k} if k==call)
-                && *name == self.name(path)?
+                && *name == self.name(call)?
                 && self
                     .columns
                     .get(source.slot)

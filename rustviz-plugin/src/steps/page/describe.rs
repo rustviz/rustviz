@@ -45,9 +45,7 @@ pub(super) fn result_owners(f: &Function, h: &History, call: Id) -> Vec<String> 
 pub(super) fn path(file: &File, site: Site, f: &Function) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
-    if text.starts_with('[') && text.ends_with(']') {
-        return "Index::index".into();
-    }
+
     let mut name = String::new();
     let mut at = 0;
     for t in tokenize(text, FrontmatterAllowed::No) {
@@ -60,6 +58,20 @@ pub(super) fn path(file: &File, site: Site, f: &Function) -> String {
             name.push_str(if word == "as" { " as " } else { word });
         }
         at = end;
+    }
+    // A subscript can span rows and contain comments. Keep the
+    // compact spelling of an ordinary key. Other expressions keep
+    // their links to the full source, including both brackets.
+    if text.starts_with('[') {
+        return if name.chars().count() <= 40
+            && name
+                .chars()
+                .all(|ch| ch.is_alphanumeric() || "_#.[]()+-*".contains(ch))
+        {
+            name
+        } else {
+            "[…]".into()
+        };
     }
     // A binding is not in scope in its own initializer. A call there
     // can have exactly its name. Use the same label throughout the body.
@@ -342,7 +354,10 @@ impl Book<'_> {
                         if let Some(call) = self.via(origin, &mut links) {
                             if access.kind == BorrowKind::Mutable && answer.demands.len() == 1 {
                                 restriction.signature = Some(call);
-                            } else {
+                            } else if !call.ends_with(']') {
+                                // Different ranges can give the same name the
+                                // same obligation on every arm. The reference
+                                // column distinguishes its possible referents.
                                 name.push_str(&format!(" (from {call})"));
                             }
                         }
@@ -658,10 +673,26 @@ pub(super) fn body(
             .iter()
             .enumerate()
             .filter_map(|(i, e)| {
-                let Call { path: site, .. } = e.action else {
+                let Call {
+                    path: site,
+                    ref args,
+                    ..
+                } = e.action
+                else {
                     return None;
                 };
-                Some((i, (path(file, site, f), site)))
+                let mut name = path(file, site, f);
+                if name.starts_with('[') {
+                    let Input::From(base) = args[0] else {
+                        unreachable!("subscript without a receiver")
+                    };
+                    let place = match h.events[base].action {
+                        Borrow { source, .. } | Read { source, .. } => source,
+                        _ => unreachable!("indexed name"),
+                    };
+                    name.insert_str(0, &f.bindings[place.slot].label);
+                }
+                Some((i, (name, site)))
             })
             .collect(),
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
@@ -1742,14 +1773,16 @@ impl Book<'_> {
                         Port::Function(i) => match &self.h.events[i].action {
                             Call {
                                 args, path, range, ..
-                            } if self.file.snippet(*path).starts_with('[') => Some((args, *range)),
+                            } if self.file.snippet(*path).starts_with('[') => {
+                                Some((i, args, *range))
+                            }
                             _ => None,
                         },
                         _ => None,
                     };
                     if moved {
                         Claim::Move(name, to)
-                    } else if let Some((args, range)) = index {
+                    } else if let Some((i, args, range)) = index {
                         if matches!(
                             self.h.events[id].action,
                             Read {
@@ -1757,12 +1790,19 @@ impl Book<'_> {
                                 ..
                             }
                         ) {
-                            Claim::IndexThrough(name)
+                            Claim::IndexThrough {
+                                name,
+                                index: self.body.calls[&i].0.clone(),
+                            }
                         } else if let Some(bounds) = range {
                             let end = matches!(bounds, SliceRange::To)
                                 || bounds == SliceRange::Between
                                     && args.last() == Some(&Input::From(id));
-                            Claim::Bound { name, end }
+                            Claim::Bound {
+                                name,
+                                end,
+                                index: self.body.calls[&i].0.clone(),
+                            }
                         } else {
                             Claim::Copy(name, to)
                         }

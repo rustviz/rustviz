@@ -652,6 +652,7 @@ impl Loans<'_> {
                                         restriction.signature = Some(call);
                                         v.label.clone()
                                     }
+                                    Some(call) if call.ends_with(']') => v.label.clone(),
                                     Some(call) => format!("{} (from {call})", v.label),
                                     None => v.label.clone(),
                                 }

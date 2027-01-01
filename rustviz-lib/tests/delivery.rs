@@ -3600,6 +3600,26 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "pick_an_item",
+            include_str!("../../rustviz-plugin/steps/76/pick_an_item.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_positions_in_a_row",
+            include_str!("../../rustviz-plugin/steps/76/two_positions_in_a_row.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "read_a_range",
+            include_str!("../../rustviz-plugin/steps/76/read_a_range.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "copy_the_number",
+            include_str!("../../rustviz-plugin/steps/76/copy_the_number.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

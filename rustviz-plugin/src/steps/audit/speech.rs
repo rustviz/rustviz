@@ -194,6 +194,7 @@ impl Reader<'_> {
     fn destination(&mut self, to: &To) -> Result<()> {
         match to {
             To::Caller => self.take(" to the caller"),
+            To::Named(x) if x.ends_with(']') => self.take(format!(" for {x}")),
             To::Named(x) => self.take(format!(" into {x}")),
             To::DiscardingCall(x) => {
                 self.take(format!(" into {x}"))?;
@@ -336,8 +337,14 @@ impl Reader<'_> {
                         self.list(y)?;
                     } else if let Some(call) = &limit.signature {
                         ensure!(limit.indirect && y.len() == 1, "invalid result obligation");
-                        self.take(format!("By {call}’s signature, using "))?;
-                        self.list(y)?;
+                        if call.ends_with(']') {
+                            self.take("Using ")?;
+                            self.list(y)?;
+                            self.take(format!(" from {call}"))?;
+                        } else {
+                            self.take(format!("By {call}’s signature, using "))?;
+                            self.list(y)?;
+                        }
                         self.take(" keeps ")?;
                         self.target(x, limit.through)?;
                         self.take(" borrowed mutably")?;
@@ -468,6 +475,7 @@ impl Reader<'_> {
                     self.take(name)?;
                     self.take(" first pointed to")?;
                 }
+                Referent::Result(name) if name.ends_with(']') => self.take(name)?,
                 Referent::Result(name) | Referent::Reborrow(name) | Referent::ResultSlice(name) => {
                     if matches!(r, Referent::ResultSlice(_)) {
                         self.take("a slice of ")?;
@@ -748,11 +756,12 @@ impl Reader<'_> {
         }
         if let Receipt::Element(name) = to {
             ensure!(
-                call == "Index::index" && matches!(form, ResultForm::Original),
+                brackets && call.ends_with(']') && matches!(form, ResultForm::Original),
                 "unexpected element reference"
             );
+            self.take("Rust copies the value of ")?;
             self.take(call)?;
-            self.take(" returns an immutable reference. Rust copies the value it points to into ")?;
+            self.take(" into ")?;
             return self.take(name);
         }
         match (to, form) {
@@ -795,6 +804,36 @@ impl Reader<'_> {
                 self.take(" returns isn’t used")?;
             }
             (_, ResultForm::Mutable) => bail!("unexpected use of a mutable result"),
+            (_, ResultForm::Original) if brackets => {
+                let (base, _) = call.split_once('[').context("missing index")?;
+                ensure!(call.ends_with(']'), "incomplete index");
+                match to {
+                    Receipt::Binding(x) => {
+                        self.take(x)?;
+                        self.take(" is assigned a reference ")?;
+                        if matches!(owners, [one] if one == base) {
+                            self.take("into ")?;
+                            self.take(base)?;
+                        } else {
+                            self.take("to ")?;
+                            self.take(call)?;
+                        }
+                    }
+                    Receipt::Argument(f) => {
+                        self.take("An immutable reference to ")?;
+                        self.take(call)?;
+                        self.take(format!(" is passed to {f}"))?;
+                    }
+                    Receipt::Caller => {
+                        self.take("The caller receives an immutable reference to ")?;
+                        self.take(call)?;
+                    }
+                    Receipt::Unused => {
+                        self.take(format!("The immutable reference to {call} isn’t used"))?
+                    }
+                    Receipt::Element(_) => unreachable!(),
+                }
+            }
             (Receipt::Binding(x), ResultForm::Original) => {
                 self.take(x)?;
                 self.take(" is assigned the immutable reference that ")?;
@@ -942,26 +981,50 @@ impl Reader<'_> {
         joined: bool,
         still: Option<Remaining>,
     ) -> Result<()> {
-        match &c.to {
-            Receipt::Element(name) => {
-                ensure!(
-                    call == "Index::index"
-                        && !joined
-                        && !slice
-                        && !c.slice_result
-                        && access.kind == BorrowKind::Shared,
-                    "unexpected borrow for element"
-                );
-                self.take(call)?;
-                self.take(" borrows ")?;
-                self.target(owner, access.through)?;
-                self.take(" immutably until Rust copies the element into ")?;
-                self.take(name)?;
+        if call.ends_with(']') {
+            ensure!(
+                !joined
+                    && !slice
+                    && !c.slice_result
+                    && still.is_none()
+                    && access.kind == BorrowKind::Shared
+                    && call.strip_prefix(owner).is_some_and(|s| s.starts_with('[')),
+                "unexpected loan for index"
+            );
+            match &c.to {
+                Receipt::Binding(x) => self.take(format!("{x} borrows "))?,
+                Receipt::Element(_) | Receipt::Argument(_) | Receipt::Unused => {
+                    self.take("Rust borrows ")?
+                }
+                Receipt::Caller => bail!("local index loan escapes"),
+            }
+            self.target(owner, access.through)?;
+            self.take(" immutably")?;
+            if let Receipt::Element(x) = &c.to {
                 let BorrowDate::End(n) = c.until else {
                     bail!("delayed element copy")
                 };
-                self.take(format!(" on L{n}"))
+                self.take(" until it copies ")?;
+                self.take(call)?;
+                return self.take(format!(" into {x} on L{n}"));
             }
+            if matches!(c.to, Receipt::Unused) {
+                return self.take(format!(" for {call}. The reference isn’t used"));
+            }
+            self.take(" through ")?;
+            self.take(call)?;
+            if let Receipt::Argument(f) = &c.to {
+                self.take(format!(" for {f}"))?;
+            }
+            return match c.until {
+                BorrowDate::End(n) => self.take(format!(". This borrow ends on L{n}")),
+                BorrowDate::AtChoice { line } => self.take(format!(
+                    ". The borrow is still active at the test on L{line}"
+                )),
+            };
+        }
+        match &c.to {
+            Receipt::Element(_) => bail!("unexpected element copy"),
             Receipt::Binding(x) | Receipt::Argument(x) => {
                 ensure!(!joined && still.is_none(), "borrow still required");
                 self.subject(owner, access.through)?;
@@ -1075,7 +1138,11 @@ impl Reader<'_> {
             }
             Reference(x, Referent::Result(f)) => {
                 self.take(x)?;
-                self.take(" holds the immutable reference returned by ")?;
+                self.take(if f.ends_with(']') {
+                    " holds an immutable reference to "
+                } else {
+                    " holds the immutable reference returned by "
+                })?;
                 self.take(f)?;
             }
             Reference(x, Referent::ResultSlice(f)) => {
@@ -1420,15 +1487,21 @@ impl Reader<'_> {
                 })?;
                 self.take(place)?;
             }
-            IndexThrough(name) => {
+            IndexThrough { name, index } => {
                 self.take("Rust borrows through ")?;
                 self.take(name)?;
-                self.take(" immutably to call Index::index")?;
+                self.take(" immutably for ")?;
+                self.take(index)?;
             }
-            Bound { name, end } => {
+            Bound { name, index, end } => {
                 self.take(format!("Rust copies {name} as the "))?;
                 self.take(if *end { "end" } else { "start" })?;
-                self.take(" of the range passed to Index::index")?;
+                self.take(" of the range in ")?;
+                self.take(index)?;
+            }
+            Copy(x, To::Named(call)) if call.ends_with(']') => {
+                self.take(format!("Rust copies {x} as the index in "))?;
+                self.take(call)?;
             }
             Copy(x, to) => {
                 self.take(format!("{x} is copied"))?;

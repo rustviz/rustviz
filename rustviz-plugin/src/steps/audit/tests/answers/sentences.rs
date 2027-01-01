@@ -51,6 +51,54 @@ pub(super) fn altered(
 }
 
 #[test]
+fn two_subscripts_on_one_row_cannot_exchange_their_keys_or_dates() {
+    use crate::steps::words::BorrowDate;
+    let example = "76/two_positions_in_a_row";
+    altered(
+        example,
+        "pair",
+        Fact::Event(1),
+        |w| {
+            let Claim::CallBorrow { call, .. } = &mut w.claim else {
+                panic!()
+            };
+            *call = "items[1]".into();
+        },
+        "left borrows items immutably through items[1]",
+        "wrong borrow for call",
+    );
+    altered(
+        example,
+        "pair",
+        Fact::Event(6),
+        |w| {
+            let Claim::CallBorrow {
+                result: Some(c), ..
+            } = &mut w.claim
+            else {
+                panic!()
+            };
+            c.until = BorrowDate::End(6);
+        },
+        "right borrows items immutably through items[1]. This borrow ends on L6.",
+        "wrong adjustment or date through result",
+    );
+    altered(
+        example,
+        "pair",
+        Fact::Event(8),
+        |w| {
+            let Claim::ReferenceResult { call, .. } = &mut w.claim else {
+                panic!()
+            };
+            *call = "other[1]".into();
+        },
+        "right is assigned a reference to other[1].",
+        "wrong function returning a reference",
+    );
+}
+
+#[test]
 fn a_definite_date_on_one_arm_cannot_be_printed_above_the_choice() {
     use crate::steps::words::BorrowDate;
     altered(
@@ -288,7 +336,7 @@ fn a_name_a_field_and_a_reservation_have_different_evidence() {
             };
             *brackets = false;
         },
-        "By Index::index’s signature",
+        "By v[0]’s signature",
         "wrong function returning a reference",
     );
 }

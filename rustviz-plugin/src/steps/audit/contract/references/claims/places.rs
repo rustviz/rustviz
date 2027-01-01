@@ -155,8 +155,8 @@ impl Application<'_> {
                         (Action::Read { source, .. }, WriteFrom::Binding(name)) if k == *i => {
                             *name == self.f.bindings[source.slot].label
                         }
-                        (Action::Call { path, .. }, WriteFrom::Call(name)) if k == *i => {
-                            *name == self.name(*path)?
+                        (Action::Call { .. }, WriteFrom::Call(name)) if k == *i => {
+                            *name == self.name(*i)?
                         }
                         _ => false,
                     },

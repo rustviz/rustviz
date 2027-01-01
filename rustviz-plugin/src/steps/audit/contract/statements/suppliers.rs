@@ -76,13 +76,7 @@ pub(super) struct Wording<'a> {
 
 impl Wording<'_> {
     fn name(&self, k: Id) -> Result<String> {
-        let Action::Call { path, .. } = self.h.events[k].action else {
-            bail!("missing call behind name")
-        };
-        Ok(spelling(
-            fragment(self.file, path).context("missing name")?,
-            self.f,
-        ))
+        callee(self.file, self.f, self.h, k)
     }
 
     pub(super) fn points_to(&self, a: &Answer, target: &Referent) -> Result<bool> {
@@ -237,6 +231,7 @@ impl Wording<'_> {
                             signature = Some(self.name(call)?);
                             label.clone()
                         }
+                        Some(call) if self.name(call)?.ends_with(']') => label.clone(),
                         Some(call) => format!("{label} (from {})", self.name(call)?),
                         None => label.clone(),
                     }

@@ -97,10 +97,24 @@ impl<'a> Results<'a> {
     }
 }
 
+// Match a compact bracket label to its public source spans. A
+// comment or a longer expression still has its own complete link.
+pub(super) fn indexed<'a>(source: &Source<'_>, call: &'a str, sites: &[Token]) -> &'a str {
+    let (base, key) = call.split_once('[').expect("missing bracket");
+    assert!(!base.is_empty() && key.ends_with(']'));
+    let raw = sites.iter().map(|s| source.token(*s)).collect::<String>();
+    assert!(raw.starts_with('[') && raw.ends_with(']'));
+    if raw.chars().all(|c| c.is_whitespace() || c.is_alphanumeric() || "_#.[]()+-*".contains(c)) {
+        let compact: String = raw.split_whitespace().collect();
+        let short = if compact.chars().count() <= 40 { &compact } else { "[…]" };
+        assert_eq!(call, format!("{base}{short}"));
+    }
+    base
+}
+
 pub(super) fn using(source: &Source<'_>, call: &str, site: Token) -> String {
-    // Index has a real result but no method name in the program.
     if source.token(site).starts_with('[') {
-        assert_eq!(call, "Index::index");
+        assert!(call.contains('[') && call.ends_with(']'));
         " Using".to_owned()
     } else {
         format!(" By {call}’s signature, using")
@@ -415,7 +429,11 @@ impl<'a> Loans<'a> {
                 }), "missing chain to {name} in {sentence}");
                 assert_eq!(via_pointer, pointer);
             }
-            assert!(sentence.contains(&format!("By {call}’s signature, using ")));
+            if source.token(via).starts_with('[') {
+                assert!(sentence.contains(&format!(" from {call} keeps ")));
+            } else {
+                assert!(sentence.contains(&format!("By {call}’s signature, using ")));
+            }
         }
         let active_mut = requires_result
             || sentence.contains(" borrowed mutably by ")
@@ -676,7 +694,8 @@ impl<'a> Loans<'a> {
             || sentence.starts_with(&format!("{name} is an immutable reference to "));
         let write = sentence.ends_with(&format!("You can read or write through {name}."));
         let reborrow = sentence.contains(" reborrow of the reference returned by ");
-        let received = sentence.contains(" holds the immutable reference returned by ")
+        let received = sentence.contains(" holds an immutable reference to ")
+            || sentence.contains(" holds the immutable reference returned by ")
             || sentence.contains(" holds the mutable reference returned by ")
             || sentence.contains(" holds a slice of the String that ");
         if reborrow || received {
@@ -709,6 +728,8 @@ impl<'a> Loans<'a> {
                     && self.returns.via_string.contains(origin)
                 {
                     format!("{name} holds a slice of the String that {call}’s result refers to.")
+                } else if source.token(*origin).starts_with('[') {
+                    format!("{name} holds an immutable reference to {call}.")
                 } else {
                     format!("{name} holds the immutable reference returned by {call}.")
                 };

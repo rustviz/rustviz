@@ -221,6 +221,7 @@ pub enum To {
 impl To {
     fn phrase(&self) -> String {
         match self {
+            To::Named(name) if name.ends_with(']') => format!("for {name}"),
             To::Named(name) => format!("into {name}"),
             To::DiscardingCall(name) => format!("into {name}. The reference it returns isn’t used"),
             To::Caller => "to the caller".into(),
@@ -267,6 +268,7 @@ impl Referent {
                     Self::Local(name) => name.clone(),
                     Self::External(_, parameter) => format!("what {parameter} pointed to on entry"),
                     Self::Received(name) => format!("what {name} first pointed to"),
+                    Self::Result(name) if name.ends_with(']') => name.clone(),
                     Self::Result(name) | Self::Reborrow(name) => {
                         format!("what {name} returned a reference to")
                     }
@@ -845,9 +847,13 @@ pub enum Claim {
     },
     Move(String, To),
     Copy(String, To),
-    IndexThrough(String),
+    IndexThrough {
+        name: String,
+        index: String,
+    },
     Bound {
         name: String,
+        index: String,
         end: bool,
     },
     SliceRead(String, To),
@@ -1061,6 +1067,9 @@ impl Line {
                 name,
                 format!("{name} holds the mutable reference returned by {call}."),
             ),
+            Reference(name, Referent::Result(call)) if call.ends_with(']') => {
+                format!("{name} holds an immutable reference to {call}.")
+            }
             Reference(name, Referent::Result(call)) => {
                 format!("{name} holds the immutable reference returned by {call}.")
             }
@@ -1138,14 +1147,12 @@ impl Line {
                                 .target(owner)
                             )
                         } else if let Some(call) = &restriction.signature {
-                            format!(
-                                "By {call}’s signature, using {by} keeps {} borrowed mutably",
-                                Borrowing {
-                                    through,
-                                    kind: *kind
-                                }
-                                .target(owner)
-                            )
+                        let place = Borrowing { through, kind: *kind }.target(owner);
+                        if call.ends_with(']') {
+                            format!("Using {by} from {call} keeps {place} borrowed mutably")
+                        } else {
+                            format!("By {call}’s signature, using {by} keeps {place} borrowed mutably")
+                        }
                         } else {
                             let how = if restriction.indirect || keep.len() > 1 {
                                 "is still borrowed mutably through"
@@ -1398,11 +1405,25 @@ impl Claim {
                     slice_result,
                 }) = result
                 {
-                    let sent = match to {
-                    Receipt::Element(name) => {
-                        let BorrowDate::End(line) = until else { unreachable!("element copy across a choice") };
-                        return format!("{call} borrows {} immutably until Rust copies the element into {name} on L{line}.",access.target(owner));
+                    if call.ends_with(']') {
+                        let target = access.target(owner);
+                        let action = match to {
+                            Receipt::Binding(name) => format!("{name} borrows {target} immutably through {call}"),
+                            Receipt::Argument(outer) => format!("Rust borrows {target} immutably through {call} for {outer}"),
+                            Receipt::Element(name) => {
+                                let BorrowDate::End(line) = until else { unreachable!("element copy across a choice") };
+                                return format!("Rust borrows {target} immutably until it copies {call} into {name} on L{line}.");
+                            }
+                            Receipt::Unused => return format!("Rust borrows {target} immutably for {call}. The reference isn’t used."),
+                            Receipt::Caller => unreachable!("a local loan cannot escape"),
+                        };
+                        return match until {
+                            BorrowDate::End(row) => format!("{action}. This borrow ends on L{row}."),
+                            BorrowDate::AtChoice { line } => format!("{action}. The borrow is still active at the test on L{line}."),
+                        };
                     }
+                    let sent = match to {
+                        Receipt::Element(_) => unreachable!("expected an indexed element"),
                         Receipt::Binding(name) => format!("goes to {name}"),
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
                         Receipt::Unused if *joined => {
@@ -1530,7 +1551,17 @@ impl Claim {
                     }
                 } else {
                     match to {
-                    Receipt::Element(name) => format!("{call} returns an immutable reference. Rust copies the value it points to into {name}."),
+                        Receipt::Element(name) => format!("Rust copies the value of {call} into {name}."),
+                        Receipt::Binding(name) if *brackets => {
+                            if let Some(base) = owners.first().filter(|base| owners.len() == 1 && call.strip_prefix(base.as_str()).is_some_and(|s| s.starts_with('['))) {
+                                format!("{name} is assigned a reference into {base}.")
+                            } else {
+                                format!("{name} is assigned a reference to {call}.")
+                            }
+                        }
+                        Receipt::Argument(outer) if *brackets => format!("An immutable reference to {call} is passed to {outer}."),
+                        Receipt::Caller if *brackets => format!("The caller receives an immutable reference to {call}."),
+                        Receipt::Unused if *brackets => format!("The immutable reference to {call} isn’t used."),
                         Receipt::Binding(name) => {
                             format!(
                                 "{name} is assigned the immutable reference that {call} returns."
@@ -1709,11 +1740,12 @@ impl Claim {
                 "A slice of the String that {x} refers to goes {}.",
                 to.phrase()
             ),
+            Copy(x, To::Named(call)) if call.ends_with(']') => format!("Rust copies {x} as the index in {call}."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
-            IndexThrough(name) => format!("Rust borrows through {name} immutably to call Index::index."),
-            Bound { name, end } => {
+            IndexThrough { name, index } => format!("Rust borrows through {name} immutably for {index}."),
+            Bound { name, index, end } => {
                 let part = if *end { "end" } else { "start" };
-                format!("Rust copies {name} as the {part} of the range passed to Index::index.")
+                format!("Rust copies {name} as the {part} of the range in {index}.")
             }
             SameValue(q, r) => format!("{q} and {r} point to the same value."),
             OutOfBlock { source, name, loan } => match loan {

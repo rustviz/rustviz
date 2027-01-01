@@ -270,9 +270,6 @@ fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&
 }
 
 fn spelling(raw: &str, f: &Function) -> String {
-    if raw.starts_with('[') && raw.ends_with(']') {
-        return "Index::index".into();
-    }
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
     let mut name = String::new();
@@ -305,6 +302,54 @@ fn spelling(raw: &str, f: &Function) -> String {
         }
     }
     name
+}
+
+// Spell a call from its instruction and the binding of its receiver.
+// Only an indexing operation may have a label ending in ']'.
+// The separate HIR check ties the first input to the expression
+// before the brackets and the remaining inputs to its key.
+fn callee(file: &File, f: &Function, h: &Facts<'_>, id: Id) -> Result<String> {
+    let Some(Action::Call {
+        path,
+        args,
+        requires,
+        ..
+    }) = h.events.get(id).map(|e| &e.action)
+    else {
+        bail!("missing call behind name")
+    };
+    let text = fragment(file, *path).context("missing call spelling")?;
+    let key = spelling(text, f);
+    if !text.starts_with('[') {
+        ensure!(!key.ends_with(']'), "call name resembles an index");
+        return Ok(key);
+    }
+    ensure!(
+        text.ends_with(']') && matches!(requires.as_slice(), [r] if r.position == 0),
+        "missing bracket or indexed input"
+    );
+    let Some(Input::From(i)) = args.first() else {
+        bail!("missing receiver of index")
+    };
+    let source = match h.events.get(*i).map(|e| &e.action) {
+        Some(
+            Action::Read {
+                source,
+                mode: Mode::Share,
+                ..
+            }
+            | Action::Borrow { source, .. },
+        ) => source,
+        _ => bail!("index on an unnamed value"),
+    };
+    let object = f.bindings.get(source.slot).context("indexed binding")?;
+    let short = key.chars().count() <= 40
+        && !key.chars().any(|c| {
+            !matches!(c, '_' | '#' | '.' | '[' | ']' | '(' | ')' | '+' | '-' | '*')
+                && !c.is_alphanumeric()
+        });
+    let suffix = if short { &key } else { "[…]" };
+    Ok(format!("{}{suffix}", object.label))
 }
 
 fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
@@ -740,7 +785,10 @@ impl Contract {
                                 ensure!(self.columns[q].kind == *shared, "changed shared target");
                                 Claim::SameValue(self.name(dest).into(), who)
                             }
-                            Call(i) if self.subscripts.contains(&i) => Claim::IndexThrough(who),
+                            Call(i) if self.subscripts.contains(&i) => Claim::IndexThrough {
+                                name: who,
+                                index: self.calls[&i].0.clone(),
+                            },
                             Call(_) | Caller => Claim::Copy(who, target),
                             _ => bail!("missing shared destination"),
                         }
@@ -760,7 +808,11 @@ impl Contract {
                                 (SliceRange::To, 1) | (SliceRange::Between, 2) => true,
                                 _ => bail!("input in the wrong range position"),
                             };
-                            Claim::Bound { name: who, end }
+                            Claim::Bound {
+                                name: who,
+                                end,
+                                index: self.calls[&k].0.clone(),
+                            }
                         } else {
                             Claim::Copy(who, target)
                         }

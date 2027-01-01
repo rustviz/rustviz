@@ -339,7 +339,11 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
         let id = sign.attribute("data-rv-var").unwrap();
         *counts.entry(id).or_insert(0usize) += 1;
         let name = sign.attribute("data-rv-label").unwrap();
-        let text = format!("The immutable reference that {name} returns isn’t used.");
+        let text = if name.ends_with(']') {
+            format!("The immutable reference to {name} isn’t used.")
+        } else {
+            format!("The immutable reference that {name} returns isn’t used.")
+        };
         let mutable = format!("The mutable reference that {name} returns isn’t used.");
         if [text, mutable]
             .iter()
@@ -581,7 +585,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let d = caption(mark, source);
         if d.items[0].text.starts_with(&format!("{name}: &String,")) {
             string_inputs.insert(slot);
-        } else if d.items[0].text.starts_with(&format!("{name}: &mut String,")) {
+        } else if d.items[0]
+            .text
+            .starts_with(&format!("{name}: &mut String,"))
+        {
             mutable_strings.insert(slot);
         } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
             slices.insert(slot);
@@ -617,7 +624,33 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to-label").unwrap();
         let call = mark.attribute("data-rv-label").unwrap();
         let slot = mark.attribute("data-rv-to").unwrap();
-        let direct = format!("{to} is assigned the immutable reference that {call} returns.");
+        let direct = if call.ends_with(']') && pointers.contains(slot) {
+            let base = loans::indexed(source, call, &d.pieces[0]);
+            assert_eq!(d.pieces.len(), 3);
+            let mut inputs = group.children().filter(|node| {
+                node.attribute("data-rv-kind") == Some("arrow")
+                    && node.attribute("data-rv-to") == mark.attribute("data-rv-var")
+                    && node.attribute("data-rv-label") == Some(base)
+                    && caption(*node, source).pieces.get(1) == Some(&d.pieces[0])
+                    && d.pieces[2].iter().any(|[n, a, b]| {
+                        let [row, start, end] = caption(*node, source).pieces[0][0];
+                        *n == row && *a <= start && end <= *b
+                    })
+            });
+            let input = inputs.next().expect("receiver of index");
+            assert!(inputs.next().is_none());
+            let from = input.attribute("data-rv-var").unwrap();
+            let expected = if pointers.contains(from) {
+                format!("{to} is assigned a reference to {call}.")
+            } else {
+                assert_eq!(input.attribute("data-rv-event"), Some("borrow"));
+                format!("{to} is assigned a reference into {base}.")
+            };
+            assert!(d.items[0].text.starts_with(&expected), "{expected}");
+            expected
+        } else {
+            format!("{to} is assigned the immutable reference that {call} returns.")
+        };
         let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
         let mut text = d.items[0].text.as_str();
         let suffix = " The reference it returns isn’t used.";
@@ -709,8 +742,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let from = arrow.attribute("data-rv-var").unwrap_or("");
                 let shared = match arrow.attribute("data-rv-event") {
                     Some("copy") => string_inputs.contains(from),
-                    Some("borrow") => mutable_strings.contains(from)
-                        && !exclusive_issues.contains(&caption(arrow, source).pieces[0][0]),
+                    Some("borrow") => {
+                        mutable_strings.contains(from)
+                            && !exclusive_issues.contains(&caption(arrow, source).pieces[0][0])
+                    }
                     _ => false,
                 };
                 shared
@@ -790,7 +825,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
     {
         let text = dot.attribute("data-tooltip-text").unwrap();
-        let loan = text.starts_with("Rust borrows ") && text.contains(" for ");
+        // A shared borrow for a slice also starts with “Rust borrows”.
+        // A block receipt names the source and its mutable access.
+        let loan = dot.attribute("data-rv-label").is_some_and(|x| {
+            text.starts_with(&format!("Rust borrows through {x} for "))
+                || text.starts_with(&format!("Rust borrows {x} mutably for "))
+        });
         let receipt = text.contains(" gets the mutable reference from L");
         if !loan && !receipt && !text.ends_with(" moves out of the block.") {
             continue;
@@ -1591,9 +1631,15 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
-            Notice::ReceiverChoice => "the expression before the dot in a method call contains an `if` or `match`",
-            Notice::IndexChoice => "an `if` or `match` occurs inside the brackets of an index or slice",
-            Notice::IndexedChoice => "the expression before the brackets contains an `if` or `match`",
+            Notice::ReceiverChoice => {
+                "the expression before the dot in a method call contains an `if` or `match`"
+            }
+            Notice::IndexChoice => {
+                "an `if` or `match` occurs inside the brackets of an index or slice"
+            }
+            Notice::IndexedChoice => {
+                "the expression before the brackets contains an `if` or `match`"
+            }
             Notice::FieldChoice => "a field value contains an `if` or `match`",
             Notice::StoreChoice => "the value written through `*` contains an `if` or `match`",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",

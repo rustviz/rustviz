@@ -102,9 +102,9 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
             "return_shared_ref" => {
                 assert!(drawn("make") && drawn("first_word") && drawn("pick") && drawn("main"));
                 let timeline = page.timeline_panel_string();
-                assert!(timeline.contains("Rust borrows through s immutably to call Index::index."));
+                assert!(timeline.contains("Rust borrows through s immutably for s[..1]."));
                 assert!(timeline.contains(
-                    "The immutable reference that Index::index returns goes to the caller."
+                    "The caller receives an immutable reference to s[..1]."
                 ));
                 assert!(timeline.contains("t moves to the caller."));
                 assert!(timeline.contains("r is copied to the caller."));

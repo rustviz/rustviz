@@ -56,9 +56,13 @@ fn the_middle_arm_discharges_both_inputs_of_the_nested_call() {
     for (owner, column) in [("day", 24), ("month", 37)] {
         let input = marks(&doc, "arrow").find(|n| at(*n, "8", owner)).unwrap();
         let word = input.attribute("data-tooltip-text").unwrap();
-        assert!(word.contains(
-            "Its result is passed to title. The borrow is still active at the test on L9."
-        ));
+        if owner == "day" {
+            assert!(word.contains(
+                "Its result is passed to title. The borrow is still active at the test on L9."
+            ));
+        } else {
+            assert_eq!(word, "Rust borrows month immutably through month[..] for title. The borrow is still active at the test on L9.");
+        }
         assert_eq!(details(input)["pieces"][3], json!([[9, 10, 11]]));
         let end = marks(&doc, "arrow")
             .find(|n| at(*n, "11", "heading") && n.attribute("data-rv-to-label") == Some(owner))
