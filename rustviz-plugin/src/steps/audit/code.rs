@@ -206,10 +206,17 @@ impl Links {
                     let history::Input::From(id) = *arg else {
                         bail!("missing formatting address")
                     };
-                    let history::Action::Borrow { source, .. } = m.h.events[id].action else {
-                        bail!("format operand")
-                    };
                     let lit = shape.template.context("missing format string")?;
+                    let source = match &m.h.events[id].action {
+                        history::Action::Borrow { source, .. } => source,
+                        history::Action::Call {
+                            path,
+                            format: None,
+                            result,
+                            ..
+                        } if path.start >= lit.end && scalar(result) => continue,
+                        _ => bail!("format operand"),
+                    };
                     if source.token.start < lit.end {
                         ensure!(
                             source.token.start >= lit.start

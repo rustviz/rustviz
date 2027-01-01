@@ -58,6 +58,12 @@ The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
 in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
 hover over the reservation to see [why r can still be used](steps/19/activation.rs).
 
+A [method](steps/methods.md) can borrow the receiver, as in `s.clear()`,
+or [take it by value](steps/everyday.md), as in `item.unwrap_or(0)`.
+In [`println!("{}", v.len())`](steps/printing-calls.md) the borrow
+of v ends when `len` returns. Try changing v in the next argument,
+as in [`again`](steps/everyday/measure.rs).
+
 [Compare two functions named `drop`](steps/19/which_calls.rs).
 The standard `drop` gets an explanation. A call to the lesson's own
 `drop` can have a drawing. The same example compares `vec![]` with

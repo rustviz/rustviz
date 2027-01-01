@@ -244,10 +244,32 @@ fn end_token(file: &File, s: Site, expected: &str) -> Result<Site> {
     })
 }
 
+// Only the final run of names shares the sink's date. Recover
+// these positions once for both the budget and the event check.
+pub(super) fn format_sites(
+    args: &[written::FormatInput],
+    end: Site,
+) -> impl Iterator<Item = (&written::FormatInput, Site)> {
+    use written::FormatInput::*;
+    let trailing = args
+        .iter()
+        .rev()
+        .take_while(|x| matches!(x, Variable(_)))
+        .count();
+    args.iter().enumerate().map(move |(i, input)| {
+        let site = match input {
+            Variable(_) if i >= args.len() - trailing => end,
+            Variable(p) => p.token,
+            Scalar(x) => x.site,
+        };
+        (input, site)
+    })
+}
+
 // A directly forwarded or unkept call result can be silent only for
 // these primitive types. In particular a reference carries a loan even
 // if it has no drop glue. Don't ask the artist whether a sign was owed.
-fn scalar(ty: &Kind) -> bool {
+pub(super) fn scalar(ty: &Kind) -> bool {
     use Ground::*;
     match ty {
         Kind::Value(

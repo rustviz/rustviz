@@ -24,7 +24,7 @@ use rustc_middle::mir::{
 };
 use rustc_span::Span;
 use serde::Serialize;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
@@ -123,6 +123,9 @@ struct Machine<'a, 'tcx> {
     named: Vec<Option<Id>>,
     /// A scratch carries its producer through to the consuming operand.
     scratch: Vec<Option<Value>>,
+    /// Each generated address supplies one tuple position. Save
+    /// the event here even when later arguments make more events.
+    format_inputs: BTreeMap<mir::Local, Id>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
@@ -707,39 +710,59 @@ impl<'tcx> Machine<'_, 'tcx> {
             Role::Private => {}
             Role::Address(i) => {
                 let input = &op.addresses[i];
-                let slot = self.outline.named(input.source).ok_or(Error::Binding)?;
-                let source = Place {
-                    slot,
-                    token: input.token,
+                let event = if let Some(slot) = self.outline.named(input.source) {
+                    let source = Place {
+                        slot,
+                        token: input.token,
+                    };
+                    let receipt = self.named[slot].ok_or(Error::Ownership)?;
+                    let (at, row) = if input.before_call {
+                        (source.token.end, source.token.first)
+                    } else {
+                        (op.site.end, op.site.last)
+                    };
+                    self.record(
+                        at,
+                        row,
+                        Borrow {
+                            source,
+                            receipt,
+                            access: Access::SHARED,
+                        },
+                    )
+                } else {
+                    let temp = self
+                        .program
+                        .formats
+                        .scalars
+                        .get(&input.source)
+                        .ok_or(Error::Binding)?;
+                    let value = self.scratch[input.source.index()]
+                        .take()
+                        .ok_or(Error::Operand)?;
+                    let Input::From(k) = value.input else {
+                        return Err(Error::Operand);
+                    };
+                    if !matches!(self.events[k].action, Call { format: None, .. })
+                        || self.path.get(self.points[k] - 1) != Some(&temp.producer)
+                        || self.parts[k] != input.token.end
+                    {
+                        return Err(Error::Operand);
+                    }
+                    k
                 };
-                let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                self.record(
-                    op.site.end,
-                    op.site.last,
-                    Borrow {
-                        source,
-                        receipt,
-                        access: Access::SHARED,
-                    },
-                );
+                if self.format_inputs.insert(input.local, event).is_some() {
+                    return Err(Error::Order);
+                }
             }
             Role::Consume => {
                 let call = self.outline.take_call(op.path, None)?;
-                let first = self
-                    .events
-                    .len()
-                    .checked_sub(op.addresses.len())
-                    .ok_or(Error::Order)?;
                 let mut args = vec![];
-                for (k, input) in (first..self.events.len()).zip(&op.addresses) {
-                    let Borrow { source, .. } = self.events[k].action else {
-                        return Err(Error::Order);
-                    };
-                    if self.outline.named(input.source) != Some(source.slot)
-                        || input.token != source.token
-                    {
-                        return Err(Error::Binding);
-                    }
+                for input in &op.addresses {
+                    let k = self
+                        .format_inputs
+                        .remove(&input.local)
+                        .ok_or(Error::Operand)?;
                     args.push(Input::From(k));
                 }
                 if !args.is_empty() {
@@ -962,7 +985,8 @@ impl<'tcx> Machine<'_, 'tcx> {
         if !self.retained.is_empty() || self.replacement.is_some() {
             return Err(Error::RuntimeDrop);
         }
-        if !self.outline.borrows.is_empty()
+        if !self.format_inputs.is_empty()
+            || !self.outline.borrows.is_empty()
             || !self.outline.loads.is_empty()
             || !self.outline.stores.is_empty()
             || !self.outline.builds.is_empty()
@@ -1090,6 +1114,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             path: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
+            format_inputs: BTreeMap::new(),
             outline,
             program,
             retained,

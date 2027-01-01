@@ -186,7 +186,7 @@ pub(in crate::steps) struct Tokens {
     pub path: Site,
     pub bang: BytePos,
     pub template: Option<Site>,
-    explicit: Vec<Site>,
+    operands: Vec<(K, Site)>,
 }
 
 impl Tokens {
@@ -235,7 +235,7 @@ impl Tokens {
             path: file.range(words[0].1.start, bang.end).ok_or(err)?,
             bang: span.lo() + BytePos((bang.start - site.start) as u32),
             template: None,
-            explicit: vec![],
+            operands: vec![],
         };
         if empty {
             return body.is_empty().then_some(answer).ok_or(err);
@@ -244,28 +244,18 @@ impl Tokens {
             [args @ .., (K::Comma, _)] => args,
             fields => fields,
         };
-        let mut chunks = body.split(|t| t.0 == K::Comma);
-        let Some(
-            [(
-                K::Literal {
-                    kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
-                    ..
-                },
-                template,
-            )],
-        ) = chunks.next()
+        let [(
+            K::Literal {
+                kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
+                ..
+            },
+            template,
+        ), written @ ..] = body
         else {
             return Err(err);
         };
         answer.template = Some(*template);
-        for chunk in chunks {
-            let name = match chunk {
-                [(K::Ident | K::RawIdent, n)]
-                | [(K::Ident | K::RawIdent, _), (K::Eq, _), (K::Ident | K::RawIdent, n)] => *n,
-                _ => return Err(err),
-            };
-            answer.explicit.push(name);
-        }
+        answer.operands.extend_from_slice(written);
         Ok(answer)
     }
 
@@ -277,18 +267,40 @@ impl Tokens {
         Self::parse(file, span, true)
     }
 
-    pub fn accepts(&self, sites: impl Iterator<Item = Site>) -> bool {
-        let operands = sites.collect::<Vec<_>>();
-        let Some(captures) = operands.strip_prefix(self.explicit.as_slice()) else {
-            return false;
-        };
-        // rustc_builtin_macros falls back to the full literal when
-        // a capture has no finer source span.
-        captures.iter().all(|s| {
-            self.template.is_some_and(|lit| {
-                *s == lit || (lit.start < s.start && s.start < s.end && s.end < lit.end)
-            })
-        })
+    pub fn accepts(&self, sites: impl DoubleEndedIterator<Item = (Site, bool)>) -> bool {
+        let mut written = self.operands.as_slice();
+        let mut explicit = false;
+        // Captures in the literal follow the explicit arguments.
+        // Recover the latter backwards by the byte ranges of the
+        // actual Ref instructions in the original token stream.
+        for (site, temporary) in sites.rev() {
+            if self.template.is_some_and(|lit| {
+                site == lit
+                    || (lit.start < site.start && site.start < site.end && site.end < lit.end)
+            }) {
+                if explicit || temporary {
+                    return false;
+                }
+                continue;
+            }
+            explicit = true;
+            let cut = written.partition_point(|(_, token)| token.start < site.start);
+            let (before, arg) = written.split_at(cut);
+            if !temporary && !matches!(arg, [(K::Ident | K::RawIdent, _)]) {
+                return false;
+            }
+            if arg.first().map(|t| t.1.start) != Some(site.start)
+                || arg.last().map(|t| t.1.end) != Some(site.end)
+            {
+                return false;
+            }
+            written = match before {
+                [prev @ .., (K::Comma, _)]
+                | [prev @ .., (K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _)] => prev,
+                _ => return false,
+            };
+        }
+        written.is_empty()
     }
 
     pub fn record(&self, file: &File, index: usize, op: Symbol, span: Span) -> Check<Record> {

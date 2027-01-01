@@ -308,9 +308,10 @@ out of scope. References receive at most one value in this lesson.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
-a literal template and whole variables. For example, `println!("{x}")`
-borrows x until the call returns. A calculation such as
-`println!("{}", x + 1)` is outside this lesson.
+a literal template. In `println!("{x}")` the print call borrows x.
+In [`println!("{}", v.len())`](rustviz-plugin/steps/printing-calls.md)
+only `len` borrows v. The print call borrows the number it returns.
+A calculation such as `println!("{}", x + 1)` is outside this lesson.
 
 [Whole values](rustviz-plugin/steps/13-wholes.md) include tuples, the
 program's own structs and enums, `Option`, `Box` and `Vec`. You can move

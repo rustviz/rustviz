@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::{
     history::BorrowKind,
     lowered::{self, Chain},
-    written::{Action, Expr, Form, Scope},
+    written::{Action, Expr, Form, FormatInput, Scope},
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
 use rustc_middle::{
@@ -81,7 +81,12 @@ impl Rows {
             }
             Form::Format { path, args, .. } => {
                 self.add(path.first, 1);
-                self.add(e.site.last, args.len());
+                for (arg, at) in format_sites(args, e.ungrouped) {
+                    if let FormatInput::Scalar(x) = arg {
+                        self.term(x, false);
+                    }
+                    self.add(at.last, 1);
+                }
             }
             Form::Call { path, args, .. } => {
                 for arg in args {

@@ -19,6 +19,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
             self.0.push(e);
+            crate::steps::expansion::visit_written_calls(e, self);
             return;
         }
         if matches!(

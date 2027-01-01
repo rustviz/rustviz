@@ -47,6 +47,14 @@ fn book_corpus() {
                 "p moves into into_name.",
                 "into_name moves a String into n.",
             )),
+            "c5_09_can_hold" => Some((
+                "can_hold borrows rect1 immutably until it returns.",
+                "can_hold borrows rect2 immutably until it returns.",
+            )),
+            "c8_06_vec_push_string" => Some((
+                "s moves into push.",
+                "len borrows v immutably until it returns.",
+            )),
             "c6_09_option_unwrap_or" => Some((
                 "x is copied into unwrap_or.",
                 "is_some borrows x immutably until it returns.",

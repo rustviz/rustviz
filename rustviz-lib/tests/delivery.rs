@@ -836,6 +836,21 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 7),
         ),
         (
+            "measure",
+            include_str!("../../rustviz-plugin/steps/everyday/measure.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "printing_calls",
+            include_str!("../../rustviz-plugin/steps/everyday/printing_calls.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "print_limits",
+            include_str!("../../rustviz-plugin/steps/everyday/print_limits.rs"),
+            (3, 0, 7),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

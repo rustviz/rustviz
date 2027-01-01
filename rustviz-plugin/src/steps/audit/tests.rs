@@ -987,41 +987,53 @@ fn recover_the_permissions_even_if_both_readings_change_the_same_answer() {
 #[test]
 fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
     use crate::steps::{history::Action, words::Ground};
+    fn change_to(h: &mut History, ty: Kind) {
+        let result = h
+            .events
+            .iter_mut()
+            .find_map(|e| match &mut e.action {
+                Action::Call {
+                    definition, result, ..
+                } if definition == "change" => Some(result),
+                _ => None,
+            })
+            .expect("change after completing its argument");
+        *result = ty;
+    }
     with_compiler("16/change", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         // Model a result rule that admitted a reference-returning
         // change(&mut s) but forgot its discard on *both* walks.
         for ty in [Kind::Mutable(Ground::String), Kind::Shared(Ground::String)] {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let r = records.iter_mut().find(|r| r.name == "greeting").unwrap();
+            let f = r.written.as_ref().ok().unwrap();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
             let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
-            let observed = &mut r
-                .proof
-                .as_mut()
-                .unwrap()
-                .as_mut()
-                .unwrap()
-                .single_mut()
-                .observed;
-            for h in [proposed, observed] {
-                let result = h
-                    .events
-                    .iter_mut()
-                    .find_map(|e| match &mut e.action {
-                        Action::Call {
-                            definition, result, ..
-                        } if definition == "change" => Some(result),
-                        _ => None,
-                    })
-                    .expect("change after completing its argument");
-                *result = ty.clone();
-            }
+            change_to(proposed, ty.clone());
+
+            // Even given the wrong result as a premise, the
+            // projection must still demand its consumer.
+            let mut facts = Facts::check(&file, f, proof).unwrap();
+            facts.events = &proposed.events;
+            let problem = Contract::derive(&file, f, &facts)
+                .err()
+                .expect("accepted a silent reference");
+            assert!(
+                format!("{problem:#}").contains("result without a consumer"),
+                "{problem:#}"
+            );
+
+            // In publication, both histories agree on the lie.
+            // The independent call walk must catch it earlier.
+            change_to(&mut proof.observed, ty);
+            assert_eq!(proposed, &proof.observed);
             let p = page::render(&file, &records);
             assert!(p.inventory.iter().any(|r| r.name == "greeting" && r.drawn));
             let error = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
-                format!("{error:#}").contains("result without a consumer"),
+                format!("{error:#}").contains("wrong call at written expression"),
                 "{error:#}"
             );
         }

@@ -184,7 +184,7 @@ pub(super) struct Tokens {
     pub path: Site,
     pub bang: BytePos,
     pub template: Option<Site>,
-    explicit: Vec<Site>,
+    rest: Vec<(K, Site)>,
 }
 
 impl Tokens {
@@ -197,7 +197,7 @@ impl Tokens {
             path: header.path,
             bang: header.bang,
             template: None,
-            explicit: vec![],
+            rest: vec![],
         };
         if inv.blank {
             if !rest.is_empty() {
@@ -215,35 +215,47 @@ impl Tokens {
         else {
             return Err(error);
         };
-        let mut args = args;
         parsed.template = Some(file.written(*lit)?);
-        while !args.is_empty() {
-            args = match args {
-                [(K::Comma, _)] => break,
-                [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _), more @ ..] => more,
-                [(K::Comma, _), more @ ..] => more,
-                _ => return Err(error),
-            };
-            let [(K::Ident | K::RawIdent, name), more @ ..] = args else {
-                return Err(error);
-            };
-            parsed.explicit.push(file.written(*name)?);
-            args = more;
+        for &(kind, at) in args {
+            parsed.rest.push((kind, file.written(at)?));
         }
         Ok(parsed)
     }
 
-    pub fn accepts(&self, args: impl Iterator<Item = Site>) -> bool {
-        let mut args = args;
-        for &site in &self.explicit {
-            if args.next() != Some(site) {
+    // Consume the exact HIR expression, including any commas
+    // inside the call. Only a comma and an optional named prefix
+    // can intervene between successive explicit arguments.
+    pub fn accepts(&self, args: impl Iterator<Item = (Site, bool)>) -> bool {
+        let mut rest = self.rest.as_slice();
+        for (site, call) in args {
+            if matches!(rest, [] | [(K::Comma, _)]) {
+                if call
+                    || !self
+                        .template
+                        .is_some_and(|s| s.start <= site.start && site.end <= s.end)
+                {
+                    return false;
+                }
+                continue;
+            }
+            rest = match rest {
+                [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _), more @ ..] => more,
+                [(K::Comma, _), more @ ..] => more,
+                _ => return false,
+            };
+            let len = rest.partition_point(|(_, s)| s.end <= site.end);
+            let (inside, tail) = rest.split_at(len);
+            if !call && !matches!(inside, [(K::Ident | K::RawIdent, _)]) {
                 return false;
             }
+            if inside.first().map(|x| x.1.start) != Some(site.start)
+                || inside.last().map(|x| x.1.end) != Some(site.end)
+            {
+                return false;
+            }
+            rest = tail;
         }
-        args.all(|site| {
-            self.template
-                .is_some_and(|s| s.start <= site.start && site.end <= s.end)
-        })
+        matches!(rest, [] | [(K::Comma, _)])
     }
 
     pub fn record(&self, file: &File, argument: usize, name: Symbol, at: Span) -> Check<Record> {

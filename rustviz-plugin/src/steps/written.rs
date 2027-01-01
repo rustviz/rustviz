@@ -168,6 +168,15 @@ pub(super) struct Forwarding {
     pub storage: Option<Site>,
 }
 
+// Only the first variant lends a named place to the formatter.
+// The second lends private storage after the call has finished.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum FormatInput {
+    Variable(Place),
+    Scalar(Box<Expr>),
+}
+
 #[derive(Serialize)]
 pub(super) enum Form {
     Build {
@@ -203,7 +212,7 @@ pub(super) enum Form {
     Format {
         path: Site,
         definition: String,
-        args: Vec<Place>,
+        args: Vec<FormatInput>,
         format: super::formatting::Format,
     },
     Call {
@@ -1138,13 +1147,23 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
+        let base = self.pending.len();
+        let expr = self.operand(e, usage)?;
+        // A whole result has a transfer even when forwarded to another
+        // call. A scalar result may have no intervening sign at all.
+        if usage == Use::Finish || expr.ty.marked_result() {
+            self.finish(base)?;
+        }
+        Ok(expr)
+    }
+
+    fn operand(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }
-        let base = self.pending.len();
         let ty = kind(
             self.cx,
             self.file,
@@ -1231,11 +1250,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                     }
                 }
             }
-        }
-        // A whole result has a transfer even when forwarded to another
-        // call. A scalar result may have no intervening sign at all.
-        if usage == Use::Finish || ty.marked_result() {
-            self.finish(base)?;
         }
         Ok(Expr {
             site,

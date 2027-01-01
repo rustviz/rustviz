@@ -17,6 +17,16 @@ pub(super) struct Held {
     pub start: usize,
     pub until: usize,
     pub index: usize,
+    // Public addresses (and their inner paths) can span a
+    // statement break. The array and private scalars cannot
+    // constrain any name at that break.
+    pub by: Option<Holder>,
+}
+
+impl Held {
+    pub fn live(&self, step: usize) -> bool {
+        self.start < step && step <= self.until
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +36,9 @@ pub(super) struct Proof {
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     array: Option<Witness>,
+    /// One private address per producing call, even for repeated placeholders.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scalars: BTreeMap<Id, Witness>,
     transfers: Vec<Transfer>,
 }
 
@@ -337,6 +350,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 sink: position(op.sink),
                 formal,
                 array: None,
+                scalars: BTreeMap::new(),
                 transfers: vec![],
             };
             let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
@@ -344,21 +358,45 @@ impl<'tcx> Walk<'_, 'tcx> {
                 for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
                     let at = slots.definitions[&input.local];
                     let start = slots.steps[&at];
-                    if program.steps.get(&at) != Some(&(id, Role::Address(j)))
-                        || start >= until
-                        || !self.events(start).contains(&k)
-                    {
+                    if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
                         return Err(bad(start, "format address"));
                     }
                     let (index, outer, event) = self.reserve(h, start, issues)?;
-                    if event != Some(k) {
-                        return Err(bad(start, "format issue"));
-                    }
+                    let by = event.map(|operand| Holder::Argument { operand, call });
                     self.packed.push(Held {
                         start,
                         until,
                         index,
+                        by,
                     });
+                    let events = self.events(start);
+                    if program.scalars.contains_key(&input.source) {
+                        // The public event supplies the result. The
+                        // following private loan is of that scalar
+                        // only, with no path to a caller's slot.
+                        if event.is_some()
+                            || !events.is_empty()
+                            || events.start != k + 1
+                            || !hidden.insert(index)
+                            || proof
+                                .scalars
+                                .insert(
+                                    k,
+                                    Witness {
+                                        index,
+                                        reserve: position(at),
+                                    },
+                                )
+                                .is_some()
+                        {
+                            return Err(bad(start, "format scalar issue"));
+                        }
+                        slots.copy(&mut proof, input.local, &[outer])?;
+                        continue;
+                    }
+                    if event != Some(k) || !events.contains(&k) {
+                        return Err(bad(start, "format issue"));
+                    }
                     self.last_operand.record(call, k, &[index]);
                     let mut from = vec![outer];
                     let mut through = None;
@@ -376,6 +414,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 start,
                                 until,
                                 index,
+                                by,
                             }));
                             self.last_operand.record(call, k, &c.trail);
                             through = Some(inner);
@@ -412,6 +451,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     start,
                     until,
                     index,
+                    by: None,
                 });
                 proof.array = Some(Witness {
                     index,
@@ -487,6 +527,42 @@ fn formatting_needs_every_private_loan_and_each_argument_path() {
             if regions.use_of_var_derefs_origin != raw.use_of_var_derefs_origin {
                 assert_eq!(check(&regions), "format use regions");
             }
+        }
+    });
+}
+
+#[test]
+fn each_formatted_scalar_needs_its_own_issue() {
+    use super::{prove, Error, Machine};
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("everyday/printing_calls", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "label")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = machine.trace().unwrap();
+        let raw = machine.facts.input_facts.as_deref().unwrap();
+        let good = prove(&machine, raw, &mut h).unwrap();
+        let computed = &good.formatting[0].scalars;
+        assert_eq!(computed.len(), 2);
+        // Leave the earlier borrow for len, the capture and the
+        // array untouched. Remove only one private address.
+        for value in computed.values() {
+            let mut missing = raw.clone();
+            missing
+                .loan_issued_at
+                .retain(|&(_, l, _)| l.as_usize() != value.index);
+            assert_eq!(missing.loan_issued_at.len() + 1, raw.loan_issued_at.len());
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&machine, &missing, &mut h),
+                Err(Error::Loan {
+                    reason: "issue facts",
+                    ..
+                })
+            ));
         }
     });
 }

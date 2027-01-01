@@ -140,9 +140,10 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         // The generated bindings belong to the instruction reader.
-        // Keep only the written invocation in the lexical outline.
+        // Keep the invocation and its original call operands.
         if e.span.from_expansion() {
             self.calls.push(e);
+            crate::steps::expansion::visit_written_calls(e, self);
             return;
         }
         match e.kind {

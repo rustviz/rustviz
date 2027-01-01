@@ -2,7 +2,10 @@
 //! lifetimes and the picture cannot contribute an answer here.
 use super::{
     history::{Action::*, *},
-    written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot, Target},
+    written::{
+        Action as Statement, Expr, Form, FormatInput, Function, Ingredient, Place, Scope, Slot,
+        Target,
+    },
     Kind, Paths,
 };
 use serde::Serialize;
@@ -413,19 +416,22 @@ impl Frame<'_> {
             } => {
                 let finish = e.ungrouped.last;
                 let mut inputs = vec![];
-                for &source in args {
-                    let State::Full(receipt) = self.slots[source.slot] else {
-                        return Err(Error::MissingReceipt(source.slot));
+                for (arg, row) in FormatInput::scheduled(args, finish) {
+                    let input = match arg {
+                        FormatInput::Variable(source) => {
+                            let receipt = self.receipt(source.slot)?;
+                            Input::From(self.emit(
+                                row,
+                                Borrow {
+                                    source: *source,
+                                    receipt,
+                                    access: Access::SHARED,
+                                },
+                            ))
+                        }
+                        FormatInput::Scalar(expr) => self.eval(expr)?.input,
                     };
-                    let k = self.emit(
-                        finish,
-                        Borrow {
-                            source,
-                            receipt,
-                            access: Access::SHARED,
-                        },
-                    );
-                    inputs.push(Input::From(k));
+                    inputs.push(input);
                 }
                 if !args.is_empty() {
                     self.emit(

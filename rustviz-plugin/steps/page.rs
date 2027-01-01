@@ -2987,3 +2987,48 @@ fn a_discarded_option_gets_a_drop_exactly_when_its_type_needs_one() {
                 "The old value of last is dropped here. pop moves an Option<String> into last."
             )));
 }
+
+#[test]
+fn a_formatted_call_lends_its_inputs_only_until_its_own_return() {
+    let p = draw("everyday/measure");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for kind in ["dot", "arrow"] {
+        let mut length = marks(&doc, kind).filter(|x| x.attribute("data-rv-line") == Some("3"));
+        let only = length.next().unwrap();
+        assert!(length.next().is_none());
+        assert!(at(only, "3", "v"));
+        assert_eq!(
+            only.attribute("data-tooltip-text"),
+            Some("len borrows v immutably until it returns.")
+        );
+        assert_eq!(
+            details(only)["pieces"],
+            json!([[[3, 19, 20]], [[3, 21, 24]]])
+        );
+        let view = marks(&doc, kind).find(|&n| at(n, "20", "view")).unwrap();
+        assert_eq!(
+            details(view)["pieces"],
+            json!([[[20, 8, 12]], [[18, 4, 12]]])
+        );
+    }
+    let end = marks(&doc, "arrow").find(|&n| at(n, "11", "len")).unwrap();
+    assert_eq!(
+        end.attribute("data-tooltip-text"),
+        Some("len has returned, so this immutable borrow of v ends here.")
+    );
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[11, 12, 15]], [[8, 15, 16]], [[11, 8, 11]]])
+    );
+    assert!(marks(&doc, "arrow").any(|n| at(n, "12", "v")
+        && n.attribute("data-tooltip-text") == Some("push borrows v mutably until it returns.")));
+    // The loan on label survives the inner block because the
+    // formatter needs view. Link the name, lender and earlier use.
+    let end = marks(&doc, "arrow")
+        .find(|&n| at(n, "25", "println!"))
+        .unwrap();
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[18, 4, 12]], [[17, 16, 21]], [[20, 8, 12]]])
+    );
+}

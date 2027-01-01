@@ -314,8 +314,21 @@ impl<'tcx> Walk<'_, 'tcx> {
         Ok(index)
     }
 
-    // The compiler also reserves a loan of the private array. It
-    // needs the same witnesses as a named borrow, but has no event.
+    fn storage_end(&self, loc: Location) -> Check<crate::steps::Site> {
+        let span = self.facts.body.source_info(loc).span;
+        if span.from_expansion() && self.formats.support.contains(&loc) {
+            // The format walk identified the private reference
+            // and required this expansion's sink before its death.
+            // Use the closing delimiter for this hidden boundary.
+            let invocation = super::site(self.file, span.source_callsite())?;
+            let last = invocation.end.checked_sub(1).ok_or(Error::Source)?;
+            return self.file.range(last, invocation.end).ok_or(Error::Source);
+        }
+        super::site(self.file, span)
+    }
+
+    // The private array and scalar results need the same
+    // witnesses as named borrows. They have no borrow event.
     fn reserve(
         &mut self,
         h: &mut History,
@@ -371,9 +384,11 @@ impl<'tcx> Walk<'_, 'tcx> {
             .events(i)
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
         let Some(k) = public.next() else {
-            if self.formats.private.contains_key(&place.local) {
+            if self.formats.private.contains_key(&place.local)
+                || self.formats.scalars.contains_key(&place.local)
+            {
                 if !access.direct_shared() {
-                    return Err(bad(i, "private array kind"));
+                    return Err(bad(i, "private format borrow"));
                 }
             } else if access.through && self.outline.named(place.local).is_none() {
                 let c = self
@@ -392,7 +407,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             None
                         } else {
                             let stop = self.path[self.killed[&index] - 1];
-                            Some(super::site(self.file, b.source_info(stop).span)?)
+                            Some(self.storage_end(stop)?)
                         },
                     });
                 self.evidence
@@ -842,7 +857,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             demand.extend(
                 self.packed
                     .iter()
-                    .filter(|p| p.start < i && i <= p.until && self.alive(p.index, i))
+                    .filter(|p| p.live(i) && self.alive(p.index, i))
                     .map(|p| p.index),
             );
             cursor.seek_before_primary_effect(loc);
@@ -861,7 +876,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if after != demand {
                 return Err(bad(i, "generation or write"));
             }
-            // Both comparisons include the array loan. Only now can
+            // Both comparisons include private format loans. Only now can
             // we restrict the transitions to student-visible issues.
             let visible = |set: BTreeSet<usize>| {
                 set.into_iter()
@@ -989,7 +1004,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 continue;
             }
             let at = self.path[after - 1];
-            let end = super::site(self.file, self.facts.body.source_info(at).span)?;
+            let end = self.storage_end(at)?;
             if end.last < g.first {
                 lo = lo.max(after)
             } else {
@@ -1051,6 +1066,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                 return Err(bad(lo, "argument not ready"));
             }
             let mut holders = BTreeMap::<Slot, Vec<Demand>>::new();
+            let mut need = |index, by| -> Check<()> {
+                if self.alive(index, lo) != self.alive(index, hi) {
+                    return Err(bad(lo, "base dies inside gap"));
+                }
+                if let Some(&issue) = self.issued.get(&index) {
+                    if self.alive(index, lo) {
+                        let owner = h.shared.loans[&issue].owner;
+                        holders.entry(owner).or_default().push(Demand { issue, by });
+                    }
+                }
+                Ok(())
+            };
             for (&local, c) in &self.carriers {
                 if !matches!(c.origin, Origin::Issue(_)) {
                     continue;
@@ -1078,17 +1105,21 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .ok_or(bad(lo, "anonymous carrier at gap"))?
                 };
                 for &index in c.trail.iter().rev() {
-                    if self.alive(index, lo) != self.alive(index, hi) {
-                        return Err(bad(lo, "base dies inside gap"));
-                    }
-                    let Some(&issue) = self.issued.get(&index) else {
-                        continue;
-                    };
-                    if self.alive(index, lo) {
-                        let owner = h.shared.loans[&issue].owner;
-                        holders.entry(owner).or_default().push(Demand { issue, by });
-                    }
+                    need(index, by)?;
                 }
+            }
+            // An earlier format argument may already be waiting
+            // even while ordinary calls evaluate later arguments.
+            // Use the same proven transfers as the loan inventory.
+            for p in &self.packed {
+                let Some(by) = p.by else { continue };
+                if p.start >= hi || p.until < lo {
+                    continue;
+                }
+                if !p.live(lo) || !p.live(hi) {
+                    return Err(bad(lo, "format operand changes within insertion"));
+                }
+                need(p.index, by)?;
             }
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(mut list) = holders.remove(&slot) {

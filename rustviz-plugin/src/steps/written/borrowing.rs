@@ -96,12 +96,21 @@ impl<'tcx> Reader<'_, 'tcx> {
             let tree = self.cx.region_scope_tree(e.hir_id.owner.def_id);
             let lifetime = tree.temporary_scope(e.hir_id.local_id);
             let scope = lifetime.temp_lifetime.ok_or((Adjustment, e.span))?;
-            let end = self
-                .cx
-                .sess
-                .source_map()
-                .end_point(scope.span(self.cx, tree));
-            Some(self.file.written(end)?)
+            let mut span = scope.span(self.cx, tree);
+            // A generated scope may keep an address temporary
+            // until the end of the surrounding format invocation.
+            // There is no written insertion in its hidden suffix.
+            if span.from_expansion() {
+                let inv = crate::steps::formatting::Invocation::read(self.cx, span)?;
+                if !inv.span.contains(e.span) {
+                    return Err((Adjustment, span));
+                }
+                span = inv.span;
+            }
+            Some(
+                self.file
+                    .written(self.cx.sess.source_map().end_point(span))?,
+            )
         };
         Ok(Forwarding { kind, storage })
     }

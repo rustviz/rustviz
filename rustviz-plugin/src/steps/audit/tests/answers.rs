@@ -169,3 +169,46 @@ fn the_supplier_and_the_final_demand_are_obligations_even_between_breaks() {
         None,
     );
 }
+
+#[test]
+fn equal_scalar_formats_cannot_exchange_their_producers() {
+    reject(
+        "everyday/printing_calls",
+        "label",
+        |h| {
+            // Both inputs are usize. Only the format tuple sees
+            // them directly, so the two histories can still draw
+            // all the same arrows after exchanging them.
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Call {
+                        args,
+                        format: Some(_),
+                        ..
+                    } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(args.len(), 3);
+            args.swap(0, 1);
+        },
+        "wrong format argument",
+        Some("len borrows data immutably until it returns."),
+    );
+}
+
+#[test]
+fn a_format_address_before_a_block_cannot_wait_for_the_closing_row() {
+    reject(
+        "everyday/measure",
+        "waiting",
+        |h| {
+            assert_eq!(h.events[5].row, 20);
+            h.events[5].row = 25;
+        },
+        "wrong address or borrow dot",
+        None,
+    );
+}

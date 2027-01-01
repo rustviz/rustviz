@@ -101,3 +101,8 @@ the transfer of the right width even when the method takes other
 borrowed inputs. Reading the dots backwards in `refill` reaches
 two different receipts of item. No new mark, hover or premise
 about a receiver is needed.
+
+A second use of the same argument rule occurs in
+[printing call results](printing-calls.md). In `waiting`,
+`pop` returns a whole value, `unwrap_or` takes it by value
+and the formatter receives an address of the resulting number.
