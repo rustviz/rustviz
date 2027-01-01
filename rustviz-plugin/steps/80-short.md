@@ -1,0 +1,207 @@
+# Which tests reach the next operand?
+
+In `if a && b { first() } else { second() }` there are three
+ordinary walks. One misses `b` and reaches the second block.
+Two reach `b`, one for each block. In `let ok = a && b` there
+are two walks. One misses `b` and gives `ok` false. One evaluates
+`b` and gives its value to `ok`. Even if the latter expression is
+a literal, there are two walks. The question concerns the compiler's
+edges and the effect of a proposed statement, never a prediction
+of which code will run.
+
+## Rule
+
+Use the assumptions of [21](21-if.md), [43](43-contract.md) and
+[70](70-pointers.md), including the pinned compiler and Rust 2024.
+Extend a Boolean expression by built-in Boolean negation and by
+`&&` and `||` of such expressions, with ordinary grouping. Make the
+extension recursively wherever a Boolean value is allowed, retaining
+the enclosing expression's restrictions on other operations. The
+condition of an ordinary `if` is one such use. A chain containing
+a `let` condition has pattern matching with a scope of its own. A
+`let` expression in that chain has no Boolean value to give to another
+expression. The former rule for a single `if let` still applies,
+including a parenthesized Boolean initializer. A method call on a
+String or Vec to the inherent, shared, no-argument `is_empty`
+has the ordinary receiver rule of `len`, returning a Boolean.
+The old size tests apply to actual continuations.
+
+## A · What is a decision?
+
+A choice still has an extent and an ordered list of arms. For a
+logical operator take its exact two bytes as the dispatch site.
+Its first alternative has the right expression as body, its second
+has no body. Use the existing fork, event interval and entrance for
+both. In `a && b && c`, the left operands share a start. In
+`if a && b`, the second operand and the condition share an end.
+The two bytes distinguish the dispatches in both examples. Use the
+whole test as before for the outer `if`.
+
+Give each expression one of two consumers.
+
+* **Value.** A destination wants a Boolean. The final operand
+  fills it. Skipping supplies false for `&&` and true for `||`.
+* **Test.** A consumer has two continuations. A negation exchanges
+  them. At an ordinary leaf both continuations count, including
+  for a literal. The first arm of an `if` takes true. A pattern
+  switch has its own rules after evaluation to a value.
+
+In **both** cases evaluate the left child as a test. It sends true
+to the first alternative for `&&` and false there for `||`.
+On that alternative evaluate the right child with the original
+consumer. On the other, give the consumer the known bypass value.
+A block, comparison, method or free call is an ordinary leaf of this
+test descent. Its own operands and tails need values. Thus
+`(a && b) && c` has three value walks and `{ a && b } && c` has
+four. A saved value can be tested afresh. No identity or equality
+test on Boolean variables is part of this rule.
+
+Write V for the number of ways to a value and T,F for the two
+numbers to a test. For an ordinary evaluated expression costing W
+take V = T = F = W. Negation preserves V and exchanges T,F. For
+conjunction with left l and right r the counts are
+
+    V = F(l) + T(l) V(r)
+    T = T(l) T(r)
+    F = F(l) + T(l) F(r).
+
+For disjunction exchange T and F throughout. An ordinary `if`
+costs T(test) times the first body's cost plus F(test) times the
+second's. For pattern dispatch multiply the evaluated subject's
+cost by the sum over the alternatives. Charge the maximum width
+for a sequence, addition for concurrent legs including each bypass.
+These are structural counts before expansion. All summands are
+nonempty, by induction.
+
+### Why a word can contain a consequence
+
+After an actual branch an enclosing test can already be answered.
+Record that arm in the word as determined. It consumes no further
+switch and offers no sibling at that prefix. Erase determined
+letters and one gets the complete ordinary tree of [20](20-paths.md).
+Conversely the two-consumer rule restores the letters uniquely.
+At the first nondetermined decision every arm must still occur in
+order. At a determined decision require exactly the specified one
+throughout the prefix group. This preserves the leaf-list induction
+including uniqueness and prevents the extra fourth walk in the
+first example. A determined choice on one prefix still has a real
+split on another. Follow the right expressions all the way to a
+fresh test to witness it.
+
+On the pin a logical result demanded as a value has a common
+destination and a bypass write with the span of the whole operator
+expression. An operand demanded as a test branches on a moved
+Boolean with the operand's own span. In particular, a test chain
+can have several edges to the same block and no such write. Follow
+the ordinary edges, including destruction and storage changes along
+them. For each leaf switch determine the consumer of that occurrence
+through enclosing negations and right children. The first left
+child or `if` condition reached supplies the dispatch. At a skip
+continue outwards with the bypass value, stopping at a value context
+or a request for a further right operand. This gives just the word
+above by induction on the descent. Use only actual switch letters
+when following the labelled retained-drop graph of 21. Count the
+paths in the ordinary graph independently by summing over edges.
+
+A bypass of a **value** owes the actual constant, destination and
+occurrence. Its other way owes the actual operand in that same
+place. Both pay once, even for `a && false`. A bypass of a **test**
+instead owes exactly the consequent dispatches. Validate the
+operand of each real switch and its polarity under negations.
+Check the arm of the ultimate ordinary decision with the existing
+arm witness. Apply the same occurrence, supplier and destruction
+checks inside each entered operand. A right arm ends at delivery
+to its consumer. For a stored result this is the ordinary common
+continuation. For a direct test this is where the next decision
+is made, possibly on the same edge. The postdominator of the
+first switch in a condition can be past the entire `if`. It
+cannot be used as the end of the right expression in that case.
+
+### A dormant result
+
+When a Boolean is stored, the compiler can write the result before
+closing scopes in the right operand. For example the tail in
+`let ok = c && { let book = make(); use_book(&book) };` can write
+`ok` before destroying `book`. Keep the actual installation point
+for the compiler's initialization indices. Date the public result
+when the expression finishes. This projection is justified only for
+a fresh binding still out of scope, the return slot or private
+scratch. The value is Copy, carries no loan and has no destructor.
+On the short interval in question only scope exits and delivery
+bookkeeping can intervene. There is no read of the new destination
+or place for a statement there. An assignment to an existing name
+or through a pointer instead uses a private Boolean, with its real
+common write after the choice. Never advance that assignment into
+the operand. The same argument applies inside an enclosing arm
+whose value is still being supplied.
+
+## B and C · What is promised inside an expression?
+
+There is no statement break in the punctuation, between the operands
+or between a test and its result. Even across source rows only
+the actual intervals between statements in entered blocks can
+offer the edits of [2](2-values.md). A block on the right has its
+own frontiers. Use just its entering prefixes. After the last
+decision of a condition the first block gets only the first
+continuation and the second only the second, including arrivals
+on which the answer was forced. The location lemma of 21 applies
+on each of these sets. In particular, multiplying the ways through
+a test by two indiscriminately would lose definite initialization
+in `if c && { x = make(); true } { use_book(&x) }`.
+
+Keep the actual uses, moves, call loans and ends, even where no
+edit is available. Apply the prefix rule of 70 to the expanded
+words. A determined edge cannot remove the last remaining use.
+That happens on the earlier real edge which made the answer
+inevitable. A use in the right operand can keep its incoming
+reference live up to this edge. On the other alternative it can
+be the last use. Earlier call arguments survive through both
+alternatives until the call. Their saved reference locals have
+the same definitions and the same eventual consuming call on each
+continuation. Their individual constraints still need the compiler
+check. Never infer liveness from whether a later operand is drawn.
+
+## D through F · What can be read back?
+
+An action in the right operand has exactly the words entering it.
+Its bypass can have an entrance release even with no expression
+there. Use the cursor construction, column widths, tracks, leg
+selection, joint permissions and destruction subsets of 21 and
+[34](34-joins.md). Count certainty over all the visits to the
+occasion. The current selection cannot improve an edit. In
+`let ok = c && keep(s);` the move is certain at the call.
+Below the join `s` may have moved. Only some visits to the exit
+drop it. A short call borrow also needs the support of the first
+leg even when the later state is unchanged.
+
+Although choices are correlated, the two groups at a later split
+cannot be confused with any preceding group. There is a prefix
+where the later decision has an actual switch. Its two continuations
+agree on every earlier choice and disagree at this one. Thus
+neither leg can be an earlier leg. Source order and containment
+still distinguish nesting from succession. All visitors to a
+written parent encounter the same immediate choices in its arm.
+Each group synchronizes at the common result even when a switch
+elsewhere has also settled the following decision. The two-byte
+operator and right expression give separate links. Selection
+intersects actual supports and must respect their correlations.
+
+The proposed omission is limited to an operator with nothing
+public on either alternative. Scalar reads used only in the
+calculation have the existing omission of [9](9-operators.md).
+A right operand with any owed mark, end, block edit or nested
+visible choice still needs its fork. A silent node has no
+independent target to explain beyond that omission. Erasing
+it preserves the order and support at every remaining occasion.
+The omission never removes an ordinary `if` or `match`.
+
+Check the reading from the compiler operations, their positions
+and the written expression inventory. In particular check the
+operator and operand boundaries against HIR, rederive the selected
+body and the determined answers from the typed expression, and
+spend the actual marks on those visits. Recompute the visible
+fork obligations without the drawing's cursor tree. Retain the
+checks for unrelated columns and uncoloured membership notices.
+These arguments depend on the stated lowering properties of the
+pin. The runs below can refute those premises or a claimed
+implementation. They cannot prove the premises for every program.
