@@ -13,22 +13,22 @@ only in ordinary end-of-line comment tokens. Allow space around
 the colon and text after the first word of the request. A
 documentation comment, a string containing the same bytes and a
 block comment have no such effect. Omit the directive comment
-starting at its two slashes. Keep all preceding bytes, the row and
-its number.
+starting at its two slashes. Keep every numbered row.
 
 * `// rustviz: skip` on the start of a function omits its entire
   drawing, including nested functions. A call from outside that
   interval belongs to the caller.
 * On the start of a `let`, `skip` requests all its binding columns.
   Omit a group only if it is closed under the full obligations below.
-* `// rustviz: hide` is another spelling of `// rustviz: skip`.
-  Both leave every line of code in place.
+* `// rustviz: hide` on the first line of an [eligible helper](19-hide.md)
+  omits both its code and its drawing. Otherwise the request has no
+  effect, even on a `let` that could have been skipped.
 * On an ineffective request or unknown keyword the author gets one
   diagnostic on the original line. A request which removes something
   on the row is effective. There is no student-facing notice about
   the request.
 
-A directive can address several starts on its row. A function
+A `skip` can address several starts on its row. A function
 starts with its declaration, including visibility and independently
 of preceding attributes. The column rule uses the statement's
 start, even when the identifier is on a later line. A comment in
@@ -43,14 +43,14 @@ to the type of a visible variable. An import can determine which
 macro a call invokes. Even matching every printed name would leave
 the question of changed implementations open.
 
-Preserve the compiler's entire sequence of source rows. On each
-row retain the prefix before a recognized directive, otherwise
-the full row. The only excluded text is then a suffix consisting
-of an ordinary line comment. It supplies no item or expression.
-Its terminating line break stays, so adjacent tokens retain their
-separation. Dates in the history, notice names and type labels
-are already the printed dates. No statement or declaration changes
-its position. The [source reader](../src/steps/audit/code.rs)
+Preserve the compiler's entire sequence of source rows. Give every
+row of a hidden helper an empty prefix. [The helper rule](19-hide.md)
+requires an isolated declaration, without attached attributes, whose
+removal cannot give a surviving name another meaning. Elsewhere
+retain the prefix before a directive or the full row. The omitted
+line comment supplies no item or expression. Its line break stays.
+All surviving statements retain their original positions and dates.
+The [source reader](../src/steps/audit/code.rs)
 requires exactly one row for each input row, in order, including
 blanks. It checks the UTF-16 ranges on these very rows. If any
 character needs a substitute for XML, the [file has no
@@ -58,18 +58,17 @@ drawings](source-and-arrival.md). The
 [compiler edits](../../rustviz-lib/tests/common/page.rs) address
 the original program including the comments.
 
-**Which functions can lose their drawings?** Read complete
+**Which functions can `skip` cover?** Read complete
 function intervals in the original source. Require an original
 definition as well as an original span for a request to start.
 A macro may forward every token of a generated definition. Keep
-the maximal requested intervals. In source order, two function
+the maximal intervals requested by `skip`. In source order, two function
 declarations are either disjoint or nested. An entry is omitted
 exactly when its heading is contained in a requested interval.
 Charge it to the outermost such start. Keep the inventory entry
 and its physical address. In [the example](15/excerpts.rs),
-`take` and `take::nested` have no drawing. Their code remains,
-including the attributes of `take`, and the call from `trip` still
-has its arrow.
+`prefix` and `prefix::child` have no drawing. The request to hide
+`take` is refused. Its attributes and nested definition stay visible.
 
 [The audit](../src/steps/audit/listing/authors.rs) counts newlines
 in the token stream and checks both the directive prefixes and
@@ -79,8 +78,15 @@ after each heading starts. An earlier interval cannot contain the
 heading and a later interval starts too late. Compare the resulting
 set of decisions exactly. A false claim of a skipped function
 would otherwise lose a complete group without any notice.
-[The two spellings](page.rs) give identical panels, inventory,
-notices and author diagnostics when exchanged in the same input.
+
+For `hide` the writer and reader share the [compiler test for
+eligibility](../src/steps/author/hide.rs). The writer checks the
+text before and after the function separately. The reader requires
+the entire run of rows, less whitespace and the directive, to equal
+the text of exactly one such compiler item. It checks the empty
+prefixes, the owner and the set of refused requests. The [tests](page/hide.rs)
+compare the surviving arrows with `skip`, the refused requests with
+inert directives and the proposed borrows with rustc.
 
 ## E · Which columns can leave?
 

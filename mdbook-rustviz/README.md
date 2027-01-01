@@ -151,9 +151,12 @@ in ` ```rv ` blocks (the marker is stripped from the displayed code):
   On a `let` it requests omission of those variables. Variables needed
   for any remaining explanation stay. To omit a whole group, mark each
   declaration in it.
-- `// rustviz: hide` is another spelling of `// rustviz: skip`.
-  Both keep all the code, including any helper a call uses. Only
-  the directive comment disappears from its line.
+- `// rustviz: hide` on a [simple helper at the crate
+  root](../rustviz-plugin/steps/19-hide.md) omits its code and
+  drawing. Give the function separate lines. Its numbered rows
+  stay blank. Calls to it still refer to the original helper.
+  If RustViz cannot establish that the omission is safe, it keeps
+  the code and handles the drawing as usual.
 
 Ineffective requests give the author a build diagnostic. The full source
 is always checked. See the [excerpt rules](../rustviz-plugin/steps/15-excerpts.md).

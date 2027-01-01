@@ -444,6 +444,15 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     }
 }
 
+pub(super) fn ordinary_header(sig: &hir::FnSig<'_>) -> bool {
+    sig.decl.opt_delegation_sig_id().is_none()
+        && sig.header.is_safe()
+        && !sig.header.is_const()
+        && !sig.header.is_async()
+        && sig.header.abi == rustc_abi::ExternAbi::Rust
+        && !sig.decl.c_variadic()
+}
+
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
 fn signature(
@@ -472,13 +481,7 @@ fn signature(
     if let Some(bangs) = root {
         syntax(tcx, item.span, bangs)?;
     }
-    if sig.decl.opt_delegation_sig_id().is_some()
-        || !sig.header.is_safe()
-        || sig.header.is_const()
-        || sig.header.is_async()
-        || sig.header.abi != rustc_abi::ExternAbi::Rust
-        || sig.decl.c_variadic()
-    {
+    if !ordinary_header(&sig) {
         return Err((Header, sig.span));
     }
     // Only the independent late-bound regions that rustc introduces

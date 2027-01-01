@@ -12,6 +12,7 @@ pub(super) fn inspect(
 ) -> Result<()> {
     let mut ends = BTreeMap::new();
     let mut skips = BTreeSet::new();
+    let mut hides = BTreeSet::new();
     if file.text.contains("rustviz") {
         let mut pos = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
         let mut line = 1 + file.text[..pos].matches('\n').count();
@@ -23,11 +24,14 @@ pub(super) fn inspect(
                 if let Some((left, command)) = token[2..].split_once(':') {
                     if left.trim() == "rustviz" {
                         ends.insert(line, start);
-                        if matches!(
-                            command.trim().split(char::is_whitespace).next(),
-                            Some("skip" | "hide")
-                        ) {
-                            skips.insert(line);
+                        match command.split_whitespace().next() {
+                            Some("skip") => {
+                                skips.insert(line);
+                            }
+                            Some("hide") => {
+                                hides.insert(line);
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -36,15 +40,13 @@ pub(super) fn inspect(
         }
     }
     let plan = &file.author;
-    ensure!(
-        ends == plan.ends && skips == plan.skip,
-        "wrong directive or source prefix"
-    );
+    let helpers = crate::steps::author::helpers(tcx, file, &hides);
+    let mut choices = BTreeMap::new();
 
     // Recover eligible functions in heading order. Keep each maximal
     // interval and locate each definition by binary search in that list.
     let mut bodies = Vec::<Site>::new();
-    if !skips.is_empty() {
+    if !skips.is_empty() || !helpers.is_empty() {
         for r in records {
             if !matches!(
                 tcx.expn_that_defined(r.def.to_def_id()).expn_data().kind,
@@ -58,16 +60,47 @@ pub(super) fn inspect(
                 Node::TraitItem(item) => item.span,
                 _ => bail!("missing item for skip"),
             };
-            if let Some(s) =
-                locate(span).filter(|s| !span.from_expansion() && skips.contains(&s.first))
-            {
-                if bodies.last().is_none_or(|outer| outer.end < s.end) {
-                    bodies.push(s);
+            let Some(s) = locate(span).filter(|_| !span.from_expansion()) else {
+                continue;
+            };
+            if helpers.contains(&r.def) {
+                // Compare the entire proposed run of rows with this
+                // one compiler item. Allow a trailing directive only
+                // when the first row is also the last.
+                let first = file.lines[s.first - 1];
+                let last = if s.last == s.first {
+                    ends[&s.first]
+                } else {
+                    s.end
+                        + file.text[s.end..]
+                            .find('\n')
+                            .unwrap_or(file.text.len() - s.end)
+                };
+                if file.text[first..last].trim() == file.snippet(s) {
+                    for row in s.first..=s.last {
+                        ends.insert(row, file.lines[row - 1]);
+                    }
+                    choices.insert(
+                        r.owner,
+                        Decision::Author {
+                            line: s.first,
+                            hidden: true,
+                        },
+                    );
+                    hides.remove(&s.first);
                 }
+            } else if skips.contains(&s.first)
+                && bodies.last().is_none_or(|outer| outer.end < s.end)
+            {
+                bodies.push(s);
             }
         }
     }
-    let mut choices = BTreeMap::new();
+    ensure!(
+        ends == plan.ends && skips == plan.skip,
+        "wrong directive or source prefix"
+    );
+    ensure!(hides == plan.refused_hides, "wrong hide warnings");
     for r in records {
         let first = bodies.partition_point(|s| s.end <= r.heading.start);
         if let Some(s) = bodies.get(first) {

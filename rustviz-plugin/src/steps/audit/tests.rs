@@ -2073,3 +2073,30 @@ fn only_an_identified_drawing_can_be_omitted() {
         assert!(inspect(&file, &records, bad, &BTreeMap::new()).is_err());
     });
 }
+
+#[test]
+fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
+    with_compiler("19/count_the_seats", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let helper = records.iter().find(|r| r.name == "helper").unwrap();
+        let line = helper.heading.first;
+        let first = file.lines[line - 1];
+        let plan = &mut file.listing.author;
+        assert!(plan.refused_hides.remove(&line));
+        plan.ends.insert(line, first);
+        plan.owners
+            .insert(helper.owner, Decision::Author { line, hidden: true });
+        let page = page::render(&file, &records);
+        assert!(!page.code_panel.contains("helper"));
+        assert!(publish(tcx, &file, &records, page).is_err());
+    });
+    with_compiler("4/neighbors", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        assert!(file.listing.author.ends.remove(&4).is_some());
+        let page = page::render(&file, &records);
+        assert!(page.code_panel.contains("&lt;&amp;&gt;"));
+        assert!(publish(tcx, &file, &records, page).is_err());
+    });
+}

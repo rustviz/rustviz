@@ -1,5 +1,8 @@
 //! Project a complete reading onto the drawings an author requested.
 //! All code and dates stay in the compiler's source coordinates.
+mod hide;
+pub(super) use hide::helpers;
+
 use super::{Decision, File, LocalDefId, Site, TyCtxt};
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
 use rustc_span::ExpnId;
@@ -7,10 +10,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(super) struct Plan {
-    // Keep every byte preceding a directive's opening slash.
+    // End byte of each shortened row. A directive ends its row at
+    // the first slash. A hidden row keeps only its line break.
     pub ends: BTreeMap<usize, usize>,
     pub owners: BTreeMap<u32, Decision>,
     pub skip: BTreeSet<usize>,
+    pub refused_hides: BTreeSet<usize>,
     problems: BTreeMap<usize, &'static str>,
 }
 
@@ -27,10 +32,14 @@ impl Plan {
                 *reason = "skip would also remove a mark or explanation needed elsewhere";
             }
         }
+        // A refused hide can never be satisfied by omitting a column.
+        warnings.extend(self.refused_hides.iter().map(|&line| (line, HIDE)));
         warnings.into_iter().collect()
     }
 }
 
+const HIDE: &str =
+    "hide cannot safely remove this code. Use skip to omit only a function’s drawing";
 const SKIP: &str = "skip needs a function or a separate group of drawn let bindings on this line";
 
 pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) -> Plan {
@@ -53,7 +62,11 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             let line = file.range(start, at).unwrap().first;
             plan.ends.insert(line, start);
             let issue = match note.split_whitespace().next() {
-                Some("skip" | "hide") => {
+                Some("hide") => {
+                    plan.refused_hides.insert(line);
+                    continue;
+                }
+                Some("skip") => {
                     plan.skip.insert(line);
                     SKIP
                 }
@@ -62,11 +75,12 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             plan.problems.insert(line, issue);
         }
     }
-    if plan.skip.is_empty() {
+    if plan.skip.is_empty() && plan.refused_hides.is_empty() {
         return plan;
     }
+    let helpers = helpers(tcx, file, &plan.refused_hides);
 
-    // A directive on a function also covers the drawings inside it.
+    // A skip on a function also covers the drawings inside it.
     // Use the outermost such interval for each entry. Disjoint starts
     // on a single line may all qualify. Only original definitions
     // can start a request, even when a macro forwards every token.
@@ -79,6 +93,32 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             if plan.skip.contains(&s.first) {
                 requests.push(s);
                 plan.problems.remove(&s.first);
+            } else if helpers.contains(&id) && plan.refused_hides.contains(&s.first) {
+                let start = file.lines[s.first - 1];
+                let end = if s.first == s.last {
+                    plan.ends[&s.first]
+                } else {
+                    file.lines.get(s.last).copied().unwrap_or(file.text.len())
+                };
+                // Never take a neighbor or a piece of a comment.
+                if file.text[start..s.start].trim().is_empty()
+                    && file
+                        .text
+                        .get(s.end..end)
+                        .is_some_and(|t| t.trim().is_empty())
+                {
+                    for row in s.first..=s.last {
+                        plan.ends.insert(row, file.lines[row - 1]);
+                    }
+                    plan.owners.insert(
+                        id.local_def_index.as_u32(),
+                        Decision::Author {
+                            line: s.first,
+                            hidden: true,
+                        },
+                    );
+                    plan.refused_hides.remove(&s.first);
+                }
             }
         }
     }
@@ -109,11 +149,11 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
 }
 
 #[test]
-fn a_request_preserves_the_code_before_both_comment_spellings() {
+fn an_ineffective_hide_keeps_the_code_and_never_requests_a_skip() {
     super::compiler_test::with_compiler("15/excerpts", |tcx, file| {
         let view = plan(tcx, &file, &[]);
         for (line, prefix) in [(8, "fn take(s: String) { "), (41, "fn prefix() { ")] {
-            assert!(view.skip.contains(&line));
+            assert_eq!(view.skip.contains(&line), line == 41);
             assert_eq!(&file.text[file.lines[line - 1]..view.ends[&line]], prefix);
         }
     });

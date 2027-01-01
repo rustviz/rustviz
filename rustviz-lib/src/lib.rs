@@ -491,8 +491,8 @@ pub struct Heading {
 #[serde(tag = "decision")]
 pub enum Decision {
     Inside,
-    /// A drawing was skipped at the author’s request. The source stays
-    /// on the page. The existing wire field `hidden` is always false.
+    /// The author omitted a drawing. If `hidden` is true, the helper's
+    /// source rows are empty and keep their physical numbers.
     Author { line: usize, hidden: bool },
     Outside,
     Unchecked,

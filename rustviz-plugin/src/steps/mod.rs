@@ -99,7 +99,7 @@ enum Decision {
     Inside,
     Author {
         line: usize,
-        // Retained for readers of the existing wire format. Always false.
+        // A hide also takes the declaration off the page.
         hidden: bool,
     },
     Outside,

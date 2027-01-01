@@ -152,6 +152,46 @@ fn directives(text: &str) -> BTreeMap<usize, usize> {
     result
 }
 
+// Use the original syntax, independently of the plugin's line map.
+// Each hidden interval must be one whole, requested root function.
+fn hidden_rows(
+    text: &str,
+    directives: &BTreeMap<usize, usize>,
+    inventory: &[Function],
+) -> BTreeSet<usize> {
+    use syn::spanned::Spanned;
+    let mut expected = BTreeMap::new();
+    for f in inventory {
+        if let Decision::Author { hidden: true, line } = f.decision {
+            assert!(expected.insert(line, &f.heading).is_none());
+        }
+    }
+    let mut hidden = BTreeSet::new();
+    if expected.is_empty() {
+        return hidden;
+    }
+    let lines: Vec<_> = text.split('\n').collect();
+    let file = syn::parse_file(text).expect("read hidden functions");
+    let start = file.shebang.as_deref().map_or(0, str::len);
+    for item in file.items {
+        let syn::Item::Fn(f) = item else { continue };
+        let line = f.span().start().line;
+        let Some(heading) = expected.remove(&line) else { continue };
+        // Raw identifiers and Unicode names need not print as written.
+        assert_eq!(heading.first, line);
+        assert_eq!(heading.start, start + f.span().byte_range().start);
+        assert!(f.attrs.is_empty() && f.sig.constness.is_none() && f.sig.asyncness.is_none());
+        let comment = &lines[line - 1][directives[&line]..];
+        assert_eq!(comment.split_once(':').unwrap().1.split_whitespace().next(), Some("hide"));
+        let last = f.block.brace_token.span.close().end().line;
+        for row in line..=last {
+            assert!(hidden.insert(row));
+        }
+    }
+    assert!(expected.is_empty(), "missing helper {expected:?}");
+    hidden
+}
+
 // Check every row, including blank rows and functions without a
 // drawing. A compiler edit keeps the original directive comment.
 struct Source<'a> {
@@ -162,11 +202,12 @@ struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    fn read(text: &'a str, code: &Document<'_>) -> Self {
+    fn read(text: &'a str, code: &Document<'_>, inventory: &[Function]) -> Self {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
         let directives = directives(text);
+        let hidden = hidden_rows(text, &directives, inventory);
         let mut original = text.split('\n');
         let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
@@ -188,7 +229,11 @@ impl<'a> Source<'a> {
                 .filter_map(|n| n.text())
                 .collect();
             let raw = original.next().expect("extra source line");
-            let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
+            let prefix = if hidden.contains(&i) {
+                ""
+            } else {
+                directives.get(&i).map_or(raw, |&end| &raw[..end])
+            };
             assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }
@@ -1017,7 +1062,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     let normalized = normalized(src);
     let (left, right) = (rv.code_panel_string(), rv.timeline_panel_string());
     let code = panel(&left, "code", rv.height());
-    let source = Source::read(&normalized, &code);
+    let source = Source::read(&normalized, &code, rv.inventory());
     let timeline = panel(&right, "timeline", rv.height());
     let mut r = Report::default();
     let mut ids = BTreeSet::new();
@@ -1048,8 +1093,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 r.drawn += 1;
                 None
             }
-            Decision::Author { hidden, .. } => {
-                assert!(!hidden);
+            Decision::Author { .. } => {
                 r.author += 1;
                 None
             }

@@ -345,9 +345,10 @@ const Description: React.FC = () => (
         out that variable. If another explanation needs it, it stays.
       </li>
       <li>
-        <code>// rustviz: hide</code> means the same thing as{' '}
-        <code>// rustviz: skip</code>. Both keep the code and its line
-        numbers.
+        <code>// rustviz: hide</code> on the first line of a simple
+        helper at the crate root leaves its numbered rows blank and
+        omits its timeline. RustViz keeps the helper if removing it
+        could change how you read the remaining code.
       </li>
     </ul>
     <h3>Known limitations</h3>

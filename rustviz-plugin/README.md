@@ -69,8 +69,11 @@ return. A body using field access, branches or other features beyond
 the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.
-`// rustviz: hide` means the same thing. The code and its line
-numbers stay. See the [rules for excerpts](steps/15-excerpts.md).
+Use `// rustviz: hide` on the first line of a [simple helper at
+the crate root](steps/19-hide.md) to leave out both its code and
+drawing. The numbered rows stay blank. If the helper cannot be
+omitted safely, RustViz keeps it and gives the author a warning.
+See the [rules for excerpts](steps/15-excerpts.md).
 
 Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
 [compare the instructions](steps/3-instructions.md),

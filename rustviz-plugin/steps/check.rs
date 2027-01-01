@@ -393,7 +393,7 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
 }
 
 #[test]
-fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions() {
+fn skip_covers_all_starts_but_hide_refuses_shared_rows_and_nested_items() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/1/authors.rs");
     let page = output("page", "1/authors", &file);
     let rows = page["inventory"].as_array().unwrap();
@@ -403,10 +403,10 @@ fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions(
             ("first", "Author"),
             ("second", "Author"),
             ("private", "Inside"),
-            ("intact", "Author"),
-            ("helper", "Author"),
-            ("outer", "Author"),
-            ("outer::nested", "Author"),
+            ("intact", "Inside"),
+            ("helper", "Inside"),
+            ("outer", "Outside"),
+            ("outer::nested", "Inside"),
             ("end", "Inside"),
             ("remark", "Inside"),
             ("expression", "Inside"),
@@ -414,11 +414,11 @@ fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions(
         ],
         "{rows:?}"
     );
-    for i in [0, 1, 3, 4, 5, 6, 10] {
+    for i in [0, 1, 10] {
         assert_eq!(rows[i]["hidden"], false);
     }
-    assert_eq!(rows[4]["line"], 9);
-    assert_eq!(rows[6]["line"], 11);
+    assert_eq!(page["author_warnings"][0][0], 9);
+    assert_eq!(page["author_warnings"][1][0], 11);
     let readings = trace("membership", "1/authors");
     for (i, r) in readings.iter().enumerate() {
         assert_eq!(r["decision"], if i == 5 { "Outside" } else { "Inside" });

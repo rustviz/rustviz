@@ -348,7 +348,7 @@ fn accounting(
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 2);
             assert!(rv.notes()[0].ends_with("an `if`: `flow`."));
-            assert!(rv.code_panel_string().contains("hidden"));
+            assert!(!rv.code_panel_string().contains("hidden"));
         }
         "order" => {
             let src = include_str!("../../rustviz-plugin/steps/4/order.rs");
@@ -385,7 +385,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (4, 7, 0),
+            (7, 3, 1),
         ),
         (
             "gaps",
@@ -845,6 +845,26 @@ fn moves_and_omissions_reach_the_library() {
         assert!(labels.insert(label), "ambiguous control {label}");
     }
     common::run("controls", &examples, "RV_JOBS", accounting);
+}
+
+#[test]
+fn inline_edits_after_hidden_helpers_use_the_original_bytes() {
+    let source = "#!/usr/bin/env rust-script\n\
+                  fn r#type() {} // rustviz: hide\n\
+                  fn cafe\u{301}() {} // rustviz: hide\n\
+                  fn read(mut book: String) { r#type(); café(); let next = book; }\n";
+    let rv = common::plugin::render(source).unwrap();
+    let r = page::verify(source, &rv, common::enabled("RV3_ORACLE"));
+    assert_eq!((r.author, r.drawn), (2, 1));
+    assert!(rv.author_warnings().is_empty());
+    let cuts: Vec<_> = r
+        .gaps
+        .iter()
+        .filter(|g| g.name == "book" && g.full && g.exclusive)
+        .filter_map(|g| g.inline)
+        .collect();
+    let calls: Vec<_> = source.match_indices("();").map(|(at, _)| at + 3).collect();
+    assert_eq!(cuts, calls);
 }
 
 #[test]

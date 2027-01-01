@@ -64,15 +64,20 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
             .peek()
             .filter(|((a, b), _)| *a <= at && end <= *b)
             .map_or(&[][..], |(_, subjects)| subjects.as_slice());
-        if file.author.ends.get(&(line + 1)) == Some(&at) {
-            at = end;
-            continue;
-        }
+        // A token can cross several empty rows. Split it first so
+        // that every line break still advances the physical address.
+        let mut offset = at;
         for (i, part) in file.text[at..end].split('\n').enumerate() {
             if i > 0 {
                 line += 1;
             }
-            if !part.is_empty() {
+            if !part.is_empty()
+                && file
+                    .author
+                    .ends
+                    .get(&(line + 1))
+                    .is_none_or(|&end| offset < end)
+            {
                 // Only a whitespace token can indent a row. A literal
                 // or comment can continue with significant spaces.
                 if t.kind == K::Whitespace && contents[line].is_empty() {
@@ -80,6 +85,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
                 }
                 token(&mut contents[line], part, t.kind, link);
             }
+            offset += part.len() + 1;
         }
         at = end;
     }

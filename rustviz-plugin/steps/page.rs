@@ -5,6 +5,7 @@ use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
 mod grouping;
+mod hide;
 mod inside;
 mod key;
 mod stops;
@@ -179,7 +180,7 @@ fn two_unit_writes_have_distinct_evidence_and_utf16_ranges_ignore_the_gutter() {
 }
 
 #[test]
-fn omitted_drawings_keep_all_rows_and_all_original_dates() {
+fn a_hidden_helper_keeps_the_rows_and_all_original_dates() {
     let page = draw("4/neighbors");
     assert_eq!(
         page["notes"],
@@ -189,8 +190,10 @@ fn omitted_drawings_keep_all_rows_and_all_original_dates() {
         ])
     );
     let code = page["code_panel"].as_str().unwrap();
-    assert!(code.contains("hidden"));
+    assert!(!code.contains("hidden"));
+    assert!(!code.contains("&lt;&amp;&gt;"));
     assert!(code.contains("quiet"));
+    assert_eq!(page["inventory"][0]["hidden"], true);
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&timeline, "header").any(|n| n.attribute("data-rv-label") == Some("v")));
     assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("14")));
@@ -296,6 +299,8 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
             })
             .collect::<Vec<_>>();
         assert_eq!(relays, expected, "{spelling}");
+        assert!(page["code_panel"].as_str().unwrap().contains("hidden"));
+        assert_eq!(page["author_warnings"][1][0], 11);
         assert!(page["notes"][0]
             .as_str()
             .unwrap()
@@ -364,8 +369,6 @@ fn all_review_files_have_both_panels_and_a_complete_inventory() {
             // Membership is always measured on the whole file.
             let expected = match (file, r["name"].as_str().unwrap()) {
                 ("1/authors", "first" | "second") => Some((3, false)),
-                ("1/authors", "intact" | "helper") => Some((9, false)),
-                ("1/authors", "outer" | "outer::nested") => Some((11, false)),
                 ("1/authors", "one_line") => Some((24, false)),
                 _ => None,
             };
@@ -373,14 +376,7 @@ fn all_review_files_have_both_panels_and_a_complete_inventory() {
                 assert_eq!(e["decision"], "Author");
                 assert_eq!(e["line"], line);
                 assert_eq!(e["hidden"], hide);
-                assert_eq!(
-                    r["decision"],
-                    if r["name"] == "outer" {
-                        "Outside"
-                    } else {
-                        "Inside"
-                    }
-                );
+                assert_eq!(r["decision"], "Inside");
             } else {
                 assert_eq!(e["decision"], r["decision"]);
             }
@@ -2023,14 +2019,14 @@ fn a_type_limit_can_be_checked_at_a_signature_or_an_erased_binding() {
 }
 
 #[test]
-fn directives_keep_the_source_and_print_advice_only_for_authors() {
+fn refused_hides_keep_the_source_and_print_advice_only_for_authors() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/15/excerpts.rs");
     let out = super::driver("page", &path, &[], "--edition=2024", None);
     let log = String::from_utf8(out.stderr).unwrap();
     assert!(out.status.success(), "{log}");
     let p: Value = serde_json::from_slice(&out.stdout).unwrap();
     let notes: &Vec<Value> = p["author_warnings"].as_array().unwrap();
-    let expected = [13usize, 17, 21, 46, 48];
+    let expected = [8usize, 13, 17, 21, 31, 36, 39, 46, 48];
     assert_eq!(
         notes
             .iter()
@@ -2067,7 +2063,7 @@ fn directives_keep_the_source_and_print_advice_only_for_authors() {
         .split('\n')
         .enumerate()
         .map(|(i, line)| {
-            if expected.contains(&(i + 1)) || matches!(i + 1, 8 | 31 | 36 | 39 | 41) {
+            if expected.contains(&(i + 1)) || i + 1 == 41 {
                 line.rsplit_once("//").unwrap().0
             } else {
                 line
@@ -2076,15 +2072,7 @@ fn directives_keep_the_source_and_print_advice_only_for_authors() {
         .collect::<Vec<_>>();
     assert_eq!(lines, visible);
     let records = p["inventory"].as_array().unwrap();
-    for (name, line) in [
-        ("take", 8),
-        ("take::nested", 8),
-        ("shadow::make", 31),
-        ("beside", 36),
-        ("stays_too", 39),
-        ("prefix", 41),
-        ("prefix::child", 41),
-    ] {
+    for (name, line) in [("prefix", 41), ("prefix::child", 41)] {
         let entry = records.iter().find(|e| e["name"] == name).unwrap();
         assert_eq!(entry["decision"], "Author");
         assert_eq!(entry["line"], line);
@@ -2093,7 +2081,7 @@ fn directives_keep_the_source_and_print_advice_only_for_authors() {
     }
     assert_eq!(
         records.iter().filter(|e| e["decision"] == "Author").count(),
-        7
+        2
     );
     let art = p["timeline_panel"].as_str().unwrap();
     assert!(art.contains("t is copied into u."), "{:?}", p["notes"]);
@@ -2106,33 +2094,6 @@ fn directives_keep_the_source_and_print_advice_only_for_authors() {
         .unwrap();
     assert_eq!(child["decision"], "Inside");
     assert!(child["proof"]["Ok"].is_object());
-}
-
-#[test]
-fn both_spellings_request_the_same_projection() {
-    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
-    let file = dir.path().join("directives.rs");
-    for (name, input) in [
-        ("functions", include_str!("1/authors.rs")),
-        ("requests", include_str!("15/excerpts.rs")),
-        ("groups", include_str!("15/groups.rs")),
-        ("names", include_str!("15/notice_names.rs")),
-    ] {
-        let read = |s: String| {
-            std::fs::write(&file, s).unwrap();
-            output("page", name, &file)
-        };
-        // Change the requests and leave the quoted and block-comment
-        // examples in excerpts.rs byte for byte as they were.
-        let skipped = input
-            .replace("hide\n", "skip\n")
-            .replace("hide implementation", "skip implementation");
-        let alias = skipped
-            .replace("skip\n", "hide\n")
-            .replace("skip implementation", "hide implementation");
-        assert_ne!(skipped, alias);
-        assert!(read(skipped) == read(alias), "{name}");
-    }
 }
 
 #[test]

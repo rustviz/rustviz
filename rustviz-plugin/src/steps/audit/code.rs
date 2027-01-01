@@ -329,11 +329,6 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
-        if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })
-        {
-            offset = end;
-            continue;
-        }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
             K::Ident | K::RawIdent if subjects.is_some() => {
@@ -358,6 +353,11 @@ fn tokens(file: &Listing, grid: &mut Grid, mut links: Links, mut spans: Spans<'_
                 offset += 1;
             }
             let at = &mut grid.rows[row];
+            if offset >= at.end {
+                ensure!(subjects.is_none(), "link outside the listing");
+                offset += piece.len();
+                continue;
+            }
             if token.kind != K::Whitespace && !piece.is_empty() {
                 at.content = at.content.min(offset);
             }

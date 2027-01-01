@@ -39,8 +39,8 @@ pub(super) struct Entry<'a> {
 }
 
 // Disjoint blocks can declare functions with the same printed
-// path. Include the other visible declarations even when their
-// drawings have no notice. A skip leaves its heading in the text.
+// path. Count all original declarations, including those the
+// author chose to skip or hide.
 struct Headings<'a> {
     names: BTreeMap<&'a str, usize>,
     rows: BTreeMap<(&'a str, usize), usize>,
