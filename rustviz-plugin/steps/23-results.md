@@ -140,9 +140,9 @@ is the inherited destination itself. For that destination put its
 initial dot on each selected leg and keep its stroke to the common
 lower ring. Until the dot there is no value or stroke in that leg.
 Keep the upper ring on each previously active column that changes
-in an arm. Where no such upper ring exists, include a bare fork
-as in [constant](23/which_number.rs). This also applies inside a leg
-already leading to a new slot. The width recurrence is unchanged.
+in an arm. In [constant](23/which_number.rs) the two dots and
+lower ring on `k` suffice on their own. See [34](34-joins.md)
+for the width recurrence and the case without an upper ring.
 
 The [page reader](../src/steps/audit/marks/branch/family.rs)
 recovers a new recipient from the first change on the column in
@@ -150,8 +150,8 @@ each compiler visit. Its declaration precedes the choice. Its
 first change must be the actual initializing write, without
 replacement, supplied in the selected arm. Require the same
 recipient across all ways and at most one such recipient at
-each choice. Require an ordinary pair of rings in at least one
-column. For the new column require exactly one lower ring, at the
+each choice. Require a visible join for every choice. For
+the new column require exactly one lower ring, at the
 common join, and a lower slope for each arm. All ordinary columns
 still need both slopes and rings. Check these obligations against
 the printed endpoints and the exact support of every mark.

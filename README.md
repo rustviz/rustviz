@@ -409,8 +409,9 @@ Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 Read left to right between the rings, in source order. Without `else`,
 the right leg skips the block. In a `match` follow the order of
 the patterns. Take the same leg in every column with those rings.
-A bare fork to the right shows a choice, too, sometimes one that a
-variable's line already shows. Nothing changes hands on it.
+If no column brings the legs together, look for a
+[bare fork](rustviz-plugin/steps/34-joins.md) at the right.
+Nothing changes hands on it. It can lead to another one inside a leg.
 In [choose](rustviz-plugin/steps/23/choose_one.rs), `z` starts at
 a dot on each leg and has just a lower ring. Below that ring, `z`
 holds a String whichever way you came.

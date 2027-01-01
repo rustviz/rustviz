@@ -42,6 +42,40 @@ pub(super) enum Stage {
     },
 }
 
+impl Trail {
+    /// A column with a join already presents all the alternatives.
+    /// A test with no such column needs a bare fork. Keep it connected
+    /// through any intermediate choice on the way to another bare fork.
+    fn control(&mut self, plan: &Plan, slot: Slot, incoming: bool) -> usize {
+        let mut width = 0;
+        for stage in &mut self.stages {
+            let Stage::Split { fork, slots, arms } = stage else {
+                continue;
+            };
+            // A tested temporary can end on *both* outgoing legs.
+            let spent = plan.tested.get(&fork.extent.start).and_then(|t| t.slot);
+            let bare = slots.iter().all(|&s| Some(s) == spent);
+            let mut parallel = 0;
+            let mut widest = 0;
+            for arm in arms {
+                let n = arm.control(plan, slot, incoming || bare);
+                parallel += n.max(1);
+                widest = widest.max(n);
+            }
+            if bare || (incoming && widest != 0) {
+                slots.push(slot);
+                width = width.max(parallel);
+            } else {
+                width = width.max(widest);
+            }
+        }
+        if width != 0 {
+            self.widths.insert(slot, width);
+        }
+        width
+    }
+}
+
 enum Next {
     Mark(Moment),
     Open(Fork, usize),
@@ -888,10 +922,8 @@ impl Fold {
                             let before = if let Some(b) = f.bindings.get(s) {
                                 b.token.start < fork.extent.start
                             } else {
-                                self.plan
-                                    .columns
-                                    .get(s - f.bindings.len())
-                                    .is_none_or(|result| result.choice.start <= fork.extent.start)
+                                self.plan.columns[s - f.bindings.len()].choice.start
+                                    <= fork.extent.start
                             };
                             if before {
                                 split.insert(s);
@@ -900,18 +932,6 @@ impl Fold {
                             }
                         }
                         arms.push(arm);
-                    }
-                    // A fresh destination only has a join. Even a
-                    // choice between literals needs a visible fork.
-                    let neutral = f.bindings.len() + self.plan.columns.len();
-                    if split.iter().all(|&s| {
-                        if let Some(b) = f.bindings.get(s) {
-                            b.declared.end >= fork.extent.end
-                        } else {
-                            s != neutral
-                        }
-                    }) {
-                        split.insert(neutral);
                     }
                     for &slot in &split {
                         let sum = arms
@@ -974,7 +994,8 @@ pub(super) fn describe(
         common.get_or_insert(b);
     }
     let mut b = common.unwrap();
-    let root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, lines, file);
+    let mut root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, lines, file);
+    root.control(&fold.plan, b.columns.len(), false);
     debug_assert!(visits.iter().all(|v| v.steps.is_empty()));
     b.tokens = tokens.into_values().collect();
     b.calls = calls;

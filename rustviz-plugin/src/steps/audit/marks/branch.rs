@@ -348,6 +348,14 @@ impl<'a> Ink<'a> {
         Ok(())
     }
 
+    fn dates(&self, fork: &family::Fork) -> Result<(Option<Px>, Px)> {
+        let k = fork.syntax.test.start;
+        let rings = || fork.columns.iter().filter_map(|&s| self.rings.get(&(s, k)));
+        let top = rings().find_map(|r| r.a);
+        let bottom = rings().find_map(|r| r.b).context("missing join")?;
+        Ok((top, bottom))
+    }
+
     // The unlabelled legs are readable in source order only if the
     // whole strips of siblings are disjoint, including nested forks.
     fn lanes(
@@ -363,20 +371,17 @@ impl<'a> Ink<'a> {
         }
         let mut ranges: Vec<_> = centers.iter().map(|&x| (x, x)).collect();
         for (&k, fork) in &family.forks {
-            let (a, b) = fork
-                .columns
-                .iter()
-                .find_map(|&s| {
-                    let ring = self.rings.get(&(s, k))?;
-                    Some((ring.a?, ring.b?))
-                })
-                .context("missing complete fork")?;
+            let (a, b) = self.dates(fork)?;
+            ensure!(
+                a.is_some() == fork.columns.iter().any(|&s| Some(s) != fork.fresh),
+                "missing or extra upper ring"
+            );
             let mut width = 0;
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
                     ring.b == (fork.spent != Some(s)).then_some(b)
-                        && ring.a == (fork.fresh != Some(s)).then_some(a),
+                        && ring.a == a.filter(|_| fork.fresh != Some(s)),
                     "unaligned rings"
                 );
                 let mut previous = None;
@@ -412,12 +417,18 @@ impl<'a> Ink<'a> {
             } else {
                 0
             };
-            ensure!(b - a >= 36 + 72 * extra, "compressed slopes");
+            let bottom = fork.syntax.extent.last;
+            let top = fork.syntax.test.last;
+            ensure!(
+                b - 36 * extra >= a.map_or(grid.first(top), |y| y + 36 * extra) + 36,
+                "compressed slopes"
+            );
             for i in 1..=extra {
-                for (row, y) in [
-                    (fork.syntax.test.last, a + 36 * i),
-                    (fork.syntax.extent.last, b - 36 * i),
-                ] {
+                for (row, y) in a
+                    .map(|y| (top, y + 36 * i))
+                    .into_iter()
+                    .chain([(bottom, b - 36 * i)])
+                {
                     grid.use_track(row, y)?;
                     ensure!(
                         self.marks.insert(y, (Use::Shoulder, fork.ways)).is_none(),
@@ -496,25 +507,23 @@ impl<'a> Ink<'a> {
             let k = t.fork.test.start;
             let fork = &forks[&k];
             let ways = fork.choices[t.arm];
-            let a = fork
-                .columns
-                .iter()
-                .find_map(|&s| self.rings[&(s, k)].a)
-                .context("undated split")?;
-            let b = fork
-                .columns
-                .iter()
-                .find_map(|&s| self.rings[&(s, k)].b)
-                .context("undated join")?;
+            let (a, b) = self.dates(fork)?;
             v.geo.boundaries(i, t, a, b)?;
             for &s in &fork.columns {
                 let ring = &self.rings[&(s, k)];
                 let (x, _) = self.legs[&(s, ways)];
                 ensure!(bit & ways != 0, "wrong selected arm");
-                v.stops[s].extend([
-                    Stop::Open(a, ring.x, x, ways, ring.a.map(|_| ring.shoulder)),
-                    Stop::Close(b, ring.x, x, ways, ring.b.map(|_| ring.shoulder)),
-                ]);
+                v.stops[s].push(match ring.a {
+                    Some(y) => Stop::Open(y, ring.x, x, ways, ring.shoulder),
+                    None => Stop::Begin(ring.x, x, ways),
+                });
+                v.stops[s].push(Stop::Close(
+                    b,
+                    ring.x,
+                    x,
+                    ways,
+                    ring.b.map(|_| ring.shoulder),
+                ));
             }
         }
         Ok(())

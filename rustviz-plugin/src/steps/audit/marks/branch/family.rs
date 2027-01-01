@@ -639,14 +639,13 @@ impl<'a> Family<'a> {
                 stops,
             });
         }
+        // A choice is owed one lower ring with all its legs. An
+        // unlabelled column spans exactly the choices with no other
+        // join, and the ancestors between two such choices.
         let empty: Vec<_> = family
             .forks
             .values()
-            .filter(|b| {
-                b.columns
-                    .iter()
-                    .all(|s| Some(*s) == b.fresh || Some(*s) == b.spent)
-            })
+            .filter(|b| b.columns.iter().all(|s| Some(*s) == b.spent))
             .map(|b| b.syntax.extent)
             .collect();
         for (&key, fork) in &mut family.forks {
@@ -654,6 +653,9 @@ impl<'a> Family<'a> {
             if empty
                 .iter()
                 .any(|e| span.start <= e.start && e.end <= span.end)
+                && empty
+                    .iter()
+                    .any(|e| e.start <= span.start && span.end <= e.end)
             {
                 fork.columns.insert(neutral);
             }

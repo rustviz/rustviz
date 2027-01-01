@@ -32,7 +32,7 @@ pub struct Junction {
     pub x: usize,
     pub ways: Ways,
     pub fork: history::Fork,
-    pub start: usize,
+    pub start: Option<usize>,
     pub end: usize,
     // A binding supplied in the arms has no incoming stroke.
     pub before: Option<Brush>,
@@ -59,7 +59,7 @@ struct Edge {
 #[derive(Default)]
 pub(super) struct Links {
     edges: Vec<Edge>,
-    splits: Vec<(Tick, Tick, Junction)>,
+    splits: Vec<(Option<Tick>, Tick, Junction)>,
     stems: Vec<(Tick, usize, Ways, Stem)>,
 }
 
@@ -76,7 +76,7 @@ impl Links {
             });
         }
         for (a, b, mut j) in self.splits {
-            j.start = a.y(rows);
+            j.start = a.map(|t| t.y(rows));
             j.end = b.y(rows);
             fig.junctions.push(j);
         }
@@ -329,31 +329,38 @@ impl Drawing<'_> {
         let row = fork.test.last;
         self.rows[row].fork = true;
         self.rows[fork.extent.last].fork = true;
-        // A plain test dot can stand beside the rings, as long as
-        // that very column doesn't itself need a ring there.
-        let prior = self.bands.get(&row).and_then(|tracks| tracks.last());
-        let top = if prior.is_some_and(|t| {
-            t.dots.len() == 1
-                && t.dots.values().all(|d| {
-                    matches!(d.words[0].claim, Claim::Test(_))
-                        && !slots.contains(&d.slot)
-                        && fork.test.start <= d.words[0].pieces[0].start
-                        && d.words[0].pieces[0].end <= fork.test.end
-                })
-        }) {
-            Tick {
-                row,
-                track: self.bands[&row].len() - 1,
-            }
-        } else {
-            self.allocate(row, Track::default())
-        };
+        // A column first supplied in the arms has no upper ring.
+        // Do not reserve an empty track for an invisible split.
+        let top = slots
+            .iter()
+            .any(|&s| s == self.no_variable || self.pen[s].is_some())
+            .then(|| {
+                // A plain test dot can stand beside the rings, as long as
+                // that very column doesn't itself need a ring there.
+                let prior = self.bands.get(&row).and_then(|tracks| tracks.last());
+                if prior.is_some_and(|t| {
+                    t.dots.len() == 1
+                        && t.dots.values().all(|d| {
+                            matches!(d.words[0].claim, Claim::Test(_))
+                                && !slots.contains(&d.slot)
+                                && fork.test.start <= d.words[0].pieces[0].start
+                                && d.words[0].pieces[0].end <= fork.test.end
+                        })
+                }) {
+                    Tick {
+                        row,
+                        track: self.bands[&row].len() - 1,
+                    }
+                } else {
+                    self.allocate(row, Track::default())
+                }
+            });
         let mut columns = vec![];
         let mut spread = 0;
         for &s in &slots {
             let original = self.pen[s].take();
             if let Some(pen) = original {
-                self.edge(s, pen, top, 0);
+                self.edge(s, pen, top.expect("incoming stroke"), 0);
             }
             let before = if s == self.no_variable {
                 Some(Brush::Control)
@@ -374,7 +381,7 @@ impl Drawing<'_> {
                 fork: fork.clone(),
                 before,
                 shoulder: 0,
-                start: 0,
+                start: None,
                 end: 0,
                 legs: vec![],
             };
@@ -388,8 +395,10 @@ impl Drawing<'_> {
             0
         };
         let shoulder = KNEE + PITCH * extra;
-        for _ in 0..extra {
-            self.allocate(row, Track::default());
+        if top.is_some() {
+            for _ in 0..extra {
+                self.allocate(row, Track::default());
+            }
         }
         for arm in arms {
             for (_, j, left, _) in &mut columns {
@@ -398,7 +407,7 @@ impl Drawing<'_> {
                 self.x[s] = *left + (count - 1) * self.pitch[s] / 2;
                 *left += count * self.pitch[s];
                 self.pen[s] = j.before.map(|brush| Pen {
-                    when: top,
+                    when: top.expect("upper slope"),
                     brush,
                     ways: arm.ways,
                     shoulder,

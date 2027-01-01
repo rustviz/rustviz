@@ -960,12 +960,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     for test in tested.into_values() {
         test.verify(&bounds, &paths);
     }
-    // Each split has a complete pair somewhere. Recover the one
-    // possible new binding from its first dot on every incoming way.
+    // A new destination can show *all* the legs with just a join.
+    // Its first dot on a visit belongs to exactly one alternative.
+    // An older occupant precedes this choice, so its first dot also
+    // occurs on visits taking every other arm of this choice.
     let mut new = BTreeSet::new();
     for (site, slot, ways, end, count) in joins {
-        let (a, b) = bounds[&site];
-        assert_eq!(end, b);
+        let pair = bounds.get(&site);
+        if let Some(&(_, b)) = pair {
+            assert_eq!(end, b);
+        }
         if slot == "control" {
             assert_eq!(count, 2);
             continue;
@@ -973,15 +977,24 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         if count == 1 {
             assert!(new.insert(site));
         }
+        let arms = &paths[&site];
         for bit in (0..64).map(|i| 1_u64 << i).filter(|p| ways & p != 0) {
-            let first = dots[slot]
+            let &(support, first) = dots[slot]
                 .iter()
                 .filter(|&&(mask, _)| mask & bit != 0)
-                .map(|&(_, y)| y)
-                .min()
+                .min_by_key(|&&(_, y)| y)
                 .unwrap();
-            assert!(first < b && first != a);
-            assert_eq!(count, if first < a { 2 } else { 1 });
+            assert!(first < end);
+            if let Some(&(a, _)) = pair {
+                assert_ne!(first, a);
+                assert_eq!(count, if first < a { 2 } else { 1 });
+            }
+            if count == 1 {
+                let leg = arms.iter().find(|&&w| w & bit != 0).unwrap();
+                assert_eq!(support & !leg, 0);
+            } else {
+                assert!(arms.iter().all(|&w| support & w != 0));
+            }
         }
     }
     assert!(

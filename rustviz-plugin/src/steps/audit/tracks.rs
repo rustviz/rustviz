@@ -226,7 +226,7 @@ impl Geometry {
         &mut self,
         index: usize,
         t: &history::Turn,
-        top: Px,
+        top: Option<Px>,
         bottom: Px,
     ) -> Result<()> {
         let split = (t.start, t.fork.test.end, Phase::Split);
@@ -235,10 +235,10 @@ impl Geometry {
             t.fork.extent.end,
             Phase::Join(std::cmp::Reverse(index)),
         );
-        ensure!(
-            self.order.insert(split, top).is_none() && self.order.insert(join, bottom).is_none(),
-            "repeated choice boundary"
-        );
+        if let Some(y) = top {
+            ensure!(self.order.insert(split, y).is_none(), "repeated split");
+        }
+        ensure!(self.order.insert(join, bottom).is_none(), "repeated join");
         Ok(())
     }
 

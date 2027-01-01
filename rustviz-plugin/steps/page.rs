@@ -3071,3 +3071,89 @@ fn the_mention_of_a_pointer_can_be_the_end_of_a_borrow() {
         assert_eq!(details(end)["pieces"][0], details(dot)["pieces"][0]);
     }
 }
+
+#[test]
+fn the_result_can_carry_the_only_join() {
+    for (example, label, rings, count) in [
+        ("34/one_join", "n", 1, 2),
+        ("34/one_join", "if result", 1, 2),
+        ("34/join_twice", "n", 2, 4),
+        ("34/eight_values", "n", 1, 8),
+        ("34/shared_height", "s", 2, 4),
+        ("29/flip", "if result", 1, 2),
+        ("23/choose_one", "z", 1, 2),
+    ] {
+        let p = draw(example);
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        assert!(
+            !doc.descendants()
+                .any(|n| n.has_attribute("data-rv-control")),
+            "{example}"
+        );
+        let selected = |n: &Node| n.attribute("data-rv-label") == Some(label);
+        let joins = marks(&doc, "fork")
+            .filter(selected)
+            .map(|n| n.children().count())
+            .collect::<Vec<_>>();
+        assert_eq!(joins, vec![1; rings], "{example} {label}");
+        let legs = marks(&doc, "leg").filter(selected).collect::<Vec<_>>();
+        assert_eq!(legs.len(), count);
+        for leg in legs {
+            assert_eq!(leg.children().count(), 1);
+            // Each grey result has one stroke. An immutable name
+            // has two. Their two short vertical ends are on
+            // opposite sides, so read the common height from both.
+            let mut strokes: Vec<_> = leg
+                .descendants()
+                .filter(|n| n.has_tag_name("polyline") && n.attribute("class") != Some("hit"))
+                .map(|line| {
+                    line.attribute("points")
+                        .unwrap()
+                        .split_whitespace()
+                        .map(|p| p.split_once(',').unwrap().1.parse::<usize>().unwrap())
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            let start = strokes.iter().map(|line| line[0]).max().unwrap();
+            let end = start + 16 + 36 * if count == 8 { 5 } else { 0 };
+            if label == "if result" {
+                assert_eq!(strokes, [vec![start, end]]);
+            } else {
+                strokes.sort();
+                assert_eq!(
+                    strokes,
+                    [
+                        vec![start - 2, end - 2, end],
+                        vec![start, start + 2, end + 2],
+                    ]
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bare_forks_belong_to_choices_without_a_join_and_the_paths_between_them() {
+    for (example, bare, others) in [
+        ("34/one_join", 0, 2),
+        ("34/no_new_value", 1, 2),
+        ("34/middle_choice", 4, 2),
+        ("34/only_a_test", 2, 1),
+        ("34/short_calculation", 0, 5),
+    ] {
+        let p = draw(example);
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let plain = marks(&doc, "fork")
+            .filter(|n| n.has_attribute("data-rv-control"))
+            .collect::<Vec<_>>();
+        assert_eq!(plain.len(), bare, "{example}");
+        assert_eq!(marks(&doc, "fork").count(), bare + others, "{example}");
+        for fork in plain {
+            assert_eq!(fork.children().count(), 2);
+            if example == "34/no_new_value" {
+                // Only the inner if is bare.
+                assert_eq!(fork.attribute("data-rv-ways"), Some("3"));
+            }
+        }
+    }
+}

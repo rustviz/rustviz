@@ -886,6 +886,36 @@ fn accounting(
         "eight" => {
             assert!(!gap(r, "s", 14));
         }
+        "one_join" => {
+            assert!(gap(r, "n", 8) && gap(r, "c", 16));
+        }
+        "join_twice" => {
+            assert!(gap(r, "n", 12));
+        }
+        "eight_values" => {
+            assert!(gap(r, "n", 13));
+        }
+        "short_calculation" => {
+            assert!(gap(r, "n", 4) && gap(r, "m", 4) && gap(r, "n", 8));
+        }
+        "no_new_value" => {
+            assert!(gap(r, "s", 6) && !gap(r, "s", 8) && !gap(r, "s", 9));
+        }
+        "only_a_test" => {
+            assert!(r.gaps.is_empty());
+            assert_eq!(
+                rv.timeline_panel_string()
+                    .matches(r#"data-rv-drop="true""#)
+                    .count(),
+                3
+            );
+        }
+        "middle_choice" => {
+            assert!(gap(r, "n", 10) && gap(r, "n", 20));
+        }
+        "shared_height" => {
+            assert!(gap(r, "s", 14) && !gap(r, "s", 15));
+        }
         "just_a_name" => {
             assert!(!gap(r, "n", 5) && !gap(r, "n", 8) && !gap(r, "s", 8));
             assert!(gap(r, "n", 15) && !gap(r, "s", 15));
@@ -1362,6 +1392,46 @@ fn moves_and_omissions_reach_the_library() {
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
             (3, 0, 3),
+        ),
+        (
+            "one_join",
+            include_str!("../../rustviz-plugin/steps/34/one_join.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "join_twice",
+            include_str!("../../rustviz-plugin/steps/34/join_twice.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "eight_values",
+            include_str!("../../rustviz-plugin/steps/34/eight_values.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "short_calculation",
+            include_str!("../../rustviz-plugin/steps/34/short_calculation.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "no_new_value",
+            include_str!("../../rustviz-plugin/steps/34/no_new_value.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "only_a_test",
+            include_str!("../../rustviz-plugin/steps/34/only_a_test.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "middle_choice",
+            include_str!("../../rustviz-plugin/steps/34/middle_choice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "shared_height",
+            include_str!("../../rustviz-plugin/steps/34/shared_height.rs"),
+            (3, 0, 0),
         ),
         (
             "just_a_name",

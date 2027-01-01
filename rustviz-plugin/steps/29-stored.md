@@ -197,9 +197,9 @@ tracks of 21 preserve the order even on one line.
   Apply the new-column rule of 23, with only the lower ring,
   through exactly the tail choices passing this result back.
   An inner assignment completed inside an arm gets no split
-  of its result column at an enclosing choice. Keep the
-  ordinary bare fork wherever a full pair of rings would be
-  missing. Order the extra columns by expression starts after
+  of its result column at an enclosing choice. As in
+  [34](34-joins.md) a result column can show the only join.
+  Order the extra columns by expression starts after
   the named columns. The [heading](29-receipts.md) links
   the destination to the choice and explains why they need
   distinct columns. At the common installation close this

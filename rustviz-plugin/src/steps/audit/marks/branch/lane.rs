@@ -9,19 +9,21 @@ pub(super) enum Stop {
     Return(Px),
     Pass(Px),
     Lost(Px, bool),
-    Open(Px, Px, Px, Ways, Option<Px>),
+    Begin(Px, Px, Ways),
+    Open(Px, Px, Px, Ways, Px),
     Close(Px, Px, Px, Ways, Option<Px>),
 }
 
 impl Stop {
-    fn y(&self) -> Px {
+    fn y(&self) -> Option<Px> {
         match *self {
             Stop::Dot(y, ..)
             | Stop::Lost(y, _)
             | Stop::Return(y)
             | Stop::Pass(y)
             | Stop::Open(y, ..)
-            | Stop::Close(y, ..) => y,
+            | Stop::Close(y, ..) => Some(y),
+            Stop::Begin(..) => None,
         }
     }
 }
@@ -149,9 +151,24 @@ impl Lines {
             let mut active = None;
             let mut x = origin;
             let mut route = vec![];
+            // A fresh column starts at one receipt per visit. Its
+            // surrounding joins nest. Select the incident lanes from
+            // outer to inner before reading the first visible mark.
+            // Stable sort preserves the visit's order for this prefix.
             stops.sort_by_key(Stop::y);
             for stop in stops {
-                let at = stop.y();
+                let Some(at) = stop.y() else {
+                    let Stop::Begin(ring, chosen, ways) = *stop else {
+                        unreachable!()
+                    };
+                    ensure!(
+                        !plain && active.is_none() && ring == x && ways & bit != 0,
+                        "wrong initial lane"
+                    );
+                    route.push((ring, ways));
+                    x = chosen;
+                    continue;
+                };
                 let end = if let Stop::Close(.., Some(dy)) = *stop {
                     at - dy
                 } else {
@@ -177,6 +194,7 @@ impl Lines {
                     self.straight.entry(edge).or_default().add(bit, access)?;
                 }
                 match *stop {
+                    Stop::Begin(..) => unreachable!(),
                     Stop::Dot(_, axis, after) => {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
@@ -202,22 +220,16 @@ impl Lines {
                     }
                     Stop::Open(_, ring, chosen, ways, dy) => {
                         ensure!(ring == x && ways & bit != 0, "split off column");
-                        if let Some(dy) = dy {
-                            let prior = if plain {
-                                Access::Control
-                            } else {
-                                active.context("split outside lifetime")?.1
-                            };
-                            self.slopes
-                                .entry((s, ways, true))
-                                .or_default()
-                                .add(bit, prior)?;
-                            active = Some((at + dy, prior));
+                        let prior = if plain {
+                            Access::Control
                         } else {
-                            // Reserve the chosen position. Until a
-                            // receipt, no stroke can enter this lane.
-                            ensure!(!plain && active.is_none(), "premature receiver");
-                        }
+                            active.context("split outside lifetime")?.1
+                        };
+                        self.slopes
+                            .entry((s, ways, true))
+                            .or_default()
+                            .add(bit, prior)?;
+                        active = Some((at + dy, prior));
                         route.push((ring, ways));
                         x = chosen;
                     }

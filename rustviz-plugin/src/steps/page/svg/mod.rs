@@ -319,7 +319,8 @@ impl Artist<'_> {
     }
 
     fn junction(&mut self, j: &Junction) {
-        let (x, a, b) = (j.x, j.start, j.end);
+        let (x, b) = (j.x, j.end);
+        let upper = j.before.map(|brush| (j.start.expect("upper ring"), brush));
         let who = self.lane(j.slot);
         for l in &j.legs {
             let attrs = self.leg("leg", l.ways);
@@ -333,7 +334,7 @@ impl Artist<'_> {
                 j.shoulder / 2
             };
             let mid = x.midpoint(l.x);
-            if let Some(before) = j.before {
+            if let Some((a, before)) = upper {
                 let knee = (l.x, a + j.shoulder);
                 self.segment("", before, (x, a), knee, Some([(mid, a + offset), knee]));
             }
@@ -346,7 +347,7 @@ impl Artist<'_> {
         let start = j.fork.test.start;
         let ways = masks(j.ways);
         write!(self.out,r#"<g data-rv-kind="fork" {who} data-rv-choice="{start}"{ways} pointer-events="none" stroke="var(--ink)" fill="var(--rv-bg)" stroke-width="2">"#).unwrap();
-        if j.before.is_some() {
+        if let Some((a, _)) = upper {
             write!(self.out, r#"<circle cx="{x}" cy="{a}" r="5"/>"#).unwrap();
         }
         if j.legs.iter().any(|l| l.after.is_some()) {

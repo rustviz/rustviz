@@ -1995,3 +1995,82 @@ fn the_mention_cannot_disappear_or_become_a_read_on_either_way() {
         }
     })
 }
+
+#[test]
+fn a_first_dot_and_a_join_fix_the_leg_even_without_an_upper_ring() {
+    with_compiler("34/join_twice", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let p = draft();
+        assert!(p.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, p).unwrap();
+        for change in 0..8 {
+            let mut page = draft();
+            let text = &mut page.timeline_panel;
+            let doc = Document::parse(text).unwrap();
+            let named = |kind| {
+                doc.descendants().filter(move |n| {
+                    n.attribute("data-rv-kind") == Some(kind)
+                        && n.attribute("data-rv-label") == Some("n")
+                })
+            };
+            let [a, b] = named("fork").collect::<Vec<_>>()[..] else {
+                panic!("two nested joins")
+            };
+            let inner = if a.attribute("data-rv-ways") == Some("3") {
+                a
+            } else {
+                b
+            };
+            let outer = if inner == a { b } else { a };
+            let first = named("dot")
+                .find(|d| d.attribute("data-rv-ways") == Some("1"))
+                .unwrap();
+            let next = named("dot")
+                .find(|d| d.attribute("data-rv-ways") == Some("2"))
+                .unwrap();
+            let slope = named("leg")
+                .find(|d| d.attribute("data-rv-ways") == Some("1"))
+                .unwrap();
+            let mut extra = String::new();
+            let span = match change {
+                0 => inner.range(),
+                1 => outer.range(),
+                2 => slope.range(),
+                3 => first.range(),
+                4 => {
+                    let ring = inner.first_element_child().unwrap().range();
+                    extra = text[ring.clone()].to_owned();
+                    ring.start..ring.start
+                }
+                5 => {
+                    let axis = |n: roxmltree::Node<'_, '_>| {
+                        n.first_element_child()
+                            .unwrap()
+                            .attribute_node("cx")
+                            .unwrap()
+                            .range()
+                    };
+                    extra = text[axis(next)].to_owned();
+                    axis(first)
+                }
+                6 => {
+                    extra = text[outer.first_element_child().unwrap().range()].to_owned();
+                    inner.first_element_child().unwrap().range()
+                }
+                7 => {
+                    let line = slope.first_element_child().unwrap().range();
+                    extra = text[line.clone()].to_owned();
+                    line.start..line.start
+                }
+                _ => unreachable!(),
+            };
+            assert_ne!(&text[span.clone()], extra);
+            text.replace_range(span, &extra);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, page).is_err(), "change {change}");
+        }
+    })
+}

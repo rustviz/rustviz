@@ -56,7 +56,7 @@ The timeline has one group per drawn owner, including an empty body. `data-rv-ow
 
 An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A fact is an externally tagged variant Heading(slot), Fixed(slot), End(slot), Gap([gap index,slot]), Event(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index) or Function(call index). The end index refers to shared.ends. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
 
-The text baseline is 5 below the first track of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege, hidden or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. A construction sign is a numbered diamond. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
+The text baseline is 5 below the midpoint of the first and last track of that source row. Tracks within a row are spaced by 36. The gap above a row accounts for headings, nearby choices and the number of tracks on both rows. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. The stroke groups carry data-rv-state and polyline geometry for full_privilege, partial_privilege, hidden or full_privilege_uninit. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. A construction sign is a numbered diamond. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
 ## Branch marks
 
@@ -93,7 +93,10 @@ write or return gives the supplying expression in the selected arm.
 The entry is omitted on other events. A column initialized on the
 legs has only the lower circle in its `fork`, with only the lower
 slant in each `leg`. Its first dot starts the stroke on that way.
-Other columns, including a bare fork, retain both ends.
+Its join can be the only ring of the choice. Follow [the lower
+slopes](../steps/34-joins.md) to recover all arms. Use a bare
+fork with both rings when no variable or result supplies this
+join, and between two such forks on a nested leg.
 
 For [`if let`](../steps/24-if-let.md), the first label is `Let`.
 Its `pattern` and `selector` have the same meanings as on `Case`.
