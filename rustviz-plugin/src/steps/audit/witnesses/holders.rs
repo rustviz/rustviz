@@ -917,6 +917,24 @@ pub(super) fn verify(
     } else {
         ensure!(h.shared.returned.is_none(), "unpromised mutable loan");
     }
+    // For a choice, even a literal may go through several unnamed
+    // pointers. Recover the last public operand from their definitions
+    // and follow the region edges independently to the same source.
+    if matches!(f.result, Kind::Shared(_)) && !h.turns.is_empty() {
+        let output = locals.get(&0).context("missing return place")?;
+        let input = output.operand.map_or(Input::Constant, Input::From);
+        ensure!(
+            matches!(h.events.last().map(|e| &e.action), Some(Return { input: v }) if *v == input),
+            "wrong supplier of returned reference"
+        );
+        if let Origin::Result(_) | Origin::Literal = output.origin {
+            let (origin, _, _) = raw.returned_regions().context("wrong region at return")?;
+            ensure!(
+                origin == output.origin && issues(h, &origin)?.is_empty(),
+                "wrong source of returned reference"
+            );
+        }
+    }
     // A returned copy can have passed through an installed local.
     // Check the final read and all region edges back to the input,
     // even when the HIR arm supplied that local instead of _0.

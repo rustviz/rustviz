@@ -15,12 +15,85 @@ pub(super) struct Results<'a> {
     pub via_string: BTreeSet<Token>,
     pub origins: BTreeMap<&'a str, Token>,
     pub calls: BTreeMap<Token, (&'a str, Option<String>)>,
+    // A shared result can keep more than one argument alive.
+    pub(super) required: BTreeSet<(&'a str, u32, &'a str, Option<Token>)>,
 }
 
 impl<'a> Results<'a> {
     pub fn link(&mut self, function: &'a str, site: Token, name: &'a str, owners: Option<String>) {
         assert!(self.origins.insert(function, site).is_none());
         assert!(self.calls.insert(site, (name, owners)).is_none());
+    }
+
+    // Read the required arguments from the result mark, independently
+    // of any later explanation of a conflict. For a nested call the
+    // result is delivered at a function symbol instead of an arrow.
+    pub fn inputs(&mut self, group: Node<'a, '_>, source: &Source<'_>, pointers: &BTreeSet<&str>) {
+        let mut given = BTreeMap::<(Token, u32), Vec<_>>::new();
+        let mut results = Vec::new();
+        for mark in group.children() {
+            let nested = match mark.attribute("data-rv-kind") {
+                Some("fn")
+                    if mark
+                        .attribute("data-tooltip-text")
+                        .is_some_and(|text| text.contains(" is passed to ")) =>
+                {
+                    true
+                }
+                Some("arrow")
+                    if matches!(
+                        mark.attribute("data-rv-event"),
+                        Some("borrow" | "copy" | "slice")
+                    ) =>
+                {
+                    false
+                }
+                _ => continue,
+            };
+            let from = mark.attribute("data-rv-var").unwrap();
+            let borrow = mark.attribute("data-rv-event") == Some("borrow");
+            let returned = nested || self.origins.contains_key(from);
+            if !borrow && !returned && !pointers.contains(from) {
+                continue;
+            }
+            let d = caption(mark, source);
+            let site = d.pieces[0][0];
+            if nested
+                || mark
+                    .attribute("data-rv-to")
+                    .is_some_and(|to| to.starts_with('f'))
+            {
+                let head = d.pieces[1][0];
+                for visit in visits(mark) {
+                    given
+                        .entry((head, visit))
+                        .or_default()
+                        .push((from, site, borrow));
+                }
+            }
+            if returned {
+                results.push((mark, from, d));
+            }
+        }
+        for (mark, function, d) in results {
+            for visit in visits(mark) {
+                let Some(arguments) = given.get(&(d.pieces[0][0], visit)) else {
+                    continue;
+                };
+                for part in &d.pieces[2..] {
+                    let mut matches = arguments.iter().filter(|(_, [row, a, b], _)| {
+                        part.iter()
+                            .any(|[n, start, end]| row == n && start <= a && b <= end)
+                    });
+                    // String literals have no variable or local borrow.
+                    if let Some(&(from, site, borrow)) = matches.next() {
+                        assert!(matches.next().is_none(), "two inputs at {site:?}");
+                        self.required
+                            .insert((function, visit, from, borrow.then_some(site)));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -238,6 +311,7 @@ impl<'a> Loans<'a> {
                     assert!(origin.is_none());
                     if let Some(&call) = self.returns.origins.get(from) {
                         result.calls.insert(call);
+                        self.predecessors(source, from, Some(visit), &mut result.path);
                     }
                 }
                 if let Some(at) = origin {
@@ -259,26 +333,34 @@ impl<'a> Loans<'a> {
         result
     }
 
-    fn predecessors(&self, source: &Source<'_>, slot: &'a str) -> Vec<Bytes> {
-        let mut result = Vec::new();
+    fn predecessors(
+        &self,
+        source: &Source<'_>,
+        slot: &'a str,
+        visit: Option<u32>,
+        path: &mut Vec<Bytes>,
+    ) {
         let mut seen = BTreeSet::new();
         let mut stack = vec![slot];
         while let Some(destination) = stack.pop() {
             if seen.insert(destination) {
-                for (&(to, _), &(from, issue)) in &self.suppliers {
-                    if to == destination {
+                let direct = self
+                    .suppliers
+                    .iter()
+                    .map(|(&(to, v), &(from, site))| (to, v, from, site));
+                for (to, v, from, issue) in direct.chain(self.returns.required.iter().copied()) {
+                    if to == destination && visit.is_none_or(|i| v == i) {
                         stack.push(from);
                         if let Some(at) = issue {
                             let bytes = source.bytes(at);
-                            if !result.contains(&bytes) {
-                                result.push(bytes);
+                            if !path.contains(&bytes) {
+                                path.push(bytes);
                             }
                         }
                     }
                 }
             }
         }
-        result
     }
 
     pub fn ask<'b>(
@@ -399,7 +481,7 @@ impl<'a> Loans<'a> {
                     || sentence.contains(&format!("what {place} points to on L{}", site[0]))
                     || sentence.contains(&format!("what {place} points to from L{}", site[0]))
             );
-            path = self.predecessors(source, slot);
+            self.predecessors(source, slot, None, &mut path);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
             if sentence.contains(" alive during that very use") {
@@ -443,10 +525,10 @@ impl<'a> Loans<'a> {
                         "missing required input of {call}"
                     );
                     assert!(required.insert(*issue));
-                    let point = source.bytes(*issue);
-                    if !path.contains(&point) {
-                        path.push(point);
-                    }
+                    assert!(
+                        path.contains(&source.bytes(*issue)),
+                        "unrelated required input: {sentence}"
+                    );
                     proof = &proof[1..];
                 }
             } else {
@@ -471,10 +553,6 @@ impl<'a> Loans<'a> {
                         assert!(required.is_empty());
                         charged |= input == *site;
                     } else {
-                        let point = source.bytes(*site);
-                        if !path.contains(&point) {
-                            path.push(point);
-                        }
                         charged = true;
                     }
                 }

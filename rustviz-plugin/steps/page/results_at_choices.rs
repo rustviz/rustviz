@@ -191,3 +191,135 @@ fn a_static_caption_does_not_keep_its_argument_to_the_test() {
         assert!(shared["carried"].is_null());
     }
 }
+
+#[test]
+fn one_required_owner_and_one_possible_owner_have_different_evidence() {
+    let page = draw("75/common_input");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let choice = marks(&doc, "arrow")
+        .find(|n| at(*n, "9", "choose"))
+        .unwrap();
+    assert_eq!(choice.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(choice.attribute("data-tooltip-text"), Some("title is assigned the immutable reference that choose returns. By choose’s signature, using title keeps b borrowed and may also keep a borrowed."));
+    assert_eq!(
+        details(choice)["pieces"],
+        json!([[[9, 16, 22]], [[9, 8, 13]], [[9, 23, 24]], [[9, 26, 28]]])
+    );
+    let conflict = marks(&doc, "line").find(|n| at(*n, "11", "title")).unwrap();
+    assert_eq!(
+        conflict.attribute("data-tooltip-text"),
+        Some("b was borrowed mutably on L11, so you can’t use title.")
+    );
+    let d = details(conflict);
+    // Both triples point to the same declaration and push, but
+    // their borrows are on different lines.
+    assert_eq!(
+        d["pieces"],
+        json!([
+            [[9, 8, 13]],
+            [[7, 30, 31]],
+            [[9, 27, 28]],
+            [[11, 6, 10]],
+            [[8, 36, 37]]
+        ])
+    );
+    assert_eq!(d["items"][0]["pieces"], json!([1, 2, 3, 4, 2, 5, 4]));
+}
+
+#[test]
+fn two_applications_of_view_have_distinct_origins_and_conflicts() {
+    let page = draw("75/which_result");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |row: &str| marks(&doc, "line").find(|n| at(*n, row, "title")).unwrap();
+    assert_eq!(
+        line("12").attribute("data-tooltip-text"),
+        Some("title holds the immutable reference returned by view.")
+    );
+    assert_eq!(
+        details(line("12"))["pieces"],
+        json!([[[8, 8, 13]], [[9, 8, 12]], [[11, 8, 12]]])
+    );
+    assert_eq!(
+        line("15").attribute("data-tooltip-text"),
+        Some("a was borrowed mutably on L14 and b on L15, so you can’t use title.")
+    );
+    assert_eq!(
+        details(line("15"))["pieces"],
+        json!([
+            [[8, 8, 13]],
+            [[7, 17, 18]],
+            [[9, 14, 15]],
+            [[14, 6, 10]],
+            [[7, 32, 33]],
+            [[11, 14, 15]],
+            [[15, 6, 10]]
+        ])
+    );
+    let paths = checked("75/which_result");
+    for path in paths[1]["values"]["Ok"].as_array().unwrap() {
+        check_edit(
+            include_str!("../75/which_result.rs"),
+            &path["value"],
+            16,
+            3,
+            "read",
+            "let copy = title;",
+            &[("E0502", 14, 9), ("E0502", 15, 11)],
+        );
+    }
+}
+
+#[test]
+fn a_nested_call_keeps_the_argument_for_the_outer_call() {
+    let page = draw("75/pass_on");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let delivery = marks(&doc, "fn")
+        .find(|n| at(*n, "11", "view") && details(*n)["pieces"].as_array().unwrap().len() > 1)
+        .unwrap();
+    assert_eq!(delivery.attribute("data-tooltip-text"), Some("The immutable reference that view returns is passed to show. Using it keeps a or b borrowed."));
+    assert_eq!(
+        details(delivery)["pieces"],
+        json!([[[11, 9, 13]], [[11, 4, 8]], [[11, 14, 15]]])
+    );
+    let ends: BTreeSet<_> = marks(&doc, "arrow")
+        .filter(|n| at(*n, "11", "show") && n.attribute("data-rv-event") == Some("end_borrow"))
+        .map(|n| {
+            (
+                n.attribute("data-rv-ways").unwrap(),
+                n.attribute("data-rv-to-label").unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(ends, BTreeSet::from([("1", "a"), ("2", "b")]));
+}
+
+#[test]
+fn a_return_names_the_chosen_occurrence_or_the_final_copy() {
+    let page = draw("75/saved_title");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut returns: Vec<_> = marks(&doc, "arrow")
+        .filter(|n| n.attribute("data-rv-to") == Some("caller"))
+        .map(|n| {
+            (
+                n.attribute("data-rv-ways").unwrap(),
+                details(n)["pieces"].clone(),
+            )
+        })
+        .collect();
+    returns.sort_by_key(|(_, p)| p[0][0][0].as_u64().unwrap());
+    assert_eq!(
+        returns,
+        [
+            ("3", json!([[[5, 4, 9]]])),
+            ("1", json!([[[10, 13, 17]]])),
+            ("2", json!([[[11, 13, 18]]])),
+            ("4", json!([[[12, 13, 17]]])),
+            ("8", json!([[[13, 13, 18]]])),
+            ("1", json!([[[20, 10, 15]], [[20, 9, 10]]])),
+            ("2", json!([[[22, 8, 9]]])),
+            ("1", json!([[[28, 13, 14]]])),
+            ("2", json!([[[29, 13, 14]]])),
+            ("4", json!([[[30, 13, 18]]])),
+        ]
+    );
+}

@@ -541,6 +541,11 @@ print and then below it. In
 `r` points to `b` on line 14. Why would reading it there
 [keep a borrow of `a` alive](rustviz-plugin/steps/67-carriers.md)?
 
+What changes when the reference comes from a call? In
+[print_title](rustviz-plugin/steps/75/common_input.rs), `choose`
+always returns its first argument. Why must a use of `title`
+[keep the second argument borrowed](rustviz-plugin/steps/75-choices.md)?
+
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its

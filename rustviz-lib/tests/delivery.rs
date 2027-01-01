@@ -3540,6 +3540,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "common_input",
+            include_str!("../../rustviz-plugin/steps/75/common_input.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "pass_on",
+            include_str!("../../rustviz-plugin/steps/75/pass_on.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "saved_title",
+            include_str!("../../rustviz-plugin/steps/75/saved_title.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "which_result",
+            include_str!("../../rustviz-plugin/steps/75/which_result.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

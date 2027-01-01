@@ -476,26 +476,28 @@ impl Tested {
     }
 }
 
+fn mask(node: Node<'_, '_>, key: &str) -> u64 {
+    let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
+    assert_ne!(set, 0);
+    set
+}
+
+// Each receipt has one supplier per visit. There can be
+// several at a written break, including indirect suppliers.
+fn visits(node: Node<'_, '_>) -> impl Iterator<Item = u32> {
+    let bits = if node.has_attribute("data-rv-ways") {
+        mask(node, "data-rv-ways")
+    } else {
+        1
+    };
+    (0..u64::BITS).filter(move |i| bits & (1u64 << i) != 0)
+}
+
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
-    let mask = |node: Node<'_, '_>, key: &str| {
-        let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
-        assert_ne!(set, 0);
-        set
-    };
-    // Each receipt has one supplier per visit. There can be
-    // several at a written break, including indirect suppliers.
-    let visits = |node: Node<'_, '_>| {
-        let bits = if node.has_attribute("data-rv-ways") {
-            mask(node, "data-rv-ways")
-        } else {
-            1
-        };
-        (0..u64::BITS).filter(move |i| bits & (1u64 << i) != 0)
-    };
     let mut suppliers = BTreeMap::new();
     let pointers: BTreeSet<_> = group
         .children()
@@ -768,6 +770,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             );
         }
     }
+    returns.inputs(group, source, &pointers);
     // A receipt across a block close has two dots instead of an
     // arrow. Pair the source occurrence, declaration and brace before
     // using that transfer to explain any conflict in the edit tests.

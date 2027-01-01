@@ -98,7 +98,7 @@ pub(in crate::steps) struct Application {
     pub(in crate::steps) call: Id,
     #[serde(skip)]
     pub(in crate::steps) definition: DefId,
-    at: [usize; 2],
+    pub(super) at: [usize; 2],
     early: Vec<usize>,
     /// Corresponding inferred and ascribed variables, in item order.
     #[serde(skip_serializing_if = "Vec::is_empty")]

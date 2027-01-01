@@ -100,9 +100,14 @@ impl Evidence {
     // Two of them can have the same universal. Compare their
     // local regions first, before recovering that universal.
     pub(in crate::steps) fn copied_regions(&self, slot: usize) -> Option<(usize, usize)> {
-        let [input, from] = self.flows.get(&(slot + 1))?[..] else {
-            return None;
-        };
+        let (origin, from, to) = self.returned_regions()?;
+        (origin == Origin::Parameter(slot)).then_some((from, to))
+    }
+
+    // The first region belongs to the supplied value, the second
+    // to the declared result. For a call the first one is the
+    // instantiated output region at its own terminator.
+    pub(in crate::steps) fn returned_regions(&self) -> Option<(Origin, usize, usize)> {
         let [dest, output] = self.promise?;
         // A choice may install its value before the final copy.
         // Check copies and implicit reborrows in actual instruction
@@ -145,8 +150,24 @@ impl Evidence {
                     local = source;
                     wanted = base;
                 }
-                (pointers::Source::Parameter, _) if local == slot + 1 && wanted == from => {
-                    return Some((input, output));
+                (pointers::Source::Parameter, &[input, to]) if to == wanted => {
+                    let slot = p.slot?;
+                    return (local == slot + 1).then_some((Origin::Parameter(slot), input, output));
+                }
+                (pointers::Source::Literal, &[from, to]) if to == wanted => {
+                    return Some((Origin::Literal, from, output));
+                }
+                (pointers::Source::Call, &[from, to]) if to == wanted => {
+                    let at = self.instructions.path.get(p.defined.checked_sub(1)?)?;
+                    let mut calls = self.instances.iter().filter(|a| &a.at == at);
+                    let a = calls.next()?;
+                    if calls.next().is_some()
+                        || a.result != Some(from)
+                        || self.instructions.points.get(a.call) != Some(&p.defined)
+                    {
+                        return None;
+                    }
+                    return Some((Origin::Result(a.call), from, output));
                 }
                 _ => return None,
             }
@@ -2269,6 +2290,55 @@ fn each_parameter_needs_its_own_return_edge_at_the_copy() {
                     ..
                 })
             ));
+        }
+    });
+}
+
+#[test]
+fn a_chosen_reference_keeps_each_edge_to_the_call_or_literal() {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler("75/saved_title", |tcx, file| {
+        for (name, arm) in [("preview", 0), ("label", 2)] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d).ends_with(name))
+                .unwrap();
+            let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            let runtime = Runtime::new(tcx, &facts.body).unwrap();
+            let path = program.normal.iter().find(|p| p.via[0].arm == arm).unwrap();
+            let mut m = Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
+            let mut h = m.trace().unwrap();
+            let raw = m.facts.input_facts.as_deref().unwrap();
+            let mut proof = prove(&m, raw, &mut h).unwrap();
+            let (origin, from, to) = proof.returned_regions().unwrap();
+            assert_eq!(to, 1);
+            assert!(proof.copied_regions(0).is_none());
+            if name == "preview" {
+                let Return {
+                    input: Input::From(k),
+                } = h.events.last().unwrap().action
+                else {
+                    panic!()
+                };
+                assert_eq!(origin, Origin::Result(k));
+                let call = proof.instances.iter_mut().find(|v| v.call == k).unwrap();
+                assert_eq!(call.result.take(), Some(from));
+                assert!(proof.returned_regions().is_none());
+                proof
+                    .instances
+                    .iter_mut()
+                    .find(|v| v.call == k)
+                    .unwrap()
+                    .result = Some(from);
+            } else {
+                assert_eq!(origin, Origin::Literal);
+            }
+            assert_eq!(proof.returned_regions(), Some((origin, from, to)));
+            let helper = proof.reborrows[&0].source;
+            let edge = proof.flows.get_mut(&helper).unwrap().last_mut().unwrap();
+            *edge = usize::MAX;
+            assert!(proof.returned_regions().is_none());
         }
     });
 }

@@ -58,6 +58,34 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
 }
 
 #[test]
+fn two_borrows_of_the_same_owner_still_need_two_contributions() {
+    refused(
+        "75/common_input",
+        "print_title",
+        |visit, h| {
+            if visit == 1 {
+                let (&call, leaves) = h.shared.contributing.iter_mut().next().unwrap();
+                let issues = &h.shared.results[&call];
+                assert_eq!(issues.len(), 2);
+                assert_eq!(
+                    h.shared.loans[&issues[0]].owner,
+                    h.shared.loans[&issues[1]].owner
+                );
+                assert_eq!(leaves.len(), 2);
+                leaves.pop_first().unwrap();
+            }
+            None
+        },
+        "wrong operands contributing to result",
+    );
+    reject_word_change(
+        "75/common_input",
+        "using title keeps b borrowed and may also keep a borrowed.",
+        "using title keeps a borrowed and may also keep b borrowed.",
+    );
+}
+
+#[test]
 fn a_result_needs_each_input_at_the_choice_and_on_every_arm() {
     refused(
         "63/one_heading",

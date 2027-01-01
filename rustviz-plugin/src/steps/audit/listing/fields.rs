@@ -74,14 +74,18 @@ pub(super) fn inspect(
     let mut syntax = Expressions::default();
     let body = tcx.hir_body_owned_by(record.def);
     syntax.visit_body(body);
-    let params = tcx
+    let result = tcx
         .fn_sig(record.def)
         .instantiate_identity()
         .skip_norm_wip()
         .skip_binder()
         .output()
         .is_ref()
-        .then_some(body.params);
+        .then_some(ReferenceReturn {
+            tcx,
+            args: body.params,
+            function: record.written.as_ref().ok().context("missing function")?,
+        });
     for path in proof.iter() {
         let h = &path.value.observed;
         ensure!(
@@ -91,7 +95,7 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        visit(file, types, &syntax, &path.value, params, &locate)?;
+        visit(file, types, &syntax, &path.value, result.as_ref(), &locate)?;
     }
     Ok(())
 }
@@ -173,45 +177,92 @@ fn choice<'tcx>(
     }
 }
 
+struct ReferenceReturn<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    args: &'tcx [hir::Param<'tcx>],
+    function: &'a Function,
+}
+
 // Check the occurrence at the end of the selected arm against
 // rustc, independently of both histories. The same name can
 // occur twice on one row, even in the test and both answers.
-fn parameter(
-    args: &[hir::Param<'_>],
+fn returned(
+    result: &ReferenceReturn<'_, '_>,
     e: &hir::Expr<'_>,
     site: Site,
     proof: &crate::steps::replay::Proof,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
-    let E::Path(hir::QPath::Resolved(None, path)) = e.kind else {
-        bail!("missing parameter path")
-    };
-    let hir::def::Res::Local(id) = path.res else {
-        bail!("expected a local")
-    };
-    let slot = args
-        .iter()
-        .position(
-            |p| matches!(p.pat.kind, hir::PatKind::Binding(_, binding, _, _) if binding == id),
-        )
-        .context("expected an incoming parameter")?;
-    let [name] = path.segments else {
-        bail!("expected a name")
-    };
-    let token = locate(name.ident.span).context("missing name")?;
-
     let events = &proof.observed.events;
     let mut returns = events
         .iter()
         .filter(|e| matches!(e.action, Action::Return { .. }));
     let event = returns.next().context("missing return from a choice")?;
-    let Action::Return {
-        input: history::Input::From(k),
-    } = event.action
-    else {
+    ensure!(
+        returns.next().is_none() && event.arm_value == Some(site),
+        "wrong arm at return"
+    );
+    let Action::Return { ref input } = event.action else {
+        unreachable!()
+    };
+    if matches!(e.kind, E::Lit(_)) {
+        ensure!(*input == Input::Constant, "wrong literal at return");
+        return Ok(());
+    }
+    let Input::From(k) = input else {
         bail!("missing operand of return")
     };
-    let read = events.get(k).context("missing read")?;
+    let read = events.get(*k).context("missing returned operand")?;
+    // Resolve the chosen call by its own name or brackets. Calls
+    // inside the receiver and arguments can have the same signature.
+    let span = match e.kind {
+        E::Call(f, _) => Some(f.span),
+        E::MethodCall(s, ..) => Some(s.ident.span),
+        E::AddrOf(_, _, place) => match place.kind {
+            E::Index(_, _, brackets) => Some(brackets),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(span) = span {
+        let name = locate(span).context("missing returned call")?;
+        let Action::Call {
+            ref result, path, ..
+        } = read.action
+        else {
+            bail!("expected a call at return")
+        };
+        ensure!(
+            result.is_reference() && name.start <= path.start && path.end <= name.end,
+            "wrong call at return"
+        );
+        return Ok(());
+    }
+
+    let E::Path(hir::QPath::Resolved(None, path)) = e.kind else {
+        bail!("missing reference path")
+    };
+    let hir::def::Res::Local(id) = path.res else {
+        bail!("expected a local")
+    };
+    let hir::Node::Pat(hir::Pat {
+        kind: hir::PatKind::Binding(_, _, ident, _),
+        ..
+    }) = result.tcx.hir_node(id)
+    else {
+        bail!("missing binding at return")
+    };
+    let definition = locate(ident.span).context("missing binding name")?;
+    let slot = result
+        .function
+        .bindings
+        .iter()
+        .position(|b| b.token == definition)
+        .context("missing binding at return")?;
+    let [name] = path.segments else {
+        bail!("expected a name")
+    };
+    let token = locate(name.ident.span).context("missing name")?;
     let Action::Read {
         source,
         receipt,
@@ -221,13 +272,22 @@ fn parameter(
         bail!("expected a copy to the caller")
     };
     ensure!(
-        returns.next().is_none()
-            && event.arm_value == Some(site)
-            && source.slot == slot
+        source.slot == slot
             && source.token == token
             && read.row == token.first
-            && event.row == read.row
-            && matches!(events.get(receipt).map(|e| &e.action), Some(Action::Enter { slot: p }) if *p == slot),
+            && event.row == read.row,
+        "wrong parameter at return"
+    );
+    let delivery = events.get(receipt).context("missing reference receipt")?;
+    if let Action::Write { target, .. } = delivery.action {
+        ensure!(target.slot == slot, "wrong binding at return");
+        return Ok(());
+    }
+    ensure!(
+        matches!(delivery.action, Action::Enter { slot: p } if p == slot)
+            && result.args.get(slot).is_some_and(
+                |p| matches!(p.pat.kind,hir::PatKind::Binding(_, binding, _, _) if binding == id)
+            ),
         "wrong parameter at return"
     );
     let (from, to) = proof
@@ -362,7 +422,7 @@ fn visit<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
     proof: &crate::steps::replay::Proof,
-    params: Option<&[hir::Param<'tcx>]>,
+    result: Option<&ReferenceReturn<'_, 'tcx>>,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
     let h = &proof.observed;
@@ -506,13 +566,13 @@ fn visit<'tcx>(
                 // In a function returning a reference a choice can
                 // also feed a local. The final read then has its
                 // own occurrence, separate from the arm's Write.
-                if let Some(args) = params.filter(|_| types.expr_ty(e).is_ref()) {
+                if let Some(result) = result.filter(|_| types.expr_ty(e).is_ref()) {
                     let delivery = events
                         .iter()
                         .find(|e| e.arm_value == Some(s))
                         .context("missing delivery")?;
                     match delivery.action {
-                        Action::Return { .. } => parameter(args, value, s, proof, locate)?,
+                        Action::Return { .. } => returned(result, value, s, proof, locate)?,
                         Action::Write { .. } => (),
                         _ => bail!("wrong reference destination"),
                     }
