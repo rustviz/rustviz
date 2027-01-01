@@ -34,7 +34,7 @@ pub(super) struct Original<'a> {
 }
 
 impl Original<'_> {
-    fn isolate(&self, issues: &[&Bytes], selected: &Bytes, obstacle: &Bytes, code: &str) {
+    fn excluding(&self, remove: &[&Bytes]) -> (Vec<Value>, impl Fn(usize) -> usize) {
         // Keep the type and lookup. The independent place has no
         // relation to the lifetime of its operand. Compile only.
         let mut supply = String::from("__rv_independent");
@@ -43,13 +43,10 @@ impl Original<'_> {
         }
         let mut control = self.source.to_owned();
         let mut shifts = vec![];
-        let mut before = obstacle.start;
-        for &site in issues.iter().rev() {
+        let mut before = self.offset;
+        for &site in remove.iter().rev() {
             assert!(site.end <= before);
             before = site.start;
-            if site == selected {
-                continue;
-            }
             let name = &self.source[site.clone()];
             let place =
                 format!("(*{{fn {supply}<'a,T>(_:&T)-> &'a mut T{{loop{{}}}} {supply}(&{name})}})");
@@ -57,19 +54,63 @@ impl Original<'_> {
             shifts.push((site.end, place.len() - site.len()));
         }
         assert!(diagnostics(&control).unwrap().is_empty());
-        let shift = |i| {
+        let shift = move |i| {
             i + shifts
                 .iter()
                 .filter(|&&(end, _)| end <= i)
                 .map(|p| p.1)
                 .sum::<usize>()
         };
+        control.insert_str(shift(self.offset), self.stmt);
+        (diagnostics(&control).unwrap(), shift)
+    }
+
+    // An issue reaches the proposed use through the declaration
+    // graph only. Keep every earlier demand for an actual witness.
+    // Giving just this loan independent storage must delete exactly
+    // the attributed errors and leave every other label intact.
+    pub(super) fn additional(&self, issuer: &Bytes, reported: &BTreeSet<usize>) {
+        assert!(!reported.is_empty());
+        let (errors, shift) = self.excluding(&[issuer]);
+        let labels = |e: &Value, position: &dyn Fn(usize) -> usize| {
+            let mut list = e["spans"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| {
+                    let at = |k: &str| position(s[k].as_u64().unwrap() as usize);
+                    (
+                        s["is_primary"] == true,
+                        at("byte_start"),
+                        at("byte_end"),
+                        s["label"].to_string(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            list.sort_unstable();
+            (e["code"]["code"].to_string(), list)
+        };
+        let mut expected = self
+            .errors
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !reported.contains(i))
+            .map(|(_, e)| labels(e, &shift))
+            .collect::<Vec<_>>();
+        let mut actual = errors.iter().map(|e| labels(e, &|i| i)).collect::<Vec<_>>();
+        expected.sort_unstable();
+        actual.sort_unstable();
+        assert_eq!(actual, expected);
+    }
+
+    fn isolate(&self, issues: &[&Bytes], selected: &Bytes, obstacle: &Bytes, code: &str) {
+        assert!(issues.iter().all(|s| s.end <= obstacle.start));
+        let remove: Vec<_> = issues.iter().copied().filter(|&i| i != selected).collect();
+        let (errors, shift) = self.excluding(&remove);
         let moved = |s: &Bytes| shift(s.start)..shift(s.end);
         let issue = moved(selected);
         let conflict = moved(obstacle);
         let later = moved(self.inserted);
-        control.insert_str(shift(self.offset), self.stmt);
-        let errors = diagnostics(&control).unwrap();
         // The complete list of original primary diagnostics must
         // survive, with the same codes at the same tokens.
         assert_eq!(primary(&errors, |i| i), primary(self.errors, shift));
