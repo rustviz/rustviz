@@ -96,6 +96,7 @@ impl Mark<'_> {
         last: usize,
         inline: Option<usize>,
         word: &captions::Sentence,
+        arm: Option<&captions::Sentence>,
     ) -> Result<()> {
         if let Some(end) = inline {
             ensure!(first == last, "edit not on its written row");
@@ -106,7 +107,9 @@ impl Mark<'_> {
                 start: end - 1,
                 end,
             };
-            self.caption()?.verify(grid, [&word.clone().to(Some(link))])
+            let answer = word.clone().to(Some(link));
+            self.caption()?
+                .verify(grid, std::iter::once(&answer).chain(arm))
         } else {
             self.dates(first - 1, last)?;
             self.caption()?.verify(grid, [word])

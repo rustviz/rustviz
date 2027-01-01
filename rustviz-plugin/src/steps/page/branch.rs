@@ -8,6 +8,8 @@ mod gaps;
 mod order;
 mod qualifications;
 mod releases;
+mod strokes;
+pub(super) use strokes::Walk;
 
 use super::{model::*, *};
 use crate::steps::{
@@ -25,6 +27,7 @@ pub(super) struct Arm {
 }
 
 pub(super) struct Branches {
+    pub walks: Vec<Walk>,
     pub root: Trail,
     // A change can wait on one visit and already be settled on
     // another. Each pair of dates keeps its own set of visits.
@@ -1055,6 +1058,7 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
+    let mut walks = vec![];
     let mut changing = vec![];
     for (i, (path, builds)) in paths.iter().zip(products).enumerate() {
         let bit = 1 << i;
@@ -1082,6 +1086,7 @@ pub(super) fn describe(
         for (_, pair) in std::mem::take(&mut b.calls) {
             calls.insert(pair.1.start, pair);
         }
+        walks.push(Walk::read(&mut b));
         fold.intervals(i, std::mem::take(&mut b.intervals));
         let mut losses = BTreeMap::new();
         let sequence = steps(
@@ -1120,6 +1125,7 @@ pub(super) fn describe(
         b.intervals[slot].push(answer);
     }
     b.branches = Some(Branches {
+        walks,
         root,
         changing,
         code: fold.code,

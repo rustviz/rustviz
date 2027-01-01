@@ -75,7 +75,8 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
     match mark.attribute("data-rv-kind").unwrap() {
         "line" => {
             assert!(!mark.has_attribute("opacity"));
-            assert!(super::details(mark)["items"][0]["fact"]["Gap"].is_array());
+            let item = &super::details(mark)["items"][0]["fact"];
+            assert!(item["Gap"].is_array() || item["Inline"].is_array());
             mark.attribute("data-rv-state").unwrap()
         }
         // Where its state is settled a join looks like an answer. The

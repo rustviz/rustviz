@@ -5,6 +5,38 @@ use super::*;
 use crate::steps::words::Stretch;
 
 impl Book<'_> {
+    fn waiting(&mut self, target: Place, k: Id) {
+        let Save { choice, input, .. } = &self.h.events[k].action else {
+            return;
+        };
+        let f = self.f;
+        let r = self.plan.places[&choice.start];
+        if r.slot == target.slot {
+            // A result in the empty destination's column.
+            // Input transfers and literal supplies are dated
+            // by their own dots, before the common assignment.
+            let event = match input {
+                Input::From(i) => *i,
+                _ => k,
+            };
+            let name = f.bindings[r.slot].label.clone();
+            let saved = Stretch::Waiting {
+                name: name.clone(),
+                keyword: r.keyword,
+            };
+            self.body.columns[r.slot].inside.revisions.push(Revision {
+                event,
+                word: Word::new(
+                    Fact::Between(r.slot, event),
+                    Claim::Between(name, saved),
+                    target.token,
+                )
+                .also(r.token),
+                early: None,
+            });
+        }
+    }
+
     pub(super) fn stretches(&mut self) {
         let (h, f) = (self.h, self.f);
         for (id, e) in h.events.iter().enumerate() {
@@ -19,14 +51,18 @@ impl Book<'_> {
                     )
                 }
                 Empty { slot } => (slot, Stretch::Empty, f.bindings[slot].token, None),
-                Write { target, .. } => {
+                Write { target, ref input } => {
+                    if let Input::From(k) = input {
+                        self.waiting(target, *k);
+                    }
                     let ty = &f.bindings[target.slot].ty;
                     let last = statement_end(h, target.token);
                     (
                         target.slot,
                         Stretch::Full(ty.clone()),
                         target.token,
-                        (last > e.row).then(|| (last, Stretch::Receiving(ty.clone()))),
+                        (last > delivery_row(self.file, h, id))
+                            .then(|| (last, Stretch::Receiving(ty.clone()))),
                     )
                 }
                 Read {
@@ -35,12 +71,17 @@ impl Book<'_> {
                     ..
                 } => {
                     let call = match self.to[id] {
-                        Destination::Argument(k) => Some(self.body.calls[&k].0.clone()),
+                        Destination::Argument(k) | Destination::ChosenArgument(k) => {
+                            Some(self.body.calls[&k].0.clone())
+                        }
                         _ => None,
                     };
                     (
                         source.slot,
-                        Stretch::Moved { line: e.row, call },
+                        Stretch::Moved {
+                            lines: vec![e.row],
+                            call,
+                        },
                         source.token,
                         None,
                     )
@@ -71,7 +112,9 @@ impl Book<'_> {
                 .also(token)
             };
             let mut current = word(what);
-            if let (Read { .. }, Destination::Argument(call)) = (&e.action, self.to[id]) {
+            if let (Read { .. }, Destination::Argument(call) | Destination::ChosenArgument(call)) =
+                (&e.action, self.to[id])
+            {
                 current = current.also(self.body.calls[&call].1);
             }
             self.body.columns[s].inside.revisions.push(Revision {
@@ -87,8 +130,14 @@ impl Book<'_> {
             };
             let s = source.slot;
             let name = f.bindings[s].label.clone();
-            let use_at = end.last().expect("straight loan");
-            let until = end.demand(&h.turns).0;
+            let (last, until) = match end.requirement() {
+                history::Requirement::Use(id) => (last_use(f, h, id), h.events[id].row),
+                history::Requirement::Entrance { turn } => {
+                    let t = &h.turns[turn];
+                    let at = branch::entrance(self.file, &t.fork, t.arm).1;
+                    (at, at.first)
+                }
+            };
             let what = if access.kind == BorrowKind::Reserved {
                 let Destination::Argument(call) = self.to[k] else {
                     unreachable!()
@@ -100,7 +149,7 @@ impl Book<'_> {
             } else {
                 Stretch::Borrow {
                     access,
-                    until: h.events[until].row,
+                    until: vec![until],
                 }
             };
             let word = Word::new(
@@ -108,11 +157,11 @@ impl Book<'_> {
                 Claim::Between(name, what),
                 source.token,
             )
-            .also(last_use(f, h, until));
+            .also(last);
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
-                end: match use_at.by {
-                    Holder::Storage { slot, .. } => Fact::End(slot),
+                end: match end.last().map(|u| u.by) {
+                    Some(Holder::Storage { slot, .. }) => Fact::End(slot),
                     _ => Fact::Release(index),
                 },
                 priority: access.kind != BorrowKind::Shared,
@@ -136,8 +185,12 @@ impl Book<'_> {
                     ),
                     b.token,
                 );
-                self.body.columns[s].inside.conflict =
-                    Some(sites.into_iter().fold(word, Word::also));
+                let col = &mut self.body.columns[s];
+                if let Some(&at) = col.invalid.get(&id) {
+                    col.inside
+                        .conflicts
+                        .insert(id, (at, sites.into_iter().fold(word, Word::also)));
+                }
             }
         }
         if let Some(end) = f.body.return_end() {

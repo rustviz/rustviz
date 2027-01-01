@@ -403,7 +403,7 @@ impl Lines {
         ring: &Ring,
         x: Px,
     ) -> Result<()> {
-        m.arm(grid, family, ways)?;
+        m.arm(grid, family, ways, &[])?;
         m.tag.finish()?;
         let mut pieces = vec![];
         let mut strokes = m.el.children();
@@ -461,11 +461,12 @@ impl Lines {
         Ok(e)
     }
 
-    pub fn verify<'a>(
+    pub fn verify(
         self,
         grid: &Grid,
         edits: &Edits,
-        family: &'a Family<'_>,
+        family: &Family<'_>,
+        f: &Function,
         strokes: Vec<(Slot, Ways, Mark<'_>)>,
         signs: &BTreeMap<Px, Vec<(Px, Px)>>,
     ) -> Result<()> {
@@ -517,15 +518,11 @@ impl Lines {
             rows.links(e, p.ways, state, hidden, a, e.b, &mut add)?;
         }
         ensure!(parts.is_empty(), "uncovered edits");
+        let mut readings = Readings::new(f, family);
         for (slot, ways, mut m) in strokes {
             let first = m.el.first_child().context("missing line")?;
             let [(u, a), (_, b)] = endpoints(first)?;
-            let x = u
-                + if m.kind == "connector" && first.attribute("stroke-width") == Some("1.6") {
-                    2
-                } else {
-                    0
-                };
+            let x = u;
             let (support, state, role) =
                 pieces.remove(&Edge { slot, x, a, b }).with_context(|| {
                     format!("unexpected line on column {slot} at {x} from {a} to {b}")
@@ -543,7 +540,8 @@ impl Lines {
             let full = match role {
                 Role::Answer(g) => {
                     ensure!(m.kind == "line", "missing edit hover");
-                    m.answer(grid, g.first, g.last, g.inline, &g.word)?;
+                    let arm = family.arms.get(&ways).map(|(_, label)| label);
+                    m.answer(grid, g.first, g.last, g.inline, &g.word, arm)?;
                     true
                 }
                 Role::Scope(decl, word) => {
@@ -553,18 +551,30 @@ impl Lines {
                     false
                 }
                 Role::Link(full) => {
+                    let facts = readings.between(grid, slot, ways, a, b)?;
                     if family.arms.contains_key(&ways) {
                         ensure!(m.kind == "rail", "missing leg hover");
-                        m.arm(grid, family, ways)?;
+                        m.arm(grid, family, ways, &facts)?;
                     } else {
-                        ensure!(m.kind == "connector", "hover outside break");
-                        m.tag.expect("pointer-events", "none")?;
+                        ensure!(
+                            m.kind == "connector" && !facts.is_empty(),
+                            "missing shared hover"
+                        );
+                        m.dates(grid.row(a), grid.row(b))?;
+                        m.caption()?.verify(grid, &facts)?;
                     }
                     full
                 }
             };
-            let hit = (m.kind != "connector").then_some([(x, a), (x, b)]);
-            segment(m.el, m.tag, hit, (x, a), (x, b), state, full)?;
+            segment(
+                m.el,
+                m.tag,
+                Some([(x, a), (x, b)]),
+                (x, a),
+                (x, b),
+                state,
+                full,
+            )?;
         }
         ensure!(pieces.is_empty(), "missing strokes");
         Ok(())

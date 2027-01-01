@@ -135,14 +135,13 @@ enum Connection {
 }
 
 pub(super) enum Purpose {
-    Rail(bool),
-    Answer(Interval),
+    Answer(Box<Interval>),
     Scope,
     Connection {
         settled: bool,
         first: usize,
         last: usize,
-        word: Word,
+        words: Vec<Word>,
     },
 }
 
@@ -274,6 +273,7 @@ struct Track {
     // The next track, even an otherwise empty one, lies across
     // this inline edit from us.
     edit_after: Option<usize>,
+    margin: flow::Margin,
     ways: Ways,
     closed: bool,
     free_input: bool,
@@ -678,21 +678,28 @@ impl Inside {
     // take or replacement. Restrictions are shorter overlays. Use a
     // single loan that actually covers the segment, preferring the
     // one excluding other writes even in the presence of readers.
-    fn word(
+    pub(super) fn word(
         &self,
         dates: &BTreeMap<Fact, usize>,
         rows: &[Row],
         start: usize,
         end: usize,
-        invalid: usize,
     ) -> Word {
         if let Some((row, word)) = &self.leaving {
             if rows[*row].last <= start {
                 return word.clone();
             }
         }
-        if invalid <= start {
-            return self.conflict.clone().expect("checked loss");
+        let i = self
+            .revisions
+            .partition_point(|v| dates[&Fact::Event(v.event)] <= start);
+        if let Some((cause, word)) = i
+            .checked_sub(1)
+            .and_then(|n| self.conflicts.get(&self.revisions[n].event))
+        {
+            if dates[cause] <= start {
+                return word.clone();
+            }
         }
         if let Some(l) = self
             .loans
@@ -702,9 +709,6 @@ impl Inside {
         {
             return l.word.clone();
         }
-        let i = self
-            .revisions
-            .partition_point(|v| dates[&Fact::Event(v.event)] <= start);
         if i == 0 {
             return self.initial.clone().expect("fresh result or temporary");
         }
@@ -869,7 +873,7 @@ impl Figure {
                             let bottom = end.min(below);
                             debug_assert_eq!((g.actual.unwrap_or(g.brush), end), (paint, bottom));
                             paint = g.brush;
-                            (bottom, Purpose::Answer(g))
+                            (bottom, Purpose::Answer(Box::new(g)))
                         } else {
                             let last = rows[rows.partition_point(|r| r.last < above)].last;
                             let (bottom, kind) = doubts[slot].next(start, end, last, below);
@@ -879,9 +883,9 @@ impl Figure {
                                     settled,
                                     first: rows.partition_point(|r| r.last < start),
                                     last: rows.partition_point(|r| r.last < bottom),
-                                    word: self.body.columns[slot]
+                                    words: vec![self.body.columns[slot]
                                         .inside
-                                        .word(&dates, rows, start, bottom, invalid),
+                                        .word(&dates, rows, start, bottom)],
                                 },
                             };
                             (bottom, purpose)
@@ -898,7 +902,7 @@ impl Figure {
                         start = bottom;
                     }
                 };
-                let span = |g: &Interval| g.span(rows, &edits);
+                let span = |g: &Interval| g.span(rows, edits);
                 while next[slot].peek().is_some_and(|g| span(g).1 <= dot.y) {
                     let gap = next[slot].next().unwrap();
                     let (begin, end) = span(&gap);

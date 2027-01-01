@@ -333,6 +333,28 @@ struct Item {
     fact: serde_json::Value,
 }
 
+fn mask(node: Node<'_, '_>, key: &str) -> u64 {
+    let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
+    assert_ne!(set, 0);
+    set
+}
+
+// No two different claims can answer for the same arrival.
+// On the remaining arrivals a conditional explanation may
+// leave an ordinary possession implicit.
+fn explanations(mark: Node<'_, '_>, messages: &[Item]) {
+    let mut available = mask(mark, "data-rv-ways");
+    assert!(!messages.is_empty());
+    for message in messages {
+        let claim = &message.fact["Along"];
+        let support = claim[1].as_u64().unwrap();
+        assert_ne!(support, 0);
+        assert_eq!(support & available, support);
+        available ^= support;
+        assert!(!message.text.contains("you can") && !message.text.contains("You can"));
+    }
+}
+
 fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
     let d: Details = serde_json::from_str(mark.attribute("data-rv-details").unwrap()).unwrap();
     assert!(!d.items.is_empty());
@@ -445,11 +467,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
-    let mask = |node: Node<'_, '_>, key: &str| {
-        let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
-        assert_ne!(set, 0);
-        set
-    };
     // Each receipt has one supplier per visit. There can be
     // several at a written break, including indirect suppliers.
     let visits = |node: Node<'_, '_>| {
@@ -761,9 +778,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 }
             }
         }
-        if matches!(kind, "line" | "scope" | "rail" | "connector")
-            && !mark.has_attribute("pointer-events")
-        {
+        if matches!(kind, "line" | "scope" | "rail" | "connector") {
             assert!(!mark.has_attribute("pointer-events"));
             let mut paths = mark.children().filter(Node::is_element);
             let hit = paths.next().unwrap();
@@ -786,15 +801,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 assert_eq!(target, heights(path));
             }
         }
-        if kind == "connector" && mark.has_attribute("pointer-events") {
-            assert_eq!(mark.attribute("pointer-events"), Some("none"));
-            assert!(mark
-                .children()
-                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
-        }
-        if matches!(kind, "temporary" | "fork")
-            || kind == "connector" && mark.has_attribute("pointer-events")
-        {
+        if matches!(kind, "temporary" | "fork") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
         }
@@ -813,7 +820,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         match kind {
             "leg" | "rail" => {
                 let site = number(mark, "data-rv-choice");
-                assert_eq!(details.items.len(), 1);
+                if kind == "leg" || slot == "control" {
+                    assert_eq!(details.items.len(), 1);
+                } else {
+                    explanations(mark, &details.items[1..]);
+                }
                 assert_eq!(details.items[0].fact["Way"][0], site);
                 let ways = mask(mark, "data-rv-ways");
                 if kind == "leg" {
@@ -1035,6 +1046,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .iter()
                     .all(|(&i, z)| i == a || y.abs_diff(*z) > nearest));
             }
+            "connector" if mark.has_attribute("data-rv-ways") => explanations(mark, &details.items),
             "connector" => {
                 let [message] = &details.items[..] else {
                     panic!("one expression fact")
@@ -1070,6 +1082,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
                 let mut details = details;
+                if details.items.len() == 2 {
+                    assert!(a == b && details.items[0].fact["Inline"].is_array());
+                    let way = details.items.pop().unwrap();
+                    assert!(way.fact["Way"].is_array());
+                    assert_eq!(way.pieces.len(), 1);
+                    // Follow only the answer's witnesses below.
+                    if !details.items[0].pieces.contains(&way.pieces[0]) {
+                        assert_eq!(way.pieces[0], details.pieces.len());
+                        details.pieces.pop();
+                    }
+                }
+                assert_eq!(details.items.len(), 1);
                 let sentence = &details.items[0].text;
                 let other = if (sentence.contains(" here ") || sentence.contains(". Here "))
                     && sentence.contains(" means ")

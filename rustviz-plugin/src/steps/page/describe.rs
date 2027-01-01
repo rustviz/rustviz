@@ -84,6 +84,12 @@ impl Book<'_> {
     // A saved argument can itself be a copy. Several trails can share
     // a prefix, so visit each receipt only once, in history order.
     fn suppliers(&self, demands: &[history::Demand], links: &mut Vec<Site>) {
+        // Alternative sources can reach the same name across a
+        // choice. On a straight walk keep the original links to
+        // the named keeper and last use.
+        if self.h.turns.is_empty() {
+            return;
+        }
         let events = &self.h.events;
         let mut names = std::collections::BTreeSet::new();
         for d in demands {
@@ -180,7 +186,11 @@ impl Book<'_> {
             if seen.insert(r.slot) {
                 holders.push(self.f.bindings[r.slot].label.clone());
             }
-            links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+            if h.turns.is_empty() {
+                links.push(self.f.bindings[r.slot].token);
+            } else {
+                links.extend([reads[&receipt], last_use(self.f, h, last.after)]);
+            }
             demands.push(d);
         }
         self.suppliers(&demands, links);
@@ -830,9 +840,7 @@ pub(super) fn body(
             }
         }
     }
-    if h.turns.is_empty() {
-        book.stretches();
-    }
+    book.stretches();
     layout::calls::join(&mut book.body.moments, h);
     book.body
 }

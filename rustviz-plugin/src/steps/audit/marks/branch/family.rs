@@ -19,6 +19,7 @@ pub(super) struct Visit<'a> {
     // Expected public text and links for each local release.
     returns: BTreeMap<Id, (Sentence, Sentence)>,
     pub geo: Geometry,
+    pub losses: BTreeMap<Slot, BTreeMap<Px, Px>>,
     pub stops: Vec<Vec<lane::Stop>>,
 }
 
@@ -455,6 +456,7 @@ impl<'a> Family<'a> {
             family.visits.push(Visit {
                 history: h,
                 returns: BTreeMap::new(),
+                losses: BTreeMap::new(),
                 c,
                 geo,
                 stops,

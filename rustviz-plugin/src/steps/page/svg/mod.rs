@@ -175,7 +175,10 @@ impl Details {
                 })
                 .collect();
             details.items.push(Item {
-                text: word.claim.say(),
+                text: match word.fact {
+                    Fact::Event(_) => word.claim.at_event(),
+                    _ => word.claim.say(),
+                },
                 pieces,
                 fact: word.fact,
             });
@@ -301,14 +304,15 @@ impl Artist<'_> {
         }
     }
 
-    fn leg(&mut self, kind: &str, ways: branch::Ways) -> String {
+    fn leg(&mut self, kind: &str, ways: branch::Ways, facts: &[Word]) -> String {
         let b = self.fig.body.branches.as_ref().unwrap();
         let word = &b.legs[&ways].word;
         let token = word.pieces[0];
         let Fact::Way(at, _) = word.fact else {
             unreachable!()
         };
-        let attrs = self.attributes(kind, token.first, token.last, std::slice::from_ref(word));
+        let words: Vec<_> = std::iter::once(word).chain(facts).cloned().collect();
+        let attrs = self.attributes(kind, token.first, token.last, &words);
         format!(r#"{attrs} data-rv-choice="{at}"{}"#, masks(ways))
     }
 
@@ -317,7 +321,7 @@ impl Artist<'_> {
         let upper = j.before.map(|brush| (j.start.expect("upper ring"), brush));
         let who = self.lane(j.slot);
         for l in &j.legs {
-            let attrs = self.leg("leg", l.ways);
+            let attrs = self.leg("leg", l.ways, &[]);
             write!(self.out, r#"<g {attrs} {who}>"#).unwrap();
             // Close to a ring the ink is its own target. Widen only
             // the outer part, where no transparent stroke can cover
@@ -366,8 +370,24 @@ impl Artist<'_> {
 
     fn stroke(&mut self, s: &Stroke) {
         let who = self.lane(s.slot);
-        let (attrs, hit) = match &s.purpose {
+        let attrs = match &s.purpose {
             Purpose::Answer(g) => {
+                // An inline edit can take up a whole rail. Its
+                // condition is still owed, with its own token.
+                let pair;
+                let arm = self
+                    .fig
+                    .body
+                    .branches
+                    .as_ref()
+                    .and_then(|family| family.legs.get(&s.ways))
+                    .filter(|_| g.inline.is_some());
+                let words = if let Some(arm) = arm {
+                    pair = [g.word.clone(), arm.word.clone()];
+                    pair.as_slice()
+                } else {
+                    std::slice::from_ref(&g.word)
+                };
                 let attrs = self.attributes(
                     "line",
                     if g.inline.is_some() {
@@ -376,51 +396,42 @@ impl Artist<'_> {
                         g.first - 1
                     },
                     g.last,
-                    std::slice::from_ref(&g.word),
+                    words,
                 );
-                (attrs + &masks(s.ways), true)
+                attrs + &masks(s.ways)
             }
             Purpose::Scope => {
                 let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
                 let attrs =
                     self.attributes("scope", site.first, site.last, std::slice::from_ref(word));
-                (attrs + &masks(s.ways), true)
+                attrs + &masks(s.ways)
             }
             Purpose::Connection {
-                first, last, word, ..
-            } => (
-                self.attributes("connector", *first, *last, std::slice::from_ref(word)),
-                true,
-            ),
-            _ if self
-                .fig
-                .body
-                .branches
-                .as_ref()
-                .is_some_and(|b| b.legs.contains_key(&s.ways)) =>
-            {
-                (self.leg("rail", s.ways), true)
+                first, last, words, ..
+            } => {
+                if self
+                    .fig
+                    .body
+                    .branches
+                    .as_ref()
+                    .is_some_and(|b| b.legs.contains_key(&s.ways))
+                {
+                    self.leg("rail", s.ways, words)
+                } else {
+                    self.attributes("connector", *first, *last, words) + &masks(s.ways)
+                }
             }
-            _ => (
-                format!(
-                    r#"data-rv-kind="connector" pointer-events="none"{}"#,
-                    masks(s.ways)
-                ),
-                false,
-            ),
         };
         self.segment(
             &format!("{attrs} {who} "),
             s.brush,
             matches!(
                 s.purpose,
-                Purpose::Answer(_)
-                    | Purpose::Connection { settled: true, .. }
-                    | Purpose::Rail(true)
+                Purpose::Answer(_) | Purpose::Connection { settled: true, .. }
             ),
             (s.x, s.start),
             (s.x, s.end),
-            hit.then_some([(s.x, s.start), (s.x, s.end)]),
+            Some([(s.x, s.start), (s.x, s.end)]),
         );
     }
 

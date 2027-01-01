@@ -472,7 +472,7 @@ impl Pointee {
             None => format!("What {r} points to{} is copied{dest}", self.options()),
         }
     }
-    fn receive(&self, verb: &str, drop: bool) -> String {
+    fn receive(&self, verb: &str, drop: bool, event: bool) -> String {
         let r = &self.pointer;
         let target = match &self.owner {
             Some(x) => format!("{x} through {r}"),
@@ -480,7 +480,7 @@ impl Pointee {
         };
         let transfer = format!("{verb} into {target}.");
         if drop {
-            replacement(self.owner.as_deref(), transfer)
+            replacement(self.owner.as_deref(), transfer, event)
         } else {
             transfer
         }
@@ -489,9 +489,13 @@ impl Pointee {
 
 // A combined claim orders the destruction and the installation.
 // Its supplier may already have moved out of the source binding.
-fn replacement(owner: Option<&str>, transfer: String) -> String {
+fn replacement(owner: Option<&str>, transfer: String, event: bool) -> String {
     let place = owner.map_or_else(String::new, |x| format!(" of {x}"));
-    format!("The old value{place} is dropped. Then {transfer}")
+    if event {
+        format!("{transfer} The old value{place} is dropped first.")
+    } else {
+        format!("The old value{place} is dropped. Then {transfer}")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -572,12 +576,30 @@ pub enum Stretch {
     Parameter(Kind),
     Full(Kind),
     Receiving(Kind),
+    Waiting {
+        name: String,
+        keyword: &'static str,
+    },
+    Subject {
+        call: String,
+        keyword: &'static str,
+    },
     Building,
     Empty,
-    Moved { line: usize, call: Option<String> },
-    Borrow { access: Borrowing, until: usize },
-    Reserved { through: bool, call: String },
+    Moved {
+        lines: Vec<usize>,
+        call: Option<String>,
+    },
+    Borrow {
+        access: Borrowing,
+        until: Vec<usize>,
+    },
+    Reserved {
+        through: bool,
+        call: String,
+    },
     Conflict(Change, usize),
+    Blocked(Vec<usize>),
     Temporary(usize),
     Returning,
 }
@@ -587,18 +609,62 @@ fn holding(x: &str, ty: &Kind) -> String {
 }
 
 impl Stretch {
+    fn possible(&self, x: &str) -> String {
+        match self {
+            Self::Moved { lines, .. } => format!("{x} may have moved {}.", dates(lines)),
+            Self::Empty => format!("{x} may have no value yet."),
+            Self::Borrow { access, until } => {
+                let kind = if access.kind == BorrowKind::Shared {
+                    "an immutable"
+                } else {
+                    "a mutable"
+                };
+                format!(
+                    "On some paths {kind} borrow of {} ends {}.",
+                    access.target(x),
+                    dates(until)
+                )
+            }
+            Self::Reserved { through, call } => {
+                let what = if *through {
+                    format!("what {x} points to")
+                } else {
+                    x.to_owned()
+                };
+                format!("{call} may have reserved a mutable borrow of {what}.")
+            }
+            Self::Conflict(_, line) => {
+                format!("The borrow behind {x} may be blocked by the action on L{line}.")
+            }
+            Self::Blocked(lines) => format!(
+                "The borrow behind {x} may be blocked by an action {}.",
+                dates(lines)
+            ),
+            Self::Receiving(ty) => {
+                format!("On some paths this assignment gives {x} {}.", ty.at_gap())
+            }
+            _ => unreachable!("different roles on one column"),
+        }
+    }
+
     fn say(&self, x: &str) -> String {
         match self {
             Self::Parameter(ty) => format!("{x} is a parameter of type {}.", ty.spelling()),
             Self::Full(ty) => holding(x, ty),
             Self::Receiving(ty) => format!("This assignment gives {x} {}.", ty.at_gap()),
+            Self::Waiting { name, keyword } => {
+                format!("The {keyword} result is waiting for the assignment to {name}.")
+            }
+            Self::Subject { call, keyword } => {
+                format!("The {keyword} still holds the result of {call}.")
+            }
             Self::Building => format!("The value for {x} is still being built."),
             Self::Empty => format!("{x} has no value yet."),
-            Self::Moved { line, call } => {
+            Self::Moved { lines, call } => {
                 let to = call
                     .as_ref()
                     .map_or(String::new(), |f| format!(" into {f}"));
-                format!("{x} moved{to} on L{line}. It has no value here.")
+                format!("{x} moved{to} {}. It has no value here.", dates(lines))
             }
             Self::Borrow { access, until } => {
                 let kind = if access.kind == BorrowKind::Shared {
@@ -607,8 +673,9 @@ impl Stretch {
                     "mutable"
                 };
                 format!(
-                    "This {kind} borrow of {} ends on L{until}.",
-                    access.target(x)
+                    "This {kind} borrow of {} ends {}.",
+                    access.target(x),
+                    dates(until)
                 )
             }
             Self::Reserved { through, call } => {
@@ -619,6 +686,10 @@ impl Stretch {
                 };
                 format!("{call} reserves a mutable borrow of {what}. That borrow ends when {call} returns.")
             }
+            Self::Blocked(lines) => format!(
+                "The borrow behind {x} can’t extend past an action {}.",
+                dates(lines)
+            ),
             Self::Conflict(cause, line) => {
                 let what = match cause {
                     Change::Move => "move",
@@ -765,6 +836,7 @@ pub enum EndCause {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     Between(String, Stretch),
+    Possible(String, Stretch),
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
@@ -1282,10 +1354,21 @@ impl Line {
 
 impl Claim {
     pub fn say(&self) -> String {
+        self.sentence(false)
+    }
+
+    // Only a straight drawing uses a local event number. Here
+    // the transfer itself explains the dot and its replacement.
+    pub fn at_event(&self) -> String {
+        self.sentence(true)
+    }
+
+    fn sentence(&self, event: bool) -> String {
         use Claim::*;
         match self {
             AtBreak(line, allowed) => line.say(*allowed),
             Between(x, fact) => fact.say(x),
+            Possible(x, fact) => fact.possible(x),
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
@@ -1298,10 +1381,10 @@ impl Claim {
             IndirectWrite(target, ty, from) => {
                 let drop = ty.needs_drop();
                 let how = match from {
-                    WriteFrom::Binding(y) if drop => format!("the value from {y} moves"),
+                    WriteFrom::Binding(y) if drop && !event => format!("the value from {y} moves"),
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
-                    WriteFrom::Call(f) if drop => format!("the result of {f} moves"),
+                    WriteFrom::Call(f) if drop && !event => format!("the result of {f} moves"),
                     WriteFrom::Through(p) => p.copied(""),
                     WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
                     WriteFrom::Call(f) => format!("The result of {f} goes"),
@@ -1309,7 +1392,7 @@ impl Claim {
                     WriteFrom::Calculation => "The result of this calculation goes".into(),
                     WriteFrom::Saved(q) => format!("The copy read through {q} goes"),
                 };
-                target.receive(&how, drop)
+                target.receive(&how, drop, event)
             }
             SavedCopy { pointer, owner } => {
                 format!("The copy read through {pointer} goes into {owner}.")
@@ -1349,11 +1432,11 @@ impl Claim {
                 let verb = if ty.moves() { "moves" } else { "goes" };
                 match to {
                     Delivery::Through(p) => {
-                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop())
+                        p.receive(&format!("◇{number} {verb}"), ty.needs_drop(), event)
                     }
                     Delivery::Named(x) => format!("{complete} It {verb} into {x}."),
                     Delivery::Replace(x) => {
-                        replacement(Some(x), format!("◇{number} moves into {x}."))
+                        replacement(Some(x), format!("◇{number} moves into {x}."), event)
                     }
                     Delivery::Call(f) => format!("{complete} It {verb} to {f}."),
                     Delivery::Caller => format!("{complete} It {verb} to the caller."),

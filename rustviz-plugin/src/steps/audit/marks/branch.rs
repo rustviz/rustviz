@@ -3,6 +3,8 @@
 mod destruction;
 mod family;
 mod lane;
+mod strokes;
+use strokes::Readings;
 
 use super::*;
 use captions::Sentence;
@@ -62,11 +64,18 @@ impl Mark<'_> {
         Ok(s)
     }
 
-    fn arm(&mut self, grid: &Grid, family: &Family<'_>, ways: Ways) -> Result<()> {
+    fn arm(
+        &mut self,
+        grid: &Grid,
+        family: &Family<'_>,
+        ways: Ways,
+        more: &[Sentence],
+    ) -> Result<()> {
         let (key, word) = family.arms.get(&ways).context("missing arm")?;
         self.tag.expect("data-rv-choice", key.to_string())?;
         self.dates(word.sites[0].first, word.sites[0].last)?;
-        self.caption()?.verify(grid, [word])
+        self.caption()?
+            .verify(grid, std::iter::once(word).chain(more))
     }
 
     fn ring(
@@ -696,8 +705,9 @@ pub(super) fn read(
     // a shared stroke there on every contributing visit. An
     // uncharged arrival continues with its own state.
     let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
-    for (i, v) in family.visits.iter().enumerate() {
-        for (s, spans) in v.geo.losses(&v.history, &v.c.omitted)? {
+    for (i, v) in family.visits.iter_mut().enumerate() {
+        v.losses = v.geo.losses(&v.history, &v.c.omitted)?;
+        for (&s, spans) in &v.losses {
             for &y in spans.keys() {
                 *losses.entry((s, y)).or_default() |= 1 << i;
             }
@@ -758,7 +768,7 @@ pub(super) fn read(
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;
         lines.leg(grid, &family, s, mark, ways, ring, x)?;
     }
-    lines.verify(grid, &edits, &family, ink.stems, &ink.signs)?;
+    lines.verify(grid, &edits, &family, m.f, ink.stems, &ink.signs)?;
     for visit in family.visits {
         let bounds = visit.geo.finish(&visit.c)?;
         area.include(bounds.left, bounds.right);

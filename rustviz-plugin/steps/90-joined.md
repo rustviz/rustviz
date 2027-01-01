@@ -70,3 +70,127 @@ new targets and words between edits, new inline dates, clearance
 for stars and fork legs, and the later treatment of author
 requests and internal errors. These can change size, layout and
 the numbering of marks. Recheck arrow targets when that work joins.
+
+## Reading a vertical after a fork
+
+On a visit, number the dots of each retained column from top
+to bottom, including receipts, ends and the final dot. Before
+combining the pictures save the local
+dates paid at each dot. In the picture count only dots on this
+visit, using the dot's own support. Pair in order on that column.
+A direct return paid by an input also has that input's date.
+
+Why does this enumeration work? Splitting substitutes one of the
+ordered arms. Common effects have one incident dot per visit.
+Dropping an omitted column removes its whole enumeration. Splitting
+a close over several tracks exchanges no two dots of one column.
+The order of returns respects each local sequence. The two tips of
+a shared stem have disjoint support. Even when the transfer is
+absent on an arrival the receiving dot can still be owed. A
+payment on another visit cuts the shared stroke, and consumes no
+local dot.
+
+Use the dates to select the latest installation or move and any
+restriction and first conflict that still apply to it. The page
+reader instead has the measured event and release dates on each
+walk. It follows the actual edges through the rings. For each
+piece restrict the explanations to the visits that traverse
+**that edge**. Require the same sites, alternatives and support.
+The reader never needs the painter's enumeration.
+
+## Room for an edit
+
+An inline answer requires one interval between *consecutive*
+levels. A ring at a join can be its top. A supply, or the first
+dot of the following statement, can be its bottom. Two cuts with
+nothing drawn between them share one level. On a leg reserve the
+whole shoulder before allocating any inline interval, even if the
+split reused the test dot. In particular an empty statement on
+the first arm cannot put its first edit inside a slope. In the
+other direction an edit with nothing below still needs a level of
+its own before the lower shoulder starts. This restriction matters
+even when the only visible operation is on another visit.
+
+A waiting result can use the column of a declared empty name.
+Between supply and installation the grey stroke represents the
+result itself. Date its explanation from the supply and the
+corresponding assignment. Saying only that the name is empty on
+that piece would leave the grey line unexplained.
+
+### Distinct destinations can give the same answer
+
+In [two moves](90/two_moves.rs) the calls have different names,
+but both take the book on L7. A common piece after the ring has
+one certain move, with both occurrences as witnesses. Collect
+the dates of the moves and keep a destination only if common.
+A set of dates is an alternative, in increasing source order.
+Certainty depends on **coverage**, even if the dates differ.
+A line on the way through the expression offers no permission.
+At the following break the extra use fails with E0382.
+
+Inside a block an inline edit can cover the entire straight part
+of a leg. Keep both the edit answer (including the exact cut) and
+the condition with its own source token. The two short slopes of
+one arm may have different states. They share only the condition
+and the shortened hit targets keep neighbouring legs reachable.
+
+## Scope of a failure
+
+The inventory chooses an author omission before walking bodies.
+An item with two ways has just one owner. The offer takes all
+mounts, the order of ends, the description of each visit, their
+projection, the fold and the cuts together inside that owner's
+`drawing::one`. An early return leaves no accepted prefix of a
+family. Placement hands over the rows, finishing hands over the
+plan, and printing hands over the buffer. The independent reader
+derives all the contracts of a member together and hands over its
+whole grid when following the group. A panic or a refusal does
+not return those inputs. The next pass starts before the two
+size limits. The file inventory, source panel, correspondence
+between groups and owners, common bounds and complete grid
+remain whole-page obligations. See [19](19-errors.md).
+
+In [close the library](90/close_the_library.rs) change the assigned
+slot in the second history only. In a separate run change the
+hover describing the move in the first arm. That page would say
+that `book` still owns a String. At that cut the compiler reports
+E0382. In both runs compare the entire recovered reply to one
+built with the omission decided in advance. Compare both SVGs
+also to an ordinary exclusion. Test the control experiment with
+the same original file, including its rows and owner numbers.
+
+## Reading old and new drawings
+
+Keep the transfer wording of a local event. A replacement
+described across visits orders the destruction before the
+installation, including the name of the supplier when known.
+Keep the direct links from a reservation to its named readers
+on straight walks. When different suppliers can meet at one
+break, require their uses, ends and routes back to the issues.
+In both cases verify the actual carriers against the history.
+
+There are two corrections inherited from step 6 that also affect
+straight walks. In [nested](15/stops.rs) the old line says L6.
+Reading `old` afterwards gives E0506 on L5, at `book =`.
+Keep the arrow on the row of the incoming value and cite the
+target in the explanation of the conflict. In [external](17/surviving.rs)
+the loan goes through `r` after it acquired `p`. Even beyond the
+inner block the object addressed by `q` is the caller's. Follow
+the carriers to `p` for the reference link, as the independent
+check on the installed reply does.
+
+A call result passed to a call now has the [arrow](19-arrows.md)
+from the first sign to the second, also on a leg. The first
+sign, any incoming arrow, the transfer and the receiving sign
+can occupy different tracks. Preserve the alias of a shared
+endpoint only on the visits where the pair is adjacent. A
+measurement of the next control point must include the last
+of these tracks.
+
+Likewise the [loan of title](26/different_lines.rs) is already
+present above the fork. Its *end*, L11 or L13, depends on the
+visit. Use one sentence with the alternative dates when the mode
+and place agree. Qualify the loan itself only for partial coverage.
+The same rule of coverage applies to a first conflict. In
+`two_obstacles` both visits prevent use of `first` on L15,
+though one moves the book and the other replaces it.

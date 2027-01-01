@@ -81,7 +81,14 @@ impl Links {
                 brush
             }
         };
-        let branches = fig.body.branches.as_ref().unwrap();
+        let branches = fig.body.branches.as_mut().unwrap();
+        for dot in &fig.dots {
+            let mut pending = dot.ways;
+            while pending != 0 {
+                branches.walks[pending.trailing_zeros() as usize].measure(dot.item.slot, dot.y);
+                pending &= pending - 1;
+            }
+        }
         for (t, x, ways, item) in self.stems {
             fig.stems.push(At {
                 x,
@@ -180,16 +187,23 @@ impl Links {
                         debug_assert_eq!(g.actual.unwrap_or(g.brush), brush);
                         brush = g.brush;
                         debug_assert!(until <= below);
-                        (until, Purpose::Answer(g))
-                    } else if let Some(c) = calendar.as_ref() {
-                        let (bottom, kind) = c.next(cursor, until, above, below);
+                        (until, Purpose::Answer(Box::new(g)))
+                    } else {
+                        let (bottom, kind) = calendar
+                            .as_ref()
+                            .map_or((until, Connection::Link(true)), |c| {
+                                c.next(cursor, until, above, below)
+                            });
                         let purpose = match kind {
                             Connection::Scope => Purpose::Scope,
-                            Connection::Link(full) => Purpose::Rail(full),
+                            Connection::Link(settled) => Purpose::Connection {
+                                settled,
+                                first: rows.partition_point(|r| r.last < cursor),
+                                last: rows.partition_point(|r| r.last < bottom),
+                                words: branches.words(slot, ways, rows, cursor, bottom),
+                            },
                         };
                         (bottom, purpose)
-                    } else {
-                        (until, Purpose::Rail(true))
                     };
                     fig.lines.push(Stroke {
                         x,
@@ -242,9 +256,22 @@ struct Drawing<'a> {
     links: Links,
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub(super) enum Margin {
+    #[default]
+    Ordinary,
+    Shoulder,
+    AfterEdit,
+}
+
 impl Drawing<'_> {
     fn allocate(&mut self, row: usize, track: Track) -> Tick {
         let tracks = self.bands.entry(row).or_default();
+        // An ordinary point can close an inline answer. A lower
+        // ring needs the vertical and then space for its slope.
+        if track.ways != 0 && tracks.last().is_some_and(|t| t.margin == Margin::AfterEdit) {
+            tracks.pop();
+        }
         let index = tracks.len();
         tracks.push(track);
         Tick { row, track: index }
@@ -430,10 +457,11 @@ impl Drawing<'_> {
                         let tracks = self.bands.entry(row).or_default();
                         // A split is followed by a sloping shoulder. An edit
                         // needs its whole target on the vertical below it.
-                        if tracks.last().is_some_and(|t| t.ways == 0) {
+                        if tracks.last().is_some_and(|t| t.margin == Margin::Shoulder) {
                             tracks.push(Track::default());
                         }
                         divide(tracks, byte);
+                        tracks.last_mut().unwrap().margin = Margin::AfterEdit;
                     }
                 }
                 Stage::Point(m, support) => self.point(m, trail.ways, support),
@@ -517,6 +545,7 @@ impl Drawing<'_> {
             for _ in 0..extra {
                 self.allocate(row, Track::default());
             }
+            self.bands.get_mut(&row).unwrap().last_mut().unwrap().margin = Margin::Shoulder;
         }
         for arm in arms {
             for (_, j, left, _) in &mut columns {

@@ -37,9 +37,7 @@ impl Contract {
         };
         loans.releases(self)?;
         loans.gaps(self)?;
-        if h.turns.is_empty() {
-            loans.stretches(self)?;
-        }
+        loans.stretches(self)?;
         loans.reservations(self)?;
         loans.storage(self)
     }
@@ -225,7 +223,11 @@ impl Loans<'_> {
             };
             trail.push([token, f.bindings[target.slot].token]);
         }
-        links.extend(trail.into_iter().rev().flatten());
+        // Even a straight walk has to lead back to the issue.
+        // Print the extra route only in a choice.
+        if !h.turns.is_empty() {
+            links.extend(trail.into_iter().rev().flatten());
+        }
         Ok(())
     }
     fn reservations(&self, c: &mut Contract) -> Result<()> {
@@ -277,7 +279,11 @@ impl Loans<'_> {
                     bail!("missing read at reservation")
                 };
                 ensure!(source.slot == slot, "wrong reader");
-                links.extend([source.token, self.last_token(end.after)?]);
+                if h.turns.is_empty() {
+                    links.push(f.bindings[slot].token);
+                } else {
+                    links.extend([source.token, self.last_token(end.after)?]);
+                }
                 demands.push(d);
             }
             let names = Readers::Present {
@@ -408,21 +414,18 @@ impl Loans<'_> {
             };
             let slot = h.shared.loans[&i].owner;
             ensure!(slot == source.slot, "wrong owner of a loan");
-            let at = end.last().context("straight loan")?;
-            let last = match at.by {
-                Holder::Storage { slot: s, last } | Holder::Replaced { slot: s, last } => {
-                    let history::Requirement::Use(last) = last else {
-                        bail!("no surviving use")
-                    };
-                    ensure!(slot == s && last > at.after, "no surviving demand");
-                    last
+            let (token, row) = match end.requirement() {
+                history::Requirement::Use(last) => (self.last_token(last)?, h.events[last].row),
+                history::Requirement::Entrance { turn } => {
+                    let step = &h.turns[turn];
+                    let (_, site) = arm_label(self.file, self.grid, &step.fork, step.arm)?;
+                    (site, site.first)
                 }
-                _ => at.after,
             };
             let detail = match access.kind {
                 BorrowKind::Shared | BorrowKind::Mutable => Stretch::Borrow {
                     access,
-                    until: h.events[last].row,
+                    until: vec![row],
                 },
                 BorrowKind::Reserved => {
                     let saved = h
@@ -442,7 +445,7 @@ impl Loans<'_> {
                 Claim::Between(f.bindings[slot].label.clone(), detail),
                 source.token,
             )
-            .to(Some(self.last_token(last)?));
+            .to(Some(token));
             ensure!(
                 c.loans_inside.insert(i, word).is_none(),
                 "duplicate loan date"

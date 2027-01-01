@@ -12,6 +12,7 @@ mod hide;
 mod inside;
 mod key;
 mod notices;
+mod paths;
 mod receipts;
 mod releases;
 mod stops;
@@ -1042,18 +1043,10 @@ fn a_copy_kept_by_a_call_gets_an_arrow_back_but_an_address_has_one_arrow() {
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let shared = marks(&doc, "line").find(|&n| at(n, "8", "x")).unwrap();
     assert_eq!(shared.attribute("data-tooltip-text"),Some("x is borrowed immutably by pair. This borrow ends on L10. While it’s borrowed, you can only read x or borrow it immutably."));
-    // The waiting operands and call, then the borrow and the name
-    // that supplied both operands.
+    // Both occurrences of r and the path of the one waiting call.
     assert_eq!(
         details(shared)["pieces"],
-        json!([
-            [[6, 16, 17]],
-            [[8, 9, 10]],
-            [[8, 4, 8]],
-            [[8, 12, 13]],
-            [[7, 13, 14]],
-            [[7, 8, 9]]
-        ])
+        json!([[[6, 16, 17]], [[8, 9, 10]], [[8, 4, 8]], [[8, 12, 13]]])
     );
     let both = marks(&doc, "line").find(|&n| at(n, "18", "x")).unwrap();
     assert_eq!(both.attribute("data-tooltip-text"),Some("x is borrowed immutably by r and pair. The last of these borrows ends on L23. While it’s borrowed, you can only read x or borrow it immutably."));
@@ -1565,7 +1558,7 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
 
     let page = draw("14/replace_whole");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let text = "The old value of p is dropped. Then ◇1 moves into p.";
+    let text = "◇1 moves into p. The old value of p is dropped first.";
     for (line, ty) in [("7", "(String, String)"), ("12", "Pair")] {
         let receipt = marks(&doc, "dot").find(|&n| at(n, line, "p")).unwrap();
         assert_eq!(receipt.attribute("data-rv-drop"), Some("true"));
@@ -1657,7 +1650,7 @@ fn an_empty_list_can_use_its_fresh_binding_directly() {
     assert!(marks(&doc, "fn").any(|n| line(&n, "11")));
     assert!(marks(&doc, "dot").filter(|n| line(n, "17")).any(|n| {
         let text = n.attribute("data-tooltip-text").unwrap();
-        text == "The old value of bag is dropped. Then ◇1 moves into bag."
+        text == "◇1 moves into bag. The old value of bag is dropped first."
     }));
     assert!(marks(&doc, "build").any(|n| line(&n, "17")
         && n.attribute("data-tooltip-text")
@@ -2190,7 +2183,7 @@ fn the_inner_read_leaves_the_reservation_live_on_the_same_leg() {
         let rail = rails.next().unwrap();
         assert_eq!(rail.attribute("opacity"), Some("0.32"));
         assert!(!rail.has_attribute("data-rv-state"));
-        assert_eq!(rail.attribute("data-tooltip-text"), Some("The if block."));
+        assert_eq!(rail.attribute("data-tooltip-text"), Some("The if block. push reserves a mutable borrow of v. That borrow ends when push returns."));
         let points = |x: usize| format!("{x},{a} {x},{b}");
         assert!(rail.children().map(|n| n.attribute("points").unwrap()).eq([
             points(x),
@@ -3802,9 +3795,6 @@ fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
     let line = marks(&doc, "line").find(|&n| at(n, "34", "v")).unwrap();
     assert_eq!(line.attribute("data-tooltip-text").unwrap(), "v is borrowed immutably by r. push has reserved a mutable borrow of v. The last of these borrows ends on L36. Until push begins, you can only read v or borrow it immutably.");
-    // For each reservation expect the uses of the earlier names in
-    // binding order, each distinct loan end at first occurrence,
-    // then every supplier and its declaration in receipt order.
     for (example, expected) in [
         (
             "19/activation",
@@ -3812,39 +3802,22 @@ fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
                 (
                     5,
                     "r borrows v, because this immutable borrow ends",
-                    vec![[5, 11, 12], [5, 13, 16], [4, 13, 14], [4, 8, 9]],
+                    vec![4],
                 ),
                 (
                     11,
                     "r and q borrow v, because both immutable borrows end",
-                    vec![
-                        [11, 11, 12],
-                        [11, 13, 16],
-                        [11, 21, 22],
-                        [11, 23, 26],
-                        [9, 13, 14],
-                        [9, 8, 9],
-                        [10, 13, 14],
-                        [10, 8, 9],
-                    ],
+                    vec![9, 10],
                 ),
                 (
                     18,
                     "q and r borrow v, because this immutable borrow ends",
-                    vec![
-                        [18, 21, 22],
-                        [18, 23, 26],
-                        [18, 11, 12],
-                        [16, 13, 14],
-                        [16, 8, 9],
-                        [17, 10, 11],
-                        [15, 8, 9],
-                    ],
+                    vec![15, 16],
                 ),
                 (
                     23,
                     "view borrows what p points to, because this immutable borrow ends",
-                    vec![[23, 11, 15], [23, 16, 19], [22, 17, 18], [22, 8, 12]],
+                    vec![22],
                 ),
             ],
         ),
@@ -3854,52 +3827,32 @@ fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
                 (
                     9,
                     "r borrows what p points to, because this immutable borrow ends",
-                    vec![[9, 12, 13], [8, 14, 15], [8, 8, 9]],
+                    vec![8],
                 ),
                 (
                     15,
                     "next borrows v, because this immutable borrow ends",
-                    vec![
-                        [15, 11, 15],
-                        [15, 16, 19],
-                        [13, 13, 14],
-                        [13, 8, 9],
-                        [14, 15, 16],
-                        [14, 8, 12],
-                    ],
+                    vec![14],
                 ),
                 (
                     21,
                     "a borrows v, because this immutable borrow ends",
-                    vec![[21, 11, 12], [21, 13, 16], [19, 13, 14], [19, 8, 9]],
+                    vec![19],
                 ),
                 (
                     28,
                     "a, b, and c borrow v, because all 3 immutable borrows end",
-                    vec![
-                        [28, 11, 12],
-                        [28, 13, 16],
-                        [28, 21, 22],
-                        [28, 23, 26],
-                        [28, 31, 32],
-                        [28, 33, 36],
-                        [25, 13, 14],
-                        [25, 8, 9],
-                        [26, 13, 14],
-                        [26, 8, 9],
-                        [27, 13, 14],
-                        [27, 8, 9],
-                    ],
+                    vec![25, 26, 27],
                 ),
                 (
                     31,
                     "r borrows v, because this immutable borrow ends",
-                    vec![[31, 48, 49], [31, 50, 53], [31, 38, 39], [31, 33, 34]],
+                    vec![31],
                 ),
                 (
                     35,
                     "r borrows v, because this immutable borrow ends",
-                    vec![[36, 18, 19], [37, 10, 13], [34, 13, 14], [34, 8, 9]],
+                    vec![34],
                 ),
             ],
         ),
@@ -3941,9 +3894,11 @@ fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
                 let sites = claims.next().unwrap()["pieces"].as_array().unwrap();
                 assert!(claims.next().is_none());
                 assert_eq!(sites.len(), 2 + links.len());
-                for (index, token) in sites[2..].iter().zip(links) {
+                for (index, &row) in sites[2..].iter().zip(links) {
+                    let start = if row == 31 { 33 } else { 8 };
+                    let width = if matches!(row, 14 | 22) { 4 } else { 1 };
                     let site = &d["pieces"][index.as_u64().unwrap() as usize - 1];
-                    assert_eq!(*site, json!([token]), "{title}");
+                    assert_eq!(*site, json!([[row, start, start + width]]), "{title}");
                 }
             }
         }

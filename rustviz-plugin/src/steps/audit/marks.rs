@@ -24,9 +24,7 @@ impl<'a> Mark<'a> {
     fn read(el: Element<'a>, owner: u32, serial: &mut usize) -> Result<Self> {
         let mut tag = Tag::open(el, "g")?;
         let kind = tag.read("data-rv-kind")?;
-        let caption = if matches!(kind, "temporary" | "fork")
-            || kind == "connector" && el.has_attribute("pointer-events")
-        {
+        let caption = if matches!(kind, "temporary" | "fork") {
             None
         } else {
             tag.expect(
@@ -393,7 +391,7 @@ fn strokes(
                     ensure!(state == g.state, "wrong state at gap");
                     &g.word
                 };
-                mark.answer(grid, g.first, g.last, g.inline, word)?;
+                mark.answer(grid, g.first, g.last, g.inline, word, None)?;
                 true
             }
             Role::Scope(decl, word) => {
@@ -404,12 +402,7 @@ fn strokes(
             }
             Role::Link(full) => {
                 ensure!(mark.kind == "connector", "missing expression fact");
-                let loss = invalid
-                    .range(..=a)
-                    .next_back()
-                    .filter(|&(_, &next)| a < next)
-                    .map(|(&y, _)| y);
-                let fact = inside.fact(grid, a, b, loss)?;
+                let fact = inside.fact(grid, a, b, Some(invalid))?;
                 mark.dates(grid.row(a), grid.row(b))?;
                 mark.caption()?.verify(grid, [&fact])?;
                 full
@@ -447,11 +440,10 @@ fn strokes(
     Ok(())
 }
 fn stroke(m: Mark<'_>, x: Px, a: Px, b: Px, state: Access, full: bool) -> Result<()> {
-    let hit = !m.el.has_attribute("pointer-events");
     segment(
         m.el,
         m.tag,
-        hit.then_some([(x, a), (x, b)]),
+        Some([(x, a), (x, b)]),
         (x, a),
         (x, b),
         state,
@@ -872,7 +864,7 @@ fn body(
             .range((slot, (0, None))..=(slot, (usize::MAX, Some(usize::MAX))))
             .map(|(&(_, k), v)| (k, v))
             .collect();
-        let inside = Inside::read(member, &geo, slot)?;
+        let inside = Inside::read(member.f, h, contract, &geo, slot)?;
         strokes(
             grid,
             &edits,

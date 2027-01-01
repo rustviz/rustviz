@@ -7,10 +7,17 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
         .descendants()
         .filter(|n| n.has_tag_name("polyline") && !n.has_attribute("class"))
     {
-        let mark = path.parent_element().unwrap();
+        let part = path.parent_element().unwrap();
+        // A leg can have an upper and a lower slope, each with
+        // its own shorter target away from the shared ring.
+        let mark = if part.has_attribute("data-rv-kind") {
+            part
+        } else {
+            part.parent_element().unwrap()
+        };
         assert!(matches!(
             mark.attribute("data-rv-kind"),
-            Some("line" | "connector" | "scope")
+            Some("line" | "connector" | "scope" | "rail" | "leg")
         ));
         assert!(mark
             .attribute("class")
@@ -19,7 +26,7 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
             .any(|c| c == "tooltip-trigger"));
         assert!(!mark.has_attribute("pointer-events"));
         assert!(mark.has_attribute("data-rv-id"));
-        let hit = mark.first_element_child().unwrap();
+        let hit = part.first_element_child().unwrap();
         assert_eq!(hit.attribute("class"), Some("hit"));
         let width =
             |p: super::Node<'_, '_>| p.attribute("stroke-width").unwrap().parse::<f64>().unwrap();
@@ -31,7 +38,22 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
                 .collect::<Vec<_>>()
         };
         let (ink, target) = (points(path), points(hit));
-        assert_eq!((target.len(), ink.len()), (4, 4));
+        assert_eq!(target.len(), 4);
+        assert_eq!(width(hit), 13.0);
+        if mark.attribute("data-rv-kind") == Some("leg") {
+            // A double slant turns through a third point to
+            // separate the two tracks at the shoulder.
+            assert!(matches!(ink.len(), 4 | 6));
+            let tolerance = if ink.len() == 6 { 2.0 } else { 0.0 };
+            assert!(
+                ink[1] - tolerance <= target[1]
+                    && target[1] < target[3]
+                    && target[3] <= ink.last().unwrap() + tolerance
+            );
+            assert!(details(mark)["items"][0]["fact"]["Way"].is_array());
+            continue;
+        }
+        assert_eq!(ink.len(), 4);
         assert_eq!(ink[0], ink[2]);
         assert!(ink[1] < ink[3]);
         for i in [0, 2] {
@@ -40,9 +62,24 @@ pub(super) fn check_targets(timeline: &Document<'_>) {
         }
         let d = details(mark);
         let facts = d["items"].as_array().unwrap();
-        assert_eq!(facts.len(), 1);
+        if mark.has_attribute("data-rv-ways")
+            && matches!(mark.attribute("data-rv-kind"), Some("connector" | "rail"))
+        {
+            let first = usize::from(mark.attribute("data-rv-kind") == Some("rail"));
+            if first == 1 {
+                assert!(facts[0]["fact"]["Way"].is_array());
+            }
+            assert_eq!(facts.len() == first, mark.has_attribute("data-rv-control"));
+            assert!(facts[first..].iter().all(|w| w["fact"]["Along"].is_array()));
+            continue;
+        }
+        if facts.len() == 2 {
+            assert!(facts[0]["fact"]["Inline"].is_array() && facts[1]["fact"]["Way"].is_array());
+        } else {
+            assert_eq!(facts.len(), 1);
+        }
         assert_eq!(
-            facts[0]["fact"]["Gap"].is_array(),
+            facts[0]["fact"]["Gap"].is_array() || facts[0]["fact"]["Inline"].is_array(),
             mark.attribute("data-rv-kind") == Some("line")
         );
     }
@@ -109,7 +146,7 @@ fn a_fact_can_be_about_a_demand_a_pending_assignment_or_a_departure() {
         (
             "39",
             "40",
-            "The borrow behind r can’t extend past this assignment on L39.",
+            "The borrow behind r can’t extend past this assignment on L37.",
         ),
         (
             "64",

@@ -197,48 +197,56 @@ fn the_end_of_a_declaration_can_cross_a_join() {
     let page = draw("38/after_the_ring");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
-    // The next use has its own row. It justifies a read below
-    // the assignment but cannot reach back through the semicolon
-    // of the let, even with only one early receipt.
-    for row in [8, 25] {
-        pale(
-            &doc,
-            "price",
-            last[row] - 36,
-            last[row],
-            &["1.6", "1.6"],
-            None,
+    // The written semicolon now has a target of its own. Neither
+    // an earlier nor a later cut on that row may answer for it.
+    let cuts = |row: &str| {
+        marks(&doc, "line")
+            .filter(|&m| at(m, row, "price") && m.attribute("data-rv-line-end") == Some(row))
+            .map(|m| {
+                let fact = if m.has_attribute("data-rv-ways") {
+                    "Inline"
+                } else {
+                    "Gap"
+                };
+                assert!(super::details(m)["items"][0]["fact"][fact].is_array());
+                (ends(m), m.attribute("data-rv-state").unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    for row in [8, 18, 25] {
+        assert_eq!(
+            cuts(&row.to_string()),
+            [((last[row] - 36, last[row]), "partial_privilege")]
         );
     }
-    for (offset, state) in [(72, "result"), (36, "partial_privilege")] {
-        assert!(marks(&doc, "connector").any(|m| {
+    let waiting = marks(&doc, "connector")
+        .find(|m| {
             m.attribute("data-rv-label") == Some("price")
-                && ends(m) == (last[18] - offset, last[18] - offset + 36)
-                && m.attribute("data-rv-state") == Some(state)
-                && !m.has_attribute("opacity")
-        }));
+                && ends(*m) == (last[18] - 72, last[18] - 36)
+        })
+        .unwrap();
+    assert_eq!(waiting.attribute("data-rv-state"), Some("result"));
+    assert_eq!(
+        waiting.attribute("data-tooltip-text"),
+        Some("The if result is waiting for the assignment to price.")
+    );
+    // Compare an arm and an ordinary column. Both editable
+    // cuts are before the assignment, and still uninitialized.
+    for row in [32, 37] {
+        let end = last[row];
+        assert_eq!(
+            cuts(&row.to_string()),
+            [
+                ((end - 50, end - 28), "full_privilege_uninit"),
+                ((end - 28, end), "full_privilege_uninit")
+            ]
+        );
     }
-    // In the last two functions the declaration has no initializer.
-    // Compare the inside of a leg and an ordinary column.
-    for (row, kind) in [(32, "rail"), (37, "connector")] {
-        let mark = marks(&doc, kind)
-            .find(|&m| {
-                m.attribute("data-rv-label") == Some("price")
-                    && ends(m) == (last[row] - 22, last[row])
-            })
-            .unwrap();
-        assert_eq!(faded(mark), ["1.6", "1.6"]);
-        for stroke in mark
-            .children()
-            .filter(|p| p.attribute("class") != Some("hit"))
-        {
-            assert_eq!(stroke.attribute("stroke-dasharray"), Some("4 3"));
-        }
-    }
-    for row in ["8", "18", "25", "32"] {
-        let after = marks(&doc, "line").find(|&m| at(m, row, "price")).unwrap();
-        assert_eq!(after.attribute("data-rv-state"), Some("partial_privilege"));
-    }
+    // The straight function closes on L37. The arm has another
+    // line before its brace, after both writes.
+    assert!(marks(&doc, "line").any(|m| at(m, "32", "price")
+        && ends(m).0 == last[32]
+        && m.attribute("data-rv-state") == Some("partial_privilege")));
 
     let src = include_str!("../38/after_the_ring.rs");
     let before = src.replace("price = next;", "let _ = &price; price = next;");

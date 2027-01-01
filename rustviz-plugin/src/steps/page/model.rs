@@ -49,6 +49,8 @@ pub(super) enum Fact {
     Inline(usize, Slot),
     /// Column and supporting event, never a statement answer.
     Between(Slot, Id),
+    /// Column and the visitors supporting this particular sentence.
+    Along(Slot, u64),
     Departure(Slot),
 }
 
@@ -96,7 +98,7 @@ pub(super) struct Inside {
     pub revisions: Vec<Revision>,
     pub initial: Option<Word>,
     pub loans: Vec<Loan>,
-    pub conflict: Option<Word>,
+    pub conflicts: BTreeMap<Id, (Fact, Word)>,
     pub leaving: Option<(usize, Word)>,
 }
 

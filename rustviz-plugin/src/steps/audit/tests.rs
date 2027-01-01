@@ -7,6 +7,7 @@ use history::History;
 mod answers;
 mod calls;
 mod claims;
+mod strokes;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
@@ -705,12 +706,11 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
         // item of the two-item hover on the diamond still agrees
         // with the arrow and the receipt.
         let mut reversed = draft();
-        let text = "The old value of p is dropped. Then ◇1 moves into p.";
+        let text = "◇1 moves into p. The old value of p is dropped first.";
         assert!(reversed.timeline_panel.contains(text));
-        reversed.timeline_panel = reversed.timeline_panel.replace(
-            text,
-            "◇1 moves into p. The old value of p is dropped first.",
-        );
+        reversed.timeline_panel = reversed
+            .timeline_panel
+            .replace(text, "◇1 moves into p. Then the old value of p is dropped.");
         Document::parse(&reversed.timeline_panel).unwrap();
         assert!(publish(tcx, &file, &records, reversed).is_err());
 
@@ -1169,12 +1169,15 @@ fn signs_on_disjoint_ways_cannot_cover_one_another() {
         let mut p = draft();
         let text = &mut p.timeline_panel;
         let doc = Document::parse(text).unwrap();
-        // The only marks for these transfers are the signs for
-        // Vec::new at the two calls. Neither has an incoming arrow.
+        // Move the two source signs together. Each supplies an
+        // arrow to the receiving sign for f on its own arm.
         let mut ways = vec![];
         let signs = doc
             .descendants()
-            .filter(|n| n.attribute("data-rv-kind") == Some("fn"))
+            .filter(|n| {
+                n.attribute("data-rv-kind") == Some("fn")
+                    && n.attribute("data-rv-label") == Some("Vec::new")
+            })
             .map(|el| {
                 ways.push(el.attribute("data-rv-ways").unwrap());
                 el.first_child().unwrap().range().start..el.last_child().unwrap().range().end
@@ -2591,42 +2594,33 @@ fn read_the_star_and_the_triangle_independently() {
         }
         for (old, new) in [
             (
-                "The old value of x is dropped. Then the value from y moves into x through r.",
                 "y moves into x through r. The old value of x is dropped first.",
+                "y moves into x through r. Then the old value of x is dropped.",
+            ),
+            ("y moves into x through r.", "y moves into r."),
+            (
+                "The old value of x is dropped first.",
+                "The old value of r is dropped first.",
+            ),
+            ("String::new moves a String", "String::from moves a String"),
+            (
+                "String::new moves a String into x through r.",
+                "String::new moves a String into x through q.",
             ),
             (
-                "the value from y moves into x through r.",
-                "the value from y moves into r.",
-            ),
-            (
-                "The old value of x is dropped.",
-                "The old value of r is dropped.",
-            ),
-            (
-                "the result of String::new moves",
-                "the result of String::from moves",
-            ),
-            (
-                "the result of String::new moves into x through r.",
-                "the result of String::new moves into x through q.",
-            ),
-            (
-                "The old value is dropped. Then the value from y moves into what r points to.",
-                "The value from y moves into what r points to.",
+                "y moves into what r points to. The old value is dropped first.",
+                "y moves into what r points to.",
             ),
             (
                 "You can’t move the String out of *r.",
                 "You can copy a String through r.",
             ),
             (
-                "the value from y moves into what r points to.",
-                "the value from y moves into x through r.",
+                "y moves into what r points to.",
+                "y moves into x through r.",
             ),
             ("[[3,15,16]]", "[[3,26,27]]"),
-            (
-                "the value from x₂ moves into x₁ through r.",
-                "the value from x₂ moves into x₂ through r.",
-            ),
+            ("x₂ moves into x₁ through r.", "x₂ moves into x₂ through r."),
         ] {
             let mut p = draft();
             let s = &mut p.timeline_panel;
@@ -2661,7 +2655,7 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
         };
         let i = records.iter().position(|r| r.name == "reset").unwrap();
         // The result type is recovered from the heading of r.
-        // Substitute another type with drop glue on both walks.
+        // Substitute a user type of the same spelling with drop glue on both walks.
         // Even the words on the arrow are unchanged.
         let original = page::render(&file, &records).timeline_panel;
         change(&mut records[i], |h| {
@@ -2671,7 +2665,7 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
             };
             assert_eq!(*result, Kind::STRING);
             *result = Kind::Value(Ground::Whole(std::rc::Rc::new(Whole {
-                name: "Option<String>".into(),
+                name: "String".into(),
                 definitions: vec![],
                 transfer: Transfer::MoveWithDrop,
             })));
@@ -3232,7 +3226,26 @@ fn the_end_of_another_borrow_does_not_settle_an_assignment() {
         changed
             .timeline_panel
             .replace_range(line.range(), &(upper + &lower));
-        Document::parse(&changed.timeline_panel).unwrap();
+        // Both halves are targets. Give the new one an ID and
+        // shift its successors so it is the cut the reader sees.
+        let rewritten = Document::parse(&changed.timeline_panel).unwrap();
+        let mut serials = BTreeMap::<_, usize>::new();
+        let mut renumber = vec![];
+        for g in rewritten
+            .descendants()
+            .filter(|e| e.has_attribute("data-rv-id"))
+        {
+            let owner = g.attribute("data-rv-body").unwrap();
+            let seq = serials.entry(owner).or_default();
+            renumber.push((
+                g.attribute_node("data-rv-id").unwrap().range_value(),
+                format!("b{owner}m{seq}"),
+            ));
+            *seq += 1;
+        }
+        for (range, id) in renumber.into_iter().rev() {
+            changed.timeline_panel.replace_range(range, &id);
+        }
         let err = publish(tcx, &file, &records, changed).unwrap_err();
         assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
         publish(tcx, &file, &records, good).unwrap();
@@ -3241,58 +3254,80 @@ fn the_end_of_another_borrow_does_not_settle_an_assignment() {
 
 #[test]
 fn a_name_changes_on_the_leg_and_below_the_ring() {
-    with_compiler("38/after_the_ring", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        let draft = || page::render(&file, &records);
-        let good = draft();
-        let xml = &good.timeline_panel;
-        let doc = Document::parse(xml).unwrap();
-        let mut common = (0, 0);
-        let mut arm = false;
-        for e in doc.descendants() {
-            let Some(kind @ ("rail" | "connector")) = e.attribute("data-rv-kind") else {
-                continue;
-            };
-            if e.attribute("data-rv-label") != Some("price")
-                || e.attribute("data-rv-state") == Some("result")
-            {
-                continue;
-            }
-            let group = &xml[e.range()];
-            let pale = r#"opacity="0.32""#;
-            let full = if group.contains("stroke-dasharray") {
-                arm |= kind == "rail" && e.has_attribute("opacity");
-                r#"data-rv-state="full_privilege_uninit""#
-            } else {
-                if kind == "connector" {
+    for (program, label) in [("38/after_the_ring", "price"), ("30/earlier_input", "s")] {
+        with_compiler(program, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let draft = || page::render(&file, &records);
+            let good = draft();
+            let xml = &good.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let mut inline = (0, 0);
+            let mut connections = (0, 0);
+            let mut arm = false;
+            for e in doc.descendants() {
+                let Some(kind @ ("rail" | "connector" | "line")) = e.attribute("data-rv-kind")
+                else {
+                    continue;
+                };
+                if e.attribute("data-rv-label") != Some(label)
+                    || e.attribute("data-rv-state") == Some("result")
+                {
+                    continue;
+                }
+                let group = &xml[e.range()];
+                let pale = r#"opacity="0.32""#;
+                let full = if group.contains("stroke-dasharray") {
+                    arm |= kind == "rail" && e.has_attribute("opacity");
+                    r#"data-rv-state="full_privilege_uninit""#
+                } else if label == "s" {
+                    r#"data-rv-state="full_privilege""#
+                } else {
+                    r#"data-rv-state="partial_privilege""#
+                };
+                if label == "s" && kind == "connector" {
                     if e.has_attribute("opacity") {
-                        common.0 += 1;
+                        connections.0 += 1;
                     } else {
-                        common.1 += 1;
+                        connections.1 += 1;
                     }
                 }
-                r#"data-rv-state="partial_privilege""#
-            };
-            // Keep the shape and all the insertion answers. Change
-            // only whether this part of the stroke offers a state.
-            let (from, to, error) = if e.has_attribute("opacity") {
-                (pale, full, "missing opacity")
+                if label == "price" && kind == "line" && group.contains("Inline") {
+                    if e.attribute("data-rv-ways") == Some("1") {
+                        inline.0 += 1;
+                    } else {
+                        inline.1 += 1;
+                    }
+                }
+                // Keep the shape and all the insertion answers. Change
+                // only whether this part of the stroke offers a state.
+                let (from, to, error) = if e.has_attribute("opacity") {
+                    (pale, full, "missing opacity")
+                } else {
+                    (full, pale, "missing data-rv-state")
+                };
+                assert!(group.contains(from), "{group}");
+                let mut p = draft();
+                p.timeline_panel
+                    .replace_range(e.range(), &group.replacen(from, to, 1));
+                Document::parse(&p.timeline_panel).unwrap();
+                let err = publish(tcx, &file, &records, p).unwrap_err();
+                assert!(format!("{err:#}").contains(error), "{err:#}");
+            }
+
+            if label == "price" {
+                assert!(arm);
+                // After the ring and within the arm the next statement
+                // now has an insertion answer occupying the connection.
+                assert_eq!(inline, (2, 3));
             } else {
-                (full, pale, "missing data-rv-state")
-            };
-            assert!(group.contains(from), "{group}");
-            let mut p = draft();
-            p.timeline_panel
-                .replace_range(e.range(), &group.replacen(from, to, 1));
-            Document::parse(&p.timeline_panel).unwrap();
-            let err = publish(tcx, &file, &records, p).unwrap_err();
-            assert!(format!("{err:#}").contains(error), "{err:#}");
-        }
-        assert!(arm);
-        assert_eq!(common, (2, 1));
-        publish(tcx, &file, &records, good).unwrap();
-    });
+                // A move in the first argument still leaves both pale
+                // and settled connections in the conditional argument.
+                assert_eq!(connections, (2, 1));
+            }
+            publish(tcx, &file, &records, good).unwrap();
+        });
+    }
 }
 
 #[test]

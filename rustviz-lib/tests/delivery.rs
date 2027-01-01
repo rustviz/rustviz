@@ -214,9 +214,9 @@ fn accounting(
         "through" => {
             assert!(!gap(r, "x", 5) && gap(r, "r", 5));
             assert!(gap(r, "x", 6) && gap(r, "r", 6));
-            assert!(rv.timeline_panel_string().contains(
-                "The old value of x is dropped. Then the value from y moves into x through r."
-            ));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("y moves into x through r. The old value of x is dropped first."));
         }
         "sequence" => {
             assert!(!gap(r, "r", 5) && gap(r, "q", 5));
@@ -1405,6 +1405,31 @@ fn accounting(
 #[test]
 fn moves_and_omissions_reach_the_library() {
     let examples = [
+        (
+            "return_a_book",
+            include_str!("../../rustviz-plugin/steps/90/return_a_book.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_moves",
+            include_str!("../../rustviz-plugin/steps/90/two_moves.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "borrow_a_book",
+            include_str!("../../rustviz-plugin/steps/90/borrow_a_book.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "close_the_library",
+            include_str!("../../rustviz-plugin/steps/90/close_the_library.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_helper",
+            include_str!("../../rustviz-plugin/steps/90/one_helper.rs"),
+            (2, 1, 0),
+        ),
         (
             "braces",
             include_str!("../../rustviz-plugin/steps/21/braces.rs"),
