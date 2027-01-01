@@ -141,7 +141,7 @@ pub(super) fn offer<'a>(
         .into_iter()
         .map(|(reason, names)| reason.say(&names))
         .collect();
-    let scene = layout::place(file.lines.len(), bodies);
+    let scene = layout::place(file, bodies);
     let (code_panel, timeline_panel, group_bytes) = svg::draw(file, &scene);
     Page {
         code_panel,

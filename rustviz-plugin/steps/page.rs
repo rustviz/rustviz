@@ -1118,6 +1118,10 @@ fn center(dot: Node<'_, '_>) -> usize {
 fn faded(mark: Node<'_, '_>) -> Vec<String> {
     assert_eq!(mark.attribute("opacity"), Some("0.32"));
     assert!(!mark.has_attribute("data-rv-state"));
+    strokes(mark)
+}
+
+fn strokes(mark: Node<'_, '_>) -> Vec<String> {
     mark.children()
         .filter(|p| p.attribute("class") != Some("hit"))
         .map(|p| p.attribute("stroke-width").unwrap().to_owned())
@@ -1128,6 +1132,7 @@ fn double_join_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
     assert!(from < to);
     assert!(marks(doc, "connector").any(|c| {
         c.attribute("data-rv-label") == Some(name)
+            && c.has_attribute("opacity")
             && faded(c) == ["1.6", "1.6"]
             && c.children().all(|p| !p.has_attribute("stroke-dasharray"))
             && c.first_element_child()
@@ -2186,9 +2191,34 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     let start = marks(&doc, "dot").find(|&s| at(s, "5", "price")).unwrap();
     let next = marks(&doc, "line").find(|&s| at(s, "6", "price")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("partial_privilege"));
+    // Only the scope lines and the join between two assignments on
+    // line 18 are faded. A comment or an initializer in progress
+    // changes nothing for the other names.
+    let joins = |faded: bool| {
+        marks(&doc, "connector")
+            .filter(|m| m.has_attribute("opacity") == faded)
+            .map(|m| {
+                let state = m.attribute("data-rv-state").unwrap_or_default();
+                (m.attribute("data-rv-label").unwrap(), state)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(joins(true), [("amount", "")]);
+    assert_eq!(
+        joins(false),
+        [
+            ("price₁", "partial_privilege"),
+            ("amount", "full_privilege"),
+            ("label₂", "partial_privilege"),
+            ("book", "full_privilege_uninit"),
+            ("label₁", "hidden"),
+            ("title", "partial_privilege"),
+            ("amount", "partial_privilege"),
+        ]
+    );
     let mut shapes = BTreeSet::new();
     for m in marks(&doc, "connector").chain(scopes.iter().copied()) {
-        let widths = faded(m);
+        let widths = strokes(m);
         let dash = m
             .children()
             .find(|n| n.attribute("class") != Some("hit"))
@@ -2220,4 +2250,248 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     let last = ends(scopes[3]);
     assert!(marks(&doc, "connector")
         .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m)[0] == last[1]));
+}
+
+#[test]
+fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
+    let page = draw("15/joins");
+    let src = include_str!("15/joins.rs");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let lasts: Vec<usize> = std::iter::once(0)
+        .chain(
+            code.descendants()
+                .filter(|n| n.attribute("data-rv-kind") == Some("code_line"))
+                .map(|n| {
+                    let read = |key| n.attribute(key).unwrap().parse::<usize>().unwrap();
+                    read("y") - 5 + 18 * (read("data-rv-tracks") - 1)
+                }),
+        )
+        .collect();
+    let ends = |mark: Node<'_, '_>| {
+        let path = mark.children().find(|p| !p.has_attribute("class"));
+        let points = path.unwrap().attribute("points").unwrap();
+        let y = |p: &str| p.split_once(',').unwrap().1.parse::<usize>().unwrap();
+        let (a, b) = points.split_once(' ').unwrap();
+        (y(a), y(b))
+    };
+    // Every row above which one of these lines passes.
+    let mut joins = vec![];
+    for mark in marks(&doc, "connector").chain(marks(&doc, "scope")) {
+        let (a, b) = ends(mark);
+        let paths: Vec<_> = mark
+            .children()
+            .filter(|p| !p.has_attribute("class"))
+            .collect();
+        let shape = match (paths.len(), paths[0].attribute("stroke-dasharray")) {
+            (1, None) => (true, true),
+            (2, None) => (true, false),
+            (2, Some("4 3")) => (false, false),
+            other => panic!("{other:?}"),
+        };
+        let faded = mark.has_attribute("opacity");
+        assert_ne!(faded, mark.has_attribute("data-rv-state"));
+        let name = mark.attribute("data-rv-label").unwrap();
+        for row in 1..lasts.len() {
+            if a <= lasts[row - 1] && lasts[row - 1] < b {
+                joins.push((row, name, shape, faded));
+            }
+        }
+    }
+    joins.sort_unstable();
+    let pale: Vec<_> = joins
+        .iter()
+        .filter(|j| j.3)
+        .map(|&(row, name, ..)| (row, name))
+        .collect();
+    assert_eq!(
+        pale,
+        [
+            // An assignment is over at its semicolon.
+            (36, "fresh"),
+            (40, "r"),
+            // The macro has its dots on the last row.
+            (49, "price"),
+            (50, "price"),
+            // The name isn't in scope yet.
+            (58, "order"),
+            // The borrow checker skips this place.
+            (65, "day"),
+            (65, "name"),
+            // The loan ends with the initializer.
+            (71, "name"),
+            (71, "view"),
+            // No name.
+            (77, "the temporary String"),
+            (78, "the temporary String"),
+            (79, "the temporary String"),
+            // Not in scope yet, even inside its own string.
+            (84, "text"),
+            (85, "text"),
+            // No body yet.
+            (91, "day"),
+            (92, "day"),
+            // An assignment after a move.
+            (142, "name"),
+            // No body yet.
+            (148, "name"),
+            (149, "day"),
+            (149, "name"),
+            // The move and the store share a dot.
+            (163, "name"),
+            // The loan ends with the assignment.
+            (171, "name"),
+            (171, "view"),
+            // These end too, but name isn't mut and stays readable.
+            (178, "first"),
+            (182, "view"),
+        ]
+    );
+    // The call has returned at the dot, so the last piece of its row
+    // shows the state after it.
+    assert!(marks(&doc, "connector").any(|m| {
+        let (a, b) = ends(m);
+        m.attribute("data-rv-label") == Some("book")
+            && m.attribute("data-rv-state") == Some("full_privilege")
+            && lasts[24] < a
+            && b == lasts[25]
+    }));
+    // Two loans end at that return. Between their dots the row isn't
+    // over, so nothing there is offered as an answer.
+    let between: Vec<_> = marks(&doc, "connector")
+        .filter(|&m| {
+            let (a, b) = ends(m);
+            m.attribute("data-rv-label") == Some("book") && lasts[101] < a && b <= lasts[102]
+        })
+        .collect();
+    assert_eq!(faded(between[0]), ["1.6", "1.6"]);
+    // The borrow of price ends in the column of day, with the last
+    // argument. The line is double down to that height.
+    let input = marks(&doc, "dot").filter(|&m| at(m, "157", "day")).last();
+    let price = marks(&doc, "dot").find(|&m| at(m, "157", "price"));
+    double_join_between(
+        &doc,
+        "price",
+        center(price.unwrap()),
+        center(input.unwrap()),
+    );
+    // Nothing else cuts the line of a call.
+    assert_eq!(
+        marks(&doc, "connector")
+            .filter(|&m| {
+                let (a, b) = ends(m);
+                m.attribute("data-rv-label") == Some("day") && lasts[19] <= a && b <= lasts[25]
+            })
+            .count(),
+        3
+    );
+
+    // Put a use on either side of the break above the row. After a
+    // return it can only be a statement. Otherwise pair it with the
+    // operand above, or put it into a block before the next one. A
+    // macro borrows its operands. A lone brace isn't an operand.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let accepts = |row: usize, way: usize, using: &str| {
+        let mut lines: Vec<_> = src.lines().map(str::to_owned).collect();
+        let head = src.lines().take(row - 1).filter(|l| {
+            let text = l.trim_start();
+            l.len() == text.len() + 4 && text.starts_with(char::is_alphabetic)
+        });
+        let printing = head.last().is_some_and(|l| l.contains("println!("));
+        let code = |i: &usize| {
+            let text = lines[*i].trim();
+            !(text.starts_with("//") || text.starts_with("/*") || text.ends_with("*/"))
+        };
+        let next = if way == 0 {
+            (0..row - 1).rev().find(code)
+        } else {
+            (row - 1..lines.len()).find(code)
+        };
+        let line = &mut lines[next.unwrap()];
+        let text = line.trim_start();
+        if text == "{" {
+            return false;
+        }
+        let start = [": ", " = ", "+ ", "- "]
+            .iter()
+            .find_map(|s| Some(line.find(s)? + s.len()))
+            .unwrap_or(line.len() - text.len());
+        let end = line.trim_end_matches([',', ';']).len();
+        let (indent, rest) = line.split_at(start.min(end));
+        let (operand, tail) = rest.split_at(end - indent.len());
+        *line = match (way, printing) {
+            (0, false) if line.ends_with(';') => format!("{line} let _ = {using};"),
+            (0, false) => format!("{indent}({operand}, {{ let _ = {using}; }}).0{tail}"),
+            (0, true) => format!("{indent}*(&{operand}, {{ let _ = {using}; }}).0{tail}"),
+            (_, false) => format!("{indent}{{ let _ = {using}; {operand} }}{tail}"),
+            (_, true) => format!("{indent}*{{ let _ = {using}; &{operand} }}{tail}"),
+        };
+        let place = format!(
+            "{row}_{way}_{}",
+            using.replace(|c: char| !c.is_alphanumeric(), "_")
+        );
+        let file = dir.path().join(format!("edit{place}.rs"));
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let out = std::process::Command::new(&rustc)
+            .args([
+                super::EDITION,
+                "--crate-type=lib",
+                "--emit=metadata",
+                "--out-dir",
+            ])
+            .arg(dir.path())
+            .arg(&file)
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            using == "()"
+                || out.status.success()
+                || ["E0381", "E0382", "E0425", "E0502", "E0596"]
+                    .iter()
+                    .any(|code| err.contains(&format!("error[{code}]"))),
+            "{using} on L{row}: {err}"
+        );
+        out.status.success()
+    };
+    let rows: BTreeSet<_> = joins.iter().map(|j| j.0).collect();
+    let rows = Vec::from_iter(rows);
+    let untried = std::sync::Mutex::new(BTreeSet::new());
+    let (accepts, joins, tried) = (&accepts, &joins, &untried);
+    std::thread::scope(|threads| {
+        for rows in rows.chunks(rows.len().div_ceil(8)) {
+            threads.spawn(move || {
+                for &row in rows {
+                    let above = src.lines().take(row - 1).flat_map(str::chars);
+                    let in_text = above.filter(|&c| c == '"').count() % 2 == 1;
+                    let ways = [0, 1]
+                        .into_iter()
+                        .filter(|&way| !in_text && accepts(row, way, "()"));
+                    let ways = Vec::from_iter(ways);
+                    if ways.is_empty() {
+                        tried.lock().unwrap().insert(row);
+                    }
+                    for &(_, name, shape, faded) in joins.iter().filter(|j| j.0 == row) {
+                        if name.starts_with("the ") {
+                            continue;
+                        }
+                        for &way in &ways {
+                            let answer = (
+                                accepts(row, way, &format!("&{name}")),
+                                accepts(row, way, &format!("&mut {name}")),
+                            );
+                            assert_eq!(answer != shape, faded, "{name} on L{row}: {answer:?}");
+                        }
+                    }
+                }
+            });
+        }
+    });
+    // The text of a macro, a semicolon after a call, rows inside a
+    // string, those in signatures and a call after an equals sign.
+    assert_eq!(
+        untried.into_inner().unwrap(),
+        BTreeSet::from([47, 79, 84, 85, 91, 92, 113, 118, 148, 149])
+    );
 }

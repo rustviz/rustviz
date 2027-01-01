@@ -408,6 +408,11 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "joins",
+            include_str!("../../rustviz-plugin/steps/15/joins.rs"),
+            (23, 0, 0),
+        ),
+        (
             "page_order",
             include_str!("../../rustviz-plugin/steps/15/page_order.rs"),
             (2, 0, 0),

@@ -478,13 +478,36 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let kind = mark.attribute("data-rv-kind").unwrap();
         let slot = mark.attribute("data-rv-var").unwrap();
         let name = mark.attribute("data-rv-label").unwrap();
-        // An insertion answer has the only unfaded vertical ink.
-        if matches!(kind, "scope" | "connector") {
+        // A line without an insertion answer can have full ink if its
+        // state is known there. The history decides that, so the
+        // plugin checks it. An unfinished let is never one of them.
+        let bare = kind == "connector" && !mark.has_attribute("opacity");
+        if matches!(kind, "scope" | "connector") && !bare {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
         } else {
             assert!(!mark.has_attribute("opacity"));
         }
-        assert_eq!(mark.has_attribute("data-rv-state"), kind == "line");
+        assert_eq!(mark.has_attribute("data-rv-state"), kind == "line" || bare);
+        if bare {
+            let path = mark.first_element_child().unwrap();
+            let end = path
+                .attribute("points")
+                .unwrap()
+                .rsplit(',')
+                .next()
+                .unwrap();
+            let y: usize = end.parse().unwrap();
+            let row = (0..source.baselines.len())
+                .min_by_key(|&i| y.abs_diff(source.baselines[i]))
+                .unwrap();
+            let unfinished = group.children().any(|m| {
+                m.attribute("data-rv-kind") == Some("scope")
+                    && m.attribute("data-rv-var") == Some(slot)
+                    && m.attribute("data-rv-line-end")
+                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+            });
+            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
+        }
         if kind == "connector" {
             assert_eq!(mark.attribute("pointer-events"), Some("none"));
             assert!(mark
@@ -812,10 +835,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",
             Notice::Repeated | Notice::DropHint => panic!("single-file 2024 example"),
-            Notice::Substitution if names.len() == 1 => {
-                "some characters in its source can’t be shown exactly"
-            }
-            Notice::Substitution => "some characters in their source can’t be shown exactly",
+            Notice::Substitution => "some characters in this file can’t be shown exactly",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",

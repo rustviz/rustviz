@@ -267,6 +267,72 @@ struct Book<'a> {
     until: BTreeMap<Id, Id>,
 }
 
+// A mark can lie above or below the row where its change happens.
+// An assignment is dated by its operand but happens at the end of
+// its statement. A loan ending there waits for it too. A macro
+// borrows a name where it's written, but has its dot on the last
+// row. A parameter belongs to the body, so nothing above the row of
+// its brace settles it. The borrow checker skips code after a final return.
+fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
+    let mut rows = vec![vec![]; f.bindings.len()];
+    if let Some(end) = f.body.tail_extent().filter(|_| f.body.ends_in_return()) {
+        rows.fill(vec![(end.last, f.body.block.last)]);
+    }
+    let finish = |token: Site| {
+        h.closes
+            .iter()
+            .flat_map(|c| &c.statements)
+            .filter(|s| s.start <= token.start && token.end <= s.end)
+            .min_by_key(|s| s.end - s.start)
+            .expect("an assignment is in a statement")
+            .last
+    };
+    let mut full = vec![false; f.bindings.len()];
+    for e in &h.events {
+        match e.action {
+            Enter { slot } => {
+                full[slot] = true;
+                rows[slot].push((e.row, f.body.block.first));
+            }
+            Read {
+                source,
+                mode: Mode::Move,
+                ..
+            } => full[source.slot] = false,
+            Borrow { source, .. } if f.bindings[source.slot].mutable => {
+                rows[source.slot].push((source.token.first, e.row));
+            }
+            // The old value can still be used in the operand, so
+            // replacing it doesn't change the line.
+            Write { target, .. } if !std::mem::replace(&mut full[target.slot], true) => {
+                rows[target.slot].push((e.row, finish(target.token)));
+            }
+            _ => {}
+        }
+    }
+    for end in &h.shared.ends {
+        let owner = h.shared.loans[&end.issue].owner;
+        let token = match h.events[end.after].action {
+            Inspect { slot, .. } => f.bindings[slot].token,
+            Write { target, .. } => target.token,
+            _ => continue,
+        };
+        if f.bindings[owner].mutable {
+            rows[owner].push((h.events[end.after].row, finish(token)));
+        }
+    }
+    for r in h.shared.references.values() {
+        if let Some(Loss::Replace(k)) = r.lost {
+            let write = h.events[k..].iter().find_map(|e| match e.action {
+                Write { target, .. } => Some((e.row, finish(target.token))),
+                _ => None,
+            });
+            rows[r.slot].push(write.expect("a replacement has a write"));
+        }
+    }
+    rows
+}
+
 pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &History) -> Body {
     let mut b = Body {
         owner,
@@ -279,6 +345,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
     };
+    let mut unsettled = unsettled(f, h);
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
         let mut heading = vec![Word::new(
@@ -322,6 +389,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             scope,
             invalid: invalidated(h, slot),
             hidden: vec![],
+            unsettled: std::mem::take(&mut unsettled[slot]),
         });
         b.tokens.push((var.token, Port::Column(slot)));
     }
@@ -411,6 +479,8 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                     scope: None,
                     invalid: None,
                     hidden: vec![],
+                    // No program can name it.
+                    unsettled: vec![(0, usize::MAX)],
                 });
                 b.intervals.push(vec![]);
             }
