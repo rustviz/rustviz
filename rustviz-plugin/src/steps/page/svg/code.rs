@@ -90,6 +90,11 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
         let n = i + 1;
         let row = &scene.rows[i + 1];
         let tracks = row.tracks();
+        let spread = if tracks > 1 {
+            format!(r#" data-rv-spread="{}""#, row.last - row.first)
+        } else {
+            String::new()
+        };
         let y = usize::midpoint(row.first, row.last) + 5;
         let raw = match file.author.ends.get(&(i + 1)) {
             Some(&end) => &file.text[file.lines[i]..end],
@@ -97,7 +102,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
         };
         let cells = raw.width() + 4 * raw.matches('\t').count() + digits + 3;
         width = width.max(32 + 9 * cells);
-        write!(code,r#"<text class="code" x="12" y="{y}" data-rv-id="code:L{n}" data-rv-kind="code_line" data-rv-line="{n}" data-rv-tracks="{tracks}"> <tspan class="line-number">{n:>digits$}  </tspan>{text}</text>"#).unwrap();
+        write!(code,r#"<text class="code" x="12" y="{y}" data-rv-id="code:L{n}" data-rv-kind="code_line" data-rv-line="{n}" data-rv-tracks="{tracks}"{spread}> <tspan class="line-number">{n:>digits$}  </tspan>{text}</text>"#).unwrap();
     }
     let mut result = open("code", width, scene.height, css);
     result.push_str(&code);

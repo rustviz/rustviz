@@ -459,7 +459,8 @@ fn a_forwarding_sentence_dates_the_result() {
         for start in offsets.into_iter().rev() {
             let end = start + sign[start..].find('"').unwrap();
             let y = sign[start..end].parse::<usize>().unwrap();
-            sign.replace_range(start..end, &(y - 36).to_string());
+            // Both tracks have a function sign, 26 units high.
+            sign.replace_range(start..end, &(y - 28).to_string());
         }
         page.timeline_panel.replace_range(range, &sign);
         let error = publish(tcx, &file, &records, page).unwrap_err();

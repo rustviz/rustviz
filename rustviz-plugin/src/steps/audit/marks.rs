@@ -269,9 +269,17 @@ fn dots(
         let through = group.iter().any(|c| pointed_access(history, slot, c));
         ensure!(!through || group.len() == 1, "combined indirect accesses");
         let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
-        grid.use_track(row, y)?;
+        grid.use_track(row, y, if through { 15 } else { 6 }, 6)?;
         geo.dot(slot, x, y, group)?;
         ensure!(y > previous, "dots out of order");
+        if previous >= grid.first(row)
+            && col
+                .scope
+                .as_ref()
+                .is_some_and(|(s, _)| y < grid.first(s.last))
+        {
+            grid.scope_pairs.insert((previous, y));
+        }
         previous = y;
         states.insert(y, group.last().context("empty dot")?.after);
     }
@@ -557,7 +565,14 @@ fn arrows(
         let y = geo
             .route(mark.el, id, t)
             .with_context(|| format!("route of event {id}"))?;
-        grid.use_track(t.row, y)?;
+        let (up, down) = if t.from == t.to {
+            (16, 16)
+        } else if t.from == Subject::Caller || t.to == Subject::Caller {
+            (14, 6)
+        } else {
+            (6, 6)
+        };
+        grid.use_track(t.row, y, up, down)?;
     }
     ensure!(seen.len() == c.transfers.len(), "missing arrow");
     Ok(())
@@ -633,7 +648,7 @@ fn diamond(
         geo.payment(key, y)?;
         *row
     };
-    grid.use_track(row, y)?;
+    grid.use_track(row, y, 15, 15)?;
     mark.dates(row, row)
 }
 
@@ -711,7 +726,7 @@ fn signs(
             geo.forward(event, sign.consumer, sign.row, x, y);
             sign.row
         };
-        grid.use_track(row, y)?;
+        grid.use_track(row, y, 13, 13)?;
         mark.dates(row, row)?;
         mark.tag.finish()?;
     }

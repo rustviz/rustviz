@@ -5330,7 +5330,12 @@ fn last_tracks(code: &Document<'_>) -> Vec<usize> {
                 .filter(|n| n.attribute("data-rv-kind") == Some("code_line"))
                 .map(|n| {
                     let read = |key| n.attribute(key).unwrap().parse::<usize>().unwrap();
-                    read("y") - 5 + 18 * (read("data-rv-tracks") - 1)
+                    read("y") - 5
+                        + if read("data-rv-tracks") > 1 {
+                            read("data-rv-spread") / 2
+                        } else {
+                            0
+                        }
                 }),
         )
         .collect()
