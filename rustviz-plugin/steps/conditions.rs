@@ -85,3 +85,111 @@ fn all_tests_count_even_after_a_test_of_the_same_value() {
         }
     }
 }
+
+#[test]
+fn the_first_leg_of_a_negated_test_is_the_first_block() {
+    let records = checked("44/turned_around");
+    for (i, slot) in [(1, 1), (2, 2)] {
+        let r = &records[i];
+        let ways = r["values"]["Ok"].as_array().unwrap();
+        assert_eq!(ways.len(), 2);
+        for (arm, path) in ways.iter().enumerate() {
+            let h = &path["value"];
+            let t = &h["turns"][0];
+            assert_eq!(t["arm"], arm);
+            assert_eq!(t["fork"]["arms"][0]["label"], "Then");
+            let input = t["input"]["From"].as_u64().unwrap() as usize;
+            let op = &h["events"][input];
+            assert_eq!(op["source"]["slot"], 0);
+            assert_eq!(op["mode"], "Copy");
+            assert_eq!(
+                op["source"]["token"]["start"].as_u64().unwrap(),
+                t["fork"]["test"]["start"].as_u64().unwrap() + 1
+            );
+            let moved: Vec<_> = h["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["mode"] == "Move")
+                .collect();
+            if i == 1 && arm == 0 {
+                assert!(moved.is_empty());
+            } else {
+                assert_eq!(moved.len(), 1);
+                let source = if arm == 0 { slot } else { 1 };
+                assert_eq!(moved[0]["source"]["slot"], source);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_boolean_prefix_preserves_the_inner_operations_and_outer_site() {
+    let rows = checked("44/which_test");
+    let src = include_str!("44/which_test.rs");
+    for (row, count, operand) in [
+        (1, 2, "From"),
+        (2, 2, "Computed"),
+        (3, 3, "From"),
+        (4, 2, "Constant"),
+        (5, 2, "From"),
+    ] {
+        let ways = rows[row]["values"]["Ok"].as_array().unwrap();
+        assert_eq!(ways.len(), count);
+        for p in ways {
+            let h = &p["value"];
+            let t = &h["turns"][0];
+            let test = &t["fork"]["test"];
+            let bytes = |k: &str| test[k].as_u64().unwrap() as usize;
+            let whole = &src[bytes("start")..bytes("end")];
+            assert_eq!(
+                whole,
+                [
+                    "",
+                    "!present(&ticket)",
+                    "(\n        ! /* the test ends on the next line */ (n != 0)\n    )",
+                    "!(!(a))",
+                    "!false",
+                    "!c"
+                ][row]
+            );
+            if operand == "Constant" {
+                assert_eq!(t["input"], operand);
+            } else {
+                assert!(t["input"][operand].is_number());
+            }
+        }
+    }
+}
+
+#[test]
+fn only_an_immediate_builtin_negation_can_reverse_the_switch() {
+    let rows = membership(
+        "not_a_test",
+        r#"
+macro_rules! same { ($e:expr) => { $e } }
+struct Flag(bool);
+impl std::ops::Not for Flag {
+    type Output=bool;
+    fn not(self) -> bool { self.0 }
+}
+fn overload(f: Flag) { if !f {} }
+fn part(a: bool, b: bool) { if !a == b {} }
+fn via_macro(a: bool) { if !same!(a) {} }
+fn result(a: bool) -> bool { !a }
+fn different(a: bool, b: bool) { if a != b {} }
+fn beside(a: bool) { if /* ! */ !a { println!("!"); } }
+"#,
+    );
+    for (name, want) in [
+        ("overload", "Outside"),
+        ("part", "Outside"),
+        ("via_macro", "Outside"),
+        ("result", "Outside"),
+        ("different", "Inside"),
+        ("beside", "Inside"),
+    ] {
+        let r = rows.iter().find(|r| r["name"] == name).unwrap();
+        assert_eq!(r["decision"], want, "{name}");
+    }
+}

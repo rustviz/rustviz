@@ -1658,6 +1658,16 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "turned_around",
+            include_str!("../../rustviz-plugin/steps/44/turned_around.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "which_test",
+            include_str!("../../rustviz-plugin/steps/44/which_test.rs"),
+            (6, 0, 0),
+        ),
+        (
             "one_visit",
             include_str!("../../rustviz-plugin/steps/43/one_visit.rs"),
             (3, 0, 0),

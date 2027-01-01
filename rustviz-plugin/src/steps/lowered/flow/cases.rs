@@ -341,7 +341,15 @@ mod tests {
             let orig = &facts.body;
             let count = |b| -> Check<usize> {
                 let (normal, _) = blocks(b)?;
-                let routes = walks(tcx, &file, b, &normal, &mut Size::default(), &counts(b).1)?;
+                let routes = walks(
+                    tcx,
+                    &file,
+                    b,
+                    &normal,
+                    &mut Size::default(),
+                    &counts(b).1,
+                    Default::default(),
+                )?;
                 Ok(routes.paths.len())
             };
             assert_eq!(count(orig).unwrap(), 3);

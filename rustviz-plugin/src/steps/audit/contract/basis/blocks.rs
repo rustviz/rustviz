@@ -187,7 +187,11 @@ impl Scan<'_> {
     fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
         let value = match &e.form {
             Form::Block(b) => return self.scope(b, false),
-            Form::Choose { test, arms } => return self.select(e, test, arms),
+            Form::Choose {
+                test,
+                arms,
+                negated,
+            } => return self.select(e, test, negated.unwrap_or(test.site), arms),
             Form::Mention {
                 source,
                 pattern,

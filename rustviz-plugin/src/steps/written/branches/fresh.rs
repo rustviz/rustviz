@@ -122,7 +122,7 @@ pub(super) fn pair(body: &Scope, slots: &[Binding]) -> bool {
         },
         _ => return false,
     };
-    let Form::Choose { test, arms } = &choice.form else {
+    let Form::Choose { test, arms, .. } = &choice.form else {
         return false;
     };
     let Form::Read(c) = test.form else {

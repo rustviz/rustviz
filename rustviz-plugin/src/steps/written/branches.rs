@@ -161,14 +161,24 @@ impl<'tcx> Reader<'_, 'tcx> {
         } {
             return Err((Match, at));
         }
-        self.choice(ungrouped, test, arms)
+        self.choice(ungrouped, test, None, arms)
     }
 
-    fn choice(&mut self, ungrouped: Site, test: Box<Expr>, arms: Vec<Alternative>) -> Check<Form> {
+    fn choice(
+        &mut self,
+        ungrouped: Site,
+        test: Box<Expr>,
+        negated: Option<Site>,
+        arms: Vec<Alternative>,
+    ) -> Check<Form> {
         self.branching = true;
-        self.charge(test.site);
+        self.charge(negated.unwrap_or(test.site));
         *self.transfers.entry(ungrouped.last).or_default() += 1;
-        Ok(Form::Choose { test, arms })
+        Ok(Form::Choose {
+            test,
+            negated,
+            arms,
+        })
     }
 
     pub(super) fn conditional(
@@ -195,6 +205,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
         }
         let contains_let = has_let(test)?;
+        let mut negated = None;
         let (test, first) = if let E::Let(l) = test.kind {
             self.plain(test)?;
             let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
@@ -210,13 +221,32 @@ impl<'tcx> Reader<'_, 'tcx> {
             if contains_let {
                 return Err((If, at));
             }
-            (Box::new(self.expr(test, Use::Finish)?), Label::Then)
+            // The leading Boolean negations of a condition reverse
+            // the decision. Only the operand is evaluated into a
+            // place. A ! in another position is a different case.
+            let mut operand = test;
+            while let E::Unary(hir::UnOp::Not, arg) = operand.kind {
+                let whole = self.plain(operand)?;
+                let inner = self.file.ungrouped(operand)?;
+                let at = operand.span.lo() + BytePos((inner.start - whole.start) as u32);
+                if self.types.type_dependent_def_id(operand.hir_id).is_some()
+                    || !self.types.expr_ty(arg).is_bool()
+                    || !self.file.snippet(inner).starts_with('!')
+                    || !self.bangs.remove(&at)
+                {
+                    return Err((Expression, operand.span));
+                }
+                negated.get_or_insert(whole);
+                operand = arg;
+            }
+            (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
         };
         let yes = self.expr(yes, Use::Finish)?;
         let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
         self.choice(
             ungrouped,
             test,
+            negated,
             vec![
                 Alternative {
                     label: first,
@@ -326,7 +356,7 @@ fn expression(
             }
             expression(body, position, bindings)
         }
-        Form::Choose { test, arms } => {
+        Form::Choose { test, arms, .. } => {
             let reason = match (&arms[0].label, position) {
                 (Label::Case { .. }, Position::Argument) => return Err((MatchArgument, e.site)),
                 (_, Position::Argument) => return Err((IfArgument, e.site)),

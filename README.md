@@ -454,6 +454,9 @@ In [announce](rustviz-plugin/steps/42/read_aloud.rs) the first
 `println!` needs `name` only on one arm.
 [Printing beside a choice](rustviz-plugin/steps/42-print.md)
 explains why the title can change on the other arm.
+Compare [if !ready](rustviz-plugin/steps/44/turned_around.rs)
+with the ordinary `if`. The [first leg](rustviz-plugin/steps/44-not.md)
+still belongs to the first block.
 In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare
 the borrow just above lines 7 and 8. See how the page reader
 [checks the answers](rustviz-plugin/steps/43-contract.md)

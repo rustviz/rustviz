@@ -189,6 +189,10 @@ pub(super) enum Form {
         body: Box<Expr>,
     },
     Choose {
+        /// The switch can test the inner operand of one or more
+        /// written ! operators. Retain the complete condition too.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        negated: Option<Site>,
         test: Box<Expr>,
         arms: Vec<Alternative>,
     },
@@ -325,8 +329,8 @@ fn syntax(tcx: TyCtxt<'_>, span: Span, bangs: &mut BTreeSet<BytePos>) -> Check<(
     for token in tokenize(&text, FrontmatterAllowed::No) {
         let end = start + rustc_span::BytePos(token.len);
         let reason = match token.kind {
-            // A joint != is an operator. Every other bang needs
-            // its own resolved standard invocation.
+            // Charge each bang except != to one resolved invocation
+            // or a built-in Boolean negation at an if dispatch.
             K::Bang if text.as_bytes().get((end - span.lo()).0 as usize) != Some(&b'=') => {
                 bangs.insert(start);
                 None

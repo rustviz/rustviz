@@ -354,7 +354,26 @@ impl<'tcx> Route<'tcx> {
                             (label, l.init)
                         }
                         (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
-                        (_, None) => (Label::Then, cond),
+                        (_, None) => {
+                            // An ordinary if always takes its first arm
+                            // on true. Ask which value below the typed
+                            // negations would do that at the MIR switch.
+                            let mut operand = cond;
+                            let mut needed = true;
+                            while let E::Unary(hir::UnOp::Not, inner) = operand.kind {
+                                if types.type_dependent_def_id(operand.hir_id).is_some()
+                                    || !types.expr_ty(inner).is_bool()
+                                {
+                                    return Err(Error::Choices);
+                                }
+                                needed = !needed;
+                                operand = inner;
+                            }
+                            if switch.then_value() != Some(needed) {
+                                return Err(Error::Choices);
+                            }
+                            (Label::Then, cond)
+                        }
                     };
                     alternatives.push((label, Some(yes)));
                     alternatives.push((
