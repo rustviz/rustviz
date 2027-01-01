@@ -3,6 +3,7 @@
 //! typed syntax supplies the margins of complete items. Neither set
 //! alone suffices, even in a block which emits no instructions.
 use super::*;
+mod operands;
 use std::collections::VecDeque;
 use written::{Enclosure, Expr, Form, FormatInput, Forwarding, Scope};
 
@@ -23,8 +24,7 @@ pub(super) struct Syntax {
 struct Scan<'a> {
     basis: &'a Basis<'a>,
     margins: Vec<(usize, usize)>,
-    operands: BTreeMap<(Slot, usize), Id>,
-    calls: VecDeque<Id>,
+    producers: VecDeque<Id>,
     result: Syntax,
 }
 
@@ -34,24 +34,20 @@ impl Basis<'_> {
             self.positions.len() == self.events.len() && self.positions.is_sorted(),
             "missing or unordered positions"
         );
-        let mut operands = BTreeMap::new();
-        let mut calls = VecDeque::new();
-        for (i, e) in self.events.iter().enumerate() {
-            if let Action::Borrow { source, .. } | Action::Read { source, .. } = e.action {
-                operands.insert((source.slot, source.token.start), i);
-            } else if let Action::Call { .. } = e.action {
-                calls.push_back(i);
-            }
-        }
+        let producers = self
+            .events
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| operands::produces(&e.action).then_some(i))
+            .collect();
         let mut scan = Scan {
             basis: self,
             margins: vec![],
-            operands,
-            calls,
+            producers,
             result: Syntax::default(),
         };
         scan.scope(&self.f.body, true)?;
-        ensure!(scan.calls.is_empty(), "extra call");
+        ensure!(scan.producers.is_empty(), "extra operand");
         scan.lines(file)?;
         Ok(scan.result)
     }
@@ -99,7 +95,7 @@ impl Scan<'_> {
         Ok(())
     }
 
-    fn scope(&mut self, scope: &Scope, outer: bool) -> Result<Option<Id>> {
+    fn scope(&mut self, scope: &Scope, outer: bool) -> Result<Input> {
         let block = scope.block;
         let f = self.basis.f;
         let mut slots = if outer {
@@ -134,7 +130,7 @@ impl Scan<'_> {
             }
         }
         let mut terminal = false;
-        let mut result = None;
+        let mut result = Input::Constant;
         if let Some(e) = &scope.tail {
             let site = match scope.enclosure.context("unlocated tail")? {
                 Enclosure::Terminal { statement, .. } => {
@@ -166,159 +162,15 @@ impl Scan<'_> {
             outer,
         });
         if let Some(step) = scope.outgoing {
-            self.adjust(result, step, cut)?;
+            let Input::From(id) = result else {
+                bail!("missing adjusted operand")
+            };
+            self.adjust(id, step, cut)?;
         }
         Ok(result)
     }
 
-    // Only a single name, address or further block can supply a
-    // mutable pointer. Locate its private reborrows here. The one
-    // on the address is immediate, each enclosing one follows its
-    // own close (including any destruction there).
-    fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
-        match &e.form {
-            Form::Block(b) => return self.scope(b, false),
-            Form::Borrow {
-                source,
-                access,
-                forward,
-            } => {
-                let id = self.address(*source, *access, source.token.first)?;
-                if let Some(step) = forward {
-                    self.adjust(Some(id), *step, id + 1)?;
-                }
-                return Ok(Some(id));
-            }
-            Form::Read(p) => return Ok(self.operands.get(&(p.slot, p.token.start)).copied()),
-            Form::Build { fields, .. } => {
-                for field in fields {
-                    self.expression(&field.value)?;
-                }
-            }
-            Form::Calculate { args, .. } => {
-                for arg in args {
-                    self.expression(arg)?;
-                }
-            }
-            Form::Update { value, .. } | Form::Assign { value, .. } => {
-                self.expression(value)?;
-            }
-            Form::Call {
-                path,
-                definition,
-                parameters,
-                args,
-                text,
-            } => {
-                for arg in args {
-                    self.expression(arg)?;
-                }
-                let borrowed = args.iter().any(|x| x.ty.has_lifetimes());
-                let id = self.call(e, *path, definition, borrowed)?;
-                let arity = args.len() + usize::from(text.is_some());
-                ensure!(
-                    matches!(&self.basis.events[id].action,
-                    Action::Call { format: None, args, parameters: groups, .. } if args.len() == arity && groups == parameters),
-                    "wrong ordinary call"
-                );
-                return Ok(Some(id));
-            }
-            Form::Format {
-                path,
-                definition,
-                args,
-                format,
-            } => {
-                let mut fields = Vec::with_capacity(args.len());
-                for (arg, at) in format_sites(args, e.ungrouped) {
-                    let id = match arg {
-                        FormatInput::Variable(p) => {
-                            self.address(*p, history::Access::SHARED, at.last)?
-                        }
-                        FormatInput::Scalar(x) => {
-                            ensure!(
-                                scalar(&x.ty) && matches!(x.form, Form::Call { .. }),
-                                "wrong format result"
-                            );
-                            self.expression(x)?.context("missing scalar producer")?
-                        }
-                    };
-                    ensure!(
-                        self.basis.positions[id] == at.end,
-                        "wrong format operand position"
-                    );
-                    fields.push(id);
-                }
-                let id = self.call(e, *path, definition, !args.is_empty())?;
-                ensure!(
-                    fields.windows(2).all(|p| p[0] < p[1]) && fields.last().is_none_or(|&k| k < id),
-                    "format address order"
-                );
-                let Action::Call {
-                    format: Some(shape),
-                    args: inputs,
-                    ..
-                } = &self.basis.events[id].action
-                else {
-                    bail!("missing format tuple")
-                };
-                ensure!(
-                    shape == format
-                        && inputs.len() == fields.len()
-                        && inputs
-                            .iter()
-                            .zip(fields)
-                            .all(|(arg, k)| *arg == Input::From(k)),
-                    "wrong format argument"
-                );
-                return Ok(Some(id));
-            }
-            Form::Share(_) | Form::Load(_) | Form::Literal(_) => {}
-        }
-        Ok(None)
-    }
-
-    // Match calls in evaluation order, including scalar producers
-    // which can leave no separate result mark. Consume each once.
-    fn call(&mut self, e: &Expr, path: Site, definition: &str, complete: bool) -> Result<Id> {
-        let id = self.calls.pop_front().context("missing call")?;
-        let events = self.basis.events;
-        ensure!(
-            matches!(&events[id].action,
-                Action::Call { path: p, definition: d, result, .. }
-                if *p == path && d == definition && *result == e.ty)
-                && self.basis.positions[id] == e.site.end,
-            "wrong call at written expression"
-        );
-        let completed =
-            id > 0 && matches!(events[id - 1].action, Action::Complete { call } if call == id);
-        ensure!(completed == complete, "wrong call completion");
-        if completed {
-            ensure!(
-                events[id - 1].row == e.ungrouped.last
-                    && self.basis.positions[id - 1] == self.basis.positions[id],
-                "wrong call completion"
-            );
-        }
-        Ok(id)
-    }
-
-    fn address(&self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
-        let id = *self
-            .operands
-            .get(&(name.slot, name.token.start))
-            .context("missing address")?;
-        let event = &self.basis.events[id];
-        ensure!(
-            matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)
-                && event.row == dot,
-            "wrong address or borrow dot"
-        );
-        Ok(id)
-    }
-
-    fn adjust(&mut self, id: Option<Id>, step: Forwarding, cut: Id) -> Result<()> {
-        let id = id.context("missing adjusted operand")?;
+    fn adjust(&mut self, id: Id, step: Forwarding, cut: Id) -> Result<()> {
         ensure!(id < cut, "adjustment before operand");
         let Forwarding { kind, storage } = step;
         self.result

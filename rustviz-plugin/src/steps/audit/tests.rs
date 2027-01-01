@@ -6,6 +6,7 @@ use history::History;
 
 mod answers;
 mod lists;
+mod ordinary_calls;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");

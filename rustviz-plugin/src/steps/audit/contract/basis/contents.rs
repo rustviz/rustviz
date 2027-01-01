@@ -57,6 +57,14 @@ impl Basis<'_> {
             }
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
+        // A value-producing operation and its use have independent
+        // types. A new address has its own adjustment and slot rules.
+        let deliver = |input: &Input, ty: &Kind| -> Result<()> {
+            if let Input::From(id) = *input {
+                ensure!(supply(f, self.events, id)? == ty, "wrong receiving type");
+            }
+            Ok(())
+        };
         for (id, e) in self.events.iter().enumerate() {
             let current = |root: Slot| -> Result<Contents> {
                 let since = latest[root].context("no current contents")?;
@@ -65,9 +73,11 @@ impl Basis<'_> {
             let mut need = None;
             match &e.action {
                 Enter { slot } => latest[*slot] = Some(id),
-                Write { target, .. } if !reference(&f.bindings[target.slot].ty) => {
+                Write { target, input } if !reference(&f.bindings[target.slot].ty) => {
+                    deliver(input, &f.bindings[target.slot].ty)?;
                     latest[target.slot] = Some(id);
                 }
+                Return { input } => deliver(input, &f.result)?,
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
                 Load {
                     source, receipt, ..
@@ -114,13 +124,7 @@ impl Basis<'_> {
                             };
                             ensure!(*direct == named, "missing or invented direct receipt");
                         }
-                        Store {
-                            input: Input::From(k),
-                            ..
-                        } => ensure!(
-                            supply(f, self.events, *k)? == &ty,
-                            "wrong contents delivered"
-                        ),
+                        Store { input, .. } => deliver(input, &ty)?,
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
