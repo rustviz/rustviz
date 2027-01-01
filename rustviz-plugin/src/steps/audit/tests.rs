@@ -7,6 +7,7 @@ use history::History;
 mod answers;
 mod claims;
 mod fields;
+mod list_inputs;
 mod lists;
 mod ordinary_calls;
 mod positions;

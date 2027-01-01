@@ -53,9 +53,6 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
     pub held: Held,
-    /// Last demand reachable through each keeper for a particular
-    /// issue. Two lifetimes can have different continuations.
-    pub through_use: BTreeMap<(Id, Holder), family::When>,
     pub indirect: BTreeMap<Id, (Pointee, Vec<Site>)>,
     pub barriers: BTreeSet<Id>,
     pub saved: BTreeSet<Id>,
@@ -253,12 +250,16 @@ impl<'a> Facts<'a> {
         self.installations()
             .filter_map(move |(_, s, loss)| if slot == s { loss } else { None })
     }
-    pub fn keeper_date(&self, d: &Demand) -> Option<family::When> {
-        self.through_use.get(&(d.issue, d.by)).copied()
+    // Ends come from the complete connected component of each issue.
+    // All keepers in that component share the answer.
+    pub fn loan_end(&self, issue: Id) -> Result<&LoanEnd> {
+        self.shared
+            .ends
+            .iter()
+            .find(|e| e.issue == issue)
+            .context("undated issue")
     }
 
-    // The initializer inspection precedes every use by name. If it
-    // is the last use, no later written occurrence can be owed.
     pub(super) fn carries(&self, receipt: Id, issue: Id) -> Result<bool> {
         if let Some(r) = self.shared.references.get(&receipt) {
             for head in self.issues(&r.origin)? {
@@ -328,7 +329,6 @@ impl<'a> Basis<'a> {
             held,
             ends,
             keepers,
-            through: through_use,
             spans,
         } = self.coverage(&sources, &turns, &later, &all, &positions)?;
         let (enclosed, blocked) =
@@ -373,7 +373,6 @@ impl<'a> Basis<'a> {
                 destruction,
                 paths,
                 held,
-                through_use,
                 last,
                 value_last,
                 indirect: BTreeMap::new(),

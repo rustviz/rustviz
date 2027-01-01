@@ -104,3 +104,13 @@ unchanged. The public check first mistook the long link from
 a break in a key block for a branch label. With both brackets
 and the sign matched, all 52 edits in choosing_a_seat and the
 rest of the edits agreed with the pin.
+
+## Existing lists and inputs inside a macro
+
+With [two_checks](84/two_checks.rs), [storing_a_slice](84/storing_a_slice.rs)
+and [written_in_macros](84/written_in_macros.rs) there were
+28 files, 214 functions, 208 drawings, 7,364 marks and 4,103
+edits. Four of the six notices share a file with a drawing.
+All edits agreed after the [gap check](84-list-inputs.md).
+Changing the final use on a single line from len to push was
+rejected even when the date in the words was unchanged.

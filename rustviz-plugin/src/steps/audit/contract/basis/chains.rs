@@ -59,7 +59,6 @@ pub(super) struct Coverage {
     pub held: Held,
     pub ends: Vec<LoanEnd>,
     pub keepers: Vec<Need>,
-    pub through: BTreeMap<(Id, Holder), family::When>,
 }
 
 impl Basis<'_> {
@@ -452,7 +451,7 @@ impl Basis<'_> {
     // result extends only the inputs selected by the declaration.
     // Reverse evaluation order reaches an enclosing call before its
     // operands, and a pointer's users before its installation.
-    pub(super) fn through_use(
+    pub(super) fn descendant_uses(
         &self,
         s: &Sources,
         arguments: &BTreeMap<Id, Waiting>,

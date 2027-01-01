@@ -275,7 +275,6 @@ struct Run {
 struct Checked {
     ends: Vec<LoanEnd>,
     keepers: Vec<Need>,
-    through: BTreeMap<(Id, Holder), When>,
 }
 
 impl Checked {
@@ -291,8 +290,8 @@ impl Checked {
             while runs.last().is_some_and(|r| operation(r.start) <= right.0) {
                 right = right.max(runs.pop().context("missing continuation")?.right);
             }
-            let date = self.through.entry((issue, n.demand.by)).or_insert(right.0);
-            *date = (*date).max(right.0);
+            // A still earlier receipt can bridge the gap after this
+            // one. Only the completed component dates the issue.
             runs.push(Run {
                 start: n.from,
                 right,
@@ -360,11 +359,10 @@ impl Basis<'_> {
             "missing final demand"
         );
         let spans = edits::spans(&per_issue);
-        let actual = self.through_use(s, &arguments, later)?;
+        let actual = self.descendant_uses(s, &arguments, later)?;
         let mut checked = Checked {
             ends: vec![],
             keepers: vec![],
-            through: BTreeMap::new(),
         };
         for (issue, needs) in per_issue {
             let slot = s.loans[&issue].owner;
@@ -437,10 +435,13 @@ impl Basis<'_> {
         let Checked {
             mut ends,
             mut keepers,
-            through,
         } = checked;
         // An independently traced chain of actual deliveries cannot
         // outrun this date. Additional obligations can extend it.
+        let dates = ends
+            .iter()
+            .map(|e| (e.issue, (e.at(turns), e.demand(turns))))
+            .collect::<BTreeMap<_, _>>();
         for n in &keepers {
             let d = n.demand;
             if product_holders.contains(&(d.issue, d.by)) {
@@ -460,21 +461,14 @@ impl Basis<'_> {
                 }
             } else if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
                 let last = actual.get(&d.by).context("unknown actual keeper")?;
-                ensure!(
-                    *last <= through[&(d.issue, d.by)],
-                    "lost a descendant's use"
-                );
+                ensure!(*last <= dates[&d.issue].1, "lost a descendant's use");
             }
         }
         // Further lifetime requirements must not restrict another
         // installation of the pointer. Keep their unclipped dates
         // for the object, its ancestors and the extra-use test.
-        let stops = ends
-            .iter()
-            .map(|e| (e.issue, e.at(turns)))
-            .collect::<BTreeMap<_, _>>();
         keepers.retain_mut(|n| {
-            n.until = n.until.min(stops[&n.demand.issue]);
+            n.until = n.until.min(dates[&n.demand.issue].0);
             operation(n.from) < n.until
         });
         ends.sort_by_key(|e| (e.at(turns), e.issue));
@@ -489,7 +483,6 @@ impl Basis<'_> {
             held,
             ends,
             keepers,
-            through,
         })
     }
 }

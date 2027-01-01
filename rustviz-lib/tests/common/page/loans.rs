@@ -553,7 +553,8 @@ impl<'a> Loans<'a> {
             .collect();
         assert_eq!(links[0], token);
         let premises = &links[1 + usize::from(other.is_some())..];
-        let extension = sentence.contains(&format!("Using {name} would make the "))
+        let extension = sentence.starts_with(&format!("Using {name} here would keep "))
+            || sentence.contains(&format!("Using {name} would make the "))
             || sentence.contains(&format!("Using {name} would keep the mutable borrow of "))
             || sentence.contains(&format!("Using {name} would keep the immutable borrow of "));
         let mut self_conflict = None;

@@ -82,3 +82,24 @@ and reader are separate checks on the notice. Both sides already
 had the names of the constructs. Adding another reason or treating
 a missing witness as a generic refusal would leave the missing
 source evidence undetected.
+
+## Checking an edit that closes a gap
+
+In [change_the_list](84/storing_a_slice.rs) the unedited program
+moves red after the list has received a new value. The page says
+using first just above the move would keep red borrowed across
+that move. Rustc rejects the edit with E0505, points to the
+original borrow and move, then names books at the **later use
+already in the program**. A test demanding that this last span
+must be the inserted statement mistakenly rejected the page.
+
+The hole lies at the reassignment. A read of first before that
+assignment compiles. A read after the assignment, after the move
+or even after the call reconnects the borrow. Rustc cites the
+same use of books in all three rejections. Thus even an edit
+after the move can have a different last-use witness.
+In the public test require the exact linked issue and obstruction
+in the same diagnostic, with a later use on the far side of the
+obstruction. A refusal somewhere else in the file still fails.
+None of this information from the edited compilation goes to
+the producer or the page checker.

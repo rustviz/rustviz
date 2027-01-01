@@ -5,6 +5,29 @@ mod claims;
 use crate::steps::words::{BorrowDate, Continuation, Ground, Receipt, ResultForm};
 
 impl Contract {
+    fn continuation_date(
+        file: &File,
+        f: &Function,
+        h: &Facts<'_>,
+        call: Id,
+        issue: Id,
+    ) -> Result<(BorrowDate, Site)> {
+        let end = h.loan_end(issue)?.at(&h.turns);
+        if let Some(t) = h
+            .turns
+            .iter()
+            .find(|t| call < t.start && (t.start, t.fork.test.end) <= end)
+        {
+            let site = t.fork.test;
+            return Ok((BorrowDate::AtChoice { line: site.first }, site));
+        }
+        ensure!(end.1 == usize::MAX, "result borrow lost on entry");
+        Ok((
+            BorrowDate::End(h.date(end)?.0),
+            Self::last_token(file, f, h, end.0)?,
+        ))
+    }
+
     // Recover the disposition by looking for the consumer. The calls
     // used as destinations need names before their inputs are checked.
     pub(super) fn references(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
@@ -137,28 +160,11 @@ impl Contract {
                             mutable || access.direct_shared(),
                             "result requires a direct shared loan"
                         );
-                        let end = shared
-                            .ends
-                            .iter()
-                            .find(|end| end.issue == k)
-                            .context("untimed argument")?;
-                        let at = end.at(&h.turns);
                         ensure!(
-                            at.0 < i || !matches!(to, Receipt::Unused),
+                            h.loan_end(k)?.at(&h.turns).0 < i || !matches!(to, Receipt::Unused),
                             "discard prolonged a borrow"
                         );
-                        let (until, mark) = if let Some(t) =
-                            h.turns.iter().find(|t| t.start > i && t.start <= at.0)
-                        {
-                            let test = t.fork.test;
-                            (BorrowDate::AtChoice { line: test.first }, test)
-                        } else {
-                            let last = end.last().context("missing intervening test")?.after;
-                            (
-                                BorrowDate::End(h.events[last].row),
-                                Self::last_token(file, f, h, last)?,
-                            )
-                        };
+                        let (until, mark) = Self::continuation_date(file, f, h, i, k)?;
                         let continuation = Continuation {
                             slice_result: shared.slices.contains(&i),
                             to: to.clone(),

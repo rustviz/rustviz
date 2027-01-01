@@ -164,6 +164,10 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
             return;
         }
         if e.span.from_expansion() {
+            // A generated parent supplies neither a source witness
+            // nor an argument context. Its written children can still
+            // explain a refusal, even outside the admitted operands.
+            intravisit::walk_expr(self, e);
             return;
         }
         if self.reason != Reason::DropCall {

@@ -202,7 +202,9 @@ impl Interval {
                 let last = a
                     .demands
                     .iter()
-                    .map(|d| h.through_use[&(d.issue, d.by)])
+                    .map(|d| Ok(h.loan_end(d.issue)?.demand(&h.turns)))
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter()
                     .max()
                     .context("no holder for borrow date")?;
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);

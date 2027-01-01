@@ -632,9 +632,7 @@ impl Loans<'_> {
                     let mut exclusive = None;
                     for d in &answer.demands {
                         let l = &h.shared.loans[&d.issue];
-                        let date = h.keeper_date(d).context("undated keeper")?;
-                        let end = dates.entry(d.issue).or_insert(date);
-                        *end = (*end).max(date);
+                        dates.insert(d.issue, h.loan_end(d.issue)?.demand(&h.turns));
                         ensure!(
                             l.owner == slot && d.issue < gap.cut && due.contains(&d.issue),
                             "wrong outstanding obligation"

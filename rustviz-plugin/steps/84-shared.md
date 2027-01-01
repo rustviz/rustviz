@@ -206,3 +206,14 @@ states the argument. The changes to shared files are as follows.
 | --- | --- |
 | src/steps/audit/marks/branch.rs | Limit the check of sibling order to their interval, even for a choice with no upper ring. See 84-order. |
 | rustviz-lib/tests/delivery/short_circuit.rs | Require all six examples from two_checks on the public page. |
+
+## Inside a list input
+
+| Shared file | Reason |
+| --- | --- |
+| audit/choices.rs | Read written descendants of generated expressions while looking for a refusal. |
+| audit/contract/basis.rs, basis/chains.rs and basis/coverage.rs | Remove partial end dates per keeper. Retain the whole component of an issue and check descendant demands. |
+| audit/contract/loans.rs and statements.rs | Date the line from the component's last demand. |
+| audit/contract/references.rs and references/claims.rs | Date the result on the input and the transfer from the same reconstructed restriction end. |
+| audit/tests.rs and rustviz-lib/tests/delivery/short_circuit.rs | Check the two files, their neighbours and changed words or links. |
+| rustviz-lib/tests/common/page/loans.rs and loans/edits.rs | Check the original later use after a linked conflict when the inserted line closes a lifetime gap. |

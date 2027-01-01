@@ -30,6 +30,8 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("82/later_reader", 6),
         lesson!("82/page_numbers", 8),
         lesson!("82/record_score", 8),
+        lesson!("84/storing_a_slice", 7),
+        lesson!("84/written_in_macros", 1),
         lesson!("84/score_sheet", 6),
         lesson!("84/chosen_title", 5),
         lesson!("84/printing_a_test", 14),
@@ -44,7 +46,13 @@ fn short_circuit_expressions_reach_the_library() {
     common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
         assert_eq!(r.drawn, count, "{path}");
         assert_eq!(r.author, 0);
-        if path == "80/patterns" {
+        if path == "84/written_in_macros" {
+            assert_eq!(r.bodies, 5);
+            let inventory = rv.inventory();
+            assert!(inventory.iter().take(4).all(|f| f.notice.is_some()));
+            assert_eq!(inventory[2].notice, Some(rustviz_lib::Notice::DropCall));
+            assert!(inventory[4].notice.is_none());
+        } else if path == "80/patterns" {
             assert_eq!(r.bodies, 3);
             assert_eq!(
                 rv.inventory()
@@ -58,6 +66,11 @@ fn short_circuit_expressions_reach_the_library() {
             assert!(rv.notes().is_empty());
         }
         match path {
+            "84/storing_a_slice" => {
+                let text = rv.timeline_panel_string();
+                assert!(text.contains("result is passed to push, so this borrow ends on L4."));
+                assert!(text.contains("result is passed to insert, so this borrow ends on L11."));
+            }
             "80/first_steps" => {
                 assert!(!gap(r, "s", 12));
                 assert!(gap(r, "ok", 12));

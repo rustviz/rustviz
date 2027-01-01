@@ -232,6 +232,7 @@ impl Question<'_> {
                     .find(|site| matches_issue(site))
                     .unwrap_or_else(|| panic!("{}", context()));
                 let mut linked = false;
+                let mut later_use = false;
                 for (anchor, c) in self
                     .invalid
                     .iter()
@@ -244,6 +245,21 @@ impl Question<'_> {
                             expired.insert((anchor, i));
                             reasons.insert((anchor, code));
                             linked = true;
+                            // An edit can fill a hole and reconnect an
+                            // existing use beyond the linked conflict.
+                            // The edit may be on either side of it.
+                            if self.extension {
+                                let after = translated(site).end;
+                                later_use |= spans.iter().any(|s| {
+                                    s["is_primary"] == false
+                                        && s["byte_start"]
+                                            .as_u64()
+                                            .is_some_and(|i| i as usize >= after)
+                                        && s["label"]
+                                            .as_str()
+                                            .is_some_and(|l| l.contains("later used"))
+                                });
+                            }
                         } else if matches!(code, "E0502" | "E0506")
                             && primary(site)
                             && c.shared.contains(issue)
@@ -253,21 +269,7 @@ impl Question<'_> {
                         }
                     }
                 }
-                if self.extension && linked {
-                    // A newly connected component can have a later
-                    // requirement already in the unedited program.
-                    assert!(
-                        later
-                            || spans.iter().any(|s| s["is_primary"] == false
-                                && s["label"]
-                                    .as_str()
-                                    .is_some_and(|l| l.contains("later used"))),
-                        "{}",
-                        context()
-                    );
-                } else {
-                    assert!(later, "{}", context());
-                }
+                assert!(later || later_use, "{}", context());
                 if !linked {
                     // A further diagnostic must still name an issue
                     // on this path and a specific intervening action.
