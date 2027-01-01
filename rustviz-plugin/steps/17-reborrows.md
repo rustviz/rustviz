@@ -209,7 +209,13 @@ conditions. They establish both directions.
 In particular the edits assume a type at which the proposed access
 makes sense. Before the first assignment to `let q;` the slot
 itself is empty. Even asking for `*q` here may fail inference.
-Test a read of the slot in that case. After a move, the slot
+In [assigned](17/last_loan.rs), ask first for `&child` above
+the assignment. Rustc reports E0381 with or without the type.
+For `&*child` it reports E0381 with the type, E0282 without it.
+Only the first of those two dereferences tests initialization.
+The [edits](page/inside.rs) keep the two failures separate.
+
+After a move, the slot
 cannot be read. An attempted use can also extend an old loan
 across a conflict. A second error in that edit does not mean
 the original program still had the loan.
@@ -430,3 +436,29 @@ restricting it at its closing brace. Both still require the earlier
 loan of s for the print. Only the request that includes s can
 remove their columns. The two transfers from x into y are unrelated
 and stay.
+
+### When the dot and the change lie on different rows
+
+Take the [row rule](delivery-proof.md) with the reservation case of
+[16](16-exclusive.md). An exclusive reborrow of `*r` excludes
+even `&r` until that reborrow ends. If it ends on installation
+or inspection of the child, the interval up to that statement's
+end must stay faded on r even when r is fixed. In
+[borrowed and assigned](17/last_loan.rs), inserting `&r`
+as the next operand after `&mut *r` fails. With `&*r` instead,
+a fixed r keeps its double line. Apply the rule to every issue
+ending at that event, including ancestors required by a child.
+
+An old pointer can also cease to be usable before or after the
+row that tells us why. An argument to formatting is borrowed by
+the time the next written argument is evaluated. The dot is on
+the invocation's last row. Until then the earlier exclusive
+pointer in `print_price` can already be unusable. Start at that
+written argument. For a capture in the format string this can
+be earlier than the actual borrow, as in the original rule.
+Conversely the implicit read of `price` in `add_tax` must wait for the
+right side. It can appear high on the page. A loss at this read
+gets the same interval as a loss at the store. These are the
+only additional cases here. Ordinary reads, moves and borrows
+are dated by the occurrence, activation by completion, and
+retirement by the actual brace.

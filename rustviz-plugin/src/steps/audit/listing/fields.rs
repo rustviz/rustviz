@@ -16,13 +16,16 @@ struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
-            // Macro expansions have separate invocation witnesses.
+            // The invocation can end a loan. Its generated calls
+            // have separate compiler witnesses.
+            self.0.push(e);
             return;
         }
         if matches!(
             e.kind,
             E::Struct(..)
                 | E::Call(..)
+                | E::MethodCall(..)
                 | E::Tup(..)
                 | E::Path(..)
                 | E::Binary(..)
@@ -48,12 +51,24 @@ pub(super) fn inspect(
         .single()
         .context("input check needs a straight history")?;
     let mut wanted = BTreeMap::new();
+    let mut returns = BTreeMap::new();
     for event in &proof.observed.events {
         let span = match &event.action {
             Action::Build { shape, site, .. } if shape.constructor != Constructor::EmptyVector => {
                 *site
             }
             Action::Compute { site, .. } => *site,
+            Action::Complete { call } => {
+                let call = proof.observed.events.get(*call).context("missing call")?;
+                let Action::Call { path, .. } = call.action else {
+                    bail!("completion without a call")
+                };
+                ensure!(
+                    returns.insert(path.start, (path, event.row)).is_none(),
+                    "two returns from one call"
+                );
+                continue;
+            }
             _ => continue,
         };
         ensure!(
@@ -63,14 +78,36 @@ pub(super) fn inspect(
             "two producers at one expression"
         );
     }
-    if wanted.is_empty() {
+    if wanted.is_empty() && returns.is_empty() {
         return Ok(());
     }
     let types = tcx.typeck(record.def);
     let mut syntax = Expressions::default();
     syntax.visit_body(tcx.hir_body_owned_by(record.def));
     for e in syntax.0 {
-        let Some(at) = locate(e.span) else { continue };
+        let Some(at) = locate(e.span.source_callsite()) else {
+            continue;
+        };
+        // Find the name in the callee, independently of the grouping
+        // recorded for this expression and its list of arguments.
+        let callee = match e.kind {
+            _ if e.span.from_expansion() => Some(at),
+            E::Call(f, _) => locate(f.span),
+            E::MethodCall(s, ..) => locate(s.ident.span),
+            _ => None,
+        };
+        if let Some(head) = callee {
+            if let Some((_, &(path, row))) = returns.range(head.start..head.end).next() {
+                ensure!(
+                    path.end <= head.end && end_row(file, at, path.start)? == row,
+                    "wrong call completion"
+                );
+                returns.remove(&path.start);
+            }
+        }
+        if e.span.from_expansion() {
+            continue;
+        }
         let Some((claimed, action)) = wanted.remove(&(at.start, at.end)) else {
             continue;
         };
@@ -135,6 +172,7 @@ pub(super) fn inspect(
             _ => bail!("missing constructor"),
         }
     }
+    ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");
     Ok(())
 }

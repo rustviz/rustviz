@@ -84,6 +84,18 @@ fn argument(h: &History, operand: Id) -> Site {
     }
 }
 
+// A pointer can be lost at the write or at the preceding drop.
+// Between them there can be a tuple assembly but no other write.
+fn assignment(h: &History, start: Id) -> Site {
+    h.events[start..]
+        .iter()
+        .find_map(|e| match e.action {
+            Write { target, .. } => Some(target.token),
+            _ => None,
+        })
+        .expect("a replacement or update has an installation")
+}
+
 fn last_use(f: &Function, h: &History, end: Id) -> Site {
     match h.events[end].action {
         Read { source, .. } => source.token,
@@ -126,16 +138,7 @@ impl Book<'_> {
                     };
                     (Change::Move, h.events[i].row, source.token)
                 }
-                Loss::Replace(i) => {
-                    let target = h.events[i..]
-                        .iter()
-                        .find_map(|e| match e.action {
-                            Write { target, .. } => Some(target),
-                            _ => None,
-                        })
-                        .expect("a replacement has an installation");
-                    (Change::Assignment, h.events[i].row, target.token)
-                }
+                Loss::Replace(i) => (Change::Assignment, h.events[i].row, assignment(h, i)),
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
                 Loss::Borrow(i) => (Change::Borrow, h.events[i].row, argument(h, i)),
                 Loss::Activation(i) => (Change::Activation, h.events[i - 1].row, body.calls[&i].1),
@@ -300,6 +303,80 @@ struct Book<'a> {
     until: BTreeMap<Id, Id>,
 }
 
+// A mark can lie above or below the row where its change happens.
+// An assignment is dated by its operand but happens at the end of
+// its statement. A loan ending there waits for it too. A macro
+// borrows a name where it's written, but has its dot on the last
+// row. A parameter belongs to the body, so nothing above the row of
+// its brace settles it. The borrow checker skips code after a final return.
+fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
+    let mut rows = vec![vec![]; f.bindings.len()];
+    if let Some(end) = f.body.return_end() {
+        rows.fill(vec![(end, f.body.block.last)]);
+    }
+    let finish = |token: Site| {
+        h.closes
+            .iter()
+            .flat_map(|c| &c.statements)
+            .filter(|s| s.start <= token.start && token.end <= s.end)
+            .min_by_key(|s| s.end - s.start)
+            .expect("an assignment is in a statement")
+            .last
+    };
+    let mut full = vec![false; f.bindings.len()];
+    for e in &h.events {
+        match e.action {
+            Enter { slot } => {
+                full[slot] = true;
+                rows[slot].push((e.row, f.body.block.first));
+            }
+            Read {
+                source,
+                mode: Mode::Move,
+                ..
+            } => full[source.slot] = false,
+            Borrow { source, .. } if f.bindings[source.slot].mutable => {
+                rows[source.slot].push((source.token.first, e.row));
+            }
+            // The old value can still be used in the operand, so
+            // replacing it doesn't change the line.
+            Write { target, .. } if !std::mem::replace(&mut full[target.slot], true) => {
+                rows[target.slot].push((e.row, finish(target.token)));
+            }
+            _ => {}
+        }
+    }
+    for end in &h.shared.ends {
+        let owner = h.shared.loans[&end.issue].owner;
+        let token = match h.events[end.after].action {
+            Inspect { slot, .. } => f.bindings[slot].token,
+            Write { target, .. } => target.token,
+            _ => continue,
+        };
+        // An exclusive reborrow stops even a shared use of the
+        // pointer, whether or not that pointer can be reassigned.
+        let exclusive = matches!(h.events[end.issue].action,
+            Borrow { access, .. } if access.kind == BorrowKind::Mutable);
+        if exclusive || f.bindings[owner].mutable {
+            rows[owner].push((h.events[end.after].row, finish(token)));
+        }
+    }
+    for r in h.shared.references.values() {
+        match r.lost {
+            Some(Loss::Replace(k) | Loss::Update(k)) => {
+                rows[r.slot].push((h.events[k].row, finish(assignment(h, k))));
+            }
+            // Formatting dates this access by the end of the
+            // invocation. A pointer can be lost inside it already.
+            Some(Loss::SharedBorrow(k)) => {
+                rows[r.slot].push((argument(h, k).first, h.events[k].row));
+            }
+            _ => (),
+        }
+    }
+    rows
+}
+
 pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &History) -> Body {
     let mut b = Body {
         owner,
@@ -312,6 +389,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
     };
+    let mut unsettled = unsettled(f, h);
     for (slot, var) in f.bindings.iter().enumerate() {
         let label = var.label.clone();
         let mut heading = vec![Word::new(
@@ -355,6 +433,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             scope,
             invalid: invalidated(h, slot),
             hidden: vec![],
+            unsettled: std::mem::take(&mut unsettled[slot]),
         });
         b.tokens.push((var.token, Port::Column(slot)));
     }
@@ -444,6 +523,8 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                     scope: None,
                     invalid: None,
                     hidden: vec![],
+                    // No program can name it.
+                    unsettled: vec![(0, usize::MAX)],
                 });
                 b.intervals.push(vec![]);
             }

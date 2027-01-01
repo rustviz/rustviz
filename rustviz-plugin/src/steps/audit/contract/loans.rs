@@ -329,31 +329,23 @@ impl Loans<'_> {
                             (Why::Move, h.events[k].row)
                         }
                         Loss::Replace(k) => {
-                            // A replacing drop conflicts before the actual
-                            // store. They must pay for the same dot.
-                            let store = if drops(&owner.ty) {
-                                ensure!(
-                                    matches!(h.events[k].action, Action::Drop {
-                                    value, cause: Cause::Replace(s)
-                                } if s == x && value == h.shared.loans[&issue].receipt),
-                                    "wrong replaced value"
-                                );
-                                c.columns[x]
-                                    .changes
-                                    .iter()
-                                    .find(|c| c.destruction == Some(k))
-                                    .context("missing replacement dot")?
-                                    .order
-                            } else {
-                                k
-                            };
-                            let Action::Write { target, .. } = h.events[store].action else {
-                                bail!("missing write")
-                            };
-                            ensure!(h.events[k].row == h.events[store].row, "split replacement");
+                            let (row, target) = c.assignment(h, k)?;
                             ensure!(target.slot == x, "wrong replacement");
+                            match h.events[k].action {
+                                Action::Drop {
+                                    value,
+                                    cause: Cause::Replace(s),
+                                } if drops(&owner.ty)
+                                    && s == x
+                                    && value == h.shared.loans[&issue].receipt =>
+                                {
+                                    ()
+                                }
+                                Action::Write { .. } if !drops(&owner.ty) => (),
+                                _ => bail!("wrong replaced value"),
+                            }
                             links.push(target.token);
-                            (Why::Assignment, h.events[k].row)
+                            (Why::Assignment, row)
                         }
                         Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
                             let Action::Borrow { source, access, .. } = h.events[k].action else {

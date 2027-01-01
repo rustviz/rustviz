@@ -84,6 +84,9 @@ pub(super) struct Column {
     pub changes: Vec<Change>,
     pub intervals: Vec<Interval>,
     pub shadows: Vec<(usize, Option<usize>)>,
+    // The row of a change's dot and that of the change, if they
+    // differ. Nothing in between has an answer to show.
+    pub unsettled: Vec<(usize, usize)>,
     full: Access,
 }
 
@@ -523,6 +526,7 @@ impl Contract {
                 scope,
                 label,
                 shadows,
+                unsettled: vec![],
                 title,
                 changes: vec![],
                 intervals: vec![],
@@ -532,6 +536,149 @@ impl Contract {
                     Access::Read
                 },
             });
+        }
+        Ok(())
+    }
+
+    // Recover the assignment that dates both the line and the
+    // explanation. A replacing drop must be on this very dot.
+    fn assignment(&self, h: &History, k: Id) -> Result<(usize, written::Place)> {
+        let cause = h.events.get(k).context("missing cause of loss")?;
+        let (slot, dropped) = match cause.action {
+            Action::Drop {
+                cause: Cause::Replace(slot),
+                ..
+            } => (slot, true),
+            Action::Write { target, .. } => (target.slot, false),
+            _ => bail!("loss outside an assignment"),
+        };
+        let dot = self
+            .columns
+            .get(slot)
+            .context("missing target")?
+            .changes
+            .iter()
+            .find(|c| {
+                if dropped {
+                    c.destruction == Some(k)
+                } else {
+                    c.order == k
+                }
+            })
+            .context("missing assignment dot")?;
+        let store = h.events.get(dot.order).context("missing store")?;
+        let Action::Write { target, .. } = store.action else {
+            bail!("missing write")
+        };
+        ensure!(
+            target.slot == slot && cause.row == store.row && store.row == dot.row,
+            "split replacement"
+        );
+        Ok((dot.row, target))
+    }
+
+    // In an explicit return the operand can have grouping of its own.
+    fn return_end(file: &File, mut s: Site) -> Result<Option<usize>> {
+        let text = fragment(file, s).context("last statement")?;
+        let mut at = 0;
+        for token in tokenize(text, FrontmatterAllowed::No) {
+            let start = at;
+            at += token.len as usize;
+            match token.kind {
+                K::OpenParen | K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => (),
+                K::Ident if &text[start..at] == "return" => {
+                    ensure!(text.ends_with(';'), "missing semicolon");
+                    s.end -= 1;
+                    return Ok(Some(end_row(file, s, s.start + start)?));
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(None)
+    }
+
+    // Compare each dot with the place in the source where its change
+    // happens. Follow the required states down the column. An equal
+    // state on both sides is true in between, whatever its reason.
+    fn settle(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
+        let finish = |token: Site| {
+            h.closes
+                .iter()
+                .flat_map(|c| &c.statements)
+                .filter(|s| (s.start..s.end).contains(&token.start))
+                .max_by_key(|s| s.start)
+                .map(|s| s.last)
+                .context("assignment outside a statement")
+        };
+        // The borrow checker skips a statement after a return.
+        let body = h.closes.iter().find(|c| c.outer).context("no body")?;
+        let end = match body.statements.last() {
+            Some(&s) => Self::return_end(file, s)?,
+            None => None,
+        };
+        ensure!(end == f.body.return_end(), "wrong end of return");
+        let dead = end.map(|row| (row, body.block.last));
+        for (slot, b) in f.bindings.iter().enumerate() {
+            let mut rows = Vec::from_iter(dead);
+            let mut before = Access::None;
+            let mut seen = 0;
+            for change in &self.columns[slot].changes {
+                // In s = s one dot stands for the move and the store.
+                if h.events[seen..change.order].iter().any(|e| {
+                    matches!(e.action, Action::Read { source, mode: history::Mode::Move, .. } if source.slot == slot)
+                }) {
+                    before = Access::None;
+                }
+                seen = change.order;
+                let Some(after) = change.after else { continue };
+                match h.events[change.order].action {
+                    Action::Enter { .. } => rows.push((change.row, b.scope.first)),
+                    Action::Write { target, .. } if target.slot == slot => {
+                        if before == Access::None {
+                            rows.push((change.row, finish(target.token)?));
+                        }
+                    }
+                    // The end of a loan by an assignment or an initializer.
+                    Action::Write { target, .. } if b.mutable || before != after => {
+                        rows.push((change.row, finish(target.token)?));
+                    }
+                    Action::Inspect { slot: by, .. }
+                        if by != slot && (b.mutable || before != after) =>
+                    {
+                        rows.push((change.row, f.bindings[by].declared.last));
+                    }
+                    _ => (),
+                }
+                before = after;
+            }
+            for e in &h.events {
+                if let Action::Borrow { source, .. } = e.action {
+                    if source.slot == slot && b.mutable {
+                        rows.push((source.token.first, e.row));
+                    }
+                }
+            }
+            for r in h.shared.references.values().filter(|r| r.slot == slot) {
+                match r.lost {
+                    Some(Loss::SharedBorrow(k)) => {
+                        let Action::Borrow { source, .. } = h.events[k].action else {
+                            bail!("missing shared address")
+                        };
+                        let dot = self.columns[source.slot]
+                            .changes
+                            .iter()
+                            .find(|c| c.order == k)
+                            .context("missing shared borrow dot")?;
+                        rows.push((source.token.first, dot.row));
+                    }
+                    Some(Loss::Replace(k) | Loss::Update(k)) => {
+                        let (row, target) = self.assignment(h, k)?;
+                        rows.push((row, finish(target.token)?));
+                    }
+                    _ => (),
+                }
+            }
+            self.columns[slot].unsettled = rows;
         }
         Ok(())
     }
@@ -758,6 +905,7 @@ impl Contract {
                             title: vec![],
                             scope: None,
                             shadows: vec![],
+                            unsettled: vec![(0, usize::MAX)],
                             changes: vec![],
                             intervals: vec![],
                             full: Access::Read,
@@ -871,6 +1019,7 @@ impl Contract {
         for col in &mut c.columns {
             col.changes.sort_by_key(|change| change.order);
         }
+        c.settle(file, f, h)?;
         c.excerpt(file, f, h);
         Ok(c)
     }

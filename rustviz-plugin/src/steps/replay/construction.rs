@@ -4,7 +4,7 @@
 use super::*;
 use rustc_hir::{self as hir, ExprKind as E};
 use rustc_middle::ty;
-use rustc_span::Symbol;
+use rustc_span::{BytePos, Symbol};
 use std::collections::HashMap;
 
 struct Argument {
@@ -15,6 +15,7 @@ struct Argument {
 
 pub(super) struct SiteOfBuild {
     pub site: Site,
+    finish: usize,
     head: Site,
     // Node carrying an annotation and whether it is a callable ctor.
     named: Option<(hir::HirId, bool)>,
@@ -23,12 +24,64 @@ pub(super) struct SiteOfBuild {
     direct: Option<(Place, Site, Site)>,
 }
 
+// Between the initial run of '(' and final run of ')', the least
+// parenthesis depth is the number of pairs enclosing the entire
+// expression. E.g. ((A)(x)) reaches depth one between A and x.
+// A tuple needs one of those pairs for its own list of positions.
+fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let span = e.span;
+    let text = file.original_text(site(file, span)?).ok_or(Error::Source)?;
+    if !text.starts_with('(') {
+        return Ok(span);
+    }
+    let mut at = span.lo();
+    let mut tokens = vec![];
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        let start = at;
+        at = at + BytePos(t.len);
+        if !matches!(
+            t.kind,
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
+        ) {
+            tokens.push((t.kind, start, at));
+        }
+    }
+    let left = tokens.iter().take_while(|t| t.0 == K::OpenParen).count();
+    let right = tokens
+        .iter()
+        .rev()
+        .take_while(|t| t.0 == K::CloseParen)
+        .count();
+    let (mut depth, mut least) = (left, left);
+    for t in &tokens[left..tokens.len() - right] {
+        match t.0 {
+            K::OpenParen => depth += 1,
+            K::CloseParen => depth = depth.checked_sub(1).ok_or(Error::Source)?,
+            _ => (),
+        }
+        least = least.min(depth);
+    }
+    if depth != right {
+        return Err(Error::Source);
+    }
+    if matches!(e.kind, E::Tup(_)) {
+        least = least.checked_sub(1).ok_or(Error::Source)?;
+    }
+    let body = &tokens[least..tokens.len() - least];
+    let lo = body.first().ok_or(Error::Source)?.1;
+    let hi = body.last().ok_or(Error::Source)?.2;
+    Ok(span.with_lo(lo).with_hi(hi))
+}
+
 pub(super) fn locate(
     file: &File,
     e: &hir::Expr<'_>,
     direct: Option<(Place, Site, Site)>,
 ) -> Check<SiteOfBuild> {
     let outer = site(file, e.span)?;
+    let own = without_groups(file, e)?;
+    let finish = site(file, own)?.last;
     let argument = |a: &hir::Expr<'_>, label| {
         let expr = site(file, a.span.source_callsite())?;
         let immediate_row = match a.kind {
@@ -39,7 +92,10 @@ pub(super) fn locate(
                     kind: E::Lit(_), ..
                 },
             ) => token(file, a.span, false)?.first,
-            E::Tup([]) => expr.first,
+            E::Tup([]) => site(file, without_groups(file, a)?)?.first,
+            E::Block(..) | E::Assign(..) | E::AssignOp(..) if !a.span.from_expansion() => {
+                site(file, without_groups(file, a)?)?.last
+            }
             _ => expr.last,
         };
         Ok(Argument {
@@ -54,44 +110,11 @@ pub(super) fn locate(
             .collect::<Check<Vec<_>>>()
     };
     let (head, named, inputs) = match e.kind {
-        E::Tup(args) => {
-            // Recover the unmatched open at the first field
-            // separator. Ignore commas up to the written end of
-            // the argument, including ones inside macro calls.
-            use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-            let first_end = args
-                .first()
-                .ok_or(Error::Source)?
-                .span
-                .source_callsite()
-                .hi();
-            let mut at = e.span.lo();
-            let mut stack = vec![];
-            let mut head = None;
-            for t in tokenize(
-                file.original_text(outer).ok_or(Error::Source)?,
-                FrontmatterAllowed::No,
-            ) {
-                let end = at + rustc_span::BytePos(t.len);
-                match t.kind {
-                    K::OpenParen => stack.push(e.span.with_lo(at).with_hi(end)),
-                    K::CloseParen => {
-                        stack.pop().ok_or(Error::Source)?;
-                    }
-                    K::Comma if at >= first_end => {
-                        head = stack.pop();
-                        break;
-                    }
-                    _ => (),
-                }
-                at = end;
-            }
-            (
-                site(file, head.ok_or(Error::Source)?)?,
-                None,
-                positional(args)?,
-            )
-        }
+        E::Tup(args) => (
+            site(file, own.with_hi(own.lo() + BytePos(1)))?,
+            None,
+            positional(args)?,
+        ),
         E::Call(
             f @ hir::Expr {
                 kind: E::Path(ref q),
@@ -115,6 +138,7 @@ pub(super) fn locate(
     };
     Ok(SiteOfBuild {
         site: outer,
+        finish,
         head,
         named,
         inputs,
@@ -290,7 +314,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             };
             fields.push(Contribution { field, element });
         }
-        let row = site.last;
+        let row = syntax.finish;
         if let Some((target, left, assign)) = syntax.direct {
             if self.outline.named(dst) != Some(target.slot)
                 || self.outline.stores.front().map(|s| s.place) != Some(target)
@@ -302,19 +326,20 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }
-        Ok(self.product(site, shape, fields, result))
+        Ok(self.product(site, row, shape, fields, result))
     }
 
     pub(super) fn product(
         &mut self,
         site: Site,
+        row: usize,
         shape: Shape,
         fields: Vec<Contribution>,
         result: Kind,
     ) -> Value {
         let id = self.record(
             site.end,
-            site.last,
+            row,
             Build {
                 site,
                 shape,
@@ -324,7 +349,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         );
         Value {
             input: Input::From(id),
-            row: Some(site.last),
+            row: Some(row),
             constant: None,
         }
     }
