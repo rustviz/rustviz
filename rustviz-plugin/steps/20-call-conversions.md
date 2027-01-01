@@ -110,12 +110,12 @@ position of every conversion, even when there is no new
 mark for the intermediate pointer. It checks any ensuing
 reborrow against the new destination. The interpretation
 of the standard implementations and of the terms “borrows”
-and “the contents” needs one human reading. Actual edits
+and “is copied into” needs one human reading. Actual edits
 test, independently, which uses rustc permits at a break.
 
 ## Two routes to an element loan
 
-In sorted the receiver has type Vec<&String>. On this pin
+In sort_titles the receiver has type Vec<&String>. On this pin
 the lifetime of the element outlives the newly instantiated
 lifetime of DerefMut, and that lifetime reaches the outer
 lifetime of the returned slice. Its inner position also
@@ -133,9 +133,30 @@ redundant for duration. The ordinary check on inner positions
 still requires the full set at each instruction, independently
 of whether a second route exists. No other local qualifies.
 
-An existing shared pointer r can supply a different type of
-pointer for this call. Read “borrows the contents through r”
-only with the checked shared conversion at this exact input.
-A Copy of r as a pointer of its original type keeps its usual
-description. Check both positions even in
-`books.starts_with(books)`.
+## What goes on the arrow
+
+In make_label, last is a shared reference. The first pointer
+into the conversion is a shared reborrow of its referent.
+As in [the typed copy](10-shared.md), this starts no new loan
+of an owner. Each private pointer is a separate local in the
+instructions. Require the very same origin and the same list
+of address ancestors at delivery. Check the exact operand at
+the call and the end when that use is last. There is no way
+in this argument to describe a new grant of access by last.
+
+The public transfer is a thin solid arrow and “last is copied
+into +”. This says what happens to the reference. The conversion
+can change the pointer type, its bits and even the address it
+denotes. No such identity is being claimed. An interpretation
+of the arrow as a new loan would also owe a matching end which
+rustc never issued. Keep the same copy rule and check both
+positions even in `books.starts_with(books)`.
+
+A mutable base gives a different answer. A shared reborrow
+through it, as in extend, needs a thin dashed arrow. A mutable
+reborrow, as in ordered, needs a thick dashed arrow. For both,
+require the compiler issue, the place reached through the
+pointer and the distinct end of this very loan. The page check
+compares both the access words and the stroke. What the term
+“copy” means for a forwarded shared reference is a reading of
+the key made once, for all the calls in this lesson.
