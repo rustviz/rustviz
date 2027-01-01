@@ -720,11 +720,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 );
             }
             Role::Consume => {
-                let call = self
-                    .outline
-                    .calls
-                    .remove(&op.path.start)
-                    .ok_or(Error::Operand)?;
+                let call = self.outline.take_call(op.path, None)?;
                 let first = self
                     .events
                     .len()
@@ -914,18 +910,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     // fn_span can cover the arguments too. The function
                     // operand carries the path itself, possibly grouped.
                     let path = token(self.file, c.span, true)?;
-                    let call = self
-                        .outline
-                        .calls
-                        .remove(&path.start)
-                        .ok_or(Error::Operand)?;
-                    // A printed method name alone cannot identify a trait
-                    // item. Require the FnDef selected at this exact site.
-                    let method = self.tcx.def_kind(id) == rustc_hir::def::DefKind::AssocFn
-                        && self.tcx.associated_item(id).is_method();
-                    if call.method != method.then_some(id) {
-                        return Err(Error::Operand);
-                    }
+                    let call = self.outline.take_call(path, Some(id))?;
                     let part = call.point;
                     let mut inputs = Vec::new();
                     let mut row = path.first.max(call.wait);

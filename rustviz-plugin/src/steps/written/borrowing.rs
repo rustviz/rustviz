@@ -209,7 +209,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         // A method taking `self` for Self = &T can get the very
         // same autoref as a method taking `&self` for Self = T.
-        let owner = if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
+        let self_ty = if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
             tcx.type_of(imp).instantiate(tcx, params).skip_norm_wip()
         } else if tcx.trait_of_assoc(id).is_some() && params.len() == 1 {
             params[0].expect_ty()
@@ -217,9 +217,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, e.span));
         };
         let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
-        if owner != base || !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
+        if self_ty != base || !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
             return Err((Call, e.span));
         }
+        // The adjusted operands are checked below by the ordinary
+        // expression rules. Only their outer lifetimes may differ.
         let sig = tcx.instantiate_bound_regions_with_erased(bound);
         let supplied = std::iter::once(receiver)
             .chain(rest)

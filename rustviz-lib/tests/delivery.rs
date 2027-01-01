@@ -798,7 +798,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "pop",
             include_str!("../../rustviz-plugin/steps/methods/pop.rs"),
-            (7, 0, 0),
+            (8, 0, 0),
+        ),
+        (
+            "resolution",
+            include_str!("../../rustviz-plugin/steps/methods/resolution.rs"),
+            (4, 0, 3),
         ),
         (
             "interfaces",

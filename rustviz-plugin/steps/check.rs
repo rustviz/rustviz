@@ -2090,6 +2090,7 @@ fn after(x:i32) -> i32 { x }
 mod construction;
 mod dereference;
 mod exclusive;
+mod methods;
 mod pointers;
 mod reborrows;
 mod vectors;

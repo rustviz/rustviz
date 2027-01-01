@@ -53,7 +53,9 @@ pub(super) struct Store {
 }
 
 pub(super) struct Call {
-    pub method: Option<DefId>,
+    // A format expansion has its own checked sequence of calls.
+    // An ordinary call selects a single function or method.
+    pub definition: Option<DefId>,
     pub finish: usize,
     pub point: usize,
     pub wait: usize,
@@ -618,7 +620,7 @@ impl Outline {
                         .insert(
                             op.path.start,
                             Call {
-                                method: None,
+                                definition: None,
                                 point: outer.end,
                                 finish: outer.last,
                                 wait,
@@ -630,26 +632,26 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args, finish, method) = match e.kind {
-                E::Call(f, _)
-                    if matches!(*types.expr_ty(f).kind(),
-                    rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
-                {
-                    syntax.potential.push(e);
-                    continue;
+            let (callee, args, finish, definition) = match e.kind {
+                E::Call(f, args) => {
+                    let rustc_middle::ty::FnDef(id, _) = *types.expr_ty(f).kind() else {
+                        return Err(Error::Operand);
+                    };
+                    if matches!(tcx.def_kind(id), hir::def::DefKind::Ctor(..)) {
+                        syntax.potential.push(e);
+                        continue;
+                    }
+                    (f.span, args, free_call_end(file, e.span, f.span)?, id)
                 }
-                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?, None),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
                 E::MethodCall(s, _, args, inputs) => (
                     s.ident.span,
                     args,
                     site(file, inputs)?.last,
-                    Some(
-                        types
-                            .type_dependent_def_id(e.hir_id)
-                            .ok_or(Error::Operand)?,
-                    ),
+                    types
+                        .type_dependent_def_id(e.hir_id)
+                        .ok_or(Error::Operand)?,
                 ),
                 _ => return Err(Error::Operand),
             };
@@ -669,7 +671,7 @@ impl Outline {
                 .insert(
                     path.start,
                     Call {
-                        method,
+                        definition: Some(definition),
                         point,
                         wait,
                         finish,
@@ -718,6 +720,15 @@ impl Outline {
             calls,
             discards: discards.into(),
         })
+    }
+
+    // A printed name alone cannot identify a trait item. Check the
+    // actual function operand against this particular occurrence.
+    pub fn take_call(&mut self, path: Site, definition: Option<DefId>) -> Check<Call> {
+        self.calls
+            .remove(&path.start)
+            .filter(|call| call.definition == definition)
+            .ok_or(Error::Operand)
     }
 
     pub fn named(&self, local: Local) -> Option<Slot> {

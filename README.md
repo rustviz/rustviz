@@ -296,7 +296,7 @@ execution. [Nested blocks and shadowing](rustviz-plugin/steps/8-scopes.md)
 give each declaration its own column. A direct final `return e;` is
 treated like the function's last expression. [Arithmetic and comparisons](rustviz-plugin/steps/9-operators.md)
 show where the result goes. A read used only in a calculation or
-comparison has no mark. A compile error gives rustc's diagnostic.
+comparison has no copy arrow. A compile error gives rustc's diagnostic.
 
 [Shared references](rustviz-plugin/steps/10-shared.md) can be copied
 and [passed to a function](rustviz-plugin/steps/11-calls.md).
@@ -340,6 +340,13 @@ place r points to. What if you pass r itself? Compare
 [passing r and passing {r}](rustviz-plugin/steps/19-pointers.md).
 Or try `let r = &v; v.push(r.len());` and hover over the
 [reservation](rustviz-plugin/steps/19/activation.rs).
+
+[Methods that borrow their receiver](rustviz-plugin/steps/methods.md)
+include `s.clear()`, `s.insert(0, 'x')` and `s.is_empty()`. Follow the
+[two borrows at `clear`](rustviz-plugin/steps/methods/clear.rs).
+When `v` holds strings, [`v.pop()`](rustviz-plugin/steps/methods/pop.rs)
+gives back a whole `Option<String>`. Methods that return a reference
+or move the receiver are outside this rule.
 
 Functions using field access, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same

@@ -2898,3 +2898,28 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
         "Not drawn, because each uses `vec!` with elements: `filled`, `also_filled`, `with_inner_list`."
     ]));
 }
+
+#[test]
+fn a_discarded_option_gets_a_drop_exactly_when_its_type_needs_one() {
+    let page = draw("methods/pop");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "temporary").count(), 1);
+    assert!(marks(&doc, "dot")
+        .any(|n| at(n, "14", "the temporary Option<String>") && n.has_attribute("data-rv-drop")));
+    for (line, ty) in [("15", "i32"), ("30", "Ticket")] {
+        let text = format!("The Option<{ty}> from pop isn’t kept.");
+        assert!(
+            marks(&doc, "fn")
+                .any(|n| at(n, line, "pop")
+                    && n.attribute("data-tooltip-text") == Some(text.as_str()))
+        );
+        assert!(!marks(&doc, "dot")
+            .any(|n| n.attribute("data-rv-line") == Some(line) && n.has_attribute("data-rv-drop")));
+    }
+    assert!(marks(&doc, "dot").any(|n| at(n, "19", "last")
+        && n.has_attribute("data-rv-drop")
+        && n.attribute("data-tooltip-text")
+            == Some(
+                "The old value of last is dropped here. pop moves an Option<String> into last."
+            )));
+}

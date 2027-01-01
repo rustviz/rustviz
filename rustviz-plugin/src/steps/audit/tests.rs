@@ -1852,3 +1852,33 @@ fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
         });
     }
 }
+
+#[test]
+fn the_short_reborrow_the_parent_and_the_older_reader_have_distinct_ends() {
+    with_compiler("methods/clear", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (true_text, false_text) in [
+            (
+                "clear mutably reborrows what s points to until it returns.",
+                "clear borrows text mutably until it returns.",
+            ),
+            (
+                "clear has returned, so this mutable borrow of text ends here.",
+                "clear has returned, so this mutable borrow of s ends here.",
+            ),
+            (
+                "What s points to was borrowed mutably on L5, so you can’t use old.",
+                "What s points to was borrowed mutably on L4, so you can’t use old.",
+            ),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(true_text));
+            p.timeline_panel = p.timeline_panel.replace(true_text, false_text);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{false_text}");
+        }
+    });
+}

@@ -43,8 +43,9 @@ a transfer rule.
    still takes effect immediately.
 2. The selected item is an ordinary safe Rust method with that T
    as `Self`. Allow a type instance of an inherent impl or a trait
-   instantiated just at `Self`. No method type, const or early
-   lifetime arguments. Const methods can be called at run time.
+   instantiated just at `Self`. No written generic arguments on the
+   method and no method type, const or early lifetime parameters.
+   Const methods can be called at run time.
    Keep the usual restrictions on the written call and its arguments.
 3. Substitute those parameters in the declared signature. Require
    exact input types at the adjusted operands, including argument
@@ -56,12 +57,20 @@ a transfer rule.
    ground type of the expression. No normalization of an unknown
    projection is needed to make the comparison succeed.
 
-Thus a trait method spelled `clear` can qualify as a shared read.
+In [resolution](methods/resolution.rs) exactly the same String
+type and spelling `s.clear()` give a mutable loan in `erase` and a
+shared loan in `measure`. In the latter scope the trait's
+`&String` candidate precedes the inherent `&mut String` one.
+Both calls qualify on their own signatures. In [interfaces](methods/interfaces.rs)
+even a method named `len` can require mutable access.
 A method taking `self` by value is outside, even if method lookup
 can borrow a value to supply a `Self` that is itself a pointer.
 A conversion from String to `str` via `Deref` is outside. A call
 on an existing `&str` needs no such conversion. Checking a method
 call does not admit the definition of an impl item for drawing.
+[Examples at the boundary](methods/method_limits.rs) include the
+by-value method on `&Card`, an option containing a pointer, a
+hidden static field and two references tied to a single input lifetime.
 
 ## A · The caller's state
 
@@ -94,6 +103,9 @@ no claim about a length, an allocation, the variant of an option
 or destruction inside the method. Count a mutable grant as a
 possible content change even for an empty implementation. Apply
 the [calculation test](16-exclusive.md) to any earlier silent read.
+In `previous` the first operand silently reads x, then `increase`
+can change it before the sum is delivered. In `current` the read
+comes afterwards. In `argument` the pointer read has its own star.
 
 ## C · Who still needs an address?
 
@@ -150,9 +162,11 @@ terminator. Check the interface against the destination and the
 ordered operands. Require a move of a fresh private receiver
 produced by `Ref`, with the right place, mode and pointee. A
 written address can supply the private base of that `Ref`.
-Check the method identity at this occurrence independently of its
-printed name. Charge each operand at its position, require the
-separate terminal edges, compare all issued loans and match each
+For every ordinary call, compare the definition index and crate of
+that `FnDef` with the item rustc selected at the linked occurrence.
+A path string alone cannot justify this test. Charge each operand
+at its position, require the separate terminal edges, compare all
+issued loans and match each
 reservation with its activation index in both directions. In
 particular two mutable arguments at one terminator can activate
 together. Check the complete live sets on both sides of the
@@ -177,7 +191,9 @@ For `v.pop()` on a `Vec<String>`, follow the result as a single
 caller has the usual whole-value transfer. On discard the
 temporary gets a column and a triangle. For `Vec<i32>` the
 discarded option still needs the unused result mark, with no
-triangle. Neither case calls for drawing an element inside v.
+triangle. The `Ticket` case in [pop](methods/pop.rs) is neither
+Copy nor in need of destruction. It too needs the unused result
+mark. All three outcomes concern the returned option itself.
 The `()` result of `clear` can disappear under the ordinary
 scalar rule. Its receiver still accounts for the call.
 

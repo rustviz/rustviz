@@ -29,3 +29,8 @@ struct Ticket(i32);
 fn unused(mut tickets: Vec<Ticket>) {
     tickets.pop();
 }
+
+fn transfer(mut from: Vec<String>, mut to: Vec<Option<String>>) {
+    let view = &to;
+    to.insert(view.len(), from.pop());
+}
