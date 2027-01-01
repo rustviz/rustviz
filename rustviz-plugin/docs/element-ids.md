@@ -40,10 +40,12 @@ after the successful edge effect and before joining the other arm.
 One object with inventory, optional notes, integer height, code_panel and timeline_panel. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record repeats owner, name, heading and the flattened decision. It also has drawn and a nullable notice enum. The notes array contains the visible notices in groups.
 
 The `Outside` decision may give `Outside`, `If`, `Match`,
-`IfArgument`, `MatchArgument`, `SecondReference`, `PatternBinding`,
-`BlockAssignment` or `Impl` as its notice. A notice names all
+`IfArgument`, `MatchArgument`, `IfWithReference`, `MatchWithReference`,
+`SecondReference`, `PatternBinding`, `PatternFields`, `BlockAssignment` or `Impl` as its notice. A notice names all
 the functions in the group. The two argument notices locate the
-choice inside a call argument. `SecondReference` means a reference
+choice inside an argument. The two `WithReference` notices say that
+the choice supplies an argument directly and that this receiving
+call takes a reference, possibly as the receiver. `SecondReference` means a reference
 can get its value at more than one written site. `TooLong`,
 `Crowded` and `Unchecked` have separate notices. A failed proof
 also gives `Unchecked`. Author omissions are silent.
@@ -166,6 +168,16 @@ and `data-rv-drop-ways` for a replacement. To find the source
 links follow the incoming transfer to the `if` or `match`
 keyword and the installation from the left token back to the
 same keyword.
+
+For [a choice of argument](../steps/30-arguments.md), the
+`Save` is consumed at one index in `Call.args`. The arrow from
+a named supplier points directly at the function sign. Both
+have the evidence and support of that transfer. A forwarded
+whole result still has its sign on the supplying call. For a
+literal, calculation or scalar call a separate ƒ with `At`
+evidence starts at the selected expression and links the
+receiving call. Its subject identifies the latter. Several
+such signs can share a subject and a row, even on one visit.
 
 ## Reading an id
 

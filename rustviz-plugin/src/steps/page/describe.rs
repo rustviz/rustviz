@@ -352,6 +352,7 @@ impl Book<'_> {
 enum Destination {
     Store(Id, Place),
     Argument(Id),
+    ChosenArgument(Id),
     Field(Id, usize),
     Calculation,
     Caller,
@@ -482,6 +483,13 @@ pub(super) fn body(
                 for arg in args {
                     if let Input::From(i) = arg {
                         to[*i] = Destination::Argument(id);
+                        if let Save {
+                            input: Input::From(k),
+                            ..
+                        } = h.events[*i].action
+                        {
+                            to[k] = Destination::ChosenArgument(id);
+                        }
                     }
                 }
             }
@@ -497,7 +505,9 @@ pub(super) fn body(
                 input: Input::From(i),
                 ..
             } => {
-                to[*i] = Destination::Saving(plan.places[&choice.start]);
+                if let Some(&place) = plan.places.get(&choice.start) {
+                    to[*i] = Destination::Saving(place);
+                }
             }
             Write { target, input } => {
                 if let Input::From(i) = input {
@@ -607,7 +617,7 @@ impl Book<'_> {
                 To::Named(format!("the result of the {} expression", r.keyword)),
                 Some(r.token),
             ),
-            Destination::Argument(i) => {
+            Destination::Argument(i) | Destination::ChosenArgument(i) => {
                 let (name, site) = &self.body.calls[&i];
                 (Port::Function(i), To::Named(name.clone()), Some(*site))
             }
@@ -677,10 +687,15 @@ impl Book<'_> {
             .into_iter()
             .filter_map(|port| {
                 let caption = match port {
-                    Port::Function(id) => {
-                        let (name, site) = &self.body.calls[&id];
-                        Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
-                    }
+                    // The same callee can have one sign per arm. Give the
+                    // sign the support and links of this very transfer.
+                    Port::Function(id) => match word.fact {
+                        Fact::Event(k) if matches!(self.to[k], Destination::ChosenArgument(i) if i==id) => word.clone(),
+                        _ => {
+                            let (name, site) = &self.body.calls[&id];
+                            Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
+                        }
+                    },
                     Port::Build(..) => return Some(self.build_sign(port, word.clone())),
                     _ => return None,
                 };
@@ -736,7 +751,11 @@ impl Book<'_> {
         let moments = &mut self.body.moments;
         for i in (0..moments.len()).rev() {
             let m = &mut moments[i];
-            if m.construction() {
+            if m.construction()
+                || m.signs
+                    .iter()
+                    .any(|s| matches!(s.words[0].claim, Claim::SuppliesArgument { .. }))
+            {
                 continue;
             }
             let Some(Port::Function(call)) = m.signs.first().map(|s| s.port) else {
@@ -1241,6 +1260,36 @@ impl Book<'_> {
                 }
                 Build { .. } => {
                     self.finish_build(id);
+                    continue;
+                }
+                Save { input, result, .. } if matches!(self.to[id], Destination::Argument(_)) => {
+                    // A name already has an arrow to the call. A whole
+                    // forwarded result already has its own sign. Keep
+                    // scalar supplies visible at the same boundary.
+                    if let Input::From(k) = *input {
+                        if matches!(h.events[k].action, Read { .. }) || result.marked_result() {
+                            continue;
+                        }
+                    }
+                    let Destination::Argument(call) = self.to[id] else {
+                        unreachable!()
+                    };
+                    let (name, path) = &self.body.calls[&call];
+                    let word = Word::new(
+                        fact,
+                        Claim::SuppliesArgument {
+                            call: name.clone(),
+                            ty: result.clone(),
+                        },
+                        e.arm_value.expect("argument in selected arm"),
+                    )
+                    .also(*path);
+                    let mut m = Moment::dots(row, vec![]);
+                    m.signs.push(Sign {
+                        port: Port::Function(call),
+                        words: vec![word],
+                    });
+                    self.body.moments.push(m);
                     continue;
                 }
                 Save {

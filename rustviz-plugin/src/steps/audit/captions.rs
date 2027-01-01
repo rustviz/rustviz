@@ -269,6 +269,16 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             text == format!("Then the result moves into {name}."),
             "wrong arrival after drop"
         ),
+        Claim::SuppliesArgument {
+            call,
+            ty: Kind::Value(ty),
+        } => {
+            let noun = text
+                .strip_suffix(&format!(" to {call}."))
+                .and_then(|s| s.strip_prefix("This arm supplies "))
+                .context("missing argument supply")?;
+            ensure!(ground(noun, ty), "wrong argument type");
+        }
         Claim::Provides(Kind::Value(ty)) => {
             let noun = text
                 .strip_prefix("This arm supplies ")

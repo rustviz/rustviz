@@ -25,6 +25,7 @@ fn trace(mode: &str, example: &str) -> Vec<Value> {
     trace_path(mode, example, &source)
 }
 
+mod arguments;
 mod branches;
 mod conditions;
 mod delivery;

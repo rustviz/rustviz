@@ -18,6 +18,8 @@ use std::collections::HashSet;
 pub(in crate::steps) struct Witnesses {
     if_in_call: bool,
     match_in_call: bool,
+    if_with_reference: bool,
+    match_with_reference: bool,
     two_sources: bool,
     field_pattern: bool,
 }
@@ -25,6 +27,7 @@ pub(in crate::steps) struct Witnesses {
 struct Scan<'tcx> {
     types: &'tcx TypeckResults<'tcx>,
     argument: bool,
+    immediate_reference_call: bool,
     initialized: HashSet<hir::HirId>,
     seen: Witnesses,
 }
@@ -66,21 +69,28 @@ impl<'tcx> Visitor<'tcx> for Scan<'tcx> {
     }
 
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        // Only the complete actual argument can supply this call.
+        // A subexpression of it can be an argument of a different call.
+        let immediate = std::mem::take(&mut self.immediate_reference_call);
         if e.span.from_expansion() {
             return;
         }
         match e.kind {
             E::Call(_, args) | E::MethodCall(_, _, args, _) => {
+                let borrowed = args.iter().any(|a| self.types.expr_ty_adjusted(a).is_ref())
+                    || matches!(e.kind, E::MethodCall(_, base, ..) if self.types.expr_ty_adjusted(base).is_ref());
                 let saved = self.argument;
                 self.argument = true;
                 for arg in args {
+                    self.immediate_reference_call = borrowed;
                     self.visit_expr(arg);
                 }
                 self.argument = saved;
                 return;
             }
             E::If(_, _, other) => {
-                self.seen.if_in_call |= self.argument;
+                self.seen.if_with_reference |= immediate;
+                self.seen.if_in_call |= self.argument && !immediate;
                 self.seen.two_sources |= other.is_some() && self.types.expr_ty(e).is_ref();
             }
             E::Let(l) => self.decision(l.pat),
@@ -88,7 +98,8 @@ impl<'tcx> Visitor<'tcx> for Scan<'tcx> {
                 for arm in arms {
                     self.decision(arm.pat);
                 }
-                self.seen.match_in_call |= self.argument;
+                self.seen.match_with_reference |= immediate;
+                self.seen.match_in_call |= self.argument && !immediate;
                 self.seen.two_sources |= arms.len() >= 2 && self.types.expr_ty(e).is_ref();
             }
             E::Assign(place, ..) => {
@@ -111,6 +122,8 @@ impl Witnesses {
             Some(
                 Reason::IfArgument
                     | Reason::MatchArgument
+                    | Reason::IfWithReference
+                    | Reason::MatchWithReference
                     | Reason::SecondReference
                     | Reason::PatternFields
             )
@@ -120,6 +133,7 @@ impl Witnesses {
         let mut scan = Scan {
             types: tcx.typeck(def),
             argument: false,
+            immediate_reference_call: false,
             initialized: HashSet::new(),
             seen: Self::default(),
         };
@@ -147,6 +161,14 @@ pub(super) fn outside(r: &Record) -> Result<Notice> {
         (Some(Reason::MatchArgument), Notice::MatchArgument) if found.match_in_call => {
             Ok(Notice::MatchArgument)
         }
+        (Some(Reason::IfWithReference), Notice::IfWithReference) if found.if_with_reference => {
+            Ok(Notice::IfWithReference)
+        }
+        (Some(Reason::MatchWithReference), Notice::MatchWithReference)
+            if found.match_with_reference =>
+        {
+            Ok(Notice::MatchWithReference)
+        }
         (Some(Reason::SecondReference), Notice::SecondReference) if found.two_sources => {
             Ok(Notice::SecondReference)
         }
@@ -154,6 +176,8 @@ pub(super) fn outside(r: &Record) -> Result<Notice> {
             Some(
                 Reason::IfArgument
                 | Reason::MatchArgument
+                | Reason::IfWithReference
+                | Reason::MatchWithReference
                 | Reason::SecondReference
                 | Reason::PatternFields,
             ),
@@ -167,6 +191,8 @@ pub(super) fn outside(r: &Record) -> Result<Notice> {
                     n,
                     Notice::IfArgument
                         | Notice::MatchArgument
+                        | Notice::IfWithReference
+                        | Notice::MatchWithReference
                         | Notice::SecondReference
                         | Notice::PatternFields
                 ),
@@ -184,6 +210,10 @@ pub(super) fn note(n: Notice, names: &[String]) -> String {
         }
         Notice::IfArgument => "an `if` stands inside an argument",
         Notice::MatchArgument => "a `match` stands inside an argument",
+        Notice::IfWithReference => "an `if` supplies an argument to a call that takes a reference",
+        Notice::MatchWithReference => {
+            "a `match` supplies an argument to a call that takes a reference"
+        }
         Notice::SecondReference => "a reference can get its value from two places",
         _ => return n.say(names),
     };

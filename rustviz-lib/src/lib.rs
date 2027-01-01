@@ -501,6 +501,8 @@ pub enum Notice {
     Match,
     IfArgument,
     MatchArgument,
+    IfWithReference,
+    MatchWithReference,
     SecondReference,
     PatternBinding,
     PatternFields,

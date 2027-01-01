@@ -575,12 +575,21 @@ fn signs(
             }
             tr.row
         } else {
-            let (row, dest, sentence) = c.free.get(&id).context("extra sign")?;
-            ensure!(seen.insert(id), "repeated free sign");
-            mark.caption()?.verify(grid, [sentence])?;
-            geo.date(id, y)?;
-            geo.forward(id, *dest, *row, x, y);
-            *row
+            let caption = mark.caption()?;
+            let event = match caption.items[0].fact {
+                Fact::Event(k) if c.printed.is_empty() => k,
+                fact @ Fact::At(_) => *c.printed.get(&fact).context("sign on another path")?,
+                _ => bail!("no evidence for free sign"),
+            };
+            let sign = c.free.get(&event).context("extra sign")?;
+            ensure!(
+                sign.call == id && seen.insert(event),
+                "wrong or repeated free sign"
+            );
+            caption.verify(grid, [&sign.word])?;
+            geo.date(event, y)?;
+            geo.forward(event, sign.consumer, sign.row, x, y);
+            sign.row
         };
         grid.use_track(row, y)?;
         mark.dates(grid, row, row)?;

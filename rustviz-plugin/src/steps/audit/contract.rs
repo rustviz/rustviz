@@ -149,11 +149,21 @@ pub(super) struct Diamond {
     pub identity: Sentence,
 }
 
+// A standing ƒ can mark the result of its own call, or the
+// delivery of a scalar operand in a selected arm. Index by the
+// event that paid for the sign. Several signs can name one call.
+pub(super) struct FreeSign {
+    pub call: Id,
+    pub row: usize,
+    pub consumer: Option<Id>,
+    pub word: Sentence,
+}
+
 #[derive(Default)]
 pub(super) struct Contract {
     pub columns: Vec<Column>,
     pub transfers: BTreeMap<Id, Transfer>,
-    pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
+    pub free: BTreeMap<Id, FreeSign>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
@@ -263,7 +273,7 @@ impl Contract {
             .transfers
             .values_mut()
             .flat_map(|t| std::iter::once(&mut t.word).chain(&mut t.sign))
-            .chain(self.free.values_mut().map(|(_, _, w)| w))
+            .chain(self.free.values_mut().map(|s| &mut s.word))
         {
             let before = word.fact;
             *word = word.printed();
@@ -404,7 +414,15 @@ impl Contract {
                     .context("missing incoming transfer")?;
                 arrow.sign = vec![arrow.word.clone(), word];
             } else {
-                self.free.insert(id, (row, Some(consumer), word));
+                self.free.insert(
+                    id,
+                    FreeSign {
+                        call: id,
+                        row,
+                        consumer: Some(consumer),
+                        word,
+                    },
+                );
             }
             return Ok(());
         }
@@ -1315,7 +1333,11 @@ impl Contract {
                     c.calls.insert(i, (spelling(file.snippet(*path)), *path));
                     for arg in args {
                         if let Input::From(k) = arg {
-                            c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
+                            if matches!(h.events[*k].action, Save { .. }) {
+                                results::argument(&mut c, h, *k, i, &mut seen)?;
+                            } else {
+                                c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
+                            }
                         } else if let Input::Computed(k) = arg {
                             Self::calculated(h, *k, i, &mut seen)?;
                         }
@@ -1323,7 +1345,11 @@ impl Contract {
                 }
                 Build { .. } => c.fields(h, i, &mut seen)?,
                 Save { choice, .. } => {
-                    results::find(places, *choice)?.receive(&mut c, h, i, &mut seen)?
+                    // Argument operands are checked when the call
+                    // consumes them. No unconsumed Save is permitted.
+                    if let Some(place) = results::find(places, *choice) {
+                        place.receive(&mut c, h, i, &mut seen)?;
+                    }
                 }
                 Write { target, input } => {
                     let slot = target.slot;
@@ -1343,7 +1369,9 @@ impl Contract {
                         Input::From(k) => {
                             if let Save { choice, .. } = h.events[k].action {
                                 ensure!(seen.insert(k), "reused result");
-                                results::find(places, choice)?.install(&mut c, h, i, dropped)?;
+                                results::find(places, choice)
+                                    .context("assignment without result")?
+                                    .install(&mut c, h, i, dropped)?;
                             } else {
                                 c.use_input(
                                     h,
@@ -1401,7 +1429,15 @@ impl Contract {
                                 Claim::UnusedResult(c.calls[&id].0.clone(), kind.clone()),
                                 *path,
                             );
-                            c.free.insert(id, (e.row, None, word));
+                            c.free.insert(
+                                id,
+                                FreeSign {
+                                    call: id,
+                                    row: e.row,
+                                    consumer: None,
+                                    word,
+                                },
+                            );
                         }
                         Build { .. } => c.unused(h, id)?,
                         _ => bail!("unrecognized unused value"),
@@ -1556,7 +1592,7 @@ impl Contract {
                 Borrow { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),
-                Save { .. } => bail!("result without an assignment"),
+                Save { .. } => bail!("result without a consumer"),
                 Call { result, .. } if !scalar(result) => bail!("result without a consumer"),
                 _ => {}
             }
@@ -1588,6 +1624,18 @@ impl Contract {
         }
         for col in &mut c.columns {
             col.changes.sort_by_key(|change| position(h, change));
+            // A name used in an earlier operand may be paid for only
+            // at its call. Verify emptiness in actual event order.
+            for (i, ch) in col.changes.iter().enumerate() {
+                if ch.after == Some(Access::Waiting) {
+                    let empty = if col.result() {
+                        i == 0
+                    } else {
+                        i > 0 && col.changes[i - 1].after == Some(Access::None)
+                    };
+                    ensure!(empty, "result needs an empty column");
+                }
+            }
         }
         Ok(c)
     }

@@ -404,7 +404,68 @@ fn accounting(
             assert!(gap(r, "r", 4) && !gap(r, "r", 5) && gap(r, "r", 7) && !gap(r, "r", 9));
             assert!(gap(r, "q", 15) && !gap(r, "q", 19) && !gap(r, "r", 19));
         }
-        "kept_value" => assert!(gap(r, "s", 5) && gap(r, "s", 13)),
+        "kept_value" => {
+            assert!(gap(r, "s", 5) && gap(r, "s", 13));
+            assert!(!gap(r, "x", 9) && !gap(r, "y", 9));
+        }
+        "which_calls" => {
+            use rustviz_lib::Notice::{IfArgument, IfWithReference, MatchWithReference};
+            assert_eq!(
+                rv.inventory()
+                    .iter()
+                    .filter_map(|f| f.notice.as_ref())
+                    .collect::<Vec<_>>(),
+                [&IfWithReference, &MatchWithReference, &IfArgument]
+            );
+            assert!(gap(r, "n", 6) && gap(r, "s", 22) && gap(r, "n", 22));
+        }
+        "take_a_choice" => {
+            assert!(!gap(r, "x", 9) && !gap(r, "y", 9) && !gap(r, "x", 13));
+        }
+        "two_arguments" => {
+            for var in ["x", "y", "u", "v"] {
+                assert!(!gap(r, var, 8));
+            }
+        }
+        "refill_argument" => {
+            assert!(!gap(r, "s", 7) && gap(r, "s", 8));
+            assert!(!gap(r, "s", 11) && !gap(r, "t", 11) && !gap(r, "u", 11));
+        }
+        "earlier_input" => {
+            assert!(!gap(r, "s", 6) && gap(r, "s", 7));
+            assert!(!gap(r, "s", 15) && gap(r, "s", 16));
+        }
+        "argument_then_drop" => {
+            assert!(gap(r, "b", 7) && !gap(r, "x", 7));
+            assert!(!gap(r, "y", 12));
+        }
+        "literal_input" => {
+            assert!(gap(r, "x", 11) && gap(r, "y", 11));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("This arm supplies an i32 to number."));
+        }
+        "one_row_arguments" => {
+            assert!(gap(r, "n", 9));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("This arm supplies a u8 to two."));
+        }
+        "maker_input" => {
+            assert!(!gap(r, "x", 10));
+        }
+        "return_argument" => {
+            assert!(gap(r, "s", 9) && !gap(r, "t", 9));
+        }
+        "nested_choice_arguments" => {
+            assert!(!gap(r, "x", 10) && !gap(r, "y", 10) && !gap(r, "z", 10));
+        }
+        "borrow_in_input" => {
+            assert!(gap(r, "r", 8) && !gap(r, "r", 12) && !gap(r, "x", 12));
+        }
+        "missing_book" => {
+            assert!(gap(r, "p", 9) && !gap(r, "p", 10) && gap(r, "q", 10));
+        }
         "last_on_a_leg" => {
             assert!(gap(r, "r", 5) && gap(r, "r", 7) && gap(r, "r", 8));
             assert!(rv
@@ -451,14 +512,14 @@ fn accounting(
             assert!(gap(r, "r", 17));
         }
         "in_an_argument" => {
-            use rustviz_lib::Notice::{IfArgument, MatchArgument};
+            use rustviz_lib::Notice::{IfWithReference, MatchWithReference};
             assert_eq!(rv.notes().len(), 2);
             assert_eq!(
                 rv.inventory()
                     .iter()
                     .filter_map(|f| f.notice.as_ref())
                     .collect::<Vec<_>>(),
-                [&IfArgument, &IfArgument, &MatchArgument]
+                [&IfWithReference, &IfWithReference, &MatchWithReference]
             );
             assert!(gap(r, "n", 15));
         }
@@ -940,9 +1001,74 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "which_calls",
+            include_str!("../../rustviz-plugin/steps/30/which_calls.rs"),
+            (4, 0, 3),
+        ),
+        (
+            "take_a_choice",
+            include_str!("../../rustviz-plugin/steps/30/take_a_choice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "two_arguments",
+            include_str!("../../rustviz-plugin/steps/30/two_arguments.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "refill_argument",
+            include_str!("../../rustviz-plugin/steps/30/refill_argument.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "earlier_input",
+            include_str!("../../rustviz-plugin/steps/30/earlier_input.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "argument_then_drop",
+            include_str!("../../rustviz-plugin/steps/30/argument_then_drop.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "literal_input",
+            include_str!("../../rustviz-plugin/steps/30/literal_input.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "return_argument",
+            include_str!("../../rustviz-plugin/steps/30/return_argument.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "maker_input",
+            include_str!("../../rustviz-plugin/steps/30/maker_input.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "borrow_in_input",
+            include_str!("../../rustviz-plugin/steps/30/borrow_in_input.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_row_arguments",
+            include_str!("../../rustviz-plugin/steps/30/one_row_arguments.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "nested_choice_arguments",
+            include_str!("../../rustviz-plugin/steps/30/nested_choice_arguments.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "missing_book",
+            include_str!("../../rustviz-plugin/steps/30/missing_book.rs"),
+            (2, 0, 0),
+        ),
+        (
             "kept_value",
             include_str!("../../rustviz-plugin/steps/29/kept_value.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "last_on_a_leg",

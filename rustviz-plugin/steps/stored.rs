@@ -75,7 +75,7 @@ fn the_first_write_by_assignment_also_waits() {
 }
 
 #[test]
-fn only_a_choice_on_the_assignment_path_gets_a_temporary_here() {
+fn each_saved_value_on_the_assignment_path_goes_to_one_write() {
     for (name, index, saves) in [
         ("change_in_arm", 1, &[1, 1, 0][..]),
         ("change_in_arm", 2, &[1, 1, 1]),
@@ -106,7 +106,7 @@ fn only_a_choice_on_the_assignment_path_gets_a_temporary_here() {
         [
             ("take", "Inside"),
             ("before", "Inside"),
-            ("in_call", "Outside"),
+            ("in_call", "Inside"),
             ("after", "Inside")
         ]
     );

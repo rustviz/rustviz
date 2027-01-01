@@ -463,6 +463,10 @@ pub enum Claim {
     },
     OldValue(String, Kind),
     AfterDrop(String),
+    SuppliesArgument {
+        call: String,
+        ty: Kind,
+    },
     Install {
         name: String,
         keyword: &'static str,
@@ -900,6 +904,7 @@ impl Claim {
                 format!("The old {noun} of {name} is dropped.")
             }
             AfterDrop(name) => format!("Then the result moves into {name}."),
+            SuppliesArgument { call, ty } => format!("This arm supplies {} to {call}.", ty.noun()),
             Install {
                 name,
                 keyword,
@@ -998,6 +1003,8 @@ pub enum Notice {
     Match,
     IfArgument,
     MatchArgument,
+    IfWithReference,
+    MatchWithReference,
     SecondReference,
     PatternBinding,
     PatternFields,
@@ -1019,6 +1026,12 @@ impl Notice {
             Self::Match => "each has a `match`",
             Self::IfArgument => "an `if` stands inside an argument",
             Self::MatchArgument => "a `match` stands inside an argument",
+            Self::IfWithReference => {
+                "an `if` supplies an argument to a call that takes a reference"
+            }
+            Self::MatchWithReference => {
+                "a `match` supplies an argument to a call that takes a reference"
+            }
             Self::SecondReference => "a reference can get its value from two places",
             Self::PatternBinding => "this version doesn’t show patterns that bind a name",
             Self::PatternFields => {
@@ -1306,6 +1319,13 @@ mod tests {
             (Move(x(), into_y()), "x moves into y."),
             (Move(x(), To::Caller), "x moves to the caller."),
             (
+                SuppliesArgument {
+                    call: "number".into(),
+                    ty: Kind::Value(Ground::I32),
+                },
+                "This arm supplies an i32 to number.",
+            ),
+            (
                 Result("choose".into(), Kind::STRING, into_y()),
                 "choose moves a String into y.",
             ),
@@ -1570,6 +1590,16 @@ mod tests {
                 Notice::MatchArgument,
                 "Not drawn, because a `match` stands inside an argument: `a`.",
                 "Not drawn, because a `match` stands inside an argument: `a`, `m::b`.",
+            ),
+            (
+                Notice::IfWithReference,
+                "Not drawn, because an `if` supplies an argument to a call that takes a reference: `a`.",
+                "Not drawn, because an `if` supplies an argument to a call that takes a reference: `a`, `m::b`.",
+            ),
+            (
+                Notice::MatchWithReference,
+                "Not drawn, because a `match` supplies an argument to a call that takes a reference: `a`.",
+                "Not drawn, because a `match` supplies an argument to a call that takes a reference: `a`, `m::b`.",
             ),
             (
                 Notice::SecondReference,

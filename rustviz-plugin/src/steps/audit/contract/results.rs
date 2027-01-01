@@ -132,13 +132,12 @@ pub(in crate::steps::audit) fn results(
     Ok(places.into_values().collect())
 }
 
-pub(super) fn find(places: &[ResultPlace], choice: Site) -> Result<&ResultPlace> {
+pub(super) fn find(places: &[ResultPlace], choice: Site) -> Option<&ResultPlace> {
     places
         .binary_search_by_key(&choice.start, |r| r.choice.start)
         .ok()
         .map(|i| &places[i])
         .filter(|r| r.choice == choice)
-        .context("save without installation")
 }
 
 impl ResultPlace {
@@ -176,52 +175,17 @@ impl ResultPlace {
         i: Id,
         seen: &mut BTreeSet<Id>,
     ) -> Result<()> {
-        let e = &h.events[i];
-        let Action::Save {
-            ref input,
-            ref result,
-            ..
-        } = e.action
-        else {
-            bail!("missing save")
-        };
-        let leaf = e.arm_value.context("which arm supplied this value?")?;
-        let col = &c.columns[self.slot];
-        let empty = if col.result() {
-            col.changes.is_empty()
-        } else {
-            col.changes
-                .last()
-                .is_some_and(|change| change.after == Some(Access::None))
-        };
+        let (kind, leaf, source) = supply(c, h, i, seen)?;
         ensure!(
-            self.kind == *result
-                && empty
-                && self.anchor.end <= leaf.start
-                && leaf.end <= self.choice.end,
+            self.kind == *kind && self.anchor.end <= leaf.start && leaf.end <= self.choice.end,
             "wrong saved value"
         );
-        if let Input::From(k) = *input {
-            ensure!(k < i && h.events[k].row == e.row, "wrong supplying row");
-            let (kind, source) = match &h.events[k].action {
-                Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
-                Action::Call { path, result, .. } => (result, *path),
-                _ => bail!("wrong supplier"),
-            };
-            ensure!(
-                kind == result && leaf.start <= source.start && source.end <= leaf.end,
-                "wrong supplier or type"
-            );
+        if let Some(k) = source {
             c.use_input(h, k, Destination::Saving(i, self), seen)?;
         } else {
-            ensure!(scalar(result), "missing whole operand");
-            if let Input::Computed(k) = *input {
-                let (ty, site) = Contract::calculated(h, k, i, seen)?;
-                ensure!(ty == *result && site == leaf, "wrong result of calculation");
-            }
             let word =
-                Sentence::event(i, Claim::Provides(result.clone()), leaf).to(Some(self.anchor));
-            c.columns[self.slot].add(i, e.row, word, Access::Waiting);
+                Sentence::event(i, Claim::Provides(kind.clone()), leaf).to(Some(self.anchor));
+            c.columns[self.slot].add(i, h.events[i].row, word, Access::Waiting);
         }
         Ok(())
     }
@@ -286,4 +250,115 @@ impl ResultPlace {
         );
         Ok(())
     }
+}
+
+// A Save has one of the terminal suppliers of 23. Check it before
+// deciding whether this visit owes an arrow or a scalar supply.
+fn supply<'h>(
+    c: &Contract,
+    h: &'h History,
+    i: Id,
+    seen: &mut BTreeSet<Id>,
+) -> Result<(&'h Kind, Site, Option<Id>)> {
+    let e = &h.events[i];
+    let Action::Save {
+        ref input,
+        ref result,
+        choice,
+    } = e.action
+    else {
+        bail!("missing save")
+    };
+    let leaf = e.arm_value.context("which arm supplied this value?")?;
+    ensure!(
+        !result.is_reference()
+            && result != &Kind::UNIT
+            && choice.start < leaf.start
+            && leaf.end <= choice.end,
+        "wrong result"
+    );
+    if let Input::From(k) = *input {
+        ensure!(k < i && h.events[k].row == e.row, "wrong supplying row");
+        let (kind, source) = match &h.events[k].action {
+            Action::Read { source, .. } => (&c.columns[source.slot].kind, source.token),
+            Action::Call { path, result, .. } => (result, *path),
+            _ => bail!("wrong supplier"),
+        };
+        ensure!(
+            kind == result && leaf.start <= source.start && source.end <= leaf.end,
+            "wrong supplier or type"
+        );
+        Ok((result, leaf, Some(k)))
+    } else {
+        ensure!(scalar(result), "missing whole operand");
+        if let Input::Computed(k) = *input {
+            let (ty, site) = Contract::calculated(h, k, i, seen)?;
+            ensure!(ty == *result && site == leaf, "wrong result of calculation");
+        }
+        Ok((result, leaf, None))
+    }
+}
+
+pub(super) fn argument(
+    c: &mut Contract,
+    h: &History,
+    i: Id,
+    call: Id,
+    seen: &mut BTreeSet<Id>,
+) -> Result<()> {
+    let Action::Save { choice, .. } = h.events[i].action else {
+        bail!("missing argument")
+    };
+    let turn = h
+        .turns
+        .iter()
+        .find(|t| t.fork.extent == choice)
+        .context("no choice for argument")?;
+    let (kind, leaf, source) = supply(c, h, i, seen)?;
+    let arm = turn.fork.arms[turn.arm]
+        .body
+        .context("no arm for argument")?;
+    ensure!(
+        turn.start <= i
+            && i < turn.end
+            && turn.end <= call
+            && seen.insert(i)
+            && arm.start <= leaf.start
+            && leaf.end <= arm.end
+            && c.calls[&call].1.end <= choice.start,
+        "misplaced argument"
+    );
+    if let Some(k) = source {
+        c.use_input(h, k, Destination::Argument(call), seen)?;
+        if matches!(h.events[k].action, Action::Read { .. }) {
+            let tr = c
+                .transfers
+                .get_mut(&k)
+                .context("missing argument transfer")?;
+            tr.sign = vec![tr.word.clone()];
+            return Ok(());
+        }
+        if !scalar(kind) {
+            // A forwarded whole result was paid by the inner call.
+            return Ok(());
+        }
+    }
+    let (name, path) = &c.calls[&call];
+    let word = Sentence::event(
+        i,
+        Claim::SuppliesArgument {
+            call: name.clone(),
+            ty: kind.clone(),
+        },
+        leaf,
+    )
+    .to(Some(*path));
+    let sign = FreeSign {
+        call,
+        row: h.events[i].row,
+        consumer: None,
+        word,
+    };
+    ensure!(c.free.insert(i, sign).is_none(), "reused argument sign");
+    Ok(())
 }

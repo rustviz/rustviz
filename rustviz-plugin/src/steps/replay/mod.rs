@@ -103,6 +103,13 @@ struct Installation {
     value: Id,
 }
 
+struct Argument {
+    turn: usize,
+    point: mir::Location,
+    call: Site,
+    index: usize,
+}
+
 struct Replacement {
     slot: Slot,
     value: Id,
@@ -138,6 +145,8 @@ struct Machine<'a, 'tcx> {
     /// From a chosen supplier to the common assignment only scope
     /// closes and drops can intervene.
     install: Option<Installation>,
+    // An earlier argument survives evaluation of all later ones.
+    arguments: BTreeMap<Id, Argument>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
 }
@@ -264,7 +273,13 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(Some(leaf))
     }
 
-    fn save(&mut self, stage: outline::Stage, value: Value, span: Span) -> Check<Value> {
+    fn save(
+        &mut self,
+        dst: Local,
+        stage: outline::Stage,
+        value: Value,
+        span: Span,
+    ) -> Check<Value> {
         let turn = self
             .open
             .iter()
@@ -278,7 +293,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             Input::Constant => token(self.file, span, false)?.first,
             _ => value.row.ok_or(Error::Operand)?,
         };
-        let result = self.outline.vars[stage.target.slot].kind.clone();
+        let result = lowered::classify(self.tcx, self.body.local_decls[dst].ty, span)
+            .map_err(|_| Error::Operand)?;
+        if result.is_reference() || result == Kind::UNIT || self.install.is_some() {
+            return Err(Error::Destination);
+        }
         let saved = self.record(
             stage.supply.point,
             row,
@@ -289,17 +308,33 @@ impl<'tcx> Machine<'_, 'tcx> {
             },
         );
         self.events[saved].arm_value = Some(leaf);
-        if self
-            .install
-            .replace(Installation {
-                turn,
-                place: stage.target,
-                point: stage.install,
-                value: saved,
-            })
-            .is_some()
-        {
-            return Err(Error::Destination);
+        let point = stage.consume;
+        match stage.receiver {
+            outline::Receiver::Assignment(place) => {
+                self.install = Some(Installation {
+                    turn,
+                    place,
+                    point,
+                    value: saved,
+                })
+            }
+            outline::Receiver::Argument { call, index } => {
+                if self
+                    .arguments
+                    .insert(
+                        saved,
+                        Argument {
+                            turn,
+                            point,
+                            call,
+                            index,
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err(Error::Operand);
+                }
+            }
         }
         Ok(Value {
             input: Input::From(saved),
@@ -368,7 +403,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.last_store = Some((target.token, row));
         } else {
             let value = match self.outline.stages.remove(&dst) {
-                Some(stage) => self.save(stage, value, span)?,
+                Some(stage) => self.save(dst, stage, value, span)?,
                 None => value,
             };
             if self.scratch[dst.index()].replace(value).is_some() {
@@ -874,8 +909,20 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let part = call.point;
                     let mut inputs = Vec::new();
                     let mut row = path.first.max(call.wait);
-                    for arg in args.iter() {
+                    for (index, arg) in args.iter().enumerate() {
                         let v = self.operand(&arg.node, arg.span)?;
+                        if let Input::From(k) = v.input {
+                            if matches!(self.events[k].action, Save { .. }) {
+                                let a = self.arguments.remove(&k).ok_or(Error::Operand)?;
+                                if self.open.contains(&a.turn)
+                                    || a.call != path
+                                    || a.index != index
+                                    || self.path.last() != Some(&a.point)
+                                {
+                                    return Err(Error::Operand);
+                                }
+                            }
+                        }
                         if let Some(at) = v.row {
                             row = row.max(at);
                         }
@@ -925,6 +972,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             || !self.outline.stores.is_empty()
             || !self.outline.stages.is_empty()
             || self.install.is_some()
+            || !self.arguments.is_empty()
             || !self.outline.builds.is_empty()
             || !self.outline.calculations.is_empty()
             || !self.outline.calls.is_empty()
@@ -1089,6 +1137,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             retained,
             replacement: None,
             install: None,
+            arguments: BTreeMap::new(),
             last_store: None,
             events: Vec::new(),
             parts: Vec::new(),

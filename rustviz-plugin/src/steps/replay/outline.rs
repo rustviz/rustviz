@@ -60,11 +60,16 @@ pub(super) struct Store {
     pub receipt: Receipt,
 }
 
+pub(super) enum Receiver {
+    Assignment(Place),
+    Argument { call: Site, index: usize },
+}
+
 pub(super) struct Stage {
-    pub target: Place,
+    pub receiver: Receiver,
     pub choice: Site,
     pub supply: Receipt,
-    pub install: rustc_middle::mir::Location,
+    pub consume: rustc_middle::mir::Location,
 }
 
 pub(super) struct Call {
@@ -756,6 +761,7 @@ impl Outline {
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
+        let mut arguments = vec![];
         let mut vectors = program
             .vectors
             .calls
@@ -821,7 +827,21 @@ impl Outline {
                 _ => return Err(Error::Operand),
             };
             let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
-            for arg in args {
+            let path = token(file, callee, true)?;
+            for (index, arg) in args.iter().enumerate() {
+                if route.selected.contains_key(&arg.hir_id) {
+                    if !matches!(e.kind, E::Call(..))
+                        || args.iter().any(|a| types.expr_ty_adjusted(a).is_ref())
+                    {
+                        return Err(Error::Operand);
+                    }
+                    arguments.push(Argument {
+                        call: path,
+                        index,
+                        choice: site(file, arg.span)?,
+                        supply: receipt(file, &route, arg, false, None)?,
+                    });
+                }
                 if let E::Block(b, _) = arg.kind {
                     if arg.span.from_expansion() {
                         continue;
@@ -829,7 +849,6 @@ impl Outline {
                     wait = wait.max(site(file, b.span)?.last);
                 }
             }
-            let path = token(file, callee, true)?;
             let outer = site(file, e.span)?;
             let (point, finish) = (outer.end, outer.last);
             if calls
@@ -879,7 +898,7 @@ impl Outline {
             vars,
             borrows,
             stores: stores.into(),
-            stages: stages(file, b, &slot, choices)?,
+            stages: stages(file, b, &slot, choices, arguments)?,
             slot,
             calculations: calculations.into(),
             calls,
@@ -900,7 +919,14 @@ struct Assignment {
     supply: Receipt,
 }
 
-// Work backwards from the actual installing move. A replacing store
+struct Argument {
+    call: Site,
+    index: usize,
+    choice: Site,
+    supply: Receipt,
+}
+
+// Work backwards from the actual consuming move. A replacing store
 // has the span of just the left side. The cleanup copy of the
 // store is never an alternative on the normal graph.
 fn stages(
@@ -908,10 +934,11 @@ fn stages(
     b: &Body<'_>,
     slots: &[Option<Slot>],
     choices: Vec<Assignment>,
+    arguments: Vec<Argument>,
 ) -> Check<BTreeMap<Local, Stage>> {
-    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind};
+    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind, TerminatorKind};
     let mut stages = BTreeMap::new();
-    if choices.is_empty() {
+    if choices.is_empty() && arguments.is_empty() {
         return Ok(stages);
     }
     let mut sites = BTreeMap::new();
@@ -920,6 +947,12 @@ fn stages(
         let key = (assignment.local, s.start, s.end);
         if sites.insert(key, assignment).is_some() {
             return Err(Error::Destination);
+        }
+    }
+    let mut by_call = BTreeMap::new();
+    for a in &arguments {
+        if by_call.insert((a.call.start, a.index), a).is_some() {
+            return Err(Error::Operand);
         }
     }
     let mut seen = std::collections::BTreeSet::new();
@@ -955,10 +988,10 @@ fn stages(
                 return Err(Error::Destination);
             }
             let stage = Stage {
-                target: a.target,
+                receiver: Receiver::Assignment(a.target),
                 choice: a.choice,
                 supply: a.supply,
-                install: Location {
+                consume: Location {
                     block,
                     statement_index,
                 },
@@ -967,8 +1000,48 @@ fn stages(
                 return Err(Error::Destination);
             }
         }
+
+        // The same call can receive several selected values. Require
+        // the exact operand position as well as the call token.
+        if !by_call.is_empty() {
+            let TerminatorKind::Call {
+                func: Operand::Constant(callee),
+                args,
+                ..
+            } = &data.terminator().kind
+            else {
+                continue;
+            };
+            let call = token(file, callee.span, true)?;
+            for (index, arg) in args.iter().enumerate() {
+                let Some(a) = by_call.get(&(call.start, index)) else {
+                    continue;
+                };
+                let Operand::Move(p) = arg.node else {
+                    return Err(Error::Operand);
+                };
+                let src = p.as_local().ok_or(Error::Operand)?;
+                if a.call != call
+                    || site(file, arg.span)? != a.choice
+                    || slots[src.index()].is_some()
+                    || src == rustc_middle::mir::RETURN_PLACE
+                    || !seen.insert(a.choice.start)
+                {
+                    return Err(Error::Operand);
+                }
+                let stage = Stage {
+                    receiver: Receiver::Argument { call, index },
+                    choice: a.choice,
+                    supply: a.supply,
+                    consume: b.terminator_loc(block),
+                };
+                if stages.insert(src, stage).is_some() {
+                    return Err(Error::Operand);
+                }
+            }
+        }
     }
-    if stages.len() != choices.len() {
+    if stages.len() != choices.len() + arguments.len() {
         return Err(Error::Destination);
     }
     Ok(stages)

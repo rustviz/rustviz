@@ -967,6 +967,16 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(tail.contains("match") && tail.contains('('));
                     Some(Notice::MatchArgument)
                 }
+                Some(Notice::IfWithReference) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(tail.contains("if") && tail.contains('('));
+                    Some(Notice::IfWithReference)
+                }
+                Some(Notice::MatchWithReference) => {
+                    let tail = &normalized[f.heading.end..];
+                    assert!(tail.contains("match") && tail.contains('('));
+                    Some(Notice::MatchWithReference)
+                }
                 Some(Notice::SecondReference) => {
                     let tail = &normalized[f.heading.end..];
                     assert!(tail.contains('=') || tail.contains("if") || tail.contains("match"));
@@ -1018,6 +1028,12 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Match => "each has a `match`",
             Notice::IfArgument => "an `if` stands inside an argument",
             Notice::MatchArgument => "a `match` stands inside an argument",
+            Notice::IfWithReference => {
+                "an `if` supplies an argument to a call that takes a reference"
+            }
+            Notice::MatchWithReference => {
+                "a `match` supplies an argument to a call that takes a reference"
+            }
             Notice::SecondReference => "a reference can get its value from two places",
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::PatternFields => {

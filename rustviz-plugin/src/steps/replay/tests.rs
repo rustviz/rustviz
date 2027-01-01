@@ -1051,3 +1051,92 @@ fn a_common_assignment_must_consume_the_value_saved_in_its_own_arm() {
         }
     });
 }
+
+#[test]
+fn a_pair_with_equal_literals_still_consumes_two_distinct_choices() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("30/one_row_arguments", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "equal")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        for change in 0..4 {
+            let mut paths = values::evaluate(&f).unwrap();
+            assert_eq!(check(tcx, &file, def, &f, &paths, &p).unwrap().len(), 4);
+            let h = paths.values_mut().next().unwrap();
+            let first = h.turns[0].end - 1;
+            let second = h.turns[1].end - 1;
+            assert_ne!(h.events[first].arm_value, h.events[second].arm_value);
+            let Call { args, .. } = &mut h.events[second + 1].action else {
+                panic!()
+            };
+            assert_eq!(args, [Input::From(first), Input::From(second)].as_slice());
+            match change {
+                0 => args.swap(0, 1),
+                1 => args[1] = Input::From(first),
+                2 => h.events[first].arm_value = h.events[second].arm_value,
+                _ => h.events.swap(first, second),
+            }
+            assert!(matches!(
+                check(tcx, &file, def, &f, &paths, &p),
+                Err(Error::Different { .. })
+            ));
+        }
+    });
+}
+
+#[test]
+fn the_compiler_reader_checks_the_move_and_the_position_of_each_argument() {
+    use crate::steps::compiler_test::with_compiler;
+    with_compiler("30/one_row_arguments", |tcx| {
+        let file = File::select(tcx, None).unwrap();
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "equal")
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = runtime::Runtime::new(tcx, &facts.body).unwrap();
+        for edit in 0..5 {
+            let mut body = facts.body.clone();
+            let args = body
+                .basic_blocks
+                .as_mut_preserves_cfg()
+                .iter_mut()
+                .find_map(|bb| match &mut bb.terminator_mut().kind {
+                    T::Call { args, .. } if args.len() == 2 => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            match edit {
+                0 => {}
+                1 => args.swap(0, 1),
+                2 => {
+                    let (a, b) = args.split_at_mut(1);
+                    std::mem::swap(&mut a[0].node, &mut b[0].node);
+                }
+                3 => args[1].node = args[0].node.clone(),
+                _ => {
+                    let Operand::Move(p) = args[0].node else {
+                        panic!()
+                    };
+                    args[0].node = Operand::Copy(p);
+                }
+            }
+            for path in program.normal.iter() {
+                let mut m =
+                    Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
+                m.body = &body;
+                let observed =
+                    Outline::read(tcx, &file, def, &body, &program, &path.via).and_then(|o| {
+                        m.outline = o;
+                        m.trace()
+                    });
+                assert_eq!(observed.is_ok(), edit == 0, "edit {edit}");
+            }
+        }
+    });
+}

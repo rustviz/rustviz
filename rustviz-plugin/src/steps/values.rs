@@ -210,18 +210,24 @@ impl Frame<'_> {
                 return Ok(e.site.last);
             }
         }
-        let rhs = if let Form::Choose { test, arms } = &e.form {
+        let rhs = self.operand(e)?;
+        Ok(self.install(target, rhs))
+    }
+
+    // An immediate choice fills the operand before closing the arm.
+    // Its consumer can be an assignment or a later call.
+    fn operand(&mut self, e: &Expr) -> Check<Pending> {
+        if let Form::Choose { test, arms } = &e.form {
             self.branch(
                 e,
                 test,
                 arms,
                 Delivery::direct(Destination::Temporary(e.site)),
             )?
-            .ok_or(Error::MissingResult)?
+            .ok_or(Error::MissingResult)
         } else {
-            self.eval(e)?
-        };
-        Ok(self.install(target, rhs))
+            self.eval(e)
+        }
     }
 
     // Each operand is consumed exactly once. Ordinary literals do
@@ -424,7 +430,7 @@ impl Frame<'_> {
                     inputs.push(Input::Constant);
                 }
                 for arg in args {
-                    let value = self.eval(arg)?;
+                    let value = self.operand(arg)?;
                     if let Some(last) = value.row {
                         row = row.max(last);
                     }

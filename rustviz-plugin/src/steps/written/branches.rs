@@ -229,11 +229,9 @@ impl Cost {
 }
 
 // A result position passes the same destination to every tail.
-// For assignment this is a temporary. Computations, tests and
-// saved call inputs remain straight.
-// Every named reference has one incoming address or is copied
-// from another such name. Every saved argument is consumed before
-// the next choice or enclosing join.
+// For an assignment or argument this is a temporary. Computations
+// and tests remain straight. A call holding a reference in its list
+// of arguments cannot enclose a choice during their evaluation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Position {
     Operand,
@@ -296,20 +294,40 @@ fn expression(
         }
         _ if e.ty.is_reference() => Err(Branch),
         Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err(Branch),
-        Form::Calculate { args, .. } | Form::Call { args, .. } => {
-            let at = if matches!(e.form, Form::Call { .. }) {
-                Position::Argument
-            } else {
-                position.operand()
-            };
+        Form::Call { args, .. } => {
+            // An earlier argument can wait through a later choice.
+            // On this step no saved address crosses that choice.
+            let borrowed = args.iter().any(|a| a.ty.is_reference());
+            let mut cost = Cost::ONE;
             for arg in args {
-                expression(arg, at, bindings)?;
+                let at = match &arg.form {
+                    Form::Choose { arms, .. } if borrowed => {
+                        return Err(match arms[0].label {
+                            Label::Case { .. } => MatchWithReference,
+                            _ => IfWithReference,
+                        })
+                    }
+                    Form::Choose { .. }
+                        if matches!(position, Position::Result | Position::Unit)
+                            && arg.ty != Kind::UNIT =>
+                    {
+                        Position::Result
+                    }
+                    _ => Position::Argument,
+                };
+                cost.then(expression(arg, at, bindings)?);
+            }
+            Ok(cost)
+        }
+        Form::Calculate { args, .. } => {
+            for arg in args {
+                expression(arg, position.operand(), bindings)?;
             }
             Ok(Cost::ONE)
         }
         Form::Assign { value, .. }
             if position == Position::Unit
-                && matches!(value.form, Form::Choose { .. })
+                && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
                 && !value.ty.is_reference()
                 && value.ty != Kind::UNIT =>
         {

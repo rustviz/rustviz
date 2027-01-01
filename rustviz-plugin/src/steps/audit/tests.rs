@@ -1674,8 +1674,13 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("29/in_an_argument", 0, Reason::PatternFields),
         ("29/with_a_field", 3, Reason::PatternFields),
         ("29/in_an_argument", 0, Reason::MatchArgument),
+        ("29/in_an_argument", 0, Reason::MatchWithReference),
+        ("29/in_an_argument", 0, Reason::IfArgument),
+        ("29/in_an_argument", 2, Reason::MatchArgument),
         ("29/in_an_argument", 2, Reason::SecondReference),
         ("29/two_places", 1, Reason::IfArgument),
+        ("30/which_calls", 4, Reason::MatchArgument),
+        ("30/which_calls", 5, Reason::IfWithReference),
         ("29/after_the_block", 2, Reason::SecondReference),
     ] {
         with_compiler(source, |tcx| {
@@ -1816,6 +1821,60 @@ fn an_empty_name_on_entry_needs_an_inner_write_to_explain_a_separate_column() {
             p.timeline_panel.replace_range(range, &altered);
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(&file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn equal_values_on_one_row_cannot_pay_for_each_others_transfers() {
+    with_compiler("30/one_row_arguments", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let p = draft();
+        assert!(p.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, p).unwrap();
+        for row in ["5", "9"] {
+            for change in 0..5 {
+                let mut p = draft();
+                let text = &mut p.timeline_panel;
+                let doc = Document::parse(text).unwrap();
+                let signs = doc
+                    .descendants()
+                    .filter(|n| {
+                        n.attribute("data-rv-kind") == Some("fn")
+                            && n.attribute("data-rv-line") == Some(row)
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(signs.len(), 4);
+                let range = |i: usize| match change {
+                    0 => signs[i].range(),
+                    1 => signs[i].attribute_node("data-rv-details").unwrap().range(),
+                    2 => signs[i].attribute_node("data-rv-ways").unwrap().range(),
+                    3 => {
+                        signs[i].first_child().unwrap().range().start
+                            ..signs[i].last_child().unwrap().range().end
+                    }
+                    _ => signs[i]
+                        .attribute_node("data-tooltip-text")
+                        .unwrap()
+                        .range(),
+                };
+                let old = range(0);
+                let other = match change {
+                    0 => String::new(),
+                    4 => "data-tooltip-text=\"two\"".into(),
+                    _ => text[range(2)].to_owned(),
+                };
+                assert_ne!(&text[old.clone()], other);
+                text.replace_range(old, &other);
+                Document::parse(text).unwrap();
+                assert!(
+                    publish(&file, &records, p).is_err(),
+                    "{row} change {change}"
+                );
+            }
         }
     });
 }

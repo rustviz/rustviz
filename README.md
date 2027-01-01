@@ -380,6 +380,13 @@ In [add_size](rustviz-plugin/steps/29/until_its_turn.rs) follow
 the first arrow on L7. Why can `push` reserve a mutable borrow
 even though `size` still needs `r`?
 
+[A choice can supply an argument](rustviz-plugin/steps/30-arguments.md).
+In [either](rustviz-plugin/steps/30/take_a_choice.rs) both arrows
+go to `take`. At the transfer the value leaves its name. The call
+waits for the arm to close and for any further arguments.
+In [refill](rustviz-plugin/steps/30/refill_argument.rs) can the old
+String in `s` still be there when `s` gets `u`?
+
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

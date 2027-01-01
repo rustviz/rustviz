@@ -263,7 +263,7 @@ pub(super) enum Action {
         fields: Vec<Contribution>,
         result: Kind,
     },
-    /// The destination of a choice on the right of an assignment.
+    /// The destination of a choice supplying an assignment or argument.
     /// Its value is ready before the arm closes. Its consumer must wait.
     Save {
         choice: Site,

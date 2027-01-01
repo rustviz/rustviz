@@ -2615,8 +2615,8 @@ fn omitted_choices_name_the_missing_form_and_only_its_functions() {
     assert_eq!(
         p["notes"],
         json!([
-            "Not drawn, because an `if` stands inside an argument: `waiting`, `choose`.",
-            "Not drawn, because a `match` stands inside an argument: `number`."
+            "Not drawn, because an `if` supplies an argument to a call that takes a reference: `waiting`, `choose`.",
+            "Not drawn, because a `match` supplies an argument to a call that takes a reference: `number`."
         ])
     );
     let p = draw("29/two_places");
@@ -2812,4 +2812,61 @@ fn the_notice_distinguishes_a_field_pattern_from_a_binding() {
         "Not drawn, because this version doesn’t show patterns with fields, such as `Some(_)`: `some`, `choose`."
     ]));
     assert_eq!(p["inventory"][1]["drawn"], true);
+}
+
+#[test]
+fn four_operands_for_the_same_call_on_one_row_keep_their_own_support() {
+    let p = draw("30/one_row_arguments");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, word) in [
+        ("5", "This arm supplies a u8 to two."),
+        ("9", "n is copied into two."),
+    ] {
+        let signs = marks(&doc, "fn")
+            .filter(|&n| at(n, row, "two"))
+            .collect::<Vec<_>>();
+        assert_eq!(signs.len(), 4);
+        let mut sites = BTreeSet::new();
+        let mut calls = BTreeSet::new();
+        for (s, ways) in signs.iter().zip(["3", "c", "5", "a"]) {
+            assert_eq!(s.attribute("data-rv-ways"), Some(ways));
+            assert_eq!(s.attribute("data-tooltip-text"), Some(word));
+            let d = details(*s);
+            assert_eq!(d["pieces"].as_array().unwrap().len(), 2);
+            calls.insert(d["pieces"][1].to_string());
+            assert!(sites.insert(d["pieces"][0].to_string()));
+        }
+        assert_eq!(calls.len(), 1);
+    }
+    assert_eq!(marks(&doc, "temporary").count(), 0);
+}
+
+#[test]
+fn chosen_arguments_link_both_the_use_and_the_callee() {
+    let p = draw("30/take_a_choice");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, name, ways) in [("6", "x", "1"), ("8", "y", "2")] {
+        let sign = marks(&doc, "fn").find(|&n| at(n, row, "take")).unwrap();
+        let arrow = marks(&doc, "arrow").find(|&n| at(n, row, name)).unwrap();
+        assert_eq!(details(sign), details(arrow));
+        assert_eq!(sign.attribute("data-rv-ways"), Some(ways));
+        assert_eq!(details(sign)["pieces"][1], json!([[5, 4, 8]]));
+    }
+    assert_eq!(marks(&doc, "temporary").count(), 0);
+}
+
+#[test]
+fn a_waiting_argument_does_not_occupy_its_previous_name() {
+    let p = draw("30/refill_argument");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let write = marks(&doc, "dot").find(|&n| at(n, "8", "s")).unwrap();
+    assert_eq!(write.attribute("data-rv-ways"), Some("3"));
+    assert_eq!(write.attribute("data-rv-drop-ways"), Some("2"));
+    let p = draw("30/earlier_input");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "temporary").count(), 0);
+    assert!(doc
+        .descendants()
+        .any(|n| n.attribute("data-rv-state") == Some("result")
+            && n.attribute("data-rv-label") == Some("s")));
 }
