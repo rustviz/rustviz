@@ -1,0 +1,43 @@
+# Twenty small programs
+
+Each file in [83](83/) is a complete program. I wrote the set
+before compiling any of it. There are four examples with numbers,
+four with text, four with owned Strings, four with a data type and
+four with a task involving more than one step. I count a program
+as drawn if **every** function in it has a drawing. For the other
+programs record what stops the page and distinguish an explicit
+domain boundary from a failed check of an admitted function.
+The same file can contain more than one obstruction. Keep the
+program unchanged, even when a small edit would make it draw.
+
+## Expectations on 6ecdd9f44
+
+I expect nightly-2026-05-01 in edition 2024 to accept all twenty.
+The table says what I expect from RustViz before the temporary
+receiver work. Predictions are for the whole file.
+
+| Program | Prediction and reason |
+| --- | --- |
+| [ticket_price](83/ticket_price.rs) | Draw. Two Boolean conditions give the three prices. |
+| [six_or_five](83/six_or_five.rs) | Draw. Integer remainders have an ordinary check. |
+| [two_scores](83/two_scores.rs) | Draw. The saved test and the last calculation are values. |
+| [water](83/water.rs) | Draw. Comparisons of primitive floats and a nested test. |
+| [book_loan](83/book_loan.rs) | Draw. A move on the last way only. |
+| [username](83/username.rs) | Outside. Equality on text calls a trait method. |
+| [answer](83/answer.rs) | Outside. The returned slice and comparisons on text are beyond this class. |
+| [letter](83/letter.rs) | Draw. Primitive character comparisons. |
+| [checkout](83/checkout.rs) | Draw. Last use of the borrow differs by way. |
+| [save_draft](83/save_draft.rs) | Draw. All paths refill draft before printing. |
+| [menu](83/menu.rs) | Outside. Borrowing a String as a str for push_str needs a coercion. |
+| [spare_label](83/spare_label.rs) | Outside until 81. The temporary receiver has no name. |
+| [page_number](83/page_number.rs) | Outside. The pattern introduces page. |
+| [reading_list](83/reading_list.rs) | Outside. Nonempty vector literal, then indexing. |
+| [garden](83/garden.rs) | Outside. Accesses to individual fields. |
+| [train](83/train.rs) | Draw. Three match arms times the ways through the ifs, within 64. |
+| [shopping](83/shopping.rs) | Outside. Loop, including moving the collection into it. |
+| [word_game](83/word_game.rs) | Outside. Early return, slices and text comparison. |
+| [first_place](83/first_place.rs) | Draw. Use the same initialized slot after different suppliers. |
+| [stamp](83/stamp.rs) | Draw. Shared looks and later mutable method on a mutable parameter. |
+
+These are particular classroom examples. Their frequencies
+cannot predict frequencies in other courses or submissions.
