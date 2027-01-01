@@ -9,6 +9,7 @@ mod choices;
 mod grouping;
 mod inside;
 mod key;
+mod notices;
 mod stops;
 
 fn draw(example: &str) -> Value {
@@ -1808,7 +1809,7 @@ fn whole_values_keep_their_borrows_and_raw_names() {
 }
 
 #[test]
-fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
+fn a_specific_reason_needs_a_source_obstruction() {
     let page = draw("15/notices");
     let inventory = page["inventory"].as_array().unwrap();
     assert_eq!(
@@ -1822,7 +1823,8 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because RustViz doesn't cover everything used here yet: `pattern`, `repeat`.",
+            "Not drawn, because RustViz doesn't cover everything used here yet: `repeat`.",
+            "Not drawn, because a `let` statement uses a destructuring pattern: `pattern`.",
             "Not drawn, because this version doesn’t show patterns that bind a name: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])

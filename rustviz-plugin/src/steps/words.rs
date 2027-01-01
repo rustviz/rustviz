@@ -1284,8 +1284,22 @@ pub fn number(n: usize) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Notice {
     Outside,
-    If,
-    Match,
+    EarlyReturn,
+    Loop,
+    Generic,
+    NamedLifetime,
+    Destructure,
+    And,
+    Or,
+    IfWildcard,
+    Guard,
+    PatternOr,
+    PatternRange,
+    PatternConstant,
+    CoveredArm,
+    WildSubject,
+    WildValue,
+    SingleCase,
     IfArgument,
     MatchArgument,
     IfWithReference,
@@ -1312,10 +1326,26 @@ impl Notice {
         let one = names.len() == 1;
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
-            Self::If if one => "it has an `if`",
-            Self::If => "each has an `if`",
-            Self::Match if one => "it has a `match`",
-            Self::Match => "each has a `match`",
+            Self::EarlyReturn => "this version shows `return` only at the end of the function",
+            Self::Loop => "this version doesn’t show loops",
+            Self::Generic => "this version doesn’t show generic functions",
+            Self::NamedLifetime => "this version doesn’t show named lifetime parameters",
+            Self::Destructure => "a `let` statement uses a destructuring pattern",
+            Self::And => "this version doesn’t show `&&`",
+            Self::Or => "this version doesn’t show `||`",
+            Self::IfWildcard => "this version doesn’t show `if let _`",
+            Self::Guard => "a `match` arm has a guard",
+            Self::PatternOr => "a pattern uses `|`",
+            Self::PatternRange => "a pattern uses a range",
+            Self::PatternConstant => "a pattern names a constant",
+            Self::CoveredArm => "a `match` arm is unreachable because of earlier patterns",
+            Self::WildSubject => "this version shows a lone `_` arm only when matching a variable",
+            Self::WildValue => {
+                "this version shows a lone `_` arm only when the `match` has type `()`"
+            }
+            Self::SingleCase => {
+                "this version doesn’t show a single `match` arm with a pattern other than `_`"
+            }
             Self::IfArgument => "an `if` stands inside an argument",
             Self::MatchArgument => "a `match` stands inside an argument",
             Self::IfWithReference => {
@@ -1899,14 +1929,14 @@ mod tests {
                 "Not drawn, because RustViz doesn't cover everything used here yet: `a`, `m::b`.",
             ),
             (
-                Notice::If,
-                "Not drawn, because it has an `if`: `a`.",
-                "Not drawn, because each has an `if`: `a`, `m::b`.",
+                Notice::Guard,
+                "Not drawn, because a `match` arm has a guard: `a`.",
+                "Not drawn, because a `match` arm has a guard: `a`, `m::b`.",
             ),
             (
-                Notice::Match,
-                "Not drawn, because it has a `match`: `a`.",
-                "Not drawn, because each has a `match`: `a`, `m::b`.",
+                Notice::And,
+                "Not drawn, because this version doesn’t show `&&`: `a`.",
+                "Not drawn, because this version doesn’t show `&&`: `a`, `m::b`.",
             ),
             (
                 Notice::IfArgument,

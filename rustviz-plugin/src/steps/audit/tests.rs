@@ -1035,16 +1035,15 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
-        // pattern really has an if. The reader stopped at its binding.
+        // The if is real. Its condition contains no &&.
         let e = p
             .inventory
             .iter_mut()
             .find(|e| e.name == "pattern")
             .unwrap();
-        assert_eq!(e.notice, Some(Notice::Outside));
-        e.notice = Some(Notice::If);
-        p.notes[0] = Notice::Outside.say(&["repeat".into()]);
-        p.notes.insert(1, Notice::If.say(&["pattern".into()]));
+        assert_eq!(e.notice, Some(Notice::Destructure));
+        e.notice = Some(Notice::And);
+        p.notes[1] = Notice::And.say(&["pattern".into()]);
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
@@ -3567,3 +3566,59 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
 }
 
 mod paths;
+
+#[test]
+fn a_true_obstacle_belongs_to_one_occurrence() {
+    use crate::steps::{Obstacle, Reason};
+    with_compiler("48/early", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let i = records.iter().position(|r| r.name == "twice").unwrap();
+        let actual = records[i].obstacle.unwrap();
+        let [here, there]: [Site; 2] = file
+            .text
+            .match_indices("&&")
+            .map(|(j, s)| file.range(j, j + s.len()).unwrap())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert_eq!(
+            actual,
+            Obstacle {
+                kind: Notice::And,
+                site: here
+            }
+        );
+        let mut p = page::render(&file, &records);
+        p.inventory[i].notice_site = Some(there);
+        assert!(publish(tcx, &file, &records, p).is_err());
+        // Even agreeing inventory, note and checked record, with a
+        // deliberately uninformative first membership failure.
+        records[i].written.as_mut().err().unwrap().reason = Reason::Expression;
+        for bad in [
+            None,
+            Some(Obstacle {
+                site: there,
+                ..actual
+            }),
+            Some(Obstacle {
+                kind: Notice::Or,
+                ..actual
+            }),
+            records[i - 1].obstacle,
+            Some(Obstacle {
+                site: records[i].heading,
+                ..actual
+            }),
+        ] {
+            records[i].obstacle = bad;
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong obstacle"),
+                "{bad:?} {err:#}"
+            );
+        }
+        records[i].obstacle = Some(actual);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+    });
+}

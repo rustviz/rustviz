@@ -1402,6 +1402,19 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
         assert!(prev.is_none_or(|p| p < order));
         prev = Some(order);
         r.bodies += 1;
+        if let Some(s) = &f.notice_site {
+            assert!(matches!(f.decision, Decision::Outside));
+            assert!(s.start >= f.heading.start && s.start < s.end);
+            assert!(normalized.get(s.start..s.end).is_some());
+            let line = |i| {
+                normalized.as_bytes()[..i]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count()
+                    + 1
+            };
+            assert_eq!((s.first, s.last), (line(s.start), line(s.end - 1)));
+        }
         let expected = match &f.decision {
             Decision::Inside => {
                 let group = groups.next().expect("missing drawn function");
@@ -1433,13 +1446,26 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 })
             }
             Decision::Outside => match f.notice {
-                Some(Notice::If) => {
-                    assert!(normalized[f.heading.end..].contains("if"));
-                    Some(Notice::If)
-                }
-                Some(Notice::Match) => {
-                    assert!(normalized[f.heading.end..].contains("match"));
-                    Some(Notice::Match)
+                Some(
+                    kind @ (Notice::EarlyReturn
+                    | Notice::Loop
+                    | Notice::Generic
+                    | Notice::NamedLifetime
+                    | Notice::Destructure
+                    | Notice::And
+                    | Notice::Or
+                    | Notice::IfWildcard
+                    | Notice::Guard
+                    | Notice::PatternOr
+                    | Notice::PatternRange
+                    | Notice::PatternConstant
+                    | Notice::CoveredArm
+                    | Notice::WildSubject
+                    | Notice::WildValue
+                    | Notice::SingleCase),
+                ) => {
+                    assert!(f.notice_site.is_some());
+                    Some(kind)
                 }
                 Some(Notice::IfArgument) => {
                     let tail = &normalized[f.heading.end..];
@@ -1522,10 +1548,28 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
             Notice::Outside => "RustViz doesn't cover everything used here yet",
-            Notice::If if names.len() == 1 => "it has an `if`",
-            Notice::If => "each has an `if`",
-            Notice::Match if names.len() == 1 => "it has a `match`",
-            Notice::Match => "each has a `match`",
+            Notice::EarlyReturn => "this version shows `return` only at the end of the function",
+            Notice::Loop => "this version doesn’t show loops",
+            Notice::Generic => "this version doesn’t show generic functions",
+            Notice::NamedLifetime => "this version doesn’t show named lifetime parameters",
+            Notice::Destructure => "a `let` statement uses a destructuring pattern",
+            Notice::And => "this version doesn’t show `&&`",
+            Notice::Or => "this version doesn’t show `||`",
+            Notice::IfWildcard => "this version doesn’t show `if let _`",
+            Notice::Guard => "a `match` arm has a guard",
+            Notice::PatternOr => "a pattern uses `|`",
+            Notice::PatternRange => "a pattern uses a range",
+            Notice::PatternConstant => "a pattern names a constant",
+            Notice::CoveredArm => "a `match` arm is unreachable because of earlier patterns",
+            Notice::WildSubject => {
+                "this version shows a lone `_` arm only when matching a variable"
+            }
+            Notice::WildValue => {
+                "this version shows a lone `_` arm only when the `match` has type `()`"
+            }
+            Notice::SingleCase => {
+                "this version doesn’t show a single `match` arm with a pattern other than `_`"
+            }
             Notice::IfArgument => "an `if` stands inside an argument",
             Notice::MatchArgument => "a `match` stands inside an argument",
             Notice::IfWithReference => {

@@ -1192,10 +1192,26 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::DropCall => "it calls `drop`",
         Notice::VectorElements if several => "each uses `vec!` with elements",
         Notice::VectorElements => "it uses `vec!` with elements",
-        Notice::If if several => "each has an `if`",
-        Notice::If => "it has an `if`",
-        Notice::Match if several => "each has a `match`",
-        Notice::Match => "it has a `match`",
+        Notice::EarlyReturn => "this version shows `return` only at the end of the function",
+        Notice::Loop => "this version doesn’t show loops",
+        Notice::Generic => "this version doesn’t show generic functions",
+        Notice::NamedLifetime => "this version doesn’t show named lifetime parameters",
+        Notice::Destructure => "a `let` statement uses a destructuring pattern",
+        Notice::And => "this version doesn’t show `&&`",
+        Notice::Or => "this version doesn’t show `||`",
+        Notice::IfWildcard => "this version doesn’t show `if let _`",
+        Notice::Guard => "a `match` arm has a guard",
+        Notice::PatternOr => "a pattern uses `|`",
+        Notice::PatternRange => "a pattern uses a range",
+        Notice::PatternConstant => "a pattern names a constant",
+        Notice::CoveredArm => "a `match` arm is unreachable because of earlier patterns",
+        Notice::WildSubject => "this version shows a lone `_` arm only when matching a variable",
+        Notice::WildValue => {
+            "this version shows a lone `_` arm only when the `match` has type `()`"
+        }
+        Notice::SingleCase => {
+            "this version doesn’t show a single `match` arm with a pattern other than `_`"
+        }
         Notice::IfArgument => "an `if` stands inside an argument",
         Notice::MatchArgument => "a `match` stands inside an argument",
         Notice::IfWithReference => "an `if` supplies an argument to a call that takes a reference",

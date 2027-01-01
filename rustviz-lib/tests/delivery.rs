@@ -298,7 +298,7 @@ fn accounting(
             assert_eq!(rv.notes().len(), 3);
         }
         "notices" => {
-            use rustviz_lib::Notice::{BlockAssignment, Outside, PatternBinding};
+            use rustviz_lib::Notice::{BlockAssignment, Destructure, Outside, PatternBinding};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
@@ -310,11 +310,11 @@ fn accounting(
                     &PatternBinding,
                     &BlockAssignment,
                     &BlockAssignment,
-                    &Outside,
+                    &Destructure,
                     &Outside
                 ]
             );
-            assert_eq!(rv.notes().len(), 3);
+            assert_eq!(rv.notes().len(), 4);
             assert!(rv.code_panel_string().contains("choose"));
         }
         "read_again" | "pair_of_names" => {
@@ -898,13 +898,13 @@ fn accounting(
             assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
         }
         "if_boundaries" => {
-            use rustviz_lib::Notice::{If, PatternBinding};
+            use rustviz_lib::Notice::{And, IfWildcard, PatternBinding, PatternOr};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|v| v.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&PatternBinding, &If, &If, &If]);
+            assert_eq!(reasons, [&PatternBinding, &IfWildcard, &And, &PatternOr]);
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
             assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
         }
@@ -1181,7 +1181,7 @@ fn accounting(
                     .iter()
                     .filter_map(|x| x.notice.as_ref())
                     .collect::<Vec<_>>(),
-                [&Match, &If, &Match]
+                [&WildSubject, &IfWildcard, &WildValue]
             );
             assert!(!gap(r, "s", 19));
         }
