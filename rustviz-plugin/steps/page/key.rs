@@ -514,7 +514,6 @@ fn each_kind_has_its_own_visible_explanation() {
                 "An arrow for a number, bool or char read only in a calculation or comparison: ",
                 "next(x) has an arrow from x, next(x + 1) has none."
             ),
-            "A copy arrow from a star when a borrow ends between reading and writing, or when both stars are in one column. Follow the two dots.",
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",
         ]
