@@ -98,7 +98,7 @@ pub(super) fn check(
         let full = if end {
             let state = h.exit[s];
             if let State::Moved(k) = state {
-                moves.insert(h.events[k].row);
+                moves.insert(h.moved(k)?);
             } else {
                 all_moved = false;
             }

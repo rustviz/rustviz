@@ -26,6 +26,7 @@ fn fresh(
     let Write {
         target,
         input: Input::From(k),
+        ..
     } = h.events.get(write)?.action
     else {
         return None;

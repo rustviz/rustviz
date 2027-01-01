@@ -144,6 +144,7 @@ fn obstacle(
             let (Action::Write {
                 target,
                 input: Input::Computed(id),
+                ..
             }
             | Action::Store {
                 target,
@@ -186,7 +187,7 @@ fn obstacle(
             let Action::Call { path, .. } = h.events[call].action else {
                 bail!("activation without a call")
             };
-            let date = h.events[after].row;
+            let date = h.end(after)?;
             let name =
                 (path.first < date || source.token.first < date).then(|| c.calls[&call].0.clone());
             activation = Some(date);

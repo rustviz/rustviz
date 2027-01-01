@@ -51,7 +51,9 @@ impl Book<'_> {
                     )
                 }
                 Empty { slot } => (slot, Stretch::Empty, f.bindings[slot].token, None),
-                Write { target, ref input } => {
+                Write {
+                    target, ref input, ..
+                } => {
                     if let Input::From(k) = input {
                         self.waiting(target, *k);
                     }
@@ -79,7 +81,7 @@ impl Book<'_> {
                     (
                         source.slot,
                         Stretch::Moved {
-                            lines: vec![e.row],
+                            lines: vec![source.token.first],
                             call,
                         },
                         source.token,
@@ -131,7 +133,10 @@ impl Book<'_> {
             let s = source.slot;
             let name = f.bindings[s].label.clone();
             let (last, until) = match end.requirement() {
-                history::Requirement::Use(id) => (last_use(f, h, id), h.events[id].row),
+                history::Requirement::Use(id) => {
+                    let last = demand(f, h, id);
+                    (last.site, last.end)
+                }
                 history::Requirement::Entrance { turn } => {
                     let t = &h.turns[turn];
                     let at = branch::entrance(self.file, &t.fork, t.arm).1;

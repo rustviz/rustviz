@@ -275,6 +275,10 @@ pub(super) enum Action {
     Store {
         target: Place,
         receipt: Id,
+        // The right operand can finish several rows after its value
+        // first appears in the drawing. Compare it in both readings.
+        #[serde(skip)]
+        rhs: Site,
         input: Input,
     },
     Borrow {
@@ -330,6 +334,8 @@ pub(super) enum Action {
     },
     Write {
         target: Place,
+        #[serde(skip)]
+        rhs: Site,
         input: Input,
     },
     /// A discarded whole whose temporary goes dead without drop glue.

@@ -5,11 +5,6 @@ use super::*;
 
 mod alternatives;
 
-fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
-    let n = |k: &str| span[k].as_u64().unwrap() as usize;
-    n("byte_start") <= at.start && n("byte_end") >= at.end
-}
-
 impl Question<'_> {
     fn without_moves(&self, source: &Source<'_>, offset: usize, stmt: &str, added: &Bytes) {
         // Keep the name lookup and the type required at each moved
@@ -175,7 +170,8 @@ impl Question<'_> {
                                 context()
                             );
                             if let Some(line) = c.line {
-                                let line = line as u64;
+                                // A later conflict moved down by the line we inserted.
+                                let line = (line + usize::from(site.start >= offset)) as u64;
                                 assert!(
                                     spans.iter().any(|s| {
                                         s["is_primary"] == !end
@@ -252,6 +248,22 @@ impl Question<'_> {
                 }
             } else {
                 assert!(on_edit, "{}", context());
+                if let Some(site) = self.transfer.as_ref().filter(|_| code == "E0382") {
+                    if !secondary(site) {
+                        assert!(annotation.is_none());
+                        assert!(
+                            spans.iter().any(|s| s["is_primary"] == false
+                                && s["label"]
+                                    .as_str()
+                                    .is_some_and(|l| l.ends_with("moved due to this method call"))),
+                            "{}",
+                            context()
+                        );
+                        super::super::dates::braced(
+                            source, site, offset, &stmt, &inserted, &errors,
+                        );
+                    }
+                }
                 if self.self_conflict.as_ref().is_some_and(secondary)
                     && matches!(code, "E0499" | "E0502" | "E0503")
                 {

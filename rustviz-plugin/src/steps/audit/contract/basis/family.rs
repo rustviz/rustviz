@@ -135,6 +135,7 @@ pub(super) fn ancestors(
             let Action::Write {
                 target,
                 input: Input::From(k),
+                ..
             } = e.action
             else {
                 continue;

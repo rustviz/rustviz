@@ -1,49 +1,222 @@
-//! Check the number a reader sees against the cited syntax.
-//! The compiler can include extra parentheses in the diagnostic.
+//! Read citations in the two printed panels. Neither the date of
+//! a transfer dot nor the first row in a diagnostic defines an end.
 use super::*;
-use syn::{spanned::Spanned, visit::Visit};
+use syn::{spanned::Spanned, visit::Visit, Expr};
 
-pub(super) fn conflict(source: &Source<'_>, sentence: &str, at: [usize; 3]) -> usize {
-    let line = sentence
-        .rsplit_once(" on L")
-        .unwrap()
-        .1
-        .split_once(',')
-        .unwrap()
-        .0
-        .parse::<usize>()
-        .unwrap();
-    let expected = if sentence.contains("’s arguments were ready, on L") {
-        // The closing delimiter of this call can lie inside
-        // several grouping parentheses. Only the inner one counts.
-        struct Arguments {
-            callee: usize,
-            end: Option<usize>,
-        }
-        impl<'a> Visit<'a> for Arguments {
-            fn visit_expr_call(&mut self, call: &'a syn::ExprCall) {
-                if call.func.span().byte_range().start == self.callee {
-                    self.end = Some(call.paren_token.span.close().start().line);
-                }
-                syn::visit::visit_expr_call(self, call);
-            }
-            fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
-                if call.method.span().byte_range().start == self.callee {
-                    self.end = Some(call.paren_token.span.close().start().line);
-                }
-                syn::visit::visit_expr_method_call(self, call);
-            }
-        }
-        let file = syn::parse_file(source.text).unwrap();
-        let mut args = Arguments {
-            callee: source.bytes(at).start - file.shebang.as_deref().map_or(0, str::len),
-            end: None,
+#[derive(Default)]
+pub(super) struct Ends(BTreeMap<usize, usize>);
+
+fn operand(mut e: &Expr) -> &Expr {
+    loop {
+        e = match e {
+            Expr::Paren(p) => &p.expr,
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => &u.expr,
+            _ => return e,
         };
-        args.visit_file(&file);
-        args.end.expect("call named by the conflict")
-    } else {
-        at[0]
+    }
+}
+
+impl Ends {
+    fn add(&mut self, token: impl Spanned, value: impl Spanned) {
+        self.0
+            .insert(token.span().byte_range().start, value.span().end().line);
+    }
+}
+
+impl<'a> Visit<'a> for Ends {
+    fn visit_expr(&mut self, e: &'a Expr) {
+        // A write includes the complete right operand. Record it
+        // after visiting the dereference on the left.
+        syn::visit::visit_expr(self, e);
+        match e {
+            Expr::Assign(a) => self.add(operand(&a.left), &a.right),
+            Expr::Binary(b)
+                if matches!(
+                    b.op,
+                    syn::BinOp::AddAssign(_)
+                        | syn::BinOp::SubAssign(_)
+                        | syn::BinOp::MulAssign(_)
+                        | syn::BinOp::DivAssign(_)
+                        | syn::BinOp::RemAssign(_)
+                ) =>
+            {
+                self.add(operand(&b.left), &b.right)
+            }
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.add(operand(e), &u.expr),
+            Expr::Call(c) => self.add(operand(&c.func), e),
+            Expr::MethodCall(m) => self.add(&m.method, e),
+            _ => {}
+        }
+    }
+
+    fn visit_macro(&mut self, m: &'a syn::Macro) {
+        self.add(&m.path, m);
+    }
+
+    fn visit_local(&mut self, l: &'a syn::Local) {
+        syn::visit::visit_local(self, l);
+        let pat = match &l.pat {
+            syn::Pat::Type(t) => &*t.pat,
+            other => other,
+        };
+        if let (syn::Pat::Ident(id), Some(init)) = (pat, &l.init) {
+            self.add(&id.ident, &init.expr);
+        }
+    }
+}
+
+fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
+    let (prefix, ends) = source.ends.get_or_init(|| {
+        let file = syn::parse_file(source.text).unwrap();
+        let mut ends = Ends::default();
+        ends.visit_file(&file);
+        (file.shebang.as_deref().map_or(0, str::len), ends)
+    });
+    ends.0
+        .get(&(source.bytes(at).start - prefix))
+        .copied()
+        .unwrap_or(at[0])
+}
+
+pub(super) fn number_in(text: &str) -> Option<usize> {
+    [" on L", " after L", " from L"]
+        .into_iter()
+        .find_map(|prefix| {
+            let (_, tail) = text.split_once(prefix)?;
+            let n = tail.bytes().take_while(u8::is_ascii_digit).count();
+            (n > 0).then(|| tail[..n].parse().unwrap())
+        })
+}
+
+// A gap or an exit can cite a move without repeating its link.
+// Follow the transfer in this column back to its operand.
+fn moved(mark: Node<'_, '_>, source: &Source<'_>, line: usize) -> Bytes {
+    let slot = mark.attribute("data-rv-var");
+    let column = |kind| {
+        mark.parent().unwrap().children().filter(move |n| {
+            n.attribute("data-rv-kind") == Some(kind) && n.attribute("data-rv-var") == slot
+        })
     };
-    assert_eq!(line, expected, "{sentence}");
-    line
+    let shape = mark.first_element_child().unwrap();
+    let y = if shape.has_tag_name("circle") {
+        number(shape, "cy")
+    } else {
+        let point = shape
+            .attribute("points")
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap();
+        point.split_once(',').unwrap().1.parse().unwrap()
+    };
+    let mut last = None;
+    for dot in column("dot") {
+        let height = number(dot.first_element_child().unwrap(), "cy");
+        if height <= y {
+            let d = caption(dot, source);
+            for item in d.items {
+                // A wildcard can mention an already moved value.
+                if item.fact.get("Event").is_some() && !item.text.starts_with("This pattern ") {
+                    last = last.max(Some((height, d.pieces[item.pieces[0] - 1][0])));
+                }
+            }
+        }
+    }
+    let (_, at) = last.expect("missing move");
+    assert_eq!(at[0], line, "move of {slot:?}");
+    source.bytes(at)
+}
+
+pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> Option<Bytes> {
+    // The simple clauses below describe one way. The family check
+    // compares grouped dates and their supports on the whole page.
+    if mark.has_attribute("data-rv-ways") {
+        return None;
+    }
+    let mut transfer = None;
+    for i in &d.items {
+        let text = &i.text;
+        let Some(line) = number_in(text) else {
+            continue;
+        };
+        let links: Vec<_> = i.pieces.iter().map(|&p| d.pieces[p - 1][0]).collect();
+        let name = mark.attribute("data-rv-label").unwrap();
+        let expected = if text.contains(" would make the ") {
+            let (_, conflict) = text.split_once(" conflict with the ").unwrap();
+            let last = if conflict.starts_with("call on L") {
+                end(source, links[3])
+            } else {
+                links[3][0]
+            };
+            assert_eq!(number_in(conflict), Some(last), "{text}");
+            links[2][0]
+        } else if text.contains(" no longer restricts ") {
+            links[1][0]
+        } else if text.contains(" ends on L") {
+            // Repeated borrowers can have a shared final call. Its
+            // link occurs only once among the participating holders.
+            links[1..].iter().map(|&at| end(source, at)).max().unwrap()
+        } else if text.contains(" used after L") {
+            end(source, links[0])
+        } else if i.fact.get("End").is_some() || text.starts_with(&format!("{name} moved ")) {
+            if i.fact.get("Between").is_some() {
+                links[1][0]
+            } else {
+                transfer = Some(moved(mark, source, line));
+                continue;
+            }
+        } else if i.fact.get("Event").is_some() || text.contains(" is dropped on L") {
+            links[0][0]
+        } else if text.contains("’s arguments were ready")
+            || text.contains("’s arguments are ready")
+        {
+            end(source, *links.last().unwrap())
+        } else {
+            // Conflicting place, end of scope or declaration ';'.
+            links.last().unwrap()[0]
+        };
+        assert_eq!(line, expected, "{text} {links:?}");
+    }
+    transfer
+}
+
+// Rustc can label a later method on the recipient of a move
+// even when the rejected use precedes that call (17/handoff).
+// Keep both uses, put braces around the alleged move, and require
+// an explicit span on the same operand in the new diagnostic.
+pub(super) fn braced(
+    source: &Source<'_>,
+    site: &Bytes,
+    offset: usize,
+    stmt: &str,
+    inserted: &Bytes,
+    original: &[serde_json::Value],
+) {
+    assert!(site.end <= offset);
+    let mut code = source.text.to_owned();
+    code.insert(site.end, '}');
+    code.insert(site.start, '{');
+    assert!(diagnostics(&code).unwrap().is_empty());
+    code.insert_str(offset + 2, stmt);
+    let errors = diagnostics(&code).unwrap();
+    let codes = |items: &[serde_json::Value]| {
+        let mut codes: Vec<_> = items
+            .iter()
+            .map(|e| e["code"]["code"].to_string())
+            .collect();
+        codes.sort_unstable();
+        codes
+    };
+    assert_eq!(codes(&errors), codes(original));
+    let error = errors
+        .iter()
+        .find(|e| e["code"]["code"] == "E0382")
+        .unwrap();
+    let spans = error["spans"].as_array().unwrap();
+    assert!(spans
+        .iter()
+        .any(|s| s["is_primary"] == true && covers(s, &(inserted.start + 2..inserted.end + 2))));
+    assert!(spans
+        .iter()
+        .any(|s| s["is_primary"] == false && covers(s, &(site.start + 1..site.end + 1))));
 }

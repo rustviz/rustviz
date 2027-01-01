@@ -94,6 +94,7 @@ impl Sentence {
                 Action::Write {
                     target,
                     input: history::Input::From(k),
+                    ..
                 } if matches!(h.events[k].action, Action::Load { .. }) => {
                     Fact::StoreAt(target.token.start)
                 }

@@ -2976,6 +2976,16 @@ fn moves_and_omissions_reach_the_library() {
             (9, 0, 0),
         ),
         (
+            "last_write_in_each_arm",
+            include_str!("../../rustviz-plugin/steps/91/last_write_in_each_arm.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "borrow_ends_after_the_write",
+            include_str!("../../rustviz-plugin/steps/91/borrow_ends_after_the_write.rs"),
+            (3, 0, 0),
+        ),
+        (
             "store_tracks",
             include_str!("../../rustviz-plugin/steps/18/store_tracks.rs"),
             (3, 0, 0),

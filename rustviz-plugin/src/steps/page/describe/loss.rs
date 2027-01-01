@@ -87,7 +87,7 @@ impl Obstruction {
                 let Call { path: site, .. } = h.events[call].action else {
                     unreachable!()
                 };
-                let row = h.events[after].row;
+                let row = demand(f, h, after).end;
                 let name = (receiver.min(site.first) < row).then(|| path(file, site));
                 (
                     Fact::Release(end),

@@ -151,6 +151,7 @@ impl Contract {
                 if let Some(Action::Write {
                     target,
                     input: Input::From(k),
+                    ..
                 }) = h.events.get(id + 1).map(|e| &e.action)
                 {
                     let b = &f.bindings[target.slot];

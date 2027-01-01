@@ -37,7 +37,7 @@ struct Pending {
 
 #[derive(Clone, Copy)]
 enum Destination {
-    Local(Place),
+    Local(Place, Site),
     Temporary(Site),
     Caller,
     Operand,
@@ -182,10 +182,10 @@ impl Frame<'_> {
 
     // Evaluate the entire RHS first. It may have taken the named
     // value or changed what a still initialized pointer points at.
-    fn install(&mut self, dest: Target, value: Pending) -> Check<usize> {
+    fn install(&mut self, dest: Target, value: Pending, rhs: Site) -> Check<usize> {
         let row = dest.place.token.first.max(value.row.unwrap_or(0));
         self.before_store(dest, row)?;
-        self.write(dest, row, value.input)?;
+        self.write(dest, row, value.input, rhs)?;
         Ok(row)
     }
 
@@ -205,7 +205,7 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn write(&mut self, dest: Target, row: usize, input: Input) -> Check<()> {
+    fn write(&mut self, dest: Target, row: usize, input: Input, rhs: Site) -> Check<()> {
         let target = dest.place;
         if dest.through {
             let receipt = self.receipt(target.slot)?;
@@ -214,6 +214,7 @@ impl Frame<'_> {
                 Store {
                     target,
                     receipt,
+                    rhs,
                     input,
                 },
             );
@@ -227,7 +228,7 @@ impl Frame<'_> {
                     }
                 }
             }
-            let id = self.emit(row, Write { target, input });
+            let id = self.emit(row, Write { target, input, rhs });
             self.slots[target.slot] = State::Full(id);
         }
         Ok(())
@@ -297,7 +298,7 @@ impl Frame<'_> {
         if let Form::Build { shape, fields } = &e.form {
             if shape.constructor == Constructor::Tuple {
                 let value = self.build(e, shape, fields, Some(target))?;
-                self.write(target, e.ungrouped.last, value.input)?;
+                self.write(target, e.ungrouped.last, value.input, e.site)?;
                 return Ok(e.ungrouped.last);
             }
         }
@@ -312,14 +313,14 @@ impl Frame<'_> {
                     .branch(e, e.site, Delivery::direct(Destination::Operand))?
                     .ok_or(Error::MissingResult)?;
                 let leaf = value.arm_value.ok_or(Error::MissingResult)?;
-                let row = self.install(target, value)?;
+                let row = self.install(target, value, e.site)?;
                 let id = self.receipt(target.place.slot)?;
                 self.events[id].arm_value = Some(leaf);
                 return Ok(row);
             }
         }
         let rhs = self.operand(e)?;
-        self.install(target, rhs)
+        self.install(target, rhs, e.site)
     }
 
     // An immediate choice fills the operand before closing the arm.
@@ -410,6 +411,7 @@ impl Frame<'_> {
                 input: Input::Computed(id),
                 row: Some(row),
             },
+            value.site,
         )?;
         Ok(Pending {
             arm_value: None,
@@ -615,8 +617,8 @@ impl Frame<'_> {
                     row: Some(row),
                 }));
             }
-            Destination::Local(target) => {
-                self.install(Target::direct(target), result)?;
+            Destination::Local(target, rhs) => {
+                self.install(Target::direct(target), result, rhs)?;
                 let State::Full(id) = self.slots[target.slot] else {
                     return Err(Error::MissingResult);
                 };
@@ -790,7 +792,7 @@ impl Frame<'_> {
                     row: None,
                 }),
                 Destination::Caller => None,
-                Destination::Temporary(_) | Destination::Local(_) => {
+                Destination::Temporary(_) | Destination::Local(_, _) => {
                     return Err(Error::MissingResult)
                 }
             },
@@ -818,12 +820,13 @@ impl Frame<'_> {
                     Some(Expr {
                         form: Form::Block(inner),
                         ty,
+                        site,
                         ..
                     }) => {
                         self.scope(
                             inner,
                             ty,
-                            Delivery::direct(Destination::Local(target)),
+                            Delivery::direct(Destination::Local(target, *site)),
                             false,
                         )?;
                     }
@@ -833,11 +836,15 @@ impl Frame<'_> {
                             ..
                         },
                     ) => {
-                        self.branch(e, e.site, Delivery::direct(Destination::Local(target)))?;
+                        self.branch(
+                            e,
+                            e.site,
+                            Delivery::direct(Destination::Local(target, e.site)),
+                        )?;
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
-                        self.install(Target::direct(target), value)?;
+                        self.install(Target::direct(target), value, e.site)?;
                     }
                     None => {
                         self.emit(token.first, Empty { slot });

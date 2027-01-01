@@ -479,6 +479,7 @@ impl Plan {
                 let Action::Write {
                     target,
                     input: history::Input::From(k),
+                    ..
                 } = e.action
                 else {
                     continue;

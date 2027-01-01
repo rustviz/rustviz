@@ -141,7 +141,7 @@ impl Interval {
                     && free
                     && hidden.is_none()
                     && no_use
-                    && matches!(a.state, State::Moved(k) if h.events[k].row == *line)
+                    && matches!(a.state, State::Moved(k) if h.moved(k)? == *line)
             }
             Line::Shadow {
                 name,
@@ -151,7 +151,7 @@ impl Interval {
             } => {
                 let occupied = match (value, a.state) {
                     (Hidden::Full, State::Full(_)) | (Hidden::Empty, State::Empty) => true,
-                    (Hidden::Moved(line), State::Moved(k)) => *line == h.events[k].row,
+                    (Hidden::Moved(line), State::Moved(k)) => *line == h.moved(k)?,
                     _ => false,
                 };
                 name == label && free && occupied && hidden == Some((spelling, by)) && no_use
