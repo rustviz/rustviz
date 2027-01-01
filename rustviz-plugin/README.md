@@ -35,8 +35,9 @@ The lesson also covers [immutable references and their copies](steps/10-shared.m
 and [local reborrows](steps/17-reborrows.md). Try
 `change(&mut text)`, `text.push_str("!")` or `values.push(values.len())`.
 A thick dashed arrow starts a mutable borrow or reserves it for a
-call. Hover over the line during a later argument to see what you
-can still do with the receiver.
+call. In [leave_space](steps/16/reservations.rs), hover over the
+double line for `words` just above line 11. Can you still read
+`words` while `push` waits?
 
 With `r: &mut String`, compare `let q = r;` with `let q: &mut String = r;`.
 The first moves the reference. The second borrows through it. You

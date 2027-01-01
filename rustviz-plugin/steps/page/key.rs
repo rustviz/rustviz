@@ -67,7 +67,7 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             mark.attribute("data-rv-state").unwrap()
         }
         // Where its state is settled a join looks like an answer. The
-        // page check decides where. The key explains both alike.
+        // page check decides where. Only an answer promises a hover.
         "connector" if !mark.has_attribute("opacity") => mark.attribute("data-rv-state").unwrap(),
         "scope" | "connector" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
@@ -464,11 +464,11 @@ fn each_kind_has_its_own_visible_explanation() {
         ("partial_privilege", concat!(
             "You can read the variable, but not borrow the variable itself mutably. ",
             "You can't move it while it's borrowed or still needed later. ",
-            "For a &mut reference, the hover says whether you can write through it."
+            "Where you can add a statement, the hover says whether you can write through a &mut reference."
         )),
         ("hidden", "The variable has a value, but here its name means another variable."),
         ("full_privilege_uninit", concat!(
-            "You can't use the variable here; the hover says why. ",
+            "You can't use the variable here. Where you can add a statement, the hover says why. ",
             "You may still be able to give it a new value."
         )),
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
@@ -763,4 +763,31 @@ fn a_double_line_with_no_borrow_can_still_forbid_a_move() {
             if can_move { &[] } else { &[("E0382", 6, 5)] },
         );
     }
+}
+
+#[test]
+fn full_ink_inside_a_call_cannot_repeat_either_neighbouring_answer() {
+    use super::{ends, last_tracks, marks};
+    let page = draw("15/joins");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let lasts = last_tracks(&code);
+    let above = |row: usize| {
+        let y = lasts[row - 1];
+        let mut on_name = marks(&doc, "line")
+            .chain(marks(&doc, "connector"))
+            .filter(|&n| {
+                let (top, bottom) = ends(n);
+                n.attribute("data-rv-label") == Some("name") && top <= y && y < bottom
+            });
+        let stroke = on_name.next().unwrap();
+        assert!(on_name.next().is_none());
+        (kind(stroke), stroke.attribute("data-tooltip-text"))
+    };
+    // keep has taken name, but the assignment hasn't put it back.
+    // a_join_keeps_its_ink_exactly_where_rustc_agrees tries the edits.
+    let full = ("full_privilege", Some("name owns a String."));
+    assert_eq!(above(139), full);
+    assert_eq!(above(141), ("full_privilege_uninit", None));
+    assert_eq!(above(143), full);
 }
