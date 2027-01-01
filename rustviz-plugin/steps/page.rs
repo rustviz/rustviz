@@ -11,6 +11,7 @@ mod inside;
 mod key;
 mod notices;
 mod receipts;
+mod releases;
 mod stops;
 
 pub(super) fn draw(example: &str) -> Value {
@@ -2456,8 +2457,32 @@ fn two_alternative_ends_share_one_stem_and_keep_their_own_issues() {
 fn two_issuing_places_do_not_imply_two_different_owners() {
     let page = draw("28/same_address");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    assert_eq!(marks(&doc, "stem").count(), 2);
-    for (line, name) in [("9", "a"), ("14", "b")] {
+    assert_eq!(marks(&doc, "stem").count(), 0);
+    for (line, name, call, left, right) in [
+        ("9", "a", "10", [6, 13, 14], [8, 13, 14]),
+        ("14", "b", "15", [14, 20, 21], [14, 32, 33]),
+    ] {
+        let mut tips = marks(&doc, "arrow")
+            .filter(|&n| at(n, call, "show") && n.attribute("data-rv-event") == Some("end_borrow"));
+        let tip = tips.next().unwrap();
+        assert!(tips.next().is_none());
+        assert_eq!(tip.attribute("data-rv-to-label"), Some(name));
+        let mut dots = marks(&doc, "dot").filter(|&n| at(n, call, name));
+        let dot = dots.next().unwrap();
+        assert!(dots.next().is_none());
+        assert_eq!(details(dot), details(tip));
+        for m in [dot, tip] {
+            assert_eq!(m.attribute("data-rv-ways"), Some("3"));
+            let d = details(m);
+            assert_eq!(d["items"][0]["pieces"], json!([1, 2, 3, 1, 4, 3]));
+            assert_eq!(d["pieces"][1], json!([left]));
+            assert_eq!(d["pieces"][3], json!([right]));
+            assert_eq!(d["items"][0]["fact"]["ReleaseOn"][2], 1);
+            assert_eq!(
+                d["items"][0]["text"],
+                format!("show has returned, so this immutable borrow of {name} ends here.")
+            );
+        }
         let read = marks(&doc, "line").find(|&n| at(n, line, name)).unwrap();
         let word = read.attribute("data-tooltip-text").unwrap();
         assert!(!word.contains("may") && word.contains("borrowed"));

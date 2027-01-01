@@ -3,6 +3,8 @@
 //! ends of an actual compiler diagnostic.
 use super::*;
 
+mod alternatives;
+
 fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
     let n = |k: &str| span[k].as_u64().unwrap() as usize;
     n("byte_start") <= at.start && n("byte_end") >= at.end
@@ -277,6 +279,16 @@ impl Question<'_> {
             assert_eq!(empty, self.may_be_empty, "{}", context());
         }
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
+        if annotation.is_none() && !self.invalid.is_empty() {
+            alternatives::Original {
+                source: source.text,
+                offset,
+                stmt: &stmt,
+                inserted: &inserted,
+                errors: &errors,
+            }
+            .check(self, &mut expired);
+        }
         assert_eq!(
             expired.len(),
             self.invalid.iter().map(|c| c.pairs.len()).sum::<usize>(),

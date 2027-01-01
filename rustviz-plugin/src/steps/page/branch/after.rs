@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::words::{BorrowedPlace, NextValue};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum At {
+pub(super) enum At {
     Arm(usize, usize),
     Inspect(Slot),
     Read(usize),
@@ -44,7 +44,7 @@ impl At {
         })
     }
 
-    fn end(h: &History, e: &history::LoanEnd) -> Self {
+    pub(super) fn end(h: &History, e: &history::LoanEnd) -> Self {
         match e.point {
             history::End::Entry { turn, .. } => Self::turn(&h.turns[turn]),
             history::End::Use(u) => Self::use_of(h, u.after).expect("end at a visible operation"),
@@ -106,7 +106,13 @@ impl After {
             };
             match &end.point {
                 history::End::Use(history::LastUse {
-                    by: history::Holder::Named { slot, .. },
+                    by:
+                        history::Holder::Named { slot, .. }
+                        | history::Holder::Lifetime {
+                            slot,
+                            argument: None,
+                            ..
+                        },
                     ..
                 }) => note(*slot),
                 history::End::Entry { departed, .. } => departed.iter().for_each(|x| note(x.slot)),

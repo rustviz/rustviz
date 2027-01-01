@@ -162,8 +162,9 @@ impl<'a> Ink<'a> {
         Ok(())
     }
 
-    // A physical track cannot be reused by siblings. If two items
-    // occupy it, every projection showing either must see both.
+    // No two actions can reuse a physical track on different
+    // visits. A returning arrow is charged to the whole owner
+    // payment after checking its own exact set of senders.
     fn transfer(&mut self, y: Px, ways: Ways) -> Result<()> {
         let (role, prior) = *self.marks.entry(y).or_insert((Use::Transfer, ways));
         ensure!(
@@ -197,10 +198,11 @@ impl<'a> Ink<'a> {
             .find(|i| !matches!(i.fact, Fact::StorageAt(..) | Fact::StorageOn(..)))
             .context("missing dot occurrence")?
             .fact;
-        let (group, crossing) = if matches!(fact, Fact::ReleaseAt(..)) {
-            family.payment(fact, 1 << ways.trailing_zeros())?
+        let (group, crossing, track) = if fact.branch_end() {
+            let payment = family.payments.get(fact, 1 << ways.trailing_zeros())?;
+            (payment.at(s), payment.crossing, payment.visits)
         } else {
-            (0, ways)
+            (0, ways, ways)
         };
         let due = family.dots.remove(&(s, fact, group)).context("extra dot")?;
         ensure!(ways == due.ways, "wrong paths on dot");
@@ -265,7 +267,7 @@ impl<'a> Ink<'a> {
             }
             _ => Use::Step(transfer),
         };
-        self.reserve(y, role, ways)?;
+        self.reserve(y, role, track)?;
         if destruction.is_some() {
             ensure!(self.drops.insert(y), "destructions sharing a track");
         }
@@ -336,9 +338,12 @@ impl<'a> Ink<'a> {
         }
         if matches!(mark.kind, "arrow" | "fn" | "build") {
             let fact = mark.caption()?.items[0].fact;
-            let end = matches!(fact, Fact::ReleaseAt(..));
+            let end = fact.branch_end();
             let actual = if end {
-                family.payment(fact, 1 << ways.trailing_zeros())?.0
+                family
+                    .payments
+                    .get(fact, 1 << ways.trailing_zeros())?
+                    .arrows
             } else {
                 *family.glyphs.get(&fact).context("glyph without evidence")?
             };
@@ -360,13 +365,18 @@ impl<'a> Ink<'a> {
                 let r = coord("width")? / 2;
                 let x = coord("x")? + r;
                 let y = coord("y")? + coord("height")? / 2;
-                if separate {
-                    ensure!(
-                        matches!(self.marks.get(&y),Some((Use::Step(Fact::ReleaseAt(..)),support)) if *support==ways),
-                        "partial function sign away from its loan end"
-                    );
-                }
-                self.transfer(y, ways)?;
+                let support = match self.marks.get(&y) {
+                    Some((Use::Step(f), _)) if f.branch_end() => {
+                        let p = family.payments.get(*f, 1 << ways.trailing_zeros())?;
+                        ensure!(p.arrows == ways, "sign outside the actual return");
+                        p.visits
+                    }
+                    _ => {
+                        ensure!(!separate, "partial function sign away from its loan end");
+                        ways
+                    }
+                };
+                self.transfer(y, support)?;
                 self.signs.entry(y).or_default().push((x, r));
                 self.glyphs.push((ways, mark));
             }
@@ -724,8 +734,8 @@ pub(super) fn read(
         v.geo.bounds.include(area.left, area.right);
         arrows(grid, &mut v.geo, m.owner, &v.c, select(&ink.arrows, bit))?;
         for (&id, t) in &v.c.transfers {
-            let ways = if matches!(t.word.fact, Fact::ReleaseAt(..)) {
-                payments.support(t.word.fact, bit)?
+            let ways = if t.word.fact.branch_end() {
+                payments.get(t.word.fact, bit)?.visits
             } else {
                 *family
                     .glyphs

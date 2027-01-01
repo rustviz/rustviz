@@ -4,43 +4,7 @@
 use super::*;
 use crate::steps::words::BorrowedPlace;
 
-type Date = (Id, usize);
-
-// Match an instruction by the role of its operand and its entire
-// source extent. Local event numbers can differ after a join.
-fn corresponding(v: &Facts<'_>, e: &history::LoanEnd, w: &Facts<'_>) -> Result<Date> {
-    use Action::*;
-    let Some(u) = e.last() else {
-        let history::End::Entry { turn, .. } = e.point else {
-            unreachable!()
-        };
-        let t = &v.turns[turn];
-        let other = w
-            .turns
-            .iter()
-            .find(|a| a.fork.extent == t.fork.extent && a.arm == t.arm)
-            .context("no corresponding entrance")?;
-        return Ok((other.start, other.fork.test.end));
-    };
-    let same = |a: &history::Action| match (&v.events[u.after].action, a) {
-        (Complete { call: x }, Complete { call: y }) => {
-            matches!((&v.events[*x].action,&w.events[*y].action),(Call{path:a,..},Call{path:b,..}) if a==b)
-        }
-        (Read { source: x, .. }, Read { source: y, .. })
-        | (Load { source: x, .. }, Load { source: y, .. })
-        | (Write { target: x, .. }, Write { target: y, .. })
-        | (Store { target: x, .. }, Store { target: y, .. })
-        | (DropThrough { target: x, .. }, DropThrough { target: y, .. })
-        | (Mention { source: x, .. }, Mention { source: y, .. }) => x == y,
-        (Inspect { slot: x, .. }, Inspect { slot: y, .. })
-        | (Retire { slot: x }, Retire { slot: y }) => x == y,
-        _ => false,
-    };
-    let mut positions = w.events.iter().enumerate().filter(|(_, e)| same(&e.action));
-    let (id, _) = positions.next().context("no corresponding use")?;
-    ensure!(positions.next().is_none(), "several occurrences of one use");
-    Ok((id, usize::MAX))
-}
+use crate::steps::audit::contract::corresponding;
 
 pub(super) fn throughout(
     arrivals: &[Visit<'_>],

@@ -1839,6 +1839,26 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "teams",
+            include_str!("../../rustviz-plugin/steps/68/teams.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "several_ends",
+            include_str!("../../rustviz-plugin/steps/68/several_ends.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_end",
+            include_str!("../../rustviz-plugin/steps/68/same_end.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "shared_obstacle",
+            include_str!("../../rustviz-plugin/steps/68/shared_obstacle.rs"),
+            (3, 0, 0),
+        ),
+        (
             "repeated_borrow",
             include_str!("../../rustviz-plugin/steps/68/repeated_borrow.rs"),
             (5, 0, 0),

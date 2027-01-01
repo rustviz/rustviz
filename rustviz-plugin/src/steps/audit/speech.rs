@@ -4,9 +4,9 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground,
-    Hidden, Join, Line, NextValue, Pointee, Product, ReadFor, Referent, Remaining, Restriction,
-    Supply, To, WriteFrom,
+    Alternative, Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, EndCause, Exit,
+    Ground, Hidden, Join, Line, NextValue, Pointee, Product, ReadFor, Referent, Remaining,
+    Restriction, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -226,23 +226,76 @@ impl Reader<'_> {
         }
     }
 
-    fn end(&mut self, owner: &str, access: Borrowing, still: Option<Remaining>) -> Result<()> {
-        self.take("this ")?;
-        self.borrow_end(owner, access, still)
-    }
-
-    fn borrow_end(
+    fn release(
         &mut self,
         owner: &str,
         access: Borrowing,
+        why: &EndCause,
+        issued: &[usize],
         still: Option<Remaining>,
     ) -> Result<()> {
+        if access.kind == BorrowKind::Reserved {
+            ensure!(
+                still.is_none() && issued.is_empty(),
+                "outstanding activation"
+            );
+            let EndCause::Call(name) = why else {
+                bail!("reservation without call")
+            };
+            self.take(name)?;
+            self.take(" borrows ")?;
+            self.target(owner, access.through)?;
+            self.take(" mutably for the call. That borrow ends when ")?;
+            self.take(name)?;
+            return self.take(" returns");
+        }
+        match why {
+            EndCause::Call(call) => {
+                self.take(call)?;
+                self.take(" has returned, so ")?;
+            }
+            EndCause::Last {
+                names,
+                here,
+                line,
+                next,
+            } => self.last_use(names, *here, *next, *line)?,
+            EndCause::Reassigned(by) => {
+                ensure!(access.through && still.is_none(), "unrelated reassignment");
+                self.take(owner)?;
+                self.take(" is reassigned, so the ")?;
+                self.take(if access.kind == BorrowKind::Mutable {
+                    "mutable"
+                } else {
+                    "immutable"
+                })?;
+                self.take(" borrow")?;
+                if let Some(name) = by {
+                    self.take(" made for ")?;
+                    self.take(name)?;
+                } else {
+                    self.dates(issued)?;
+                }
+                self.take(" no longer restricts ")?;
+                return self.take(owner);
+            }
+            EndCause::Lifetime => {}
+        }
+        self.take(if matches!(why, EndCause::Lifetime) {
+            "Th"
+        } else {
+            "th"
+        })?;
+        self.take(if issued.is_empty() { "is " } else { "e " })?;
         self.take(match access.kind {
             BorrowKind::Shared => "immutable",
             BorrowKind::Mutable | BorrowKind::Reserved => "mutable",
         })?;
         self.take(" borrow of ")?;
         self.target(owner, access.through)?;
+        if !issued.is_empty() {
+            self.dates(issued)?;
+        }
         self.take(" ends here")?;
         if let Some(place) = still {
             self.take(", but ")?;
@@ -1235,65 +1288,18 @@ impl Reader<'_> {
                     }
                 }
             }
-            Returned {
-                call,
+            Release {
                 owner,
                 access,
+                why,
+                issued,
                 still,
-            } => match access.kind {
-                BorrowKind::Reserved => {
-                    ensure!(still.is_none(), "outstanding activation");
-                    self.take(call)?;
-                    self.take(" borrows ")?;
-                    self.target(owner, access.through)?;
-                    self.take(" mutably for the call. That borrow ends when ")?;
-                    self.take(call)?;
-                    self.take(" returns")?;
-                }
-                BorrowKind::Shared | BorrowKind::Mutable => {
-                    self.take(call)?;
-                    self.take(" has returned, so ")?;
-                    self.end(owner, *access, *still)?;
-                }
-            },
+            } => self.release(owner, *access, why, issued, *still)?,
             OneReturn(call) => self.take(format!(
                 "{call} has returned. One immutable borrow ends here"
             ))?,
             SelectedEnd(owner) => {
                 self.take(format!("This immutable borrow of {owner} ends here"))?
-            }
-            Ends {
-                reset,
-                access,
-                owner,
-                still,
-            } => {
-                if *reset {
-                    ensure!(access.through && still.is_none(), "unrelated reassignment");
-                    self.take(owner)?;
-                    self.take(" is reassigned. This ")?;
-                    self.take(match access.kind {
-                        BorrowKind::Mutable => "mutable",
-                        BorrowKind::Shared => "immutable",
-                        BorrowKind::Reserved => bail!("reservation at replacement"),
-                    })?;
-                    self.take(" borrow no longer restricts ")?;
-                    self.take(owner)?;
-                } else {
-                    self.take("This ")?;
-                    self.borrow_end(owner, *access, *still)?;
-                }
-            }
-            Away {
-                next,
-                here,
-                access,
-                names,
-                owner,
-                still,
-            } => {
-                self.last_use(names, *here, *next, None)?;
-                self.end(owner, *access, *still)?;
             }
             Survives {
                 possible,
@@ -1342,18 +1348,6 @@ impl Reader<'_> {
                 }
             }
             Read(x) => self.take(format!("{x} is read here"))?,
-            Release {
-                next,
-                last,
-                line,
-                owner,
-                still,
-                here,
-                access,
-            } => {
-                self.last_use(std::slice::from_ref(last), *here, *next, Some(*line))?;
-                self.end(owner, *access, *still)?;
-            }
             Contribute {
                 from,
                 position,

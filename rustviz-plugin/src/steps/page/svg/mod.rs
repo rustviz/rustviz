@@ -555,7 +555,13 @@ impl Artist<'_> {
             + &masks(a.ways);
         let loan = arrow.loan();
         let event = match arrow.from {
-            _ if matches!(arrow.word.fact, Fact::Release(_) | Fact::ReleaseAt(..)) => "end_borrow",
+            _ if matches!(
+                arrow.word.fact,
+                Fact::Release(_) | Fact::ReleaseAt(..) | Fact::ReleaseOn(..)
+            ) =>
+            {
+                "end_borrow"
+            }
             _ if loan.is_some() => "borrow",
             Port::Caller => "init_ref_param",
             _ if arrow.moved => "move",

@@ -141,8 +141,10 @@ reading the moved value.
 
 For [alternative suppliers](../steps/67-carriers.md) distinguish
 three sets of visits. A `line` speaks for all visits to that break.
-The mask on a release identifies exactly the visits paying for
-that issue at that point. Its column continues even on arrivals
+The mask on a release dot identifies exactly the visits paying
+at that point. A return arrow and its sender can have a smaller
+mask, restricted to visits with an actual transfer. The column
+continues even on arrivals
 absent from that mask. Each stroke still carries all the visits
 to that part of the column. A `StorageOn([slot,count,mask])`
 on a common closing dot groups the stated consequence on the
@@ -220,7 +222,8 @@ to the subject, so on `if let` it follows the pattern.
 
 For [direct arguments](../steps/25-calls.md) in a branching
 function, `DirectAt(offset)` identifies a borrow and its return
-together. A separate return gets `ReleaseAt(offset, anchor)`. Use
+together. A separate return with uniform links and the same
+support at both ends gets `ReleaseAt(offset, anchor)`. Use
 the start byte of the borrowing occurrence for both. The second
 offset is the start of the end anchor. The proof under each
 `via` lists just the loans issued on that visit, with the compiler's
@@ -240,9 +243,11 @@ pair of MIR locations for either kind of transition.
 
 With [several names](../steps/27-suppliers.md) for one address,
 `departed` lists every demanding name in declaration order.
-There is one arrow per ending issue, from the first such name,
-with the full list linked. Distinct issues can end at the same
-entrance. Distinguish their first offsets. The links on a break
+On one visit an end with all the named addresses has one arrow
+from the first such name, with the full list linked. With a
+lifetime alone among those demands, read the list on the owner
+dot. Distinct issues can end at the same entrance. Distinguish
+their first offsets on that visit. The links on a break
 give the last end of the current borrows on each visit. Several
 visits can supply different links even on the same line.
 A description of a borrowed owner also links each contributing
@@ -261,14 +266,32 @@ analysis walk order. Use the issue to match them. A single
 entrance can collect transitions from two edges of a pattern
 candidate in the opposite order.
 
-In the [two fresh suppliers](../steps/28-fresh.md) example the
-end at the final call has one common `stem`, including its open ring.
+For [alternative ends](../steps/68-releases.md), use
+`ReleaseOn([offset,anchor,first])` when links differ by visit
+or only some payments have an arrow. The first two bytes
+identify the issue and end anchor **on the first visit paying
+on the owner dot**. The third number is the lowest bit of
+that dot's mask as an integer. This key also identifies the
+corresponding arrow and sending dot even if their masks omit
+that bit. For each marked element read its item's `pieces` in
+increasing bit order of its own `data-rv-ways`, one list per
+bit. The first index of the first list starts each list.
+Every list begins with the anchor and that visit's issue.
+Keep repeated indices even for identical lists. For example
+two visits to the same call can have `[1,2,3,1,4,3]` with the
+call at 1, the two issues at 2 and 4 and the argument at 3.
+Recover a return to a name by its arrow destination. A call
+sign at this height has precisely the mask of the arrow.
+
+In the [two fresh suppliers](../steps/28-fresh.md) example with
+distinct owners the final call has one common `stem` with an open ring.
 Its `OneEnd` lists the call offset and both issuing offsets in
 arm order. Read it with two `end_borrow` arrows. The higher tip
 has the first leg's support and the lower one has the second's.
 Each tip carries `ReleaseAt` for its own issuing offset and the
-common call. Even two tips aimed at the same name have different
-keys. On a common gap, links to both issues distinguish the
+common call. Two arms borrowing the same name here have one
+ordinary return with both issues and no stem.
+On a common gap, links to both issues distinguish the
 incoming addresses. In the instruction proof `loans.joint`
 lists all indices reaching each common carrier’s region. On
 one visit only the selected issue is in `loans.issues`.

@@ -12,7 +12,7 @@ mod releases;
 use super::{model::*, *};
 use crate::steps::{
     paths::Paths,
-    words::{Claim, Exit, Join, Line, Referent},
+    words::{Claim, EndCause, Exit, Join, Line, Referent},
 };
 use history::{Action, Fork, Label, State};
 use std::collections::{BTreeSet, VecDeque};
@@ -94,6 +94,7 @@ impl Trail {
 
 enum Next {
     Mark(Moment),
+    End(order::Class, Moment),
     Open(Fork, usize),
     Join,
 }
@@ -110,6 +111,7 @@ struct Visit<'a> {
 // scopes and choices can all share the same instruction cut.
 fn steps(
     h: &History,
+    classes: &[order::Class],
     moments: Vec<Moment>,
     columns: &[Column],
     lost: &mut BTreeMap<Fact, BTreeSet<Slot>>,
@@ -267,7 +269,13 @@ fn steps(
             s.words.iter_mut().for_each(&mut word);
             s.port = port(h, s.port);
         }
-        sequence.push((index, Next::Mark(m)));
+        sequence.push((
+            index,
+            match fact {
+                Fact::Release(id) => Next::End(classes[id], m),
+                _ => Next::Mark(m),
+            },
+        ));
     }
     debug_assert!(closes.next().is_none() && cuts.is_empty());
     sequence.sort_by_key(|(at, _)| *at);
@@ -348,7 +356,7 @@ pub(super) struct ResultColumn {
 pub(super) struct Plan {
     pub last_read: BTreeMap<Slot, usize>,
     pub after: after::After,
-    end_order: BTreeMap<usize, usize>,
+    sheets: Vec<order::Sheet>,
     stem: bool,
     // A read in arithmetic gets a dot when it is the first
     // conflict on any visit. Use its token, never a row or
@@ -374,13 +382,13 @@ impl Plan {
         }
     }
 
-    pub(super) fn rank(&self, h: &History, issue: Id) -> usize {
-        self.end_order[&order::token(h, issue)]
+    pub(super) fn releases(&self, visit: usize) -> &[Id] {
+        &self.sheets[visit].ordered
     }
 
     pub(super) fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
         let mut result = Self {
-            end_order: order::ranks(paths),
+            sheets: order::sheets(paths),
             after: after::After::new(paths),
             stem: releases::stem(paths),
             ..Self::default()
@@ -681,14 +689,18 @@ impl Fold {
     fn either(visits: &mut [&mut Visit<'_>]) -> Option<Stage> {
         let [a, b] = visits else { return None };
         let end = |v: &Visit<'_>| {
-            let Next::Mark(m) = v.steps.front()? else {
+            let Next::End(_, m) = v.steps.front()? else {
                 return None;
             };
             let t = m.arrow.as_ref()?;
             let Fact::ReleaseAt(issue, anchor) = t.word.fact else {
                 return None;
             };
-            let Claim::Returned { call, .. } = &t.word.claim else {
+            let Claim::Release {
+                why: EndCause::Call(call),
+                ..
+            } = &t.word.claim
+            else {
                 return None;
             };
             Some((issue, anchor, call.clone()))
@@ -699,12 +711,17 @@ impl Fold {
             return None;
         }
         let tip = |v: &mut Visit<'_>| {
-            let Some(Next::Mark(mut m)) = v.steps.pop_front() else {
+            let Some(Next::End(_, mut m)) = v.steps.pop_front() else {
                 unreachable!()
             };
             v.observe(&m);
             let word = &mut m.arrow.as_mut().unwrap().word;
-            let Claim::Returned { owner, .. } = &word.claim else {
+            let Claim::Release {
+                why: EndCause::Call(_),
+                owner,
+                ..
+            } = &word.claim
+            else {
                 unreachable!()
             };
             word.claim = Claim::SelectedEnd(owner.clone());
@@ -857,6 +874,7 @@ impl Fold {
                     }
                     break;
                 }
+                Some(Next::End(..)) => unreachable!("release left unpaid"),
                 Some(Next::Mark(_)) => {
                     let m = self.common(visits, ways);
                     for d in &m.dots {
@@ -1020,7 +1038,7 @@ pub(super) fn describe(
     for (i, (path, builds)) in paths.iter().zip(products).enumerate() {
         let bit = 1 << i;
         let h = &path.value;
-        let mut b = describe::body(file, owner, heading, f, h, &fold.plan, builds);
+        let mut b = describe::body(file, owner, heading, f, (h, i), &fold.plan, builds);
         if common.is_none() {
             request = project::Request::new(file, f, &b);
             // The whole list is shared, including empty columns
@@ -1045,7 +1063,13 @@ pub(super) fn describe(
         }
         fold.intervals(i, std::mem::take(&mut b.intervals));
         let mut losses = BTreeMap::new();
-        let sequence = steps(h, std::mem::take(&mut b.moments), &b.columns, &mut losses);
+        let sequence = steps(
+            h,
+            &fold.plan.sheets[i].classes,
+            std::mem::take(&mut b.moments),
+            &b.columns,
+            &mut losses,
+        );
         for (&fact, slots) in &losses {
             fold.lost.entry(fact).or_default().extend(slots);
         }

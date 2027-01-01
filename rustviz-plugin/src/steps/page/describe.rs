@@ -6,8 +6,8 @@ pub(super) mod loss;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, Exit, Hidden, Line, Pointee, ReadFor, Readers, Referent,
-    Remaining, Restriction, To, WriteFrom,
+    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Line, Pointee, ReadFor, Readers,
+    Referent, Remaining, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
@@ -422,15 +422,6 @@ struct Book<'a> {
     releases: &'a [Id],
 }
 
-fn release_order(h: &History, plan: &branch::Plan) -> Vec<Id> {
-    let mut ids: Vec<_> = (0..h.shared.ends.len()).collect();
-    ids.sort_by_key(|&id| {
-        let end = &h.shared.ends[id];
-        (end.at(&h.turns), plan.rank(h, end.issue))
-    });
-    ids
-}
-
 // The dashed or solid arrow on an arm dates the supply. A common
 // adjustment can put the actual installation after the join. Keep
 // that later date in the history, including for the end of a loan.
@@ -546,7 +537,7 @@ pub(super) fn body(
     owner: u32,
     heading: Site,
     f: &Function,
-    h: &History,
+    (h, visit): (&History, usize),
     plan: &branch::Plan,
     builds: BTreeMap<Id, construction::Mount>,
 ) -> Body {
@@ -782,11 +773,10 @@ pub(super) fn body(
         .enumerate()
         .map(|(k, end)| (end.issue, k))
         .collect();
-    let releases = release_order(h, plan);
     debug_assert!(dropped_here.next().is_none());
     let mut book = Book {
         file,
-        releases: &releases,
+        releases: plan.releases(visit),
         f,
         h,
         body: b,
@@ -851,6 +841,7 @@ impl Book<'_> {
         Dot {
             slot,
             install: None,
+            paid: None,
             through: false,
             words: vec![word],
             drop: None,
@@ -1332,6 +1323,17 @@ impl Book<'_> {
         let Borrow { source, access, .. } = self.h.events[issue].action else {
             unreachable!()
         };
+        let release = |why| Claim::Release {
+            access,
+            owner: label,
+            still,
+            issued: if matches!(why, EndCause::Reassigned(None)) {
+                vec![source.token.first]
+            } else {
+                vec![]
+            },
+            why,
+        };
         if let End::Entry { turn, departed } = &end.point {
             let t = &self.h.turns[*turn];
             let token = branch::entrance(self.file, &t.fork, t.arm).1;
@@ -1355,23 +1357,12 @@ impl Book<'_> {
                 .plan
                 .after
                 .next(self.h, end, departed.iter().map(|r| r.slot));
-            let claim = if detached {
-                Claim::Ends {
-                    reset: false,
-                    access,
-                    owner: label,
-                    still,
-                }
-            } else {
-                Claim::Away {
-                    next,
-                    here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
-                    access,
-                    names,
-                    owner: label,
-                    still,
-                }
-            };
+            let claim = release(EndCause::Last {
+                next,
+                names,
+                line: None,
+                here: self.qualifier(t, end.row(self.h), departed.iter().map(|r| r.slot)),
+            });
             let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
             for r in departed {
                 word = word.also(self.f.bindings[r.slot].token);
@@ -1379,15 +1370,15 @@ impl Book<'_> {
                     word = word.also(site);
                 }
             }
+            if let Some(token) = write {
+                word = word.also(token);
+            }
             if detached {
                 let dot = self.named(owner, word, after);
                 self.body
                     .moments
                     .push(Moment::dots(end.row(self.h), vec![dot]));
                 return;
-            }
-            if let Some(token) = write {
-                word = word.also(token);
             }
             let moved = self.h.events[..t.start].iter().any(|e|
                 matches!(e.action,Read { receipt, mode: Mode::Move, .. } if Some(receipt) == keeper.receipt));
@@ -1411,26 +1402,59 @@ impl Book<'_> {
             return;
         }
         let (next, write) = match end.last().unwrap().by {
-            Holder::Named { slot, .. } => self.plan.after.next(self.h, end, std::iter::once(slot)),
+            Holder::Named { slot, .. }
+            | Holder::Lifetime {
+                slot,
+                argument: None,
+                ..
+            } => self.plan.after.next(self.h, end, std::iter::once(slot)),
             _ => (crate::steps::words::NextValue::None, None),
         };
         let end = end.last().unwrap();
+        let last = |s: Slot| EndCause::Last {
+            next,
+            here: self
+                .h
+                .turns
+                .iter()
+                .rev()
+                .find(|t| (t.start..t.end).contains(&end.after))
+                .and_then(|t| self.qualifier(t, self.h.events[end.after].row, std::iter::once(s))),
+            names: vec![self.body.columns[s].label.clone()],
+            line: Some(self.h.events[end.after].row),
+        };
         let (from, claim) = match end.by {
             Holder::Storage { .. } => return, // paid on the pointer's closing dot
             Holder::Replaced { slot, .. } | Holder::Parameter { slot } => {
-                let reset = matches!(end.by, Holder::Replaced { .. });
-                let word = Word::new(
+                // Attribute the historical borrow to the name which
+                // received it directly. A self-reborrow can be cut by
+                // the very write supplying the new value.
+                let mut receiver = None;
+                let why = if matches!(end.by, Holder::Replaced { .. }) {
+                    receiver =
+                        self.h.events[issue + 1..end.after]
+                            .iter()
+                            .find_map(|e| match e.action {
+                                Write {
+                                    target,
+                                    input: Input::From(k),
+                                } if k == issue && target.slot != owner => Some(target),
+                                _ => None,
+                            });
+                    EndCause::Reassigned(receiver.map(|p| self.f.bindings[p.slot].label.clone()))
+                } else {
+                    EndCause::Lifetime
+                };
+                let mut word = Word::new(
                     Fact::Release(id),
-                    Claim::Ends {
-                        access,
-                        owner: label,
-                        still,
-                        reset,
-                    },
+                    release(why),
                     last_use(self.f, self.h, end.after),
                 )
                 .also(source.token)
                 .also(self.f.bindings[slot].token);
+                if let Some(target) = receiver {
+                    word = word.also(target.token);
+                }
                 let dot = self.named(owner, word, after);
                 self.body
                     .moments
@@ -1442,20 +1466,21 @@ impl Book<'_> {
                 argument: input,
                 ..
             } => {
+                let why = input.map_or_else(
+                    || last(slot),
+                    |(_, call)| EndCause::Call(self.body.calls[&call].0.clone()),
+                );
                 let mut word = Word::new(
                     Fact::Release(id),
-                    Claim::Ends {
-                        reset: false,
-                        access,
-                        owner: label,
-                        still,
-                    },
+                    release(why),
                     last_use(self.f, self.h, end.after),
                 )
                 .also(source.token)
                 .also(self.f.bindings[slot].token);
                 if let Some((operand, _)) = input {
                     word = word.also(argument(self.h, operand));
+                } else if let Some(next) = write {
+                    word = word.also(next);
                 }
                 let dot = self.named(owner, word, after);
                 self.body
@@ -1463,34 +1488,10 @@ impl Book<'_> {
                     .push(Moment::dots(self.h.events[end.after].row, vec![dot]));
                 return;
             }
-            Holder::Named { slot: s, .. } => (
-                Port::Column(s),
-                Claim::Release {
-                    next,
-                    access,
-                    here: self
-                        .h
-                        .turns
-                        .iter()
-                        .rev()
-                        .find(|t| (t.start..t.end).contains(&end.after))
-                        .and_then(|t| {
-                            self.qualifier(t, self.h.events[end.after].row, std::iter::once(s))
-                        }),
-                    still,
-                    last: self.body.columns[s].label.clone(),
-                    line: self.h.events[end.after].row,
-                    owner: label,
-                },
-            ),
+            Holder::Named { slot: s, .. } => (Port::Column(s), release(last(s))),
             Holder::Argument { call, .. } => (
                 Port::Function(call),
-                Claim::Returned {
-                    access,
-                    still,
-                    call: self.body.calls[&call].0.clone(),
-                    owner: label,
-                },
+                release(EndCause::Call(self.body.calls[&call].0.clone())),
             ),
         };
         let mut word = Word::new(
@@ -1811,6 +1812,7 @@ impl Book<'_> {
                     dots.push(Dot {
                         slot,
                         install: None,
+                        paid: None,
                         through: false,
                         words: std::iter::once(Word::new(
                             Fact::End(slot),
@@ -2060,6 +2062,7 @@ impl Book<'_> {
                     let leave = Dot {
                         slot: s,
                         install: None,
+                        paid: None,
                         through: false,
                         words: vec![word.clone()],
                         drop: None,
@@ -2110,6 +2113,7 @@ impl Book<'_> {
                     Dot {
                         slot: p.slot.expect("tested value with a drop"),
                         install: None,
+                        paid: None,
                         through: false,
                         words: vec![word],
                         drop: Some(id),
@@ -2131,6 +2135,7 @@ impl Book<'_> {
                     Dot {
                         slot,
                         install: None,
+                        paid: None,
                         through: false,
                         words: vec![Word::new(fact, end, token)],
                         drop: Some(id),

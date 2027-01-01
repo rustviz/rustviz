@@ -111,7 +111,6 @@ struct Member<'a> {
     // Exact written operand and binding required by at least
     // one independently reconstructed first conflict.
     required_reads: BTreeMap<(usize, usize), Slot>,
-    end_order: BTreeMap<usize, usize>,
     contracts: Vec<Contract>,
     forks: BTreeMap<usize, marks::Fork>,
 }
@@ -167,7 +166,6 @@ impl<'a> Member<'a> {
             owner: r.owner,
             top: r.heading.first,
             f,
-            end_order: Contract::end_order(&visits)?,
             visits,
             reads_through,
             required_reads,
@@ -177,7 +175,8 @@ impl<'a> Member<'a> {
         let places = results(file, grid, f, &member.visits)?;
         let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
         let tests = subjects(file, grid, &member, first)?;
-        let products = Contract::products(file, &member)?;
+        let mut products = Contract::products(file, &member)?;
+        Contract::order_releases(&member.visits, &mut products)?;
         for (h, c) in member.visits.iter().zip(products) {
             let contract = c
                 .derive(file, &member, h, grid, &places, &tests)

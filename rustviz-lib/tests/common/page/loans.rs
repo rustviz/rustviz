@@ -165,6 +165,7 @@ pub(super) struct Question<'a> {
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
+    actual: BTreeMap<usize, u64>,
     extension: bool,
     self_conflict: Option<Bytes>,
     annotation: Option<(Bytes, &'a str)>,
@@ -173,6 +174,7 @@ pub(super) struct Question<'a> {
 #[derive(Default)]
 struct Origins<'a> {
     path: Vec<Bytes>,
+    actual: BTreeMap<usize, u64>,
     heads: BTreeSet<Token>,
     owners: BTreeSet<&'a str>,
 }
@@ -229,6 +231,7 @@ impl<'a> Loans<'a> {
                 if let Some(at) = origin {
                     head.get_or_insert(at);
                     let site = source.bytes(at);
+                    *result.actual.entry(site.start).or_default() |= 1u64 << visit;
                     if !result.path.contains(&site) {
                         result.path.push(site);
                     }
@@ -517,6 +520,7 @@ impl<'a> Loans<'a> {
             moved_pointer,
             may_be_empty,
             path,
+            actual: origins.actual,
             extension,
             self_conflict,
             annotation,

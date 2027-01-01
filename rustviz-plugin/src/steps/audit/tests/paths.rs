@@ -927,3 +927,88 @@ fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
         );
     }
 }
+
+#[test]
+fn every_release_incidence_keeps_its_own_evidence_and_cause() {
+    // Swap the order without removing a single highlight, even
+    // consistently on both dots and their arrow.
+    refuse_phrases(
+        "68/teams",
+        &[
+            ("[1,2,1,3]", "[1,3,1,2]"),
+            ("[1,2,1,3]", "[1,2,3]"),
+            ("[1,2,1,3]", "[1,2,1,3,1,2]"),
+            ("[102,168,1]", "[102,168,4]"),
+            ("[102,168,1]", "[127,168,1]"),
+        ],
+    );
+    refuse_phrases(
+        "68/several_ends",
+        &[
+            (
+                "what p points to on L7 ends here.",
+                "what p points to on L12 ends here.",
+            ),
+            ("of a on L34 or L37 ends here.", "of a on L34 ends here."),
+            (
+                "of a on L34 or L37 ends here.",
+                "of a on L34 and L37 ends here.",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/changed_base",
+        &[
+            (
+                "p is reassigned, so the mutable borrow made for q",
+                "p is reassigned, so the mutable borrow made for p",
+            ),
+            ("[1,2,3,1,2]", "[1,2,1,2,3]"),
+        ],
+    );
+}
+
+#[test]
+fn an_owners_support_does_not_authorize_a_return_on_every_visit() {
+    with_compiler("68/same_end", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (kind, label, line, old, new) in [
+            ("dot", "a", "10", "3", "1"),
+            ("arrow", "read", "10", "2", "3"),
+            ("fn", "read", "10", "2", "3"),
+            ("dot", "x", "21", "2", "a"),
+            ("arrow", "x", "21", "2", "8"),
+            ("dot", "a", "21", "a", "8"),
+        ] {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let node = Document::parse(text)
+                .unwrap()
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some(kind)
+                        && n.attribute("data-rv-line") == Some(line)
+                        && n.attribute("data-rv-label") == Some(label)
+                        && n.attribute("data-rv-ways") == Some(old)
+                        && (kind == "fn"
+                            || n.attribute("data-rv-details")
+                                .unwrap()
+                                .contains("ReleaseOn"))
+                })
+                .unwrap()
+                .range();
+            let change = |m| format!("data-rv-ways=\"{m}\"");
+            let replaced = text[node.clone()].replace(&change(old), &change(new));
+            assert_ne!(&text[node.clone()], replaced);
+            text.replace_range(node, &replaced);
+            Document::parse(text).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "{kind} {label} on {line}"
+            );
+        }
+    });
+}
