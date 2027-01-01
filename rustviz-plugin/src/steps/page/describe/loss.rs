@@ -21,13 +21,13 @@ impl Obstruction {
         };
         let mark = |i: Id, cause| {
             let site = argument(h, i);
-            let (through, line) = match h.events[i].action {
-                Borrow { access, .. } => (access.through, site.first),
-                Read { .. } => (false, h.events[i].row),
-                Load { .. } => (true, h.events[i].row),
+            let through = match h.events[i].action {
+                Borrow { access, .. } => access.through,
+                Read { .. } => false,
+                Load { .. } => true,
                 _ => unreachable!("access invalidating a reference"),
             };
-            (Fact::Event(i), through, cause, site, line)
+            (Fact::Event(i), through, cause, site, site.first)
         };
         let (dot, through, cause, site, line) = match loss {
             Loss::Move(i) => mark(i, Change::Move),

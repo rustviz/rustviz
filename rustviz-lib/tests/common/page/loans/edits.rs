@@ -174,6 +174,19 @@ impl Question<'_> {
                                 "{}",
                                 context()
                             );
+                            if let Some(line) = c.line {
+                                let line = line as u64;
+                                assert!(
+                                    spans.iter().any(|s| {
+                                        s["is_primary"] == !end
+                                            && covers(s, &translated(site))
+                                            && s["line_start"].as_u64().unwrap() <= line
+                                            && line <= s["line_end"].as_u64().unwrap()
+                                    }),
+                                    "L{line} outside the conflict span: {}",
+                                    context()
+                                );
+                            }
                             expired.insert((anchor, i));
                             reasons.insert((anchor, code));
                             linked = true;

@@ -31,6 +31,7 @@ pub(super) struct Loans<'a> {
 struct Conflict {
     codes: BTreeSet<&'static str>,
     pairs: Vec<(Bytes, Bytes)>,
+    line: Option<usize>,
 }
 
 impl Conflict {
@@ -422,6 +423,9 @@ impl<'a> Loans<'a> {
                 c.codes.extend(claims.codes);
                 let pair = (issued, source.bytes(*obstruction));
                 assert!(!c.pairs.contains(&pair));
+                if !branching {
+                    c.line = Some(super::dates::conflict(source, sentence, *obstruction));
+                }
                 c.pairs.push(pair);
             }
             if !branching {

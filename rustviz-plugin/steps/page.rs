@@ -11,6 +11,7 @@ mod grouping;
 mod hide;
 mod inside;
 mod key;
+mod lines;
 mod notices;
 mod paths;
 mod receipts;
