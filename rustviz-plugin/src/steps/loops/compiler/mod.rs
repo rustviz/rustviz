@@ -11,11 +11,8 @@ use rustc_middle::mir::{
 use rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts;
 use std::collections::{BTreeMap, VecDeque};
 
-mod coverage;
 mod edits;
 mod outline;
-mod places;
-mod replay;
 mod runtime;
 mod skeleton;
 #[cfg(test)]
@@ -33,7 +30,6 @@ pub(in crate::steps) struct Name {
 pub(in crate::steps) struct Program {
     pub syntax: Syntax,
     pub names: Vec<Name>,
-    pub size: lowered::Size,
     pub newlines: Vec<Newline>,
     #[serde(skip)]
     schedule: Schedule,
@@ -126,15 +122,6 @@ struct Schedule {
     drops: BTreeSet<BasicBlock>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize)]
-pub(in crate::steps) struct Proof {
-    pub observed: History,
-    pub cuts: Vec<(Point, usize, usize)>,
-    pub checked_locations: usize,
-    pub runtime_pairs: usize,
-    pub loans: usize,
-}
-
 pub(in crate::steps) fn candidate(tcx: TyCtxt<'_>, id: LocalDefId) -> bool {
     use rustc_hir::{ExprKind as E, StmtKind as S};
     let E::Block(block, _) = tcx.hir_body_owned_by(id).value.kind else {
@@ -176,8 +163,6 @@ pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Ch
     let facts = get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     let snippet = file.snippet(file.written(b.span)?);
-    let (mut size, _) = lowered::size(facts, snippet.lines().count())?;
-    size.ways = 2;
     let read = || -> Result<Program> {
         use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         ensure!(
@@ -200,13 +185,13 @@ pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Ch
         let out = outline::read(tcx, file, id)?;
         empty_loans(facts)?;
         let schedule = skeleton::read(tcx, file, b, &out)?;
+        runtime::verify(tcx, b, &schedule)?;
         Ok(Program {
             context: out.context,
             syntax: out.syntax,
             names: out.names,
             newlines: out.newlines,
             schedule,
-            size,
         })
     };
     read().map_err(|error| {
@@ -217,115 +202,90 @@ pub(in crate::steps) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Ch
     })
 }
 
-pub(super) fn check(
-    tcx: TyCtxt<'_>,
-    file: &File,
-    def: LocalDefId,
-    f: &Function,
-    syntax: &Syntax,
-    proposed: &History,
-    program: &Program,
-) -> Result<Proof> {
-    let facts = get_body_with_borrowck_facts(tcx, def);
-    empty_loans(facts)?;
-    let b = &facts.body;
-    let schedule = &program.schedule;
-    let ports = replay::walk(b, program)?;
-    let checked_locations = places::verify(tcx, b, program, &ports)?;
-    let runtime_pairs = runtime::verify(tcx, b, schedule)?;
-    let questions = edits::questions(b, program, &ports)?;
-    let observed = History {
-        ports,
-        questions,
-        newlines: program.newlines.clone(),
-    };
-    let cuts = schedule
-        .cuts
-        .iter()
-        .map(|(loc, p)| (*p, loc.block.index(), loc.statement_index))
-        .collect();
-    ensure!(program.agrees(f, syntax), "inconsistent cyclic inventory");
-    compare(file, &program.syntax, proposed, &observed)?;
-    Ok(Proof {
-        observed,
-        cuts,
-        checked_locations,
-        runtime_pairs,
-        loans: 0,
-    })
-}
-
-// Publication may receive two equally damaged histories. Rebuild the
-// schedule and the observations from rustc before trusting either.
+/// A publication may carry two identically damaged histories. Recover
+/// the compiler graph anew, compare every source visit, then require
+/// the saved observations and all demand links to be those just read.
 pub(in crate::steps) fn inspect(
     tcx: TyCtxt<'_>,
     file: &File,
     r: &crate::steps::Record,
     saved: &Program,
 ) -> Result<()> {
-    let current = read(tcx, file, r.def)
+    let program = lowered::read(tcx, file, r.def)
         .ok()
-        .context("missing compiler graph")?;
-    ensure!(saved == &current, "changed loop schedule");
-    let f = r
-        .written
-        .as_ref()
-        .ok()
-        .context("missing written function")?;
-    let syntax = f.iteration.as_ref().context("missing loop")?;
-    let evidence = r.iteration.as_ref().context("missing loop history")?;
-    let h = evidence.values.as_ref().ok().context("missing proposals")?;
-    let actual = check(tcx, file, r.def, f, syntax, h, &current)?;
+        .context("missing loop control")?;
+    let previous = r.lowered.as_ref().ok().context("missing control graph")?;
     ensure!(
-        evidence.proof.as_ref().and_then(|p| p.as_ref().ok()) == Some(&actual),
-        "loop history differs from rustc"
+        program.iteration.as_deref() == Some(saved)
+            && program
+                .normal
+                .pair(&previous.normal)
+                .is_some_and(|mut pairs| pairs.all(|(a, b)| a == b))
+            && program
+                .definitions
+                .pair(&previous.definitions)
+                .is_some_and(|mut pairs| pairs.all(|(a, b)| a == b))
+            && program.roots == previous.roots
+            && program.result == previous.result
+            && program.parameters == previous.parameters
+            && program.size == previous.size
+            && program.controls == previous.controls
+            && program.cleanup == previous.cleanup
+            && program.switches.len() == previous.switches.len()
+            && program
+                .switches
+                .iter()
+                .all(
+                    |(loc, t)| previous.switches.get(loc).is_some_and(|u| t.test == u.test
+                        && t.join == u.join
+                        && t.then_value() == u.then_value()
+                        && t.matching.is_none()
+                        && u.matching.is_none())
+                ),
+        "changed loop inventory"
     );
+    let f = r.written.as_ref().ok().context("missing syntax")?;
+    let h = r
+        .values
+        .as_ref()
+        .and_then(|h| h.as_ref().ok())
+        .context("missing proposals")?;
+    let proof = r
+        .proof
+        .as_ref()
+        .and_then(|p| p.as_ref().ok())
+        .context("missing replay")?;
+    let fresh = crate::steps::replay::check(tcx, file, r.def, f, h, &program)
+        .map_err(|why| anyhow::anyhow!("inconsistent with rustc {why:?}"))?;
+    for (actual, recorded) in fresh.pair(proof).context("changed loop successors")? {
+        ensure!(
+            actual.same_piece(recorded),
+            "loop evidence differs from rustc"
+        );
+    }
     Ok(())
 }
 
-fn compare(file: &File, s: &Syntax, written: &History, actual: &History) -> Result<()> {
-    // The byte census is independent of both lists. Dropping a
-    // detached terminator's question from both is still a failure.
-    for h in [written, actual] {
-        coverage::check(file, s, h)?;
-        let mut seen = BTreeMap::new();
-        for port in &h.ports {
-            ensure!(seen.insert(&port.here, port).is_none(), "duplicate arrival");
+impl Schedule {
+    pub(super) fn ordinary(&self, body: &Body<'_>, loc: Location) -> Vec<(Location, Option<Leg>)> {
+        if loc != body.terminator_loc(loc.block) {
+            return vec![(loc.successor_within_block(), None)];
         }
-        let root = h.ports.first().context("empty graph")?;
-        ensure!(
-            root.here.at == Point::Before && root.here.arrival == Arrival::Entry && root.rank == 0,
-            "missing entry"
-        );
-        let mut queue = VecDeque::from([(&root.here, 0)]);
-        let mut reached = BTreeSet::new();
-        while let Some((here, rank)) = queue.pop_front() {
-            if !reached.insert(here) {
-                continue;
-            }
-            let port = seen.get(here).context("absent successor")?;
-            ensure!(port.rank == rank, "unjustified rank");
-            for next in port.outgoing.iter().filter_map(|e| e.next.as_ref()) {
-                queue.push_back((next, rank + 1));
-            }
-        }
-        ensure!(seen.len() == reached.len(), "self-supporting row");
+        let mut out: Vec<_> = body[loc.block]
+            .terminator()
+            .successors()
+            .filter(|&to| !body[to].is_cleanup)
+            .map(|to| {
+                (
+                    Location {
+                        block: to,
+                        statement_index: 0,
+                    },
+                    self.choices.get(&(loc.block, to)).copied(),
+                )
+            })
+            .collect();
+        out.sort_by_key(|(_, leg)| *leg);
+        out
     }
-    // Both descriptions are sorted by the whole visit key. Comparing
-    // every pair including its targets compares all finite prefixes.
-    ensure!(
-        written.ports == actual.ports,
-        "visit, order, link or continuation differs"
-    );
-    ensure!(
-        written.newlines == actual.newlines,
-        "wrong break or completion"
-    );
-    ensure!(
-        written.questions == actual.questions,
-        "edit verdict or first failure differs: {:?} vs {:?}",
-        written.questions,
-        actual.questions
-    );
-    Ok(())
 }

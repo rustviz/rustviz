@@ -5,6 +5,7 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    State(Slot),
     ResultColumn(usize),
     TestColumn(usize),
     TestEnd(usize, Option<usize>),
@@ -168,50 +169,6 @@ impl Caption {
         Ok(cap)
     }
 
-    pub(super) fn single(&self, grid: &Grid, fact: Fact, text: &str, sites: &[Site]) -> Result<()> {
-        self.linked(grid, fact, [(text, sites)])
-    }
-
-    pub(super) fn linked<'a>(
-        &self,
-        grid: &Grid,
-        fact: Fact,
-        expected: impl IntoIterator<Item = (&'a str, &'a [Site])>,
-    ) -> Result<()> {
-        let mut actual = self.items.iter();
-        let mut numbers = BTreeMap::new();
-        for (text, sites) in expected {
-            let item = actual.next().context("missing linked answer")?;
-            ensure!(
-                item.fact == fact && item.text == text,
-                "wrong claim for {fact:?}"
-            );
-            let mut wanted = Vec::new();
-            for site in sites {
-                let next = numbers.len() + 1;
-                let n = *numbers.entry((site.start, site.end)).or_insert(next);
-                if n == next {
-                    ensure!(
-                        self.pieces.get(n - 1) == Some(&grid.ranges(*site)?),
-                        "wrong range for {fact:?}"
-                    );
-                }
-                if !wanted.contains(&n) {
-                    wanted.push(n);
-                }
-            }
-            ensure!(
-                !wanted.is_empty() && item.pieces == wanted,
-                "wrong evidence for {fact:?}"
-            );
-        }
-        ensure!(
-            actual.next().is_none() && numbers.len() == self.pieces.len(),
-            "extra claim or link"
-        );
-        Ok(())
-    }
-
     // First occurrence gives a range its number. Every later
     // occurrence must refer to that very entry, in either order.
     pub fn verify<'a>(
@@ -229,7 +186,11 @@ impl Caption {
                 sentence.fact
             );
             ensure!(
-                matches!(item.fact, Fact::Gap(..)) == matches!(sentence.claim, Claim::AtBreak(..)),
+                matches!(item.fact, Fact::Gap(..))
+                    == matches!(
+                        sentence.claim,
+                        Claim::AtBreak(..) | Claim::CannotMove { .. }
+                    ),
                 "statement explanation on the wrong mark"
             );
             speech::check(&sentence.claim, &item.text)

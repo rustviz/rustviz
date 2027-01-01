@@ -148,7 +148,10 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
             "wrong definition or source interval"
         );
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
-        if let (Decision::Inside, Ok(crate::steps::Code::Loop(p))) = (&r.decision, &r.lowered) {
+        if let (Decision::Inside, Some(p)) = (
+            &r.decision,
+            r.lowered.as_ref().ok().and_then(|p| p.iteration.as_deref()),
+        ) {
             crate::steps::loops::compiler::inspect(tcx, file, r, p)
                 .with_context(|| format!("checking the loop in {}", r.name))?;
         }
@@ -210,8 +213,11 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                     // rejected context still needs its original notice.
                     !(blocker.kind == Notice::Loop
                         && r.decision == Decision::Inside
-                        && matches!(&r.lowered, Ok(crate::steps::Code::Loop(p))
-                        if p.syntax.expression == blocker.site))
+                        && r.lowered.as_ref().is_ok_and(|p| {
+                            p.iteration
+                                .as_ref()
+                                .is_some_and(|l| l.syntax.expression == blocker.site)
+                        }))
                 })
             } else {
                 None

@@ -411,6 +411,7 @@ impl Accesses {
                     lines: dates,
                     possible: states.full,
                     empty: states.empty,
+                    earlier: false,
                 })
             } else if states.full {
                 joined(Join::MaybeEmpty(name.clone()))
@@ -424,6 +425,13 @@ impl Accesses {
         }
         for &s in states.losses.values() {
             word = word.also(s);
+        }
+        if let Some(syntax) = &f.iteration {
+            let (v, interval) = &entries[0];
+            let Fact::Gap(k, _) = interval.word.fact else {
+                unreachable!()
+            };
+            word = repeat::qualify(file, syntax, histories[*v], k, s, name, word);
         }
         Interval {
             first: first.first,

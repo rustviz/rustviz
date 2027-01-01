@@ -91,8 +91,10 @@ You can borrow the String there. See why moving it would break the call.</p>
 <span><b>ƒ</b> Call</span><span><b>▼</b> Drop</span><span><b>▽</b> Possible drop</span>
 </div>
 <p class="aside">In each column the left arrow goes back to the test.
-The right arrow leaves the loop. Rust checks both paths in every iteration.
-Faded lines offer no edit.</p>
+The right arrow leaves the loop. Rust checks both paths at the test.
+A faded line describes the value between events. Try an edit at a line break.</p>
+<p class="aside">In these examples you can always assign a new String to <code>s</code> between statements.
+If <code>s</code> owns a String there, you can move it unless the hover explains which use needs it.</p>
 <div class="smallnav" aria-label="Scroll the drawing">
 <button data-x="0">Code</button><button data-x="465">Columns</button>
 </div>
@@ -101,7 +103,8 @@ for field in ("code_panel", "timeline_panel"):
     css = "code_panel" if field == "code_panel" else "tl_panel"
     print(f'<div class="lesson {css}">{page[field]}</div>')
 print("""</div>
-<p class="aside">Thick arrows move a String. Thin arrows pass a copy. Each dot marks an event.
+<p class="aside">A thick transfer arrow moves a String. A thin transfer arrow passes a copy.
+Each dot marks an event.
 The triangle at an assignment belongs to the old String. RustViz groups private argument
 and result transfers with their calls. It leaves out unit results, private storage markers
 and cleanup during unwinding. The drawing assumes calls and drops return normally.</p>

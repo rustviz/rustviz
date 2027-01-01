@@ -1386,7 +1386,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, block.span));
     }
     let ways = if iteration.is_some() {
-        2 // First entry and the return from the body.
+        // The prologue, then a complete Boolean choice from each
+        // of the incoming and returning records.
+        1 + 2 * 2
     } else if r.branching {
         branches::check(&scope, block)?
     } else {

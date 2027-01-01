@@ -1,85 +1,75 @@
-//! All changes are made to a local copy of our proposal, compiler
-//! body or delivered panels. Exercise the same gates as publication.
-use super::*;
-use crate::steps::{audit, compiler_test::with_compiler, evidence, page, read, Code, Trace};
+//! Change only local copies. Keep the other side of every comparison.
+use crate::steps::{
+    audit,
+    compiler_test::with_compiler,
+    evidence,
+    history::{Action, State},
+    page, read, replay, values, Trace,
+};
 use roxmltree::Document;
 
 #[test]
 fn a_true_answer_does_not_excuse_a_missing_reason() {
     with_compiler("69/while_examples", |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Checked);
-        for (name, edit) in [
-            ("empty_body", "repeat"),
-            ("replace_then_take", "age"),
-            ("take_then_replace", "later"),
-            ("replace_once", "supplier"),
-            ("replace_twice", "rank"),
-            ("replace_then_take", "drop"),
-            ("replace_once", "edge"),
-            ("empty_body", "copy"),
+        let records = read(tcx, &mut file);
+        for (name, visit, edit) in [
+            ("empty_body", 1, "repeat"),
+            ("replace_then_take", 3, "age"),
+            ("take_then_replace", 1, "later"),
+            ("replace_once", 3, "supplier"),
+            ("replace_twice", 3, "rank"),
+            ("replace_then_take", 1, "drop"),
+            ("replace_once", 1, "edge"),
+            ("empty_body", 0, "copy"),
+            ("take_then_replace", 3, "first"),
+            ("replace_then_take", 3, "assignment"),
+            ("replace_then_take", 4, "move"),
         ] {
             let r = records.iter().find(|r| r.name == name).unwrap();
-            let Ok(Code::Loop(p)) = &r.lowered else {
-                panic!("{name}")
-            };
             let f = r.written.as_ref().ok().unwrap();
-            let syntax = f.iteration.as_ref().unwrap();
-            let mut h = source::evaluate(&file, f, syntax).unwrap();
-            let check = |v: &History| compiler::check(tcx, &file, r.def, f, syntax, v, p);
-            check(&h).unwrap();
+            let p = r.lowered.as_ref().ok().unwrap();
+            let mut histories = values::evaluate(f).unwrap();
+            let check = |h: &crate::steps::paths::Paths<crate::steps::history::History>| {
+                replay::check(tcx, &file, r.def, f, h, p)
+            };
+            check(&histories).unwrap();
+            let h = histories.values_mut().nth(visit).unwrap();
+            let piece = h.piece.as_mut().unwrap();
+            let b = &mut piece.cuts[0];
             match edit {
                 "repeat" => {
-                    assert_eq!(h.questions[1].cases[0].slots[1].take, Some(false));
-                    assert_eq!(h.questions[1].failures.len(), 1);
-                    h.questions[1].failures.clear();
+                    assert_eq!(b.gap.slots[1].take, Some(false));
+                    assert_eq!(b.failures.remove(&1).unwrap().len(), 1);
                 }
                 "age" => {
-                    let Holding::Lost(loss) = &mut h.questions[1].cases[1].visit.value else {
-                        panic!()
-                    };
-                    loss.age = Age::Here;
+                    assert!(piece.back);
+                    piece.back = false;
                 }
-                "later" => {
-                    let q = &mut h.questions[3];
-                    let mut reason = q.failures.pop_first().unwrap();
-                    assert!(reason.route.contains(&Leg::Back));
-                    reason.route.clear();
-                    q.failures.insert(reason);
+                "later" => piece.cuts[2].failures.get_mut(&1).unwrap()[0].route.clear(),
+                "supplier" => {
+                    assert_ne!(b.gap.slots[1].state, State::Full(1));
+                    b.gap.slots[1].state = State::Full(1);
                 }
-                "supplier" | "drop" => {
-                    let arrival = if edit == "drop" {
-                        Arrival::Entry
-                    } else {
-                        Arrival::Again
-                    };
-                    let v = h
-                        .ports
+                "rank" => piece.cuts.swap(1, 2),
+                "drop" => {
+                    let wrong = h
+                        .events
                         .iter_mut()
-                        .find(|v| v.here.at == Point::Body(0) && v.here.arrival == arrival)
+                        .find_map(|e| match &mut e.action {
+                            Action::Drop { value, .. } => Some(value),
+                            _ => None,
+                        })
                         .unwrap();
-                    let Step::Store { drop, .. } = &mut v.outgoing[0].step else {
-                        panic!()
-                    };
-                    if edit == "drop" {
-                        assert!(drop.take().is_some());
-                    } else {
-                        drop.as_mut().unwrap().age = Age::Here;
-                    }
+                    *wrong = 0;
                 }
-                "edge" => {
-                    h.ports
-                        .iter_mut()
-                        .find(|v| v.here.at == Point::Test && v.here.arrival == Arrival::Again)
-                        .unwrap()
-                        .outgoing
-                        .pop();
-                }
-                "rank" => h.ports.last_mut().unwrap().rank = 0,
-                "copy" => h.questions[0].cases[0].slots[0].take = Some(true),
+                "edge" => assert!(piece.to.take().is_some()),
+                "copy" => b.gap.slots[0].take = Some(true),
+                "first" => piece.first -= 1,
+                "assignment" => h.gaps[0].slots[1].assign = false,
+                "move" => h.gaps[0].slots[1].take = Some(true),
                 _ => unreachable!(),
             }
-            assert!(check(&h).is_err(), "accepted {edit}");
+            assert!(check(&histories).is_err(), "accepted {edit}");
         }
     });
 }
@@ -111,22 +101,25 @@ fn a_verified_page_needs_its_ink_and_its_links() {
             ("the next iteration", "the same iteration"),
             ("may have moved on L7", "moved on L7"),
             (
-                "Moving s here would break take(s) on L7.",
-                "You can move s here.",
+                "because take(s) on L7 needs it.",
+                "because make on L6 needs it.",
             ),
             (
                 "The old String is dropped here only in the first iteration.",
                 "The new String is dropped here.",
             ),
+            ("only after zero iterations", "at every exit"),
             (
-                "After that, s has already moved on L7.",
-                "After that, s still holds a String.",
+                "until you assign it a new value",
+                "until the next iteration",
             ),
-            ("only if the loop has zero iterations", "at every exit"),
-            ("You can assign to s here.", "You can't assign to s here."),
-            ("move it or assign to it here.", "assign to it here."),
+            ("s owns a String.", "s no longer owns a String."),
+            ("no new value for s", "a new value for s"),
+            (r#"data-rv-next="18""#, r#"data-rv-next="1e""#),
+            (r#"data-rv-ways="14""#, r#"data-rv-ways="10""#),
+            (r#"data-rv-drop-ways="2""#, r#"data-rv-drop-ways="8""#),
             (r#"data-rv-drop="may""#, r#"data-rv-drop="true""#),
-            (r#"opacity="0.42""#, r#"opacity="0""#),
+            (r#"opacity="0.32""#, r#"opacity="0""#),
         ] {
             bad(was, &|s| *s = s.replace(was, now));
         }
@@ -141,7 +134,7 @@ fn a_verified_page_needs_its_ink_and_its_links() {
                 .unwrap()
                 .range()
         };
-        for kind in ["leave", "back", "line", "between"] {
+        for kind in ["leave", "back", "line", "state"] {
             bad(kind, &|s| s.replace_range(by_kind(s, kind, ""), ""));
         }
         bad("flipped arrowhead", &|s| {
@@ -164,19 +157,27 @@ fn a_verified_page_needs_its_ink_and_its_links() {
             s.replace_range(part, &broken);
         });
         bad("changed arrow hit", &|s| {
-            let part = by_kind(s, "arrow", "returned by make");
+            let part = by_kind(s, "arrow", "make moves a String");
             let broken =
                 s[part.clone()].replacen(r#"stroke-width="11""#, r#"stroke-width="40""#, 1);
             s.replace_range(part, &broken);
         });
         bad("move points at assignment", &|s| {
-            let part = by_kind(s, "line", "break take(s) on L7");
-            let broken = s[part.clone()].replace("[7,", "[6,");
+            let part = by_kind(s, "line", "take(s) on L7 needs it");
+            // Keep the gap identity [7,1] and the wire length. Only
+            // the code range of the call is wrong.
+            let broken = s[part.clone()].replace("[7,8,12]", "[6,8,12]");
             s.replace_range(part, &broken);
         });
         bad("selection changes permission", &|s| {
             let part = by_kind(s, "line", "next iteration");
-            s.insert_str(part.start + 2, r#" data-rv-ways="1""#);
+            let broken = s[part.clone()].replace(r#"data-rv-ways="a""#, r#"data-rv-ways="2""#);
+            s.replace_range(part, &broken);
+        });
+        bad("remove a backwards link", &|s| {
+            let part = by_kind(s, "line", "needs it in the next iteration");
+            let broken = s[part.clone()].replace("[1,2,3,4,5]", "[1,2,3,4,4]");
+            s.replace_range(part, &broken);
         });
     });
 }
@@ -191,14 +192,14 @@ fn the_same_wrong_answer_in_both_histories_still_fails() {
         let page = page::render(&file, &original);
         evidence(tcx, &file, &mut records, Trace::Page);
         let r = records.iter_mut().find(|r| r.name == "empty_body").unwrap();
-        let e = r.iteration.as_mut().unwrap();
-        let values = e.values.as_mut().unwrap();
-        let proof = e.proof.as_mut().unwrap().as_mut().unwrap();
+        let values = r.values.as_mut().unwrap().as_mut().unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
         // Both copies lose the justification of a negative answer.
         // Recheck with the original ink, including its correct hover.
-        for h in [values, &mut proof.observed] {
-            assert_eq!(h.questions[1].failures.len(), 1);
-            h.questions[1].failures.clear();
+        let seen = proof.values_mut().nth(1).unwrap();
+        for h in [values.values_mut().nth(1).unwrap(), &mut seen.observed] {
+            let cut = &mut h.piece.as_mut().unwrap().cuts[0];
+            assert_eq!(cut.failures.remove(&1).unwrap().len(), 1);
         }
         let failure = audit::publish(tcx, &file, &records, page).err().unwrap();
         assert!(
@@ -214,7 +215,7 @@ fn a_missing_loop_is_not_a_valid_omission_notice() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let r = records.iter_mut().find(|r| r.name == "empty_body").unwrap();
-        r.iteration.as_mut().unwrap().proof = None;
+        r.proof = None;
         let page = page::render(&file, &records);
         assert!(audit::publish(tcx, &file, &records, page).is_err());
     });

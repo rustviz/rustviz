@@ -3,6 +3,7 @@
 mod destruction;
 mod family;
 mod lane;
+mod repeat;
 
 use super::*;
 use captions::Sentence;
@@ -128,6 +129,7 @@ impl Mark<'_> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
+    Loop(usize),
     Entry,
     End(usize),
     Step(Fact),
@@ -149,6 +151,7 @@ struct Ink<'a> {
     signs: BTreeMap<Px, Vec<(Px, Px)>>,
     pending: BTreeMap<Px, BTreeSet<Px>>,
     joint: Option<(Px, Px)>,
+    sides: BTreeMap<(Slot, bool), (Ways, Mark<'a>)>,
 }
 
 impl<'a> Ink<'a> {
@@ -375,6 +378,17 @@ impl<'a> Ink<'a> {
         let s = mark.lane(grid, m.owner, &family.visits[0].c)?;
         match mark.kind {
             "dot" => self.change(mark, grid, family, m.f, s, ways)?,
+            "back" | "leave" => {
+                ensure!(
+                    m.f.iteration.is_some()
+                        && s < m.f.parameters
+                        && self
+                            .sides
+                            .insert((s, mark.kind == "back"), (ways, mark))
+                            .is_none(),
+                    "unexpected loop route"
+                );
+            }
             "fork" => {
                 let (test, ring) = mark.ring(grid, family, s, ways)?;
                 if let Some(y) = ring.a {
@@ -447,6 +461,7 @@ impl<'a> Ink<'a> {
         grid: &mut Grid,
         family: &Family<'_>,
         centers: &mut Vec<Px>,
+        through: usize,
         mut bounds: Bounds,
     ) -> Result<Bounds> {
         let neutral = centers.len();
@@ -548,6 +563,8 @@ impl<'a> Ink<'a> {
             } else {
                 (8 * family.visits[0].c.columns[s].label.width() as Px + 4).max(52)
             };
+            // Include the outer edge of the 11px hover target.
+            let room = if s < through { room.max(82) } else { room };
             ensure!(lo - room >= bounds.right, "overlapping column envelopes");
             bounds.include(lo - room, hi + room);
         }
@@ -590,7 +607,10 @@ impl<'a> Ink<'a> {
     ) -> Result<()> {
         for (i, t) in v.history.turns.iter().enumerate() {
             let k = t.fork.test.start;
-            let fork = &forks[&k];
+            if v.history.entry != 0 && i == 0 {
+                continue;
+            }
+            let fork = forks.get(&k).context("missing fork")?;
             let ways = fork.choices[t.arm];
             let (a, b) = self.dates(fork)?;
             v.geo.boundaries(i, t, a, b)?;
@@ -658,8 +678,8 @@ pub(super) fn read(
     for el in nodes {
         let mark = Mark::read(el, m.owner, &mut serial)?;
         let z = match mark.kind {
-            "connector" | "rail" | "line" | "scope" => 0,
-            "leg" | "fork" => 1,
+            "connector" | "rail" | "line" | "scope" | "state" => 0,
+            "leg" | "fork" | "back" | "leave" => 1,
             "arrow" | "stem" => 2,
             "dot" => 3,
             "fn" | "build" => 4,
@@ -670,7 +690,11 @@ pub(super) fn read(
         ink.decode(m, mark, grid, &mut family)?;
     }
     ensure!(family.dots.is_empty(), "missing branch dot");
-    area = ink.lanes(grid, &family, &mut centers, area)?;
+    let through = m.f.iteration.as_ref().map_or(0, |_| m.f.parameters);
+    area = ink.lanes(grid, &family, &mut centers, through, area)?;
+    if let Some(loop_) = &m.f.iteration {
+        ink.routes(grid, &mut family, m.f, loop_, &centers)?;
+    }
     ink.paired(&mut family, &centers)?;
     // Adjacent pending dots on one physical lane must leave
     // space for the scope answer. Grid::complete consults these
@@ -742,7 +766,7 @@ pub(super) fn read(
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;
         lines.leg(grid, &family, s, mark, ways, ring, x)?;
     }
-    lines.verify(grid, &family, ink.stems, &ink.signs)?;
+    lines.verify(grid, m.f, &family, ink.stems, &ink.signs)?;
     for visit in family.visits {
         let bounds = visit.geo.finish(width)?;
         area.include(bounds.left, bounds.right);

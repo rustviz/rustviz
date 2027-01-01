@@ -26,9 +26,7 @@ fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
         if file.author.owners.contains_key(&r.owner) {
             continue;
         }
-        if let (Decision::Inside, Some(p)) = (r.decision, iteration::proof(r)) {
-            work.push((iteration::work(&p.observed), r.owner));
-        } else if let (Decision::Inside, Some(Ok(proof))) = (r.decision, &r.proof) {
+        if let (Decision::Inside, Some(Ok(proof))) = (r.decision, &r.proof) {
             // Charge every occurrence before the fold. Even a
             // constant test with no variables still owes two legs.
             let cost = proof.iter().fold(0usize, |spent, walk| {
@@ -79,37 +77,32 @@ fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) 
     for r in records {
         if r.decision != Decision::Inside
             || file.author.owners.contains_key(&r.owner)
-            || !(matches!(r.proof, Some(Ok(_))) || iteration::proof(r).is_some())
+            || !matches!(r.proof, Some(Ok(_)))
         {
             continue;
         }
-        let price = if r.iteration.is_some() {
-            iteration::price(r)?
-        } else {
-            let Some(Ok(h)) = &r.values else {
-                bail!("work without a history")
-            };
-            ensure!(
-                r.written.as_ref().is_ok_and(|f| f.ways == h.len()),
-                "missing page visits"
-            );
-            let mut price = 0usize;
-            for visit in h.iter() {
-                let path = &visit.value;
-                ensure!(visit.via.len() == path.turns.len(), "missing turn");
-                price = price
-                    .saturating_add(visit.via.len())
-                    .saturating_add(path.events.len());
-                for g in &path.gaps {
-                    ensure!(g.active.len() == g.slots.len(), "missing gap answer");
-                    price = price.saturating_add(g.active.len());
-                    for a in &g.slots {
-                        price = price.saturating_add(a.demands.len());
-                    }
+        let Some(Ok(h)) = &r.values else {
+            bail!("work without a history")
+        };
+        ensure!(
+            r.written.as_ref().is_ok_and(|f| f.ways == h.len()),
+            "missing page visits"
+        );
+        let mut price = 0usize;
+        for visit in h.iter() {
+            let path = &visit.value;
+            ensure!(visit.via.len() == path.turns.len(), "missing turn");
+            price = price
+                .saturating_add(visit.via.len())
+                .saturating_add(path.events.len());
+            for g in &path.gaps {
+                ensure!(g.active.len() == g.slots.len(), "missing gap answer");
+                price = price.saturating_add(g.active.len());
+                for a in &g.slots {
+                    price = price.saturating_add(a.demands.len());
                 }
             }
-            price
-        };
+        }
         let rank = (price, r.owner);
         if let Some(&why) = limits.get(&r.owner) {
             outside.push((rank, why));

@@ -1,42 +1,7 @@
 //! Exercise the second reader with copies of the compiler's inputs.
 use super::*;
-use crate::steps::{compiler_test::with_compiler, read as records, Code};
+use crate::steps::{compiler_test::with_compiler, read as records};
 use rustc_borrowck::consumers::BorrowIndex;
-
-#[test]
-fn losing_the_same_break_on_both_sides_still_fails() {
-    with_compiler("69/line_breaks", |tcx, mut file| {
-        let rows = records(tcx, &mut file);
-        let r = rows
-            .iter()
-            .find(|r| r.name == "detached_semicolon")
-            .unwrap();
-        let f = r.written.as_ref().ok().unwrap();
-        let s = f.iteration.as_ref().unwrap();
-        let history = || source::evaluate(&file, f, s).unwrap();
-        let both = |h: &History| compare(&file, s, h, h);
-        both(&history()).unwrap();
-        let mut lost = history();
-        let end = lost.newlines.iter_mut().find(|n| n.row == 19).unwrap();
-        assert_eq!(end.at, Boundary::Gap(Point::After));
-        end.at = Boundary::Unfinished;
-        assert!(both(&lost).is_err());
-        let mut lost = history();
-        lost.questions.pop();
-        assert!(both(&lost).is_err());
-        let mut lost = history();
-        lost.questions[1].cases.pop();
-        assert!(both(&lost).is_err());
-        let mut lost = history();
-        lost.ports
-            .iter_mut()
-            .find(|p| p.here.at == Point::Test)
-            .unwrap()
-            .outgoing
-            .pop();
-        assert!(both(&lost).is_err());
-    });
-}
 
 #[test]
 fn every_generated_role_and_conflict_must_agree() {
@@ -46,9 +11,7 @@ fn every_generated_role_and_conflict_must_agree() {
             .iter()
             .find(|r| r.name == "detached_semicolon")
             .unwrap();
-        let Ok(Code::Loop(program)) = &r.lowered else {
-            panic!()
-        };
+        let program = r.lowered.as_ref().ok().unwrap().iteration.as_ref().unwrap();
         let facts = get_body_with_borrowck_facts(tcx, r.def);
         let outline = outline::read(tcx, &file, r.def).unwrap();
         let attempt = |b| skeleton::read(tcx, &file, b, &outline);

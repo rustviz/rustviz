@@ -490,7 +490,9 @@ fn unsettled(
         match e.action {
             Enter { slot } => {
                 full[slot] = true;
-                rows[slot].push((e.row, f.body.block.first));
+                if id >= h.first() {
+                    rows[slot].push((e.row, f.body.block.first));
+                }
             }
             Read {
                 source,
@@ -502,7 +504,9 @@ fn unsettled(
             }
             // The old value can still be used in the operand, so
             // replacing it doesn't change the line.
-            Write { target, .. } if !std::mem::replace(&mut full[target.slot], true) => {
+            Write { target, .. }
+                if !std::mem::replace(&mut full[target.slot], true) && id >= h.first() =>
+            {
                 rows[target.slot].push((delivery_row(file, h, id), finish(target.token)));
             }
             _ => {}
@@ -573,7 +577,6 @@ pub(super) fn body(
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
         branches: None,
-        iteration: None,
     };
     let losses = loss::losses(file, f, h);
     let mut unsettled = unsettled(file, f, h, &losses);

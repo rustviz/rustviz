@@ -80,6 +80,21 @@ pub(super) struct Dot {
     pub changes: Vec<(usize, usize)>,
 }
 
+// Count the ways arriving directly from the prologue, even when
+// different leaf numbers pay for the two ends of that edge.
+pub(super) fn initial(visits: &[Visit<'_>]) -> Ways {
+    let roots: BTreeSet<_> = visits
+        .iter()
+        .filter(|v| v.history.entry == 0)
+        .filter_map(|v| v.history.to)
+        .collect();
+    visits
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| roots.contains(&v.history.entry))
+        .fold(0, |m, (v, _)| m | 1 << v)
+}
+
 impl Dot {
     pub fn words(
         &self,
@@ -194,6 +209,8 @@ impl Dot {
             let why = if owed != 0 {
                 if owed == self.ways {
                     Exit::Dropped
+                } else if b.ty == Kind::STRING && owed == self.ways & initial(visits) {
+                    Exit::NoIterations
                 } else {
                     Exit::MaybeDropped {
                         still: exits.empty == 0,
@@ -230,7 +247,12 @@ impl Dot {
                 );
                 word.claim = Claim::Move(format!("◇{number}"), To::Named(b.label.clone()));
             }
-            if self.destroyed != self.ways {
+            if self.destroyed != self.ways
+                && b.ty == Kind::STRING
+                && self.destroyed == self.ways & initial(visits)
+            {
+                old.claim = Claim::FirstReplacement;
+            } else if self.destroyed != self.ways {
                 let still = self.changes.iter().all(|&(v, i)| {
                     let visit = &visits[v];
                     let store = visit.c.columns[s].changes[i].order;
@@ -309,6 +331,9 @@ pub(in crate::steps::audit) fn forks(
     for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         let bit = 1 << v;
         for t in &h.turns {
+            if f.iteration.as_ref().is_some_and(|s| s.test == t.fork.test) {
+                continue;
+            }
             let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
                 syntax: t.fork.clone(),
                 ways: 0,

@@ -208,7 +208,17 @@ pub(super) fn check(
     if destroyed == 0 {
         return moved(text, all_moved, moves);
     }
-    if destroyed != dot.ways {
+    if destroyed != dot.ways
+        && b.ty == Kind::STRING
+        && destroyed == dot.ways & family::initial(visits)
+    {
+        let expected = if end {
+            "Its String is dropped here only after zero iterations."
+        } else {
+            "The old String is dropped here only in the first iteration."
+        };
+        ensure!(text == expected, "wrong age for old String");
+    } else if destroyed != dot.ways {
         let owner = if end { "it" } else { &b.label };
         // Strip the label before interpreting 'still'. It can itself
         // be the name of the variable.

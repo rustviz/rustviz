@@ -58,7 +58,20 @@ impl Frame<'_> {
 struct Arrival {
     header: usize,
     back: bool,
-    slots: Vec<(Slot, Option<(bool, usize)>, BTreeSet<usize>)>,
+    slots: Vec<Binding>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Binding {
+    slot: Slot,
+    value: Option<Occupant>,
+    installed: BTreeSet<usize>,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Occupant {
+    Full(usize),
+    Moved(usize),
 }
 
 fn arrival(frame: &Frame<'_>, at: Site, back: bool) -> Check<Arrival> {
@@ -79,14 +92,11 @@ fn arrival(frame: &Frame<'_>, at: Site, back: bool) -> Check<Arrival> {
     for &slot in &frame.active {
         let value = match frame.slots[slot] {
             State::Empty => None,
-            State::Full(k) => Some((
-                true,
-                match frame.events[k].action {
-                    Enter { .. } => frame.f.bindings[slot].token.start,
-                    Write { target, .. } => target.token.start,
-                    _ => return Err(Error::MissingReceipt(slot)),
-                },
-            )),
+            State::Full(k) => Some(Occupant::Full(match frame.events[k].action {
+                Enter { .. } => frame.f.bindings[slot].token.start,
+                Write { target, .. } => target.token.start,
+                _ => return Err(Error::MissingReceipt(slot)),
+            })),
             State::Moved(k) => {
                 let Read {
                     source,
@@ -96,10 +106,14 @@ fn arrival(frame: &Frame<'_>, at: Site, back: bool) -> Check<Arrival> {
                 else {
                     return Err(Error::Choices);
                 };
-                Some((false, source.token.start))
+                Some(Occupant::Moved(source.token.start))
             }
         };
-        slots.push((slot, value, std::mem::take(&mut installed[slot])));
+        slots.push(Binding {
+            slot,
+            value,
+            installed: std::mem::take(&mut installed[slot]),
+        });
     }
     Ok(Arrival {
         header: at.start,

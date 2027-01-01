@@ -101,6 +101,17 @@ impl Gap {
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
             check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
                 .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
+            if let Some(syntax) = &f.iteration {
+                word = super::super::repeat::question(
+                    file,
+                    syntax,
+                    visits,
+                    slot,
+                    &f.bindings[slot].label,
+                    &group.reasons,
+                    word,
+                )?;
+            }
             if visits.len() == 1 {
                 word.fact = group.reasons[0].1.fact;
             }
@@ -463,6 +474,7 @@ impl Arrivals<'_> {
                     lines: self.loss.dates(),
                     possible: m | e != self.ways,
                     empty: e != 0,
+                    earlier: false,
                 }),
             };
             output = Sentence::at(output.fact, claim, b.token)

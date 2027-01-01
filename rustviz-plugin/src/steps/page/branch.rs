@@ -8,6 +8,8 @@ mod gaps;
 mod order;
 mod qualifications;
 mod releases;
+mod repeat;
+pub(super) use repeat::Repeat;
 
 use super::{model::*, *};
 use crate::steps::{
@@ -26,6 +28,7 @@ pub(super) struct Arm {
 
 pub(super) struct Branches {
     pub root: Trail,
+    pub states: BTreeMap<(Slot, Option<Fact>), Word>,
     // A change can wait on one visit and already be settled on
     // another. Each pair of dates keeps its own set of visits.
     pub changing: Vec<BTreeMap<(usize, usize), Ways>>,
@@ -46,6 +49,7 @@ pub(super) struct Trail {
 }
 
 pub(super) enum Stage {
+    Repeat(Box<Repeat>),
     Point(Moment, Ways),
     Return {
         stem: Word,
@@ -113,6 +117,7 @@ fn steps(
     moments: Vec<Moment>,
     columns: &[Column],
     lost: &mut BTreeMap<Fact, BTreeSet<Slot>>,
+    states: &mut repeat::Holdings,
 ) -> VecDeque<Next> {
     let mut cuts = BTreeMap::<Fact, Vec<Slot>>::new();
     for (s, c) in columns.iter().enumerate() {
@@ -258,7 +263,11 @@ fn steps(
                     expired.extend(stale);
                 }
             }
+            let position = d.install.unwrap_or(index.0);
             d.words.iter_mut().for_each(&mut word);
+            if h.piece.is_some() && d.after.is_some() {
+                states.after(h, d, position);
+            }
             if !expired.is_empty() {
                 lost.entry(d.payment()).or_default().extend(expired);
             }
@@ -735,6 +744,14 @@ impl Fold {
                 (v.bit, v.h, m)
             })
             .collect::<Vec<_>>();
+        let initial = points
+            .iter()
+            .filter(|(_, h, _)| {
+                h.piece
+                    .as_ref()
+                    .is_some_and(|p| p.from.is_some() && !p.back)
+            })
+            .fold(0, |seen, (bit, _, _)| seen | bit);
         let (bit, history, mut first) = points.remove(0);
         qualifications::call(&mut first, &points);
         for (i, d) in first.dots.iter_mut().enumerate() {
@@ -782,7 +799,9 @@ impl Fold {
                         crate::steps::words::To::Named(name.clone()),
                     );
                 }
-                old.claim = if destroyed != ways {
+                old.claim = if destroyed != ways && destroyed == initial && ty == Kind::STRING {
+                    Claim::FirstReplacement
+                } else if destroyed != ways {
                     Claim::MaybeReplaced {
                         name,
                         ty,
@@ -805,11 +824,13 @@ impl Fold {
                     states.add(h, h.exit[slot]);
                 }
                 let word = &mut d.words[0];
-                let Claim::Leaves(_, _, why) = &mut word.claim else {
+                let Claim::Leaves(_, ty, why) = &mut word.claim else {
                     unreachable!()
                 };
                 *why = if destroyed == ways {
                     Exit::Dropped
+                } else if destroyed != 0 && destroyed == initial && *ty == Kind::STRING {
+                    Exit::NoIterations
                 } else if destroyed != 0 {
                     Exit::MaybeDropped {
                         still: !states.empty,
@@ -1016,6 +1037,7 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
+    let mut states = repeat::Holdings::default();
     let mut changing = vec![];
     for (i, (path, builds)) in paths.iter().zip(products).enumerate() {
         let bit = 1 << i;
@@ -1045,7 +1067,14 @@ pub(super) fn describe(
         }
         fold.intervals(i, std::mem::take(&mut b.intervals));
         let mut losses = BTreeMap::new();
-        let sequence = steps(h, std::mem::take(&mut b.moments), &b.columns, &mut losses);
+        states.arrival(h);
+        let sequence = steps(
+            h,
+            std::mem::take(&mut b.moments),
+            &b.columns,
+            &mut losses,
+            &mut states,
+        );
         for (&fact, slots) in &losses {
             fold.lost.entry(fact).or_default().extend(slots);
         }
@@ -1059,7 +1088,10 @@ pub(super) fn describe(
         common.get_or_insert(b);
     }
     let mut b = common.unwrap();
-    let mut root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, file);
+    let mut root = match &f.iteration {
+        None => fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, file),
+        Some(s) => fold.repeated(&mut visits, f, file, s),
+    };
     root.control(&fold.plan, b.columns.len(), false);
     debug_assert!(visits.iter().all(|v| v.steps.is_empty()));
     b.tokens = tokens.into_values().collect();
@@ -1072,6 +1104,7 @@ pub(super) fn describe(
     }
     b.branches = Some(Branches {
         root,
+        states: states.words(f),
         changing,
         code: fold.code,
         drops: fold.drops,

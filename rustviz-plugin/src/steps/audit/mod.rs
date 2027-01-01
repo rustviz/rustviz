@@ -22,7 +22,6 @@ mod captions;
 mod choices;
 mod code;
 mod contract;
-mod iteration;
 mod listing;
 pub(super) use listing::DropHint;
 mod marks;
@@ -106,10 +105,6 @@ struct Member<'a> {
     top: usize,
     f: &'a Function,
     visits: Vec<Facts<'a>>,
-    iteration: Option<(
-        &'a super::loops::compiler::Program,
-        &'a super::loops::compiler::Proof,
-    )>,
     // The latest source token for a read of each name, including
     // uses on visits other than the one being described.
     reads_through: Vec<usize>,
@@ -172,7 +167,6 @@ impl<'a> Member<'a> {
             owner: r.owner,
             top: r.heading.first,
             f,
-            iteration: None,
             end_order: Contract::end_order(&visits)?,
             visits,
             reads_through,
@@ -222,7 +216,7 @@ fn members<'a>(
         } else if let Some(&d) = limits.get(&r.owner) {
             ensure!(
                 r.decision == Decision::Inside
-                    && (matches!(r.proof, Some(Ok(_))) || iteration::proof(r).is_some())
+                    && matches!(r.proof, Some(Ok(_)))
                     && matches!(d, Decision::TooLarge { dimension: "page" | "marks", measured, limit } if measured > limit),
                 "unjustified page limit"
             );
@@ -239,10 +233,6 @@ fn members<'a>(
             r.name
         );
         let (drawn, why) = match decision {
-            Decision::Inside if matches!(r.lowered, Ok(super::Code::Loop(_))) => {
-                bodies.push(iteration::member(r)?);
-                (true, None)
-            }
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
                 let member = Member::derive(file, grid, r)?;
                 bodies.push(member);
@@ -326,10 +316,7 @@ fn inspect(
     .context("source panel")?;
     let requests = bodies
         .iter()
-        // Requests here concern let bindings only. The first loop
-        // family has parameters and actions, with no such declaration.
-        .filter_map(|m| m.contracts.first())
-        .flat_map(|c| c.requests.iter().copied());
+        .flat_map(|m| m.contracts[0].requests.iter().copied());
     let author_warnings = file.author.warnings(requests);
     let measured = marks::inspect(
         file,

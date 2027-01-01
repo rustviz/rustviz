@@ -92,6 +92,23 @@ pub(super) struct Proof {
     pub(super) literal: Option<Site>,
 }
 
+impl Proof {
+    // No loans in this step. Compare the actual witnesses too, including
+    // those intentionally absent from a checked trace.
+    pub(super) fn same_piece(&self, other: &Self) -> bool {
+        self.events == other.events
+            && self.gaps == other.gaps
+            && self.answers == other.answers
+            && self.drops == other.drops
+            && self.cuts == other.cuts
+            && self.loans.empty()
+            && other.loans.empty()
+            && self.positions == other.positions
+            && self.literal == other.literal
+            && self.observed == other.observed
+    }
+}
+
 // A non-Copy pointer moved to private storage needs a consumer
 // even when the source wrote only `r;`. Reborrowed scratch is
 // consumed by the Ref before its storage ends.

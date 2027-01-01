@@ -4,7 +4,6 @@ use super::{layout::*, model::*, *};
 use std::fmt::Write;
 
 mod code;
-mod iteration;
 
 pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
     let css = crate::steps::style::stylesheet();
@@ -35,11 +34,7 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
             fig,
             serial: 0,
         };
-        if let Some(chart) = &fig.body.iteration {
-            a.iteration(chart, &scene.rows);
-        } else {
-            a.paint();
-        }
+        a.paint();
         let nonempty = panel.len() > content;
         panel.push_str("</g>");
         if nonempty {
@@ -202,10 +197,7 @@ struct Artist<'a> {
 
 impl Artist<'_> {
     fn attributes(&mut self, kind: &str, first: usize, last: usize, words: &[Word]) -> String {
-        self.details(kind, first, last, Details::new(self.index, words))
-    }
-
-    fn details(&mut self, kind: &str, first: usize, last: usize, details: Details) -> String {
+        let details = Details::new(self.index, words);
         let text = xml(&details
             .items
             .iter()
@@ -277,6 +269,9 @@ impl Artist<'_> {
         for s in &fig.lines {
             self.stroke(s);
         }
+        for side in &fig.sides {
+            self.side(side);
+        }
         for j in &fig.junctions {
             self.junction(j);
         }
@@ -292,6 +287,39 @@ impl Artist<'_> {
         for s in &fig.signs {
             self.sign(s);
         }
+    }
+
+    fn side(&mut self, s: &Side) {
+        let x = self.fig.x[s.slot];
+        let who = self.subject(Port::Column(s.slot));
+        let (from, to) = (s.from, s.to);
+        let (kind, side, tip, base, first, last) = if from > to {
+            (
+                "back",
+                x - 76,
+                x - 6,
+                x - 15,
+                s.link.pieces[1].first,
+                s.link.pieces[0].last,
+            )
+        } else {
+            (
+                "leave",
+                x + 76,
+                x + 6,
+                x + 15,
+                s.link.pieces[0].first,
+                s.link.pieces[1].last,
+            )
+        };
+        let attrs =
+            self.attributes(kind, first, last, std::slice::from_ref(&s.link)) + &masks(s.ways);
+        let path = format!("{x},{from} {side},{from} {side},{to} {tip},{to}");
+        write!(self.out,r#"<g {attrs} {who} data-rv-next="{:x}"><polyline class="hit" stroke-width="11" points="{path}"/><polyline points="{path}" fill="none" stroke="var(--ink)" stroke-width="2"/><polyline points="{base},{} {tip},{to} {base},{}" fill="none" stroke="var(--ink)" stroke-width="2"/>"#,s.next,to-6,to+6).unwrap();
+        for cy in [from, to] {
+            write!(self.out,r#"<circle cx="{x}" cy="{cy}" r="5" stroke="var(--ink)" stroke-width="2" fill="var(--rv-bg)"/>"#).unwrap();
+        }
+        self.out.push_str("</g>");
     }
 
     fn lane(&self, slot: Slot) -> String {
@@ -373,6 +401,12 @@ impl Artist<'_> {
                     self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
                 (attrs + &masks(s.ways), true)
             }
+            Purpose::State {
+                first, last, word, ..
+            } => {
+                let attrs = self.attributes("state", *first, *last, std::slice::from_ref(word));
+                (attrs + &masks(s.ways), true)
+            }
             Purpose::Scope => {
                 let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
                 let attrs =
@@ -399,7 +433,10 @@ impl Artist<'_> {
         self.segment(
             &format!("{attrs} {who} "),
             s.brush,
-            matches!(s.purpose, Purpose::Answer(_) | Purpose::Settled),
+            matches!(
+                s.purpose,
+                Purpose::Answer(_) | Purpose::Settled | Purpose::State { full: true, .. }
+            ),
             (s.x, s.start),
             (s.x, s.end),
             hit.then_some([(s.x, s.start), (s.x, s.end)]),

@@ -60,6 +60,7 @@ struct Edge {
 #[derive(Default)]
 pub(super) struct Links {
     edges: Vec<Edge>,
+    sides: Vec<(Tick, Tick, Side)>,
     splits: Vec<(Option<Tick>, Tick, Junction)>,
     stems: Vec<(Tick, usize, Ways, Stem)>,
 }
@@ -82,6 +83,11 @@ impl Links {
             }
         };
         let branches = fig.body.branches.as_ref().unwrap();
+        for (from, to, mut side) in self.sides {
+            side.from = from.y(rows);
+            side.to = to.y(rows);
+            fig.sides.push(side);
+        }
         for (t, x, ways, item) in self.stems {
             fig.stems.push(At {
                 x,
@@ -123,6 +129,16 @@ impl Links {
             } = e;
             let brush = pen.brush;
             let a = pen.when.y(rows) + pen.shoulder;
+            let at = if branches.states.is_empty() {
+                None
+            } else {
+                let event = fig
+                    .dots
+                    .iter()
+                    .find(|d| d.item.slot == slot && d.y == a)
+                    .map(|d| d.item.payment());
+                Some(&branches.states[&(slot, event)])
+            };
             let b = end.y(rows) - shoulder;
             let visible = branches
                 .changing
@@ -185,6 +201,15 @@ impl Links {
                         c.next(cursor, until, above, below)
                     } else {
                         (until, Purpose::Settled)
+                    };
+                    let purpose = match (at, &purpose) {
+                        (Some(word), Purpose::Settled | Purpose::Unsettled) => Purpose::State {
+                            first: rows.partition_point(|r| r.last < cursor),
+                            last: rows.partition_point(|r| r.last < to),
+                            word: word.clone(),
+                            full: matches!(purpose, Purpose::Settled),
+                        },
+                        _ => purpose,
                     };
                     fig.lines.push(Stroke {
                         x,
@@ -400,11 +425,92 @@ impl Drawing<'_> {
     fn trail(&mut self, trail: Trail) {
         for step in trail.stages {
             match step {
+                Stage::Repeat(r) => self.repeated(*r),
                 Stage::Point(m, support) => self.point(m, trail.ways, support),
                 Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
                 Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
             }
         }
+    }
+
+    fn repeated(&mut self, r: branch::Repeat) {
+        // The two arcs terminate different sets of pieces. Close the
+        // current vertical before making an independent new brush.
+        let first = r.keyword.first;
+        let last = r.brace.last;
+        for row in &mut self.rows[first..=last] {
+            row.fork = true;
+        }
+        let head = self.allocate(first, Track::default());
+        let tests = r.test.ways;
+        let yes = r.body.ways;
+        let no = r.leave.ways;
+        let count = r.start.len();
+        for (s, brush) in r.start.into_iter().enumerate() {
+            let incoming = self.pen[s].take().expect("incoming binding");
+            self.edge(s, incoming, head, 0);
+            self.pen[s] = Some(Pen {
+                when: head,
+                shoulder: 0,
+                ways: tests,
+                brush,
+            });
+        }
+        self.trail(r.test);
+        let switch = self.allocate(r.row, Track::default());
+        let mut exits = vec![];
+        for s in 0..count {
+            let stem = self.pen[s].take().unwrap();
+            self.edge(s, stem, switch, 0);
+            exits.push(stem.brush);
+            self.pen[s] = Some(Pen {
+                when: switch,
+                shoulder: 0,
+                ways: yes,
+                brush: stem.brush,
+            });
+        }
+        self.trail(r.body);
+        let back = self.allocate(last, Track::default());
+        let after = self.allocate(last, Track::default());
+        for (s, brush) in exits.into_iter().enumerate() {
+            let pen = self.pen[s].take().unwrap();
+            self.edge(s, pen, back, 0);
+            self.pen[s] = Some(Pen {
+                when: after,
+                shoulder: 0,
+                ways: no,
+                brush,
+            });
+            let sides = [
+                (
+                    back,
+                    head,
+                    yes,
+                    r.returning,
+                    Claim::BackToTest,
+                    r.brace,
+                    r.keyword,
+                ),
+                (switch, after, no, no, Claim::LeaveWhile, r.keyword, r.brace),
+            ];
+            for (from, to, ways, next, claim, token, other) in sides {
+                let link = Word::new(Fact::At(token.start), claim, token).also(other);
+                self.links.sides.push((
+                    from,
+                    to,
+                    Side {
+                        slot: s,
+                        from: 0,
+                        to: 0,
+                        ways,
+                        next,
+                        link,
+                    },
+                ));
+            }
+        }
+        self.trail(r.leave);
     }
 
     fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
@@ -545,6 +651,14 @@ impl Drawing<'_> {
 fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
+            Stage::Repeat(r) => {
+                for child in [&r.test, &r.body, &r.leave] {
+                    space(child, pad);
+                }
+                for p in pad.iter_mut().take(r.start.len()) {
+                    p.side = p.side.max(92);
+                }
+            }
             Stage::Point(m, _) => Room::include(pad, m),
             Stage::Return { .. } => {}
             Stage::Split { arms, .. } => {

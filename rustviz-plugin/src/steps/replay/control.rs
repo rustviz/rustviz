@@ -70,7 +70,9 @@ impl Cut {
                     T::FalseEdge {
                         real_target: next, ..
                     }
-                    | T::FalseUnwind { real_target: next, .. }
+                    | T::FalseUnwind {
+                        real_target: next, ..
+                    }
                     | T::Goto { target: next }
                     | T::Drop { target: next, .. }
                     | T::Assert { target: next, .. }

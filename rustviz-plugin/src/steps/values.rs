@@ -125,9 +125,11 @@ impl Frame<'_> {
     }
 
     fn gap(&mut self, previous: usize, next: usize, before: usize) {
-        if self.visits.is_some() {
-            let cut = self.snapshot(previous + 1, next);
-            self.visits.as_mut().unwrap().cuts.push((before, cut));
+        if let Some(mut visits) = self.visits.take() {
+            visits
+                .cuts
+                .push((before, self.snapshot(previous + 1, next)));
+            self.visits = Some(visits);
         }
         if previous >= next {
             return;

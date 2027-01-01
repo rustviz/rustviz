@@ -51,7 +51,7 @@ impl Request {
     fn fact(&self, h: &History, f: Fact) -> usize {
         use Fact::*;
         match f {
-            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
+            Heading(s) | State(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
                 self.events + i
             }
@@ -264,6 +264,14 @@ impl Request {
                         }
                     }
                 }
+                branch::Stage::Repeat(r) => {
+                    for s in 0..r.start.len() {
+                        self.join(s, self.fixed);
+                    }
+                    for trail in [&r.test, &r.body, &r.leave] {
+                        self.controls(trail);
+                    }
+                }
                 branch::Stage::Point(..) => {}
             }
         }
@@ -324,6 +332,12 @@ fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> boo
         branch::Stage::Split { arms, .. } => {
             for arm in arms {
                 restrict_points(arm, keep);
+            }
+            true
+        }
+        branch::Stage::Repeat(r) => {
+            for t in [&mut r.test, &mut r.body, &mut r.leave] {
+                restrict_points(t, keep);
             }
             true
         }

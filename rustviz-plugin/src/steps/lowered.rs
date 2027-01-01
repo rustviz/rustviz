@@ -91,7 +91,7 @@ impl Program {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Eq, PartialEq)]
 pub(super) struct Root {
     #[serde(skip)]
     pub name: String,
@@ -826,9 +826,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         tcx,
         file,
         b,
-        &normal,
+        (&normal, &counts),
         &mut size,
-        &counts,
         prefixes,
         iteration.as_deref(),
     )?;

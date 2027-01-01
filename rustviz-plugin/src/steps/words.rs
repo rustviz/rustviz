@@ -228,6 +228,7 @@ impl To {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Exit {
     Plain,
+    NoIterations,
     MaybeDropped { still: bool },
     Departed { lines: Vec<usize>, possible: bool },
     Dropped,
@@ -598,6 +599,8 @@ pub enum Join {
         lines: Vec<usize>,
         possible: bool,
         empty: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        earlier: bool,
     },
 }
 
@@ -659,7 +662,31 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum NextNeed {
+    Call {
+        function: String,
+        line: usize,
+        later: bool,
+    },
+    SameMove,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
+    Occupant(String, Kind),
+    PriorMove {
+        name: String,
+        lines: Vec<usize>,
+        possible: bool,
+    },
+    CannotMove {
+        state: Box<Line>,
+        allowed: Permissions,
+        name: String,
+        need: NextNeed,
+    },
+    BackToTest,
+    LeaveWhile,
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
     IndirectWrite(Pointee, Kind, WriteFrom),
@@ -799,6 +826,7 @@ pub enum Claim {
     Result(String, Kind, To),
     Return(Kind),
     Replaced(String, Kind),
+    FirstReplacement,
     MaybeReplaced {
         name: String,
         ty: Kind,
@@ -956,6 +984,7 @@ impl Join {
                 lines,
                 possible,
                 empty,
+                earlier,
             } => {
                 let start = if *empty {
                     "may have no value yet or may have moved"
@@ -964,7 +993,12 @@ impl Join {
                 } else {
                     "moved"
                 };
-                let reason = format!("{name} {start} {}", dates(lines));
+                let when = if *earlier {
+                    " in an earlier iteration"
+                } else {
+                    ""
+                };
+                let reason = format!("{name} {start} {}{when}", dates(lines));
                 if hidden {
                     format!("{reason}.")
                 } else {
@@ -1131,7 +1165,24 @@ impl Claim {
     pub fn say(&self) -> String {
         use Claim::*;
         match self {
+            BackToTest => "The end of the body leads back to the test.".into(),
+            LeaveWhile => "This way leaves the loop, also after zero iterations.".into(),
+            Occupant(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
+            PriorMove { name, lines, possible } => {
+                let tense = if *possible { "may have moved" } else { "moved" };
+                format!("{name} {tense} {}.", dates(lines))
+            }
             AtBreak(line, allowed) => line.say(*allowed),
+            CannotMove {state, allowed, name, need} => {
+                let before = state.say(*allowed);
+                match need {
+                    NextNeed::Call {function, line, later} => {
+                        let when = if *later { " in the next iteration" } else { "" };
+                        format!("{before} You can’t move it here, because {function}({name}) on L{line} needs it{when}.")
+                    }
+                    NextNeed::SameMove => format!("{before} You can’t move it here. Rust checks a path back to this move in the next iteration with no new value for {name}."),
+                }
+            }
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {
                 ReadFor::Transfer(to) => {
                     format!("{}.", purpose.copied(&format!(" {}", to.phrase())))
@@ -1449,6 +1500,7 @@ impl Claim {
                 noun[..1].make_ascii_uppercase();
                 format!("{noun} is returned to the caller.")
             }
+            FirstReplacement => "The old String is dropped here only in the first iteration.".into(),
             MaybeReplaced { name, ty, still } => conditional_drop(name, ty, *still, "first"),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
@@ -1456,6 +1508,7 @@ impl Claim {
                 let end = format!("{x} goes out of scope.");
                 match why {
                     Exit::Plain => end,
+                    Exit::NoIterations => format!("{end} Its String is dropped here only after zero iterations."),
                     Exit::MaybeDropped { still } => {
                         format!("{end} {}", conditional_drop("it", ty, *still, "here"))
                     }

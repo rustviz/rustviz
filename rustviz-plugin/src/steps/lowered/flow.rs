@@ -186,9 +186,8 @@ pub(super) fn walks<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
     b: &Body<'tcx>,
-    normal: &[usize],
+    (normal, counts): (&[usize], &[usize]),
     size: &mut Size,
-    counts: &[usize],
     mut prefixes: BTreeMap<rustc_span::BytePos, conditions::Prefix>,
     cycle: Option<&iteration::Program>,
 ) -> Check<Routes> {
@@ -266,7 +265,13 @@ pub(super) fn walks<'tcx>(
             }
         }
     }
-    size.ways = ways;
+    // At most two incoming records per header for this language.
+    // Charge the prologue once and the complete test tree twice.
+    size.ways = if let Some(head) = header {
+        ways.saturating_add(suffix[head.index()])
+    } else {
+        ways
+    };
     if ways > MAX_WAYS {
         return Err((
             Budget {

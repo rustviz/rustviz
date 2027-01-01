@@ -6,7 +6,6 @@ use crate::steps::{
     history::BorrowKind,
     lowered,
     written::{Action, Expr, Form, Scope},
-    Code,
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
 use rustc_middle::{
@@ -140,7 +139,7 @@ fn machine(
 ) -> Result<Decision> {
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, record.def);
     let body = &facts.body;
-    if matches!(record.lowered, Ok(Code::Loop(_))) {
+    if record.lowered.as_ref().is_ok_and(|p| p.iteration.is_some()) {
         let mut headers = body.basic_blocks.iter_enumerated().filter_map(|(id, bb)| {
             matches!(
                 bb.terminator().kind,
@@ -150,9 +149,7 @@ fn machine(
         });
         let one = headers.next().context("missing loop header")?;
         ensure!(
-            headers.next().is_none()
-                && ways == 2
-                && body.basic_blocks.predecessors()[one].len() == ways,
+            headers.next().is_none() && ways == 1 + 2 * body.basic_blocks.predecessors()[one].len(),
             "loop arrival count"
         );
     } else {
@@ -477,10 +474,11 @@ pub(super) fn inspect(
             exact
         }
         (Ok(_), Err(_)) => Decision::Unchecked,
-        (Ok(f), Ok(Code::Loop(p))) => {
+        (Ok(f), Ok(chain)) if chain.iteration.is_some() => {
+            let p = chain.iteration.as_ref().unwrap();
             let s = f.iteration.as_ref().context("missing loop production")?;
             let row = Rows::busiest(f);
-            ensure!(row == f.busiest && f.ways == 2, "loop source cost");
+            ensure!(row == f.busiest && f.ways == 1 + 2 * 2, "loop source cost");
             if !p.agrees(f, s) {
                 Decision::Unchecked
             } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
@@ -490,10 +488,10 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(&p.size), f.ways)?
+                machine(tcx, r, Some(&chain.size), f.ways)?
             }
         }
-        (Ok(f), Ok(Code::Paths(chain))) => {
+        (Ok(f), Ok(chain)) => {
             let row = Rows::busiest(f);
             ensure!(row == f.busiest, "different number of transfers");
             let extent = routes::Extent::of(tcx, r);

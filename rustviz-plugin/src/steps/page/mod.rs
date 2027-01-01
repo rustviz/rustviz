@@ -12,7 +12,6 @@ use std::collections::BTreeMap;
 
 mod branch;
 mod describe;
-mod iteration;
 mod layout;
 mod model;
 mod project;
@@ -109,16 +108,6 @@ pub(super) fn offer<'a>(
             } => Some(Notice::PageLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
-            Decision::Inside if r.iteration.is_some() => {
-                let evidence = r.iteration.as_ref().unwrap();
-                match (&r.written, &evidence.values, &evidence.proof) {
-                    (Ok(f), Ok(h), Some(Ok(_))) => {
-                        bodies.push(iteration::describe(file, r.owner, r.heading, f, h));
-                        None
-                    }
-                    _ => Some(Notice::Unchecked),
-                }
-            }
             Decision::Inside => match (
                 &r.written,
                 r.values.as_ref().and_then(|v| v.as_ref().ok()),

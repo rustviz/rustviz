@@ -4,7 +4,7 @@
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod arms;
 mod basis;
-pub(super) use basis::Facts;
+pub(super) use basis::{Facts, NextUse};
 mod conclusion;
 pub(super) use conclusion::{check_conclusion, conclusion, JointEvidence};
 mod construction;
@@ -262,7 +262,7 @@ fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&
     })
 }
 
-fn spelling(raw: &str) -> String {
+pub(super) fn spelling(raw: &str) -> String {
     // Retain whole non-trivia tokens. Adjacent identifiers around
     // the qualification keyword "as" need separators.
     let mut name = String::new();
@@ -986,17 +986,32 @@ impl Contract {
                 .context("assignment outside a statement")
         };
         // The borrow checker skips a statement after a return.
-        let body = h.closes.iter().find(|c| c.outer).context("no body")?;
-        let end = match body.statements.last() {
+        let body = h.closes.iter().find(|c| c.outer);
+        let end = match body.and_then(|b| b.statements.last()) {
             Some(&s) => Self::return_end(file, s)?,
             None => None,
         };
         ensure!(end == f.body.return_end(), "wrong end of return");
-        let dead = end.map(|row| (row, body.block.last));
+        let dead = end.map(|row| (row, f.body.block.last));
         for (slot, b) in f.bindings.iter().enumerate() {
             let mut rows = Vec::from_iter(dead);
             let mut before = Access::None;
-            let mut seen = 0;
+            for event in &h.events[..h.first] {
+                match event.action {
+                    Action::Enter { slot: s }
+                    | Action::Write {
+                        target: written::Place { slot: s, .. },
+                        ..
+                    } if s == slot => before = self.columns[slot].full,
+                    Action::Read {
+                        source,
+                        mode: Mode::Move,
+                        ..
+                    } if source.slot == slot => before = Access::None,
+                    _ => (),
+                }
+            }
+            let mut seen = h.first;
             for change in &self.columns[slot].changes {
                 // In s = s one dot stands for the move and the store.
                 if h.events[seen..change.order].iter().any(|e| {
@@ -1035,7 +1050,7 @@ impl Contract {
                 }
                 before = after;
             }
-            for e in h.events {
+            for e in &h.events[h.first..] {
                 if let Action::Borrow { source, .. } = e.action {
                     if source.slot == slot && b.mutable {
                         rows.push((source.token.first, e.row));

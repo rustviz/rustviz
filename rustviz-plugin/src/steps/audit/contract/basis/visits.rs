@@ -21,6 +21,53 @@ pub(in crate::steps::audit) enum Use {
     Insertion,
 }
 
+// Check substitution on *all* incoming edges. This includes the
+// non-tree edge from a later visit back to a known destination.
+// Recover a slot from operations, without reading a saved exit answer.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Inputs {
+    returning: bool,
+    installs: BTreeSet<(Slot, usize)>,
+    last_store: BTreeMap<Slot, usize>,
+    moved: BTreeMap<Slot, usize>,
+}
+
+impl Inputs {
+    fn after(f: &Function, events: &[Event], returning: bool) -> Result<Self> {
+        let mut state = Self {
+            returning,
+            installs: BTreeSet::new(),
+            last_store: BTreeMap::new(),
+            moved: BTreeMap::new(),
+        };
+        for e in events {
+            let (slot, site) = match e.action {
+                Action::Enter { slot } => {
+                    (slot, f.bindings.get(slot).context("unknown input")?.token)
+                }
+                Action::Write { target, .. } => (target.slot, target.token),
+                Action::Read {
+                    source,
+                    mode: Mode::Move,
+                    ..
+                } => {
+                    state.moved.insert(source.slot, source.token.start);
+                    continue;
+                }
+                _ => continue,
+            };
+            state.installs.insert((slot, site.start));
+            state.last_store.insert(slot, site.start);
+            state.moved.remove(&slot);
+        }
+        ensure!(
+            state.last_store.len() == f.parameters,
+            "missing argument at the test"
+        );
+        Ok(state)
+    }
+}
+
 // Find the first witness of each entry in discovery order. A paid
 // occurrence can have the same byte position as an earlier supplier.
 // Equality of the entire witness, including its dates, is required.
@@ -33,6 +80,7 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
         return Ok(vec![Part::default(); proofs.len()]);
     };
     let mut parents: Vec<Option<&Proof>> = vec![None];
+    let mut classes = BTreeMap::new();
     let mut result = vec![];
     for (entry, (words, edges)) in proofs.entries().enumerate() {
         let parent = *parents.get(entry).context("unreachable test")?;
@@ -68,6 +116,12 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
                 );
             }
             if let Some(target) = to {
+                let arrival = Inputs::after(f, &h.events, entry != 0)?;
+                let number = classes.len() + 1;
+                ensure!(
+                    *classes.entry(arrival).or_insert(number) == target,
+                    "incoming values do not match the destination"
+                );
                 ensure!(
                     target <= parents.len() && target != 0,
                     "wrong discovery order"
@@ -225,25 +279,86 @@ pub(super) fn compare(h: &Facts<'_>, p: &history::Piece) -> Result<()> {
 #[cfg(test)]
 #[test]
 fn read_each_break_from_compiler_operations() {
-    use crate::steps::{compiler_test::with_compiler, lowered, read, replay, values};
+    use crate::steps::{
+        audit::{listing, Grid, Member},
+        compiler_test::with_compiler,
+        evidence, read, Trace,
+    };
     for input in ["69/while_examples", "69/line_breaks"] {
         with_compiler(input, |tcx, mut file| {
-            let records = read(tcx, &mut file);
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            listing::inspect(tcx, &file, &records).unwrap();
             let mut seen = 0;
             for r in &records {
                 let Ok(f) = &r.written else { continue };
                 if f.iteration.is_none() {
                     continue;
                 }
-                let program = lowered::read(tcx, &file, r.def).unwrap();
-                let source = values::evaluate(f).unwrap();
-                let proofs = replay::check(tcx, &file, r.def, f, &source, &program).unwrap();
-                let visits =
-                    Facts::check(&file, f, &proofs).unwrap_or_else(|e| panic!("{} {e:#}", r.name));
-                assert_eq!(visits.len(), 5);
+                let member = Member::derive(&file, &Grid::new(&file), r)
+                    .unwrap_or_else(|e| panic!("{} {e:#}", r.name));
+                assert_eq!(member.visits.len(), 5);
+                for (h, c) in member.visits.iter().zip(member.contracts.iter()) {
+                    if h.first > 0 {
+                        assert!(c
+                            .columns
+                            .iter()
+                            .flat_map(|c| &c.changes)
+                            .all(|d| d.order >= h.first));
+                    }
+                }
                 seen += 1;
             }
             assert!(seen > 0);
+            let page = crate::steps::page::render(&file, &records);
+            crate::steps::audit::publish(tcx, &file, &records, page)
+                .unwrap_or_else(|e| panic!("{input} {e:#}"));
         });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_unchanged_program_still_owes_its_breaks_and_dates() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("69/while_examples", |tcx, mut file| {
+        for (name, index, damage) in [
+            ("replace_then_take", 3, "prefix"),
+            ("replace_then_take", 3, "old move"),
+            ("replace_then_take", 1, "earlier"),
+            ("take_then_replace", 1, "later"),
+            ("empty_body", 1, "recurring move"),
+            ("replace_once", 2, "missing break"),
+            ("replace_twice", 3, "missing cut"),
+        ] {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Checked);
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            let f = r.written.as_ref().ok().unwrap();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+            Facts::check(&file, f, proof).unwrap();
+            let h = &mut proof.values_mut().nth(index).unwrap().observed;
+            let p = h.piece.as_mut().unwrap();
+            match damage {
+                "prefix" => p.first -= 1,
+                "old move" => {
+                    p.cuts[0].gap.slots[1].state = State::Full(1);
+                    h.gaps[0].slots[1].state = State::Full(1);
+                }
+                "earlier" => p.back = true,
+                "later" => p.cuts[2].failures.get_mut(&1).unwrap()[0].route.clear(),
+                "recurring move" => {
+                    p.cuts[0].failures.clear();
+                    p.cuts[0].gap.slots[1].take = Some(true);
+                    h.gaps[0].slots[1].take = Some(true);
+                }
+                "missing break" => h.gaps.clear(),
+                "missing cut" => {
+                    p.cuts.pop().unwrap();
+                }
+                _ => unreachable!(),
+            }
+            assert!(Facts::check(&file, f, proof).is_err(), "accepted {damage}");
+        }
+    });
 }

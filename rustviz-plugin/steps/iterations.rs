@@ -3,28 +3,97 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn checked(r: &Value) -> &Value {
+// Group by written byte, independently of event numbers on each pass.
+// The physical line numbers come from the ordinary editable intervals.
+struct Questions<'a> {
+    cuts: Vec<Vec<&'a Value>>,
+    rows: BTreeMap<usize, (Value, &'a Value)>,
+}
+
+fn checked(r: &Value) -> Questions<'_> {
     assert_eq!(
         r["decision"], "Inside",
         "{} {:?}",
         r["name"], r["lowered"]["Err"]
     );
-    let values = &r["iteration"]["values"]["Ok"];
-    let proof = &r["iteration"]["proof"];
-    assert!(
-        values.is_object() && proof["Ok"].is_object(),
-        "{} {proof}",
+    let values = &r["values"]["Ok"];
+    let proof = &r["proof"]["Ok"];
+    assert_eq!(
+        values["exits"],
+        json!([[1], [2, null], [2, null]]),
+        "{}",
         r["name"]
     );
-    let p = &proof["Ok"];
-    assert_eq!(values, &p["observed"]);
-    assert_eq!(p["loans"], 0);
-    assert_eq!(
-        p["checked_locations"],
-        r["lowered"]["Ok"]["size"]["locations"]
-    );
-    assert!(p["runtime_pairs"].as_u64().unwrap() > 0);
-    values
+    assert_eq!(values["exits"], proof["exits"]);
+    let histories = values["words"].as_array().unwrap();
+    let proofs = proof["words"].as_array().unwrap();
+    assert_eq!((histories.len(), proofs.len()), (5, 5));
+    let mut groups = BTreeMap::new();
+    let mut physical = BTreeMap::new();
+    for (i, (word, proof)) in histories.iter().zip(proofs).enumerate() {
+        assert_eq!(word["via"], proof["via"]);
+        let h = &word["value"];
+        let p = &proof["value"];
+        assert!(p.get("loans").is_none() && h.get("shared").is_none());
+        assert_eq!(p["events"], h["events"].as_array().unwrap().len());
+        let piece = &h["piece"];
+        assert_eq!(piece["back"], i >= 3);
+        let n = piece["first"].as_u64().unwrap() as usize;
+        if i == 0 {
+            assert_eq!(n, 0);
+        } else {
+            let prefix = &histories[usize::from(i >= 3)]["value"]["events"];
+            assert_eq!(
+                &h["events"].as_array().unwrap()[..n],
+                prefix.as_array().unwrap()
+            );
+        }
+        let cuts = piece["cuts"].as_array().unwrap();
+        for cut in cuts {
+            let byte = cut["before"].as_u64().unwrap();
+            groups.entry(byte).or_insert_with(Vec::new).push(cut);
+        }
+        let gaps = h["gaps"].as_array().unwrap();
+        assert_eq!(p["gaps"], gaps.len());
+        assert_eq!(p["answers"], 2 * gaps.len());
+        assert_eq!(p["cuts"].as_array().map_or(0, Vec::len), gaps.len());
+        for g in gaps {
+            let first = g["first"].as_u64().unwrap();
+            let last = g["last"].as_u64().unwrap();
+            let cut = cuts
+                .iter()
+                .find(|b| {
+                    b["gap"]["first"].as_u64().unwrap() <= first
+                        && last <= b["gap"]["last"].as_u64().unwrap()
+                })
+                .unwrap();
+            assert_eq!(g["slots"], cut["gap"]["slots"]);
+            for row in first..=last {
+                let byte = cut["before"].as_u64().unwrap();
+                assert_eq!(*physical.entry(row as usize).or_insert(byte), byte);
+            }
+        }
+    }
+    let mut rows = BTreeMap::new();
+    let count = groups.len();
+    for (index, (&byte, cases)) in groups.iter().enumerate() {
+        let phase = if index == 0 {
+            json!("Before")
+        } else if index + 1 == count {
+            json!("After")
+        } else {
+            json!({"Body":index-1})
+        };
+        for (&row, &point) in &physical {
+            if point == byte {
+                rows.insert(row, (phase.clone(), &cases[0]["gap"]["slots"]));
+            }
+        }
+    }
+    Questions {
+        cuts: groups.into_values().collect(),
+        rows,
+    }
 }
 
 const EXAMPLES: &str = "69/while_examples";
@@ -37,14 +106,12 @@ fn move_and_refill_have_different_answers() {
         .zip(["yltll", "ttlty", "yry", "yyyy", "yyyyy"])
     {
         let h = checked(r);
-        let qs = h["questions"].as_array().unwrap();
-        assert_eq!(qs.len(), letters.len());
-        assert_eq!(h["ports"].as_array().unwrap().len(), 2 * qs.len() + 1);
-        for (j, (q, expect)) in qs.iter().zip(letters.bytes()).enumerate() {
-            let cases = q["cases"].as_array().unwrap();
+        assert_eq!(h.cuts.len(), letters.len());
+        for (j, (cases, expect)) in h.cuts.iter().zip(letters.bytes()).enumerate() {
             assert_eq!(cases.len(), if j == 0 { 1 } else { 2 });
             for case in cases {
-                let slots = &case["slots"];
+                let slots = &case["gap"]["slots"];
+                assert_eq!(case["failures"], cases[0]["failures"]);
                 let (c, s) = (&slots[0], &slots[1]);
                 assert_eq!(c["read"], true);
                 assert_eq!(c["exclusive"], false);
@@ -55,7 +122,10 @@ fn move_and_refill_have_different_answers() {
                 assert_eq!(s["exclusive"], expect != b'l');
                 assert_eq!(s["take"], expect == b'y');
             }
-            let failures = q["failures"].as_array().unwrap();
+            let failures = cases[0]["failures"]
+                .get("1")
+                .and_then(Value::as_array)
+                .map_or(&[][..], Vec::as_slice);
             assert_eq!(failures.is_empty(), expect == b'y');
             for f in failures {
                 let later = f["route"].as_array().unwrap().contains(&json!("Back"));
@@ -76,11 +146,10 @@ fn move_and_refill_have_different_answers() {
 fn a_loop_brace_can_finish_before_its_semicolon() {
     let rows = trace("checked", "69/line_breaks");
     let h = checked(&rows[2]);
-    let gaps: Vec<_> = h["newlines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|n| Some((n["row"].as_u64()?, n["at"].get("Gap")?.clone())))
+    let gaps: Vec<_> = h
+        .rows
+        .into_iter()
+        .map(|(row, (phase, _))| (row, phase))
         .collect();
     assert_eq!(
         gaps,
@@ -97,7 +166,7 @@ fn a_loop_brace_can_finish_before_its_semicolon() {
         ]
     );
     for r in &rows[3..=4] {
-        assert_eq!(checked(r)["newlines"], json!([]));
+        assert!(checked(r).rows.is_empty());
     }
     checked(&rows[6]);
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/69/line_breaks.rs");
@@ -239,19 +308,10 @@ fn the_compiler_checks_the_same_insertion_in_every_iteration() {
             let h = checked(r);
             let f = r["name"].as_str().unwrap();
             let last = r["written"]["Ok"]["block"]["end"].as_u64().unwrap() as usize;
-            for n in h["newlines"].as_array().unwrap() {
-                let Some(point) = n["at"].get("Gap") else {
-                    continue;
-                };
-                let q = h["questions"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|q| q["at"] == *point)
-                    .unwrap();
-                let start = n["byte"].as_u64().unwrap() as usize + 1;
+            for (row, (_, slots)) in h.rows {
+                let start = code.match_indices('\n').nth(row - 2).unwrap().0 + 1;
                 for (slot, key, edit) in edits {
-                    let allowed = q["cases"][0]["slots"][slot][key].as_bool().unwrap();
+                    let allowed = slots[slot][key].as_bool().unwrap();
                     let failure = if allowed {
                         None
                     } else if slot == 1 {
@@ -263,10 +323,7 @@ fn the_compiler_checks_the_same_insertion_in_every_iteration() {
                     };
                     predictions.insert(
                         batch.len(),
-                        (
-                            format!("{f} above L{} {edit} layout {layout}", n["row"]),
-                            failure,
-                        ),
+                        (format!("{f} above L{row} {edit} layout {layout}"), failure),
                     );
                     let first = r["written"]["Ok"]["block"]["start"].as_u64().unwrap() as usize;
                     batch.push_str(&format!(
@@ -355,13 +412,21 @@ fn a_line_break_between_each_pair_of_tokens() {
     for (r, (name, boundary)) in rows[2..].iter().zip(expected) {
         assert_eq!(r["name"], name);
         let h = checked(r);
-        let breaks = h["newlines"].as_array().unwrap();
-        assert_eq!(breaks.len(), 3, "{name}");
-        assert_eq!(breaks[0]["at"], "Comment", "{name}");
-        for n in &breaks[1..] {
-            assert_eq!(n["at"], boundary, "{name}");
-            count += usize::from(boundary.is_object());
-        }
+        let first = r["written"]["Ok"]["block"]["first"].as_u64().unwrap() as usize;
+        let last = r["written"]["Ok"]["block"]["last"].as_u64().unwrap() as usize;
+        assert_eq!(last - first, 3, "{name}");
+        let wanted = if let Some(at) = boundary.get("Gap") {
+            count += 2;
+            vec![(first + 2, at.clone()), (first + 3, at.clone())]
+        } else {
+            vec![]
+        };
+        let printed = h
+            .rows
+            .into_iter()
+            .map(|(row, (point, _))| (row, point))
+            .collect::<Vec<_>>();
+        assert_eq!(printed, wanted, "{name}");
     }
     let page = output("page", "possible line breaks", &path);
     assert!(page["inventory"]
@@ -370,8 +435,9 @@ fn a_line_break_between_each_pair_of_tokens() {
         .iter()
         .all(|r| r["drawn"] == true));
     let svg = page["timeline_panel"].as_str().unwrap();
-    assert_eq!(svg.matches("data-rv-kind=\"line\"").count(), 2 * count);
-    assert!(!svg.contains("data-rv-ways"));
+    // Two consecutive whitespace breaks form one interval per binding.
+    assert_eq!(svg.matches("data-rv-kind=\"line\"").count(), count);
+    assert!(svg.contains("data-rv-ways"));
 }
 
 #[test]
@@ -394,7 +460,7 @@ fn read_the_move_and_assignment_on_the_same_line() {
     };
     for (kind, n) in [
         ("line", 44),
-        ("between", 25),
+        ("state", 15),
         ("leave", 10),
         ("back", 10),
         ("summary", 0),
@@ -406,9 +472,9 @@ fn read_the_move_and_assignment_on_the_same_line() {
     }
     for segment in doc
         .descendants()
-        .filter(|m| m.attribute("data-rv-kind") == Some("between"))
+        .filter(|m| m.attribute("data-rv-kind") == Some("state"))
     {
-        assert_eq!(segment.attribute("opacity"), Some("0.42"));
+        assert_eq!(segment.attribute("opacity"), Some("0.32"));
         assert!(!segment.attribute("data-tooltip-text").unwrap().is_empty());
     }
     let line = |end: &str| {
@@ -424,18 +490,22 @@ fn read_the_move_and_assignment_on_the_same_line() {
     };
     for (end, why) in [
         ("6", "may have moved on L7 in an earlier iteration"),
-        ("7", "would break take(s) on L7"),
+        ("7", "take(s) on L7 needs it"),
         ("8", "s moved on L7"),
-        ("9", "may have moved on L7 in the loop"),
+        ("9", "may have moved on L7"),
         ("15", "take(s) on L13 needs it in the next iteration"),
         ("20", "back to this move in the next iteration"),
     ] {
         assert!(line(end).contains(why), "{}", line(end));
-        assert!(line(end).contains("You can assign to s here."));
+        if matches!(end, "6" | "8" | "9") {
+            assert!(line(end).contains("until you assign it a new value."));
+        }
     }
-    assert!(line("5").contains("move it or assign to it"));
+    assert_eq!(line("5"), "s owns a String.");
     assert_eq!(svg.matches("data-rv-drop=\"may\"").count(), 2);
     assert!(svg.contains("The old String is dropped here only in the first iteration."));
-    assert!(svg.contains("After that, s has already moved on L7."));
-    assert!(svg.contains("only if the loop has zero iterations"));
+    assert!(svg.contains("only after zero iterations"));
+    assert!(svg.contains("make moves a String into s."));
+    assert!(svg.contains("s moves into take."));
+    assert_eq!(count("connector"), 0);
 }

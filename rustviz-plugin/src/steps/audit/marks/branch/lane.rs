@@ -5,6 +5,8 @@
 use super::*;
 
 pub(super) enum Stop {
+    Start(Px, Access),
+    Suspend(Px),
     Dot(Px, Px, Option<Access>),
     Return(Px),
     Pass(Px),
@@ -17,7 +19,9 @@ pub(super) enum Stop {
 impl Stop {
     fn y(&self) -> Option<Px> {
         match *self {
-            Stop::Dot(y, ..)
+            Stop::Start(y, ..)
+            | Stop::Suspend(y)
+            | Stop::Dot(y, ..)
             | Stop::Lost(y)
             | Stop::Return(y)
             | Stop::Pass(y)
@@ -327,6 +331,19 @@ impl Lines {
                 }
                 match *stop {
                     Stop::Begin(..) => unreachable!(),
+                    Stop::Start(_, state) => {
+                        ensure!(
+                            active.is_none() && route.is_empty(),
+                            "arrival in a continuing lane"
+                        );
+                        active = Some((at, state));
+                    }
+                    Stop::Suspend(_) => {
+                        ensure!(
+                            active.take().is_some() && route.is_empty(),
+                            "missing incoming state"
+                        );
+                    }
                     Stop::Dot(_, axis, after) => {
                         ensure!(!plain && x == axis, "dot off its leg");
                         active = after.map(|state| (at, state));
@@ -461,6 +478,7 @@ impl Lines {
     pub fn verify<'a>(
         self,
         grid: &Grid,
+        f: &Function,
         family: &'a Family<'_>,
         strokes: Vec<(Slot, Ways, Mark<'_>)>,
         signs: &BTreeMap<Px, Vec<(Px, Px)>>,
@@ -549,6 +567,11 @@ impl Lines {
                     if family.arms.contains_key(&ways) {
                         ensure!(m.kind == "rail", "missing leg hover");
                         m.arm(grid, family, ways)?;
+                    } else if f.iteration.is_some() {
+                        ensure!(m.kind == "state", "missing state between stops");
+                        m.dates(grid.row(a), grid.row(b))?;
+                        let w = repeat::occupant(f, family, slot, ways, a)?;
+                        m.caption()?.verify(grid, [&w])?;
                     } else {
                         ensure!(m.kind == "connector", "hover outside break");
                         m.tag.expect("pointer-events", "none")?;

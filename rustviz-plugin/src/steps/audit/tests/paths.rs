@@ -26,16 +26,13 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
         // The instruction reader must reject the altered proposal
         // on its own too, even before looking at a page.
         use crate::steps::replay;
-        let Ok(crate::steps::Code::Paths(program)) = &record.lowered else {
-            panic!("missing paths")
-        };
         let result = replay::check(
             tcx,
             &file,
             record.def,
             record.written.as_ref().ok().unwrap(),
             proposed,
-            program,
+            record.lowered.as_ref().ok().unwrap(),
         );
         assert!(
             matches!(result, Err(replay::Error::Different { .. })),
@@ -604,6 +601,7 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
                         lines: vec![7],
                         possible,
                         empty: false,
+                        earlier: false,
                     },
                     winner,
                 ),

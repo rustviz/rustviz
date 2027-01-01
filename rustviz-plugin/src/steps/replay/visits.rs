@@ -10,17 +10,23 @@ struct Arrival {
     back: bool,
     // The occupying definition or unhealed take, plus every
     // installation during the current storage lifetime.
-    locals: Vec<(Option<(bool, mir::Location)>, BTreeSet<mir::Location>)>,
+    locals: Vec<LocalState>,
+}
+
+#[derive(Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct LocalState {
+    last: Option<(bool, mir::Location)>,
+    initialized: BTreeSet<mir::Location>,
 }
 
 fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
-    let mut locals = vec![(None, BTreeSet::new()); m.named.len()];
+    let mut locals = vec![LocalState::default(); m.named.len()];
     for (i, e) in m.events.iter().enumerate() {
         let (slot, full) = match e.action {
             Enter { slot } => (slot, true),
             Write { target, .. } => (target.slot, true),
             Empty { slot } => {
-                locals[slot] = (None, BTreeSet::new());
+                locals[slot] = LocalState::default();
                 continue;
             }
             Read {
@@ -34,9 +40,9 @@ fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
             0 => mir::Location::START,
             n => m.path[n - 1],
         };
-        locals[slot].0 = Some((full, loc));
+        locals[slot].last = Some((full, loc));
         if full {
-            locals[slot].1.insert(loc);
+            locals[slot].initialized.insert(loc);
         }
     }
     Ok(Arrival {

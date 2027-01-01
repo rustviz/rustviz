@@ -6,6 +6,7 @@ use crate::steps::words::{Borrowing, Claim};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    State(Slot),
     ResultColumn(usize),
     TestColumn(usize),
     /// The same call can have two alternative ends at one brace.
@@ -254,5 +255,4 @@ pub(super) struct Body {
     pub moments: Vec<Moment>,
     pub intervals: Vec<Vec<Interval>>,
     pub branches: Option<branch::Branches>,
-    pub iteration: Option<Box<iteration::Chart>>,
 }

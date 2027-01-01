@@ -1,5 +1,9 @@
 # One test, many iterations
 
+This is the argument at `0f2713577`. [Step 85](85-while-visits.md)
+uses the same examples and compiler class with the common visits.
+For the separate readers and painter described below, see that commit.
+
 In [replace_then_take](69/while_examples.rs) the first iteration brings a
 String to the assignment. A later iteration brings none. The old value is
 dropped only in the first iteration. At the following call the variable
@@ -160,7 +164,7 @@ The [source reader](../src/steps/written/iteration.rs) uses the existing
 binding, resolution, block and call checks. It accepts the new production
 at the top of the function only. It locates the written keyword, test,
 braces, helper paths, owner tokens and statement endpoints, accounting for
-any intervening tokens. [Evaluation](../src/steps/loops/source.rs)
+any intervening tokens. [Evaluation](../src/steps/values/visits.rs)
 gets just those records, the file and the source function. The actions
 have one public transfer apiece. One step is an ordered payment with its
 input, result, replaced receipt if any, and continuation.
@@ -177,7 +181,7 @@ instruction and on the HIR path.
 
 For every newline the source uses inclusive row intervals split by
 comment interiors. The compiler uses a token cursor in the two written
-blocks. A third count in [coverage](../src/steps/loops/compiler/coverage.rs)
+blocks. A third count in [coverage](../src/steps/audit/contract/basis/visits.rs)
 classifies bytes against the verified extents. A line in a comment is
 never a gap. The outside interval reopens at the loop brace. It cannot
 reopen in the header or before an action semicolon. Adding a statement
@@ -200,7 +204,7 @@ coercions are interchangeable.
 P is before entry, test is the FalseUnwind header, 0 the body successor,
 i follows the last private work of action i, and Z precedes the outside
 drop. There is no other entry into the private work within one step.
-[Replay](../src/steps/loops/compiler/replay.rs) follows only ordinary
+[Replay](../src/steps/replay/visits.rs) follows only ordinary
 successors there. It saves a returned operand of A, accounts for the
 potential old drop, then matches the move of that very scratch into s.
 For T it removes the receipt at the save and requires that operand in the
@@ -213,7 +217,7 @@ there is no implicit edge from fallthrough to Z.
 
 ### Compiler facts, edited demands and retained drops
 
-[Places](../src/steps/loops/compiler/places.rs) gathers all move paths.
+[Places](../src/steps/replay/places.rs) gathers all move paths.
 Each is a whole local here. It checks the move and initialization tables
 against the operands, then propagates missing places and prior
 initializations. Drops and moves remove occupants. Only storage end
@@ -265,7 +269,7 @@ close. In TA the replacement is absent on both arrivals.
 For n actions there are n + 3 structural questions, including those
 with no physical break. P has one arrival. The test and the other
 questions have two apiece. There are 2n + 7 reachable records in all.
-[Coverage](../src/steps/loops/compiler/coverage.rs) demands the full
+[Coverage](../src/steps/audit/contract/basis/visits.rs) demands the full
 domain and both test outcomes independently of list equality. It
 also requires the question cases to enumerate those same records.
 The comparison checks reachability, ranks and exact step, successor,
@@ -315,8 +319,8 @@ links. No bound counts iterations around the loop.
 
 ## F · Reading back the drawing
 
-[Placement](../src/steps/page/iteration.rs) uses the written history.
-[The reader](../src/steps/audit/marks/iteration.rs) uses compiler records,
+[Placement](../src/steps/page/layout/flow.rs) uses the written history.
+[The reader](../src/steps/audit/marks/branch.rs) uses compiler records,
 the file and the actual panels. It sees no chart, tracks or list of
 obligations from the artist. First check the inventory and source
 spelling, including each declaration, test and occurrence of a helper.
@@ -337,7 +341,7 @@ This is still one reading when the keyword and test are on different
 lines. Check the two matching pairs of rings, paths, arrowheads and
 source links. The same direction is taken on both lanes.
 
-[Follow](../src/steps/audit/marks/iteration/ports.rs) the entry edge
+[Follow](../src/steps/audit/marks/branch/repeat.rs) the entry edge
 and both alternatives for every arrival. Check the transitions, payments
 and endpoints of the central and side routes, including opposite
 outcomes from the same arrival. The incoming edge distinguishes first

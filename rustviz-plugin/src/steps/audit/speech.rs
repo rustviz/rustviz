@@ -687,6 +687,10 @@ impl Reader<'_> {
         self.take(" goes out of scope")?;
         match why {
             Exit::Plain => Ok(()),
+            Exit::NoIterations => {
+                ensure!(string(t), "unexpected type for String drop");
+                self.take(". Its String is dropped here only after zero iterations")
+            }
             Exit::MaybeDropped { still } => {
                 self.take(". ")?;
                 self.possible_drop("it", t, *still)?;
@@ -743,6 +747,7 @@ impl Reader<'_> {
                 lines,
                 possible,
                 empty,
+                earlier,
             } => {
                 self.take(name)?;
                 if *empty {
@@ -753,6 +758,9 @@ impl Reader<'_> {
                 }
                 self.take(" moved")?;
                 self.dates(lines)?;
+                if *earlier {
+                    self.take(" in an earlier iteration")?;
+                }
                 if !hidden {
                     self.take(format!(", so you can’t use {name}"))?;
                     self.offer(" until you assign it a new value", allowed)?;
@@ -867,7 +875,53 @@ impl Reader<'_> {
     fn sentence(&mut self, claim: &Claim) -> Result<()> {
         use Claim::*;
         match claim {
+            BackToTest => self.take("The end of the body leads back to the test")?,
+            LeaveWhile => self.take("This way leaves the loop, also after zero iterations")?,
+            Occupant(x, t) => {
+                self.take(format!("{x} {} ", possession(t)))?;
+                self.noun(t, false, true)?;
+            }
+            PriorMove {
+                name,
+                lines,
+                possible,
+            } => {
+                self.take(name)?;
+                if *possible {
+                    self.take(" may have")?;
+                }
+                self.take(" moved")?;
+                self.dates(lines)?;
+            }
             AtBreak(line, allowed) => self.line(line, *allowed)?,
+            CannotMove {
+                state,
+                allowed,
+                name,
+                need,
+            } => {
+                use crate::steps::words::NextNeed;
+                self.line(state, *allowed)?;
+                self.take(". You can’t move it here")?;
+                match need {
+                    NextNeed::SameMove => {
+                        self.take(". Rust checks a path back to this move in the next iteration with no new value for ")?;
+                        self.take(name)?;
+                    }
+                    NextNeed::Call {
+                        function,
+                        line,
+                        later,
+                    } => {
+                        self.take(", because ")?;
+                        self.take(function)?;
+                        self.take(format!("({name}) on L{line} needs it"))?;
+                        if *later {
+                            self.take(" in the next iteration")?;
+                        }
+                    }
+                }
+            }
             Function(f) => return self.take(f),
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {
@@ -1041,6 +1095,9 @@ impl Reader<'_> {
                     "is assigned to "
                 })?;
                 self.take(name)?;
+            }
+            FirstReplacement => {
+                self.take("The old String is dropped here only in the first iteration")?
             }
             MaybeReplaced { name, ty, still } => {
                 self.possible_drop(name, ty, *still)?;

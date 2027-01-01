@@ -23,6 +23,7 @@ mod edits;
 mod family;
 mod permissions;
 mod visits;
+pub(in crate::steps::audit) use visits::Use as NextUse;
 
 struct Basis<'a> {
     f: &'a Function,
@@ -39,6 +40,8 @@ type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
 // look up a suggested answer, even when making the last geometry check.
 pub(in crate::steps::audit) struct Facts<'a> {
     pub first: usize,
+    pub entry: usize,
+    pub to: Option<usize>,
     pub boundaries: Vec<visits::Boundary>,
     pub events: &'a [Event],
     pub positions: &'a [usize],
@@ -271,6 +274,8 @@ impl<'a> Basis<'a> {
         Ok((
             Facts {
                 first: self.part.first,
+                entry: self.part.entry,
+                to: self.part.to,
                 boundaries,
                 events: self.events,
                 positions: self.positions,

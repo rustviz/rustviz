@@ -21,6 +21,18 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             self.0.push(e);
             return;
         }
+        if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
+            self.0.push(e);
+            if let Some(hir::Expr {
+                kind: E::If(test, body, _),
+                ..
+            }) = control.expr
+            {
+                self.visit_expr(test);
+                self.visit_expr(body);
+            }
+            return;
+        }
         if matches!(
             e.kind,
             E::If(..)
@@ -61,7 +73,15 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        visit(file, types, &syntax, h.events.as_slice(), &h.turns, &locate)?;
+        visit(
+            file,
+            types,
+            &syntax,
+            &h.events[h.first()..],
+            h.first(),
+            &h.turns,
+            &locate,
+        )?;
     }
     Ok(())
 }
@@ -82,7 +102,19 @@ fn choice<'tcx>(
         ensure!(fork.arms[index].body == Some(range), "incomplete arm body");
         Ok(())
     };
-    let (test, selected) = match e.kind {
+    let written = if let E::Loop(control, _, hir::LoopSource::While, _) = e.kind {
+        let Some(hir::Expr {
+            kind: E::If(test, body, Some(_)),
+            ..
+        }) = control.expr
+        else {
+            bail!("no while test")
+        };
+        E::If(test, body, None)
+    } else {
+        e.kind
+    };
+    let (test, selected) = match written {
         E::If(condition, yes, no) => {
             ensure!(fork.arms.len() == 2, "wrong if arity");
             body(0, yes)?;
@@ -150,6 +182,7 @@ fn visit<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
     events: &[history::Event],
+    first: usize,
     turns: &[history::Turn],
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
@@ -193,7 +226,10 @@ fn visit<'tcx>(
                 continue;
             }
             Action::Complete { call } => {
-                let call = events.get(*call).context("missing call")?;
+                let call = call
+                    .checked_sub(first)
+                    .and_then(|k| events.get(k))
+                    .context("missing call")?;
                 let Action::Call { path, .. } = call.action else {
                     bail!("completion without a call")
                 };
@@ -248,7 +284,10 @@ fn visit<'tcx>(
         if e.span.from_expansion() {
             continue;
         }
-        if matches!(e.kind, E::If(..) | E::Match(..))
+        if matches!(e.kind, E::Loop(..)) && choices.len() == 0 {
+            outside.push(at);
+        }
+        if matches!(e.kind, E::If(..) | E::Match(..) | E::Loop(..))
             && !outside
                 .iter()
                 .any(|s| s.start <= at.start && at.end <= s.end)

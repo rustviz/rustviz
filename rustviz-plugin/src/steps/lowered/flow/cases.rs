@@ -345,9 +345,8 @@ mod tests {
                     tcx,
                     &file,
                     b,
-                    &normal,
+                    (&normal, &counts(b).1),
                     &mut Size::default(),
-                    &counts(b).1,
                     Default::default(),
                     None,
                 )?;
