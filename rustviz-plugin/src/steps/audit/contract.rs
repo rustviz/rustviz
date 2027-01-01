@@ -7,6 +7,7 @@ mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
+mod permissions;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
@@ -279,6 +280,17 @@ impl Contract {
         }
     }
 
+    // A consumer already required a transfer for this operand.
+    // Its endpoints and row determine whether it can also date
+    // a forwarded result or the end of a borrow.
+    fn column_input(&self, id: Id, call: Id, row: usize) -> Option<&Transfer> {
+        self.transfers.get(&id).filter(|input| {
+            matches!(input.from, Subject::Slot(_))
+                && input.to == Subject::Call(call)
+                && input.row == row
+        })
+    }
+
     fn use_input(
         &mut self,
         h: &History,
@@ -443,11 +455,7 @@ impl Contract {
                         && h.closes
                             .iter()
                             .all(|end| end.slots.is_empty() || end.cut != id)
-                        && h.events[k].row == row
-                        && matches!(
-                            h.events[k].action,
-                            Action::Read { .. } | Action::Load { .. }
-                        ) =>
+                        && self.column_input(k, id, row).is_some() =>
                 {
                     Some(k)
                 }

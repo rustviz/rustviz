@@ -1170,6 +1170,64 @@ fn two_addresses_share_a_return_but_keep_both_issues() {
 }
 
 #[test]
+fn a_copy_through_a_reference_can_be_the_last_input_unless_another_loan_ends() {
+    let page = draw("18/compare");
+    let bodies = page["inventory"].as_array().unwrap();
+    assert_eq!(bodies.len(), 7);
+    assert!(bodies.iter().all(|b| b["drawn"] == true));
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let score = |row| {
+        let mut dots = marks(&doc, "dot")
+            .filter(|&n| at(n, row, "score"))
+            .collect::<Vec<_>>();
+        dots.sort_by_key(|n| center(*n));
+        dots
+    };
+    let facts = |row| {
+        score(row)
+            .into_iter()
+            .map(|d| details(d)["items"][0]["fact"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Both the adjusted and the written address end with the call.
+    for (row, issue) in [("9", 4), ("13", 1)] {
+        assert_eq!(
+            facts(row),
+            [json!({"Direct":[issue,0]}), json!({"Event":issue+1})]
+        );
+        let dots = score(row);
+        double_join_between(&doc, "score", center(dots[0]), center(dots[1]));
+        let address = marks(&doc, "arrow")
+            .find(|&a| at(a, row, "score") && a.attribute("data-rv-event") == Some("borrow"))
+            .unwrap();
+        assert_eq!(details(address)["items"][0], details(dots[0])["items"][0]);
+    }
+
+    // In last, consuming *q ends its loan before compare returns.
+    // The same tokens in later leave the older loan outstanding.
+    assert_eq!(
+        facts("18"),
+        [
+            json!({"Event":4}),
+            json!({"Release":0}),
+            json!({"Release":1})
+        ]
+    );
+    assert_eq!(facts("23"), [json!({"Direct":[4,0]})]);
+    assert!(details(score("23")[0])["items"][0]["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("After that, what score points to is still borrowed."));
+    assert_eq!(facts("28"), [json!({"Event":1})]);
+    assert_eq!(facts("29"), [json!({"Event":2}), json!({"Release":0})]);
+    assert_eq!(
+        facts("33"),
+        [json!({"Event":1}), json!({"Event":2}), json!({"Release":0})]
+    );
+}
+
+#[test]
 fn a_copy_can_date_the_return_but_a_silent_result_cannot() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("siblings.rs");
@@ -1647,7 +1705,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     assert_eq!(dots[2].1["items"][0]["fact"], json!({"Release":1}));
     assert_eq!(
         dots[2].1["items"][0]["text"],
-        "The borrow of values becomes exclusive for the call and ends when push returns."
+        "push borrows values mutably for the call. That borrow ends when push returns."
     );
     let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
     assert_eq!(
@@ -1658,19 +1716,41 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
         line("30", "s").attribute("data-rv-state"),
         Some("full_privilege_uninit")
     );
-    let held = details(line("18", "s"));
-    let text = held["items"][0]["text"].as_str().unwrap();
-    assert!(
-        text.contains("s is borrowed immutably by old.")
-            && text.contains("push_str has reserved a mutable borrow of s.")
+    assert_eq!(
+        details(line("18", "s"))["items"][0]["text"],
+        "s is borrowed immutably by old. push_str has reserved a mutable borrow of s. The last of these borrows ends on L21. Until push_str begins, you can only read s or borrow it immutably."
     );
+    assert!(details(line("37", "r"))["items"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("You can reassign r"));
+    assert!(marks(&doc, "arrow").any(|m| m.attribute("data-tooltip-text") == Some("suffix borrows what r points to mutably for the call. That borrow ends when suffix returns.")));
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
-        "s was borrowed mutably on L21, so you can’t use old."
+        "s was borrowed mutably once push_str’s arguments were ready, on L21, so you can’t use old."
     );
     assert_eq!(
         details(line("25", "s"))["items"][0]["text"],
         "s is a mutable reference to a String. You can read or write through s."
+    );
+}
+
+#[test]
+fn a_reservation_through_a_fixed_pointer_limits_the_referent() {
+    let page = draw("17/keepers");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    assert_eq!(
+        details(line("40", "r"))["items"][0]["text"],
+        "push has reserved a mutable borrow of what r points to. This borrow ends on L43. Until push begins, you can only read through r or borrow what it points to immutably."
+    );
+    assert_eq!(
+        details(line("8", "view"))["items"][0]["text"],
+        "What pen points to was borrowed mutably on L8, so you can’t use view."
+    );
+    assert_eq!(
+        details(line("44", "r"))["items"][0]["text"],
+        "v moved on L44, so you can’t use r."
     );
 }
 

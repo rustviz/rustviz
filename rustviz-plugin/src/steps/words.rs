@@ -245,13 +245,14 @@ pub enum Referent {
     Literal,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Change {
     Move,
     Assignment,
     End,
     Borrow,
-    Activation,
+    /// Name the call when the end of its arguments is on a later row.
+    Activation(Option<String>),
     Read,
     Update,
     SharedBorrow,
@@ -525,6 +526,14 @@ fn unavailable(name: &str, mutable: bool) -> String {
     format!("so you can’t use {name}{end}")
 }
 
+fn subject(owner: &str, through: bool) -> String {
+    if through {
+        format!("What {owner} points to")
+    } else {
+        owner.to_owned()
+    }
+}
+
 fn names(list: &[String]) -> String {
     match list {
         [first] => first.clone(),
@@ -657,11 +666,7 @@ impl Claim {
                 weakened,
             } => {
                 if *weakened {
-                    let from = if access.through {
-                        format!("The value behind {owner}")
-                    } else {
-                        owner.clone()
-                    };
+                    let from = subject(owner, access.through);
                     return format!(
                         "{from} is borrowed mutably, and {name} is an immutable reference to it."
                     );
@@ -678,11 +683,7 @@ impl Claim {
             } => {
                 let target = access.target(owner);
                 if *weakened {
-                    let from = if access.through {
-                        format!("The value behind {owner}")
-                    } else {
-                        owner.clone()
-                    };
+                    let from = subject(owner, access.through);
                     return format!("{call} receives an immutable reference. {from} is borrowed mutably until {call} returns.");
                 }
                 if access.kind == BorrowKind::Reserved && !joined {
@@ -703,7 +704,7 @@ impl Claim {
                 let target = access.target(owner);
                 match access.kind {
                     BorrowKind::Shared | BorrowKind::Mutable => format!("{call} has returned, so {}", end_of_borrow(owner, *access, *still)),
-                    BorrowKind::Reserved => format!("The borrow of {target} becomes exclusive for the call and ends when {call} returns."),
+                    BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
                 }
             }
             Reference(name, referent) | MutableReference(name, referent) => {
@@ -728,37 +729,33 @@ impl Claim {
             } => {
                 let mut loan = Vec::new();
                 let through = restriction.through;
-                let target = if through {
-                    format!("what {owner} points to")
-                } else {
-                    owner.clone()
-                };
+                let what = subject(owner, through);
                 if !holders.is_empty() {
                     let names = names(holders);
-                    loan.push(if through {
-                        format!("The value behind {owner} is borrowed immutably by {names}.")
-                    } else {
-                        format!("{owner} is borrowed immutably by {names}.")
-                    });
+                    loan.push(format!("{what} is borrowed immutably by {names}."));
                 }
                 let mut active = false;
+                let mut reservation = None;
                 if let Some((keep, kind)) = &restriction.mutable {
                     active = *kind == BorrowKind::Mutable;
                     let by = names(keep);
                     loan.push(if active {
-                        if restriction.indirect || keep.len()>1 {
-                            let what=if through {format!("The value behind {owner}")} else {owner.clone()};
-                            let extra=if through || hidden.is_some() {String::new()} else {format!(", so you can’t use {owner} here")};
-                            format!("{what} is still borrowed mutably through {by}{extra}.")
-                        } else if through {
-                            format!("The value behind {owner} is borrowed mutably by {by}.")
-                        } else if hidden.is_some() {
-                            format!("{owner} is borrowed mutably by {by}.")
+                        let how = if restriction.indirect || keep.len() > 1 {
+                            "is still borrowed mutably through"
                         } else {
-                            format!("{owner} is borrowed mutably by {by}, so you can’t use {owner} here.")
+                            "is borrowed mutably by"
+                        };
+                        let mut sentence = format!("{what} {how} {by}");
+                        if !through && hidden.is_none() {
+                            sentence.push_str(&format!(", so you can’t use {owner} here"));
                         }
+                        sentence.push('.');
+                        sentence
                     } else {
-                        format!("{by} has reserved a mutable borrow of {target}.")
+                        let target = Borrowing { through, kind: *kind }.target(owner);
+                        let sentence = format!("{by} has reserved a mutable borrow of {target}.");
+                        reservation = Some(by);
+                        sentence
                     });
                 }
                 let end = if *several {
@@ -773,20 +770,20 @@ impl Claim {
                         loan.join(" ")
                     );
                 }
-                if through {
-                    loan.push(match (restriction.replace, active) {
-                        (true,true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
-                        (false,true) => format!("You can’t move {owner} or read or write through it here."),
-                        (true,false) => format!("You can reassign {owner} or read through it, but you can’t write through it or move it here."),
-                        (false,false) => format!("You can read through {owner}, but you can’t write through it or move it here.")
+                if let Some(call) = reservation.filter(|_| !restriction.replace) {
+                    loan.push(if through {
+                        format!("Until {call} begins, you can only read through {owner} or borrow what it points to immutably.")
+                    } else {
+                        format!("Until {call} begins, you can only read {owner} or borrow it immutably.")
                     });
-                } else if active {
-                    return loan.join(" ");
-                } else if restriction.mutable.is_some() {
-                    loan.push(format!(
-                        "You can still read {owner}, but you can’t change or move it here."
-                    ));
-                } else {
+                } else if through {
+                    loan.push(match (active, restriction.replace) {
+                        (true, true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
+                        (true, false) => format!("You can’t move {owner} or read or write through it here."),
+                        (false, true) => format!("You can reassign {owner} or read through it, but you can’t write through it or move it here."),
+                        (false, false) => format!("You can read through {owner}, but you can’t write through it or move it here."),
+                    });
+                } else if !active {
                     loan.push(format!(
                         "While it’s borrowed, you can only read {owner} or borrow it immutably."
                     ));
@@ -794,7 +791,7 @@ impl Claim {
                 loan.join(" ")
             }
             Survives { owner, held } => {
-                let what = owner.as_deref().unwrap_or("The value it pointed to");
+                let what = owner.as_deref().unwrap_or("What it pointed to");
                 if held.is_empty() {
                     format!("{what} stays borrowed.")
                 } else {
@@ -829,22 +826,17 @@ impl Claim {
                     Change::Move => "moved",
                     Change::Assignment => "was reassigned",
                     Change::End => "went out of scope",
-                    Change::Borrow | Change::Activation | Change::Reservation => {
-                        "was borrowed mutably"
-                    }
+                    Change::Borrow | Change::Activation(_) | Change::Reservation => "was borrowed mutably",
                     Change::Read => "was read",
                     Change::SharedBorrow => "was borrowed immutably",
                     Change::Update => "was updated",
                 };
-                let subject = if *through && !matches!(cause, Change::Move | Change::End) {
-                    format!("The value behind {owner}")
-                } else {
-                    owner.clone()
-                };
-                let mut sentence = format!(
-                    "{subject} {change} on L{line}, {}",
-                    unavailable(name, *mutable)
-                );
+                let subject = subject(owner, *through);
+                let mut sentence = format!("{subject} {change}");
+                if let Change::Activation(Some(call)) = cause {
+                    sentence.push_str(&format!(" once {call}’s arguments were ready,"));
+                }
+                sentence.push_str(&format!(" on L{line}, {}", unavailable(name, *mutable)));
                 if let Some((spelling, by)) = hidden {
                     sentence.push_str(&format!(", and here {spelling} means {by}"));
                 }

@@ -120,6 +120,14 @@ pub(super) struct Moment {
 }
 
 impl Moment {
+    pub fn column_input(&self, call: Id, row: usize) -> Option<&Arrow> {
+        self.arrow.as_ref().filter(|arrow| {
+            self.row == row
+                && arrow.to == Port::Function(call)
+                && matches!(arrow.from, Port::Column(_))
+        })
+    }
+
     // Each payment for a construction occupies its own track. A
     // direct last payment may already contain the final receipt.
     pub fn construction(&self) -> bool {
