@@ -196,7 +196,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         &self,
         p: mir::Place<'tcx>,
         span: Span,
-        address: bool,
+        address: Option<BorrowKind>,
     ) -> Check<(Site, Selection)> {
         let (base, token) = self.file.projected(span, address).ok_or(Error::Source)?;
         Ok((base, self.field_at(p, token, span)?))
@@ -271,7 +271,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         let (token, field) = if p.projection.is_empty() {
             (token(self.file, span, false)?, None)
         } else {
-            let (base, f) = self.projection(p, span, false)?;
+            let (base, f) = self.projection(p, span, None)?;
             (base, Some(f))
         };
         let part = field.as_ref().map_or(token.end, |f| f.token.end);
@@ -656,8 +656,10 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::Binding);
         }
         let field = if !access.through && !place.projection.is_empty() {
-            let (base, selected) = self.projection(place, span, true)?;
-            if source.token != base || !access.direct_shared() {
+            let (base, selected) = self.projection(place, span, Some(access.kind))?;
+            if source.token != base
+                || (access.kind != BorrowKind::Shared && !self.outline.vars[source.slot].mutable)
+            {
                 return Err(Error::Binding);
             }
             Some(selected)

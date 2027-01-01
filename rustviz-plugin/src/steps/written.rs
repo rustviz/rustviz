@@ -632,9 +632,30 @@ enum Use {
     Arithmetic,
 }
 
+/// The outer adjustment belongs to the role. Every role checks the
+/// same base, definition, field index, result type and source tokens.
+#[derive(Clone, Copy, PartialEq)]
+enum FieldRole {
+    Value,
+    Target,
+    Address(BorrowKind),
+    Receiver(BorrowKind),
+    Format,
+}
+
+impl FieldRole {
+    fn writable(self) -> bool {
+        match self {
+            Self::Target => true,
+            Self::Address(k) | Self::Receiver(k) => k != BorrowKind::Shared,
+            Self::Value | Self::Format => false,
+        }
+    }
+}
+
 // A numerical operand must still denote its input at delivery.
-// A replacement or mutable grant touches every child. A store to
-// one field touches the parent and precisely this child.
+// Replacement or a mutable grant touches exactly the overlapping
+// places, including the parent.
 struct Changes {
     last: usize,
     fields: Vec<usize>,
@@ -779,12 +800,16 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(base)
     }
 
-    fn selection(&self, e: &hir::Expr<'tcx>) -> Check<(Place, Selection)> {
+    fn selection(&self, e: &hir::Expr<'tcx>, role: FieldRole) -> Check<(Place, Selection)> {
         let E::Field(base, name) = e.kind else {
             unreachable!()
         };
         let why = || self.field_limit(e);
-        self.plain(e)?;
+        // receiver() has already checked the final autoref against
+        // the instantiated Self. Other uses take the place as written.
+        if !matches!(role, FieldRole::Receiver(_)) {
+            self.plain(e)?;
+        }
         if !self.types.expr_adjustments(base).is_empty()
             || !matches!(base.kind, E::Path(hir::QPath::Resolved(_, p)) if matches!(p.res, Res::Local(_)))
         {
@@ -799,6 +824,15 @@ impl<'tcx> Reader<'_, 'tcx> {
             || name.name.as_str().starts_with(|c: char| c.is_ascii_digit())
         {
             return Err(why());
+        }
+        let binding = &self.bindings[source.slot];
+        // A final group of format addresses needs no separate
+        // permissions at a later break.
+        if role != FieldRole::Format && binding.members.is_empty() {
+            return Err((FieldUse(FieldLimit::Packed), e.span));
+        }
+        if role.writable() && !binding.mutable {
+            return Err((Projection, e.span));
         }
         let index = self.types.field_index(e.hir_id);
         let member = def
@@ -837,16 +871,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         ))
     }
 
-    /// A new take or a saved loan needs separate field answers at
-    /// later breaks. The final addresses of a print alone do not.
-    fn field(&self, e: &hir::Expr<'tcx>) -> Check<(Place, Selection)> {
-        let (source, field) = self.selection(e)?;
-        if self.bindings[source.slot].members.is_empty() {
-            return Err((FieldUse(FieldLimit::Packed), e.span));
-        }
-        Ok((source, field))
-    }
-
     fn field_limit(&self, e: &hir::Expr<'tcx>) -> (super::Reason, Span) {
         let E::Field(base, name) = e.kind else {
             return (Projection, e.span);
@@ -872,27 +896,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             FieldLimit::Base
         } else {
-            match self.cx.parent_hir_node(e.hir_id) {
-                hir::Node::Expr(parent) => {
-                    match parent.kind {
-                        E::MethodCall(_, receiver, ..)
-                            if receiver.hir_id == e.hir_id
-                                && self.types.expr_adjustments(e).iter().any(|a| {
-                                    matches!(a.kind, ty::adjustment::Adjust::Borrow(_))
-                                }) =>
-                        {
-                            FieldLimit::Method
-                        }
-                        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, _)
-                            if !parent.span.from_expansion() =>
-                        {
-                            FieldLimit::Borrow
-                        }
-                        _ => return (Projection, e.span),
-                    }
-                }
-                _ => return (Projection, e.span),
-            }
+            return (Projection, e.span);
         };
         (FieldUse(why), e.span)
     }
@@ -907,10 +911,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 path: TargetPath::Through,
             })
         } else if matches!(e.kind, E::Field(..)) {
-            let (place, field) = self.field(e)?;
-            if !self.bindings[place.slot].mutable {
-                return Err((Projection, e.span));
-            }
+            let (place, field) = self.selection(e, FieldRole::Target)?;
             self.charge(place.token);
             self.changes[place.slot].write(Some(field.index));
             Ok(Target {
@@ -1432,7 +1433,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             E::Field(..) | E::Path(_) => {
                 let (place, field) = if matches!(e.kind, E::Field(..)) {
-                    let (owner, field) = self.field(e)?;
+                    let (owner, field) = self.selection(e, FieldRole::Value)?;
                     (owner, Some(field))
                 } else {
                     (self.place(e)?, None)
@@ -1501,9 +1502,17 @@ impl<'tcx> Reader<'_, 'tcx> {
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, .. } = &form {
             for arg in args {
-                if let Form::Borrow { source, access, .. } = arg.form {
-                    if !access.through && access.kind != BorrowKind::Shared {
-                        self.changes[source.slot].write(None);
+                if let Form::Borrow {
+                    source,
+                    field,
+                    access,
+                    forward,
+                } = &arg.form
+                {
+                    if !access.through
+                        && forward.as_ref().map_or(access.kind, |f| f.kind) != BorrowKind::Shared
+                    {
+                        self.changes[source.slot].write(field.as_ref().map(|f| f.index));
                     }
                 }
             }

@@ -11,7 +11,7 @@ struct Conflicts {
     // An ordinary read and a reservation obstruct only the active
     // mutable loans. Activation or a move obstructs both lists.
     shared: Vec<(Id, Option<usize>)>,
-    exclusive: Vec<Id>,
+    exclusive: Vec<(Id, Option<usize>)>,
 }
 
 impl Conflicts {
@@ -26,23 +26,21 @@ impl Conflicts {
         at: Id,
         cause: Loss,
     ) {
-        let mut close = |id| {
-            losses.insert(id, (at, cause));
+        let mut keep = |&(issue, child): &(Id, Option<usize>)| {
+            if child.is_some() && field.is_some() && child != field {
+                return true;
+            }
+            losses.insert(issue, (at, cause));
+            false
         };
-        self.exclusive.drain(..).for_each(&mut close);
+        self.exclusive.retain(&mut keep);
         // Update stands for the implicit read. The following
         // assignment will discharge the remaining shared loans.
         if !matches!(
             cause,
             Loss::Read(_) | Loss::Update(_) | Loss::SharedBorrow(_) | Loss::Reservation(_)
         ) {
-            self.shared.retain(|&(issue, child)| {
-                if child.is_some() && field.is_some() && child != field {
-                    return true;
-                }
-                close(issue);
-                false
-            });
+            self.shared.retain(keep);
         }
     }
 }
@@ -75,16 +73,17 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 field,
             } => {
                 let watching = &mut pending[source.slot];
+                let child = field.as_ref().map(|f| f.index);
+                let obstruction = match access.kind {
+                    BorrowKind::Shared => Loss::SharedBorrow(id),
+                    BorrowKind::Mutable => Loss::Borrow(id),
+                    BorrowKind::Reserved => Loss::Reservation(id),
+                };
+                watching.touch(child, &mut losses, id, obstruction);
                 match access.kind {
-                    BorrowKind::Shared => {
-                        watching.access(&mut losses, id, Loss::SharedBorrow(id));
-                        watching.shared.push((id, field.as_ref().map(|f| f.index)));
-                    }
-                    BorrowKind::Mutable => {
-                        watching.access(&mut losses, id, Loss::Borrow(id));
-                        watching.exclusive.push(id);
-                    }
-                    BorrowKind::Reserved => watching.access(&mut losses, id, Loss::Reservation(id)),
+                    BorrowKind::Shared => watching.shared.push((id, child)),
+                    BorrowKind::Mutable => watching.exclusive.push((id, child)),
+                    BorrowKind::Reserved => {}
                 }
                 let parent = if access.through {
                     let supplier = shared.references.get(receipt).ok_or(Error::Carrier)?;
@@ -135,7 +134,8 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     } = events[operand].action
                     {
                         if access.kind == BorrowKind::Reserved {
-                            pending[source.slot].access(
+                            pending[source.slot].touch(
+                                shared.loans[&issue].field,
                                 &mut losses,
                                 *call,
                                 Loss::Activation(*call),
@@ -430,7 +430,10 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 shared.contents.insert(id, at(root)?);
                 if matches!(e.action, Store { .. }) {
                     versions[root.slot] = Some(id);
-                    children[root.slot].fill(Some(id));
+                    match root.field {
+                        Some(i) => children[root.slot][i] = Some(id),
+                        None => children[root.slot].fill(Some(id)),
+                    }
                 }
             }
             Call { args, .. } => {
@@ -442,12 +445,12 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             source,
                             receipt,
                             access,
-                            field: None,
+                            ref field,
                         } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
                             if access.through {
                                 referent(shared, receipt)?
                             } else {
-                                Subject::root(source.slot)
+                                source.subject(field.as_ref())
                             }
                         }
                         Read {
@@ -460,13 +463,22 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                         }
                         _ => continue,
                     };
+                    if granted.iter().any(|c: &Contents| {
+                        root.overlaps(Subject {
+                            slot: c.root,
+                            field: c.field,
+                        })
+                    }) {
+                        return Err(Error::Carrier);
+                    }
                     granted.push(at(root)?)
                 }
                 if !granted.is_empty() {
                     for c in &granted {
-                        children[c.root].fill(Some(id));
-                        if versions[c.root].replace(id) != Some(c.since) {
-                            return Err(Error::Carrier);
+                        versions[c.root] = Some(id);
+                        match c.field {
+                            Some(i) => children[c.root][i] = Some(id),
+                            None => children[c.root].fill(Some(id)),
                         }
                     }
                     shared.writable.insert(id, granted);

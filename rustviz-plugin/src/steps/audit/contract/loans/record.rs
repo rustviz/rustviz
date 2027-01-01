@@ -21,7 +21,14 @@ impl Loans<'_> {
         let mut readable = vec![];
         let mut movable = vec![];
         let mut refill = vec![];
-        if let State::Partial(installed) = a.state {
+        // A full parent can be unavailable because one of
+        // its fields is borrowed mutably. Name only usable siblings.
+        if matches!(a.state, State::Partial(_))
+            || (!a.fields.is_empty() && a.hidden_by.is_none() && !a.read)
+        {
+            let (State::Partial(installed) | State::Full(installed)) = a.state else {
+                bail!("no parent for a live loan")
+            };
             for (index, member) in b.members.iter().enumerate() {
                 let child = a.fields.get(index).context("missing answer for child")?;
                 let field = format!("{}.{}", b.label, member.name);
@@ -66,7 +73,10 @@ impl Loans<'_> {
                     _ => bail!("no field receipt"),
                 }
             }
-            ensure!(!missing.is_empty(), "no missing field");
+            ensure!(
+                matches!(a.state, State::Partial(_)) == !missing.is_empty(),
+                "wrong field balance"
+            );
         }
         let mut loans = vec![];
         for &issue in due {

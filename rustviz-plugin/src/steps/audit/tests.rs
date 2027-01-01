@@ -1803,7 +1803,7 @@ fn the_omitted_field_or_call_needs_the_actual_operation_at_its_site() {
             "60/field_limits",
             "before",
             "p.x",
-            FieldUse(FieldLimit::Borrow),
+            FieldUse(FieldLimit::Packed),
         ),
         (
             "60/field_limits",
@@ -1815,7 +1815,7 @@ fn the_omitted_field_or_call_needs_the_actual_operation_at_its_site() {
             "60/field_limits",
             "before",
             "p.x",
-            FieldUse(FieldLimit::Method),
+            FieldUse(FieldLimit::Nested),
         ),
         ("19/which_calls", "return_ticket", "library::drop", DropCall),
         (

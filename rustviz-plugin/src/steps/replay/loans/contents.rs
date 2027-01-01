@@ -10,6 +10,17 @@ impl Walk<'_, '_> {
         // A projected assignment supersedes an earlier whole description
         // for precisely two addresses. A later whole operation wins again.
         let mut installed = BTreeMap::<Subject, Id>::new();
+        let install = |live: &mut BTreeMap<Slot, Id>,
+                       installed: &mut BTreeMap<Subject, Id>,
+                       p: Subject,
+                       id| {
+            if p.field.is_some() {
+                installed.insert(Subject::root(p.slot), id);
+                installed.insert(p, id);
+            } else {
+                live.insert(p.slot, id);
+            }
+        };
         for (id, event) in h.events.iter().enumerate() {
             let reaching = |place: Subject| -> Check<Contents> {
                 let root = place.slot;
@@ -33,8 +44,12 @@ impl Walk<'_, '_> {
                     target, ref field, ..
                 } => {
                     reaching(Subject::root(target.slot))?;
-                    installed.insert(Subject::root(target.slot), id);
-                    installed.insert(Subject::member(target.slot, field.index), id);
+                    install(
+                        &mut live,
+                        &mut installed,
+                        Subject::member(target.slot, field.index),
+                        id,
+                    );
                 }
                 Load {
                     source, receipt, ..
@@ -57,10 +72,7 @@ impl Walk<'_, '_> {
                     let root = pointer.root.ok_or(bad(id, "no referent"))?;
                     h.shared.contents.insert(id, reaching(root)?);
                     if matches!(event.action, Store { .. }) {
-                        if root.field.is_some() {
-                            return Err(bad(id, "write through shared field reference"));
-                        }
-                        live.insert(root.slot, id);
+                        install(&mut live, &mut installed, root, id);
                     }
                 }
                 Call { .. } => {
@@ -68,13 +80,17 @@ impl Walk<'_, '_> {
                         let inputs = places
                             .iter()
                             .copied()
-                            .map(Subject::root)
                             .map(reaching)
                             .collect::<Check<Vec<_>>>()?;
-                        for place in places {
-                            if live.insert(*place, id) == Some(id) {
-                                return Err(bad(id, "overlapping mutable inputs"));
-                            }
+                        // Sorting places the parent immediately before
+                        // its first child, and duplicate places together.
+                        let mut ordered = places.clone();
+                        ordered.sort_unstable();
+                        if ordered.windows(2).any(|w| w[0].overlaps(w[1])) {
+                            return Err(bad(id, "overlapping mutable inputs"));
+                        }
+                        for &place in places {
+                            install(&mut live, &mut installed, place, id);
                         }
                         h.shared.writable.insert(id, inputs);
                     }

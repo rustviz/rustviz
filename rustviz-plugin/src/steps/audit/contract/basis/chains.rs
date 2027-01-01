@@ -177,8 +177,10 @@ impl Basis<'_> {
                 } => {
                     ensure!(
                         field.is_none()
-                            || (access == history::Access::SHARED
-                                && !f.bindings[source.slot].ty.is_reference()),
+                            || (!access.through
+                                && !f.bindings[source.slot].ty.is_reference()
+                                && (access.kind == history::BorrowKind::Shared
+                                    || f.bindings[source.slot].mutable)),
                         "wrong field access"
                     );
                     let owner = source.slot;

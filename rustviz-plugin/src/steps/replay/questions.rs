@@ -69,9 +69,15 @@ fn silent_reads(events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
     }
     let mut opaque = vec![Vec::new(); revisions.len()];
     for (i, e) in events.iter().enumerate() {
-        if let Action::Borrow { source, access, .. } = e.action {
+        if let Action::Borrow {
+            source,
+            access,
+            ref field,
+            ..
+        } = e.action
+        {
             if !access.through && access.kind == crate::steps::history::BorrowKind::Mutable {
-                opaque[source.slot].push(i);
+                opaque[source.slot].push((i, source.subject(field.as_ref())));
             }
         }
         let Action::Complete { call } = e.action else {
@@ -82,9 +88,15 @@ fn silent_reads(events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
         };
         for arg in args {
             if let Input::From(id) = *arg {
-                if let Action::Borrow { source, access, .. } = events[id].action {
+                if let Action::Borrow {
+                    source,
+                    access,
+                    ref field,
+                    ..
+                } = events[id].action
+                {
                     if !access.through && access.kind != crate::steps::history::BorrowKind::Shared {
-                        opaque[source.slot].push(i);
+                        opaque[source.slot].push((i, source.subject(field.as_ref())));
                     }
                 }
             }
@@ -136,11 +148,14 @@ fn silent_reads(events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
                 let changes = &revisions[slot];
                 let n = changes.partition_point(|change| change.at < at);
                 let calls = &opaque[slot];
-                let next = calls.partition_point(|&id| id <= k);
+                let next = calls.partition_point(|&(id, _)| id <= k);
                 if n == 0
                     || changes[n - 1].state(field.as_ref().map(|f| f.index))?
                         != State::Full(*receipt)
-                    || calls.get(next).is_some_and(|&id| id < at)
+                    || calls[next..]
+                        .iter()
+                        .take_while(|&&(id, _)| id < at)
+                        .any(|&(_, changed)| changed.overlaps(source.subject(field.as_ref())))
                 {
                     return Err(Error::ChangedOperand { read: k, at });
                 }

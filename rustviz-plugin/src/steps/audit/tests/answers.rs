@@ -587,3 +587,43 @@ fn an_opaque_write_can_change_a_field_without_a_new_local_receipt() {
         None,
     );
 }
+
+#[test]
+fn a_sibling_cannot_discharge_an_obligation_on_a_field() {
+    reject(
+        "72/field_calls",
+        "waiting",
+        |h| {
+            let readers = h.shared.at_reservation.get_mut(&10).unwrap();
+            assert_eq!(readers, &[2, 8]);
+            readers[1] = 5;
+        },
+        "incomplete group of readers",
+        Some("all borrows p immutably. old borrows p.old immutably."),
+    );
+    reject(
+        "72/side_by_side",
+        "direct",
+        |h| h.shared.writable.get_mut(&4).unwrap()[1].field = Some(0),
+        "wrong mutable arguments",
+        None,
+    );
+    reject(
+        "72/side_by_side",
+        "split",
+        |h| h.shared.contents.get_mut(&9).unwrap().since = 7,
+        "wrong current contents",
+        None,
+    );
+    reject(
+        "72/contacts",
+        "send",
+        |h| {
+            let row = h.gaps.iter_mut().find(|g| g.first == 10).unwrap();
+            assert!(!row.slots[0].fields[1].read);
+            row.slots[0].fields[1].read = true;
+        },
+        "wrong permissions at break",
+        None,
+    );
+}

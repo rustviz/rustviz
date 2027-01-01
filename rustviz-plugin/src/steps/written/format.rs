@@ -148,7 +148,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                     field: None,
                 },
                 E::Field(..) if !arg.span.from_expansion() => {
-                    let (source, field) = self.selection(arg)?;
+                    let (source, field) = self.selection(arg, FieldRole::Format)?;
                     if self.bindings[source.slot].members.is_empty() {
                         packed = Some(arg.span);
                     }

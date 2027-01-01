@@ -22,7 +22,7 @@ impl Book<'_> {
             refill: vec![],
             loans: vec![],
         };
-        if matches!(a.state, State::Partial(_)) {
+        if matches!(a.state, State::Partial(_)) || (!a.read && a.hidden_by.is_none()) {
             for (m, child) in owner.members.iter().zip(&a.fields) {
                 let place = format!("{}.{}", owner.label, m.name);
                 if let State::Moved(k) = child.state {

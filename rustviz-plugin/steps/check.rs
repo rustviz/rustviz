@@ -2099,6 +2099,7 @@ mod construction;
 mod dereference;
 mod everyday;
 mod exclusive;
+mod field_loans;
 mod methods;
 mod parts;
 mod pointers;

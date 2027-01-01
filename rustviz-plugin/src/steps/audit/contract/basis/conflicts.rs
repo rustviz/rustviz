@@ -11,33 +11,33 @@ use history::Action::*;
 type When = (Id, usize);
 type Hit = (When, Loss);
 
-#[derive(Default)]
-struct Next {
+// For an issue on p, find the next operation on p or on
+// *any* child. For one on p.f, find the next on p or p.f.
+// The two queries differ for each kind of obstruction.
+#[derive(Clone, Copy, Default)]
+struct Hits {
     exclusive: Option<Hit>,
     shared: Option<Hit>,
-    // A shared issue on a field sees only its own or a root write.
-    children: Vec<Option<Hit>>,
+}
+
+#[derive(Default)]
+struct Next {
+    whole: Hits,
+    children: Vec<Hits>,
 }
 
 impl Next {
-    fn read(&mut self, at: Id, why: Loss) {
-        self.exclusive = Some(((at, usize::MAX), why));
-    }
-    fn write(&mut self, at: Id, why: Loss) {
-        self.read(at, why);
-        self.shared = self.exclusive;
-        self.children.fill(self.shared);
-    }
-    fn change(&mut self, at: Id, field: Option<usize>, why: Loss) -> Result<()> {
-        if let Some(index) = field {
-            self.read(at, why);
-            self.shared = self.exclusive;
-            *self
-                .children
-                .get_mut(index)
-                .context("change to absent child")? = self.shared;
-        } else {
-            self.write(at, why);
+    fn record(&mut self, at: Id, child: Option<usize>, why: Loss, write: bool) -> Result<()> {
+        let update = |hits: &mut Hits| {
+            hits.exclusive = Some(((at, usize::MAX), why));
+            if write {
+                hits.shared = hits.exclusive;
+            }
+        };
+        update(&mut self.whole);
+        match child {
+            Some(i) => update(self.children.get_mut(i).context("absent child")?),
+            None => self.children.iter_mut().for_each(update),
         }
         Ok(())
     }
@@ -63,7 +63,7 @@ impl Basis<'_> {
             .bindings
             .iter()
             .map(|b| Next {
-                children: vec![None; b.members.len()],
+                children: vec![Hits::default(); b.members.len()],
                 ..Next::default()
             })
             .collect();
@@ -81,14 +81,22 @@ impl Basis<'_> {
                     // Query *before* recording this issue as a future
                     // access for earlier issues. A pointer's retirement
                     // alone never prevents a further use of its child.
-                    let later = if access.kind == BorrowKind::Mutable {
-                        n.exclusive
-                    } else if let Some(f) = field {
-                        // A packed member can occur only as a print
-                        // operand with no saved reference.
-                        n.children.get(f.index).copied().unwrap_or(n.shared)
+                    let index = field.as_ref().map(|f| f.index);
+                    let child = if n.children.is_empty() && index.is_some() {
+                        // Packed printing installs no named reference.
+                        ensure!(access.direct_shared(), "packed field access");
+                        None
                     } else {
-                        n.shared
+                        index
+                    };
+                    let hits = match child {
+                        Some(j) => n.children.get(j).context("absent borrowed field")?,
+                        None => &n.whole,
+                    };
+                    let later = if access.kind == BorrowKind::Mutable {
+                        hits.exclusive
+                    } else {
+                        hits.shared
                     };
                     let hit =
                         later.or_else(|| (!access.through).then_some((end[x], Loss::Close(x))));
@@ -96,62 +104,79 @@ impl Basis<'_> {
                         first.insert(i, (time, i, why));
                     }
                     match access.kind {
-                        BorrowKind::Mutable => n.write(i, Loss::Borrow(i)),
-                        BorrowKind::Shared => n.read(i, Loss::SharedBorrow(i)),
-                        BorrowKind::Reserved => n.read(i, Loss::Reservation(i)),
+                        BorrowKind::Mutable => n.record(i, child, Loss::Borrow(i), true)?,
+                        BorrowKind::Shared => n.record(i, child, Loss::SharedBorrow(i), false)?,
+                        BorrowKind::Reserved => n.record(i, child, Loss::Reservation(i), false)?,
                     }
                 }
                 Read {
                     source,
-                    mode: Mode::Move,
+                    ref mode,
                     ref field,
                     ..
-                } => next[source.slot].change(i, field.as_ref().map(|s| s.index), Loss::Move(i))?,
+                } => {
+                    let cause = match mode {
+                        Mode::Move => Loss::Move(i),
+                        Mode::Copy | Mode::Share => Loss::Read(i),
+                        // The implicit read first obstructs an exclusive
+                        // loan. The student sees the dot of the store.
+                        Mode::Update => Loss::Update(i + 2),
+                    };
+                    next[source.slot].record(
+                        i,
+                        field.as_ref().map(|f| f.index),
+                        cause,
+                        *mode == Mode::Move,
+                    )?;
+                }
                 WriteField {
                     target, ref field, ..
-                } => next[target.slot].change(i, Some(field.index), Loss::Replace(i))?,
+                } => {
+                    next[target.slot].record(i, Some(field.index), Loss::Replace(i), true)?;
+                }
                 Drop {
                     cause: Cause::Field { slot, index },
                     ..
-                } => next[slot].change(i, Some(index), Loss::Replace(i))?,
-                Read {
-                    source,
-                    mode: Mode::Copy | Mode::Share,
-                    ..
+                } => {
+                    next[slot].record(i, Some(index), Loss::Replace(i), true)?;
                 }
-                | Load {
-                    source,
-                    implicit: false,
-                    ..
-                } => next[source.slot].read(i, Loss::Read(i)),
-                // The implicit read is the first obstacle for an
-                // exclusive loan. Its visible cause is the update.
-                Read {
-                    source,
-                    mode: Mode::Update,
-                    ..
+                Load {
+                    source, implicit, ..
+                } => {
+                    let cause = if implicit {
+                        Loss::Update(i + 2)
+                    } else {
+                        Loss::Read(i)
+                    };
+                    next[source.slot].record(i, None, cause, false)?;
                 }
-                | Load {
-                    source,
-                    implicit: true,
-                    ..
-                } => next[source.slot].read(i, Loss::Update(i + 2)),
                 Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
-                    next[target.slot].write(i, Loss::Replace(i))
+                    next[target.slot].record(i, None, Loss::Replace(i), true)?;
                 }
                 Drop {
                     cause: Cause::Replace(x),
                     ..
-                } => next[x].write(i, Loss::Replace(i)),
+                } => next[x].record(i, None, Loss::Replace(i), true)?,
                 Complete { call } => {
                     let Call { ref args, .. } = self.events[call].action else {
                         bail!("missing activation")
                     };
                     for arg in args {
                         if let Input::From(k) = *arg {
-                            if let Borrow { source, access, .. } = self.events[k].action {
+                            if let Borrow {
+                                source,
+                                access,
+                                ref field,
+                                ..
+                            } = self.events[k].action
+                            {
                                 if access.kind == BorrowKind::Reserved {
-                                    next[source.slot].write(i, Loss::Activation(call));
+                                    next[source.slot].record(
+                                        call,
+                                        field.as_ref().map(|f| f.index),
+                                        Loss::Activation(call),
+                                        true,
+                                    )?;
                                 }
                             }
                         }

@@ -15,8 +15,7 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
         _ => return Err((UnsupportedValue, at)),
     };
     let through = match p.projection.as_ref() {
-        [] => false,
-        [mir::ProjectionElem::Field(..)] if kind == BorrowKind::Shared => false,
+        [] | [mir::ProjectionElem::Field(..)] => false,
         [mir::ProjectionElem::Deref] => true,
         _ => return Err((Projection, at)),
     };
@@ -59,7 +58,7 @@ pub(super) fn check<'tcx>(
         }
     } else if !p.projection.is_empty() {
         let (_, _, inner) = member(tcx, b, p).ok_or((Projection, at))?;
-        if !named || inner != target || mode.kind != BorrowKind::Shared {
+        if !named || inner != target || (mutable.is_mut() && !decl.mutability.is_mut()) {
             return Err((Projection, at));
         }
     } else if !named || decl.ty.is_ref() || target != decl.ty {

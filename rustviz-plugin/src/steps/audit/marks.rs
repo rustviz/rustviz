@@ -797,7 +797,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
             .references
             .values()
             .find(|r| r.slot == slot)
-            .and_then(|r| r.lost.map(|lost| geo.invalid(&member.h, r, lost)))
+            .and_then(|r| r.lost.map(|lost| geo.invalid(&member.h, contract, r, lost)))
             .transpose()?;
         strokes(
             grid,

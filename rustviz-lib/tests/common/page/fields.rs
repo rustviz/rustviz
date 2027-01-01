@@ -121,7 +121,14 @@ impl<'a> Places<'a> {
                 // A separate end may have a label on a dot or an
                 // arrow. The issuing operand must be linked again.
                 for label in labels.into_iter().flatten() {
-                    assert!(item.text.contains(&format!("borrow of {label} ends here")));
+                    assert!(
+                        item.text.contains(&format!("borrow of {label} ends here"))
+                            || item.text.contains(&format!(
+                                " borrows {label} mutably for the call. That borrow ends when "
+                            )),
+                        "{}",
+                        item.text
+                    );
                     assert!(selected.iter().any(|(token, (field, place))| place == label
                         && evidence.pieces.contains(&vec![*token])
                         && evidence.pieces.contains(&vec![*field])));
@@ -178,7 +185,20 @@ impl<'a> Places<'a> {
                 assert!(source.text[a.end..b.start].contains('.'));
                 if mark.attribute("data-rv-event") == Some("borrow") {
                     assert!(!receiving);
-                    assert!(item.text.contains(&format!(" borrows {written} immutably")));
+                    let shaft = mark
+                        .children()
+                        .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+                        .unwrap();
+                    match shaft.attribute("stroke-width") {
+                        Some("2") => assert!(item.text.contains(&format!(" borrows {written} immutably"))),
+                        Some("4") => assert!(
+                            item.text.contains(&format!(" borrows {written} mutably"))
+                            || item.text.contains(&format!(" reserves a mutable borrow of {written}."))
+                            || item.text.contains(&format!("{written} is borrowed mutably, and "))
+                            || item.text.contains(&format!(" receives an immutable reference. {written} is borrowed mutably")),
+                            "{}", item.text),
+                        _ => panic!("unknown field loan width"),
+                    }
                     if item.text.starts_with("println!") || item.text.starts_with("format!") {
                         assert!(item
                             .text
@@ -192,6 +212,18 @@ impl<'a> Places<'a> {
         }
         assert!(arrivals.is_empty(), "missing field receipt {arrivals:?}");
         Self { fields, selected }
+    }
+
+    pub fn referent(&self, details: &Details, sentence: &str) {
+        // A parameter links to itself. A local can also cite the
+        // original owner and both words of its selected field.
+        if details.pieces.len() == 4 {
+            let (key, place) = &self.selected[&details.pieces[2][0]];
+            assert_eq!(details.pieces[3], [*key]);
+            assert!(sentence.contains(&format!("reference to {place}.")));
+        } else {
+            assert!(matches!(details.pieces.len(), 1 | 2));
+        }
     }
 
     // Which columns have this operation as a possible obstacle?
@@ -216,12 +248,33 @@ impl<'a> Places<'a> {
         };
         let mut lost = source.bytes(base[0]);
         if let Some((field, subject)) = self.selected.get(&base[0]) {
-            assert_eq!(rest, &[vec![*field]]);
             let (root, _) = subject.split_once('.').unwrap();
             let subject = format!("{root}.{}", source.token(*field));
+            if let [member, path] = rest {
+                // For an activation the hover also links the method.
+                // rustc reports the call, not a use on the last row.
+                assert_eq!(member, &[*field]);
+                let [method] = path[..] else {
+                    panic!("split method name")
+                };
+                assert!(*field < method);
+                let name = source.token(method);
+                assert!(
+                    sentence.contains(&format!("{subject} was borrowed mutably on L{}", method[0]))
+                        || (sentence
+                            .contains(&format!("{subject} was borrowed mutably once {name}"))
+                            && sentence.contains("’s arguments were ready, on L")),
+                    "{sentence}"
+                );
+                return source.bytes(method);
+            }
+            assert_eq!(rest, &[vec![*field]]);
             assert!(
                 sentence.contains(&format!(
                     "{subject} was borrowed immutably on L{}",
+                    base[0][0]
+                )) || sentence.contains(&format!(
+                    "{subject} was borrowed mutably on L{}",
                     base[0][0]
                 )) || sentence.contains(&format!("{subject} was read on L"))
                     || sentence.contains(&format!("{subject} moved on L"))

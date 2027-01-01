@@ -1,6 +1,6 @@
 //! The borrower can be a private pointer for an already exclusive
 //! operand. Identify it by the temporary which the Call consumes.
-use super::{bad, covers, position, Check, Walk};
+use super::{bad, overlaps, position, Check, Walk};
 use crate::steps::history::{Action, BorrowKind, History, Holder, Origin};
 use rustc_borrowck::consumers::{BorrowSet, TwoPhaseActivation};
 use rustc_middle::mir::{self, Location};
@@ -26,7 +26,7 @@ fn activate(set: &BorrowSet<'_>, loc: Location, i: usize, live: &BTreeSet<usize>
         }
         let place = base(index)?;
         for &k in live {
-            if k != index && covers(place, base(k)?) {
+            if k != index && overlaps(place, base(k)?) {
                 return Err(bad(i, "other loan at activation"));
             }
         }
@@ -52,7 +52,7 @@ impl Walk<'_, '_> {
         let mut earlier = BTreeSet::new();
         for &k in live {
             let (_, other) = loans.get_index(k).ok_or(bad(i, "missing active loan"))?;
-            if covers(loan.borrowed_place(), other.borrowed_place()) {
+            if overlaps(loan.borrowed_place(), other.borrowed_place()) {
                 if !matches!(other.kind(), mir::BorrowKind::Shared) {
                     return Err(bad(i, "exclusive loan at reservation"));
                 }

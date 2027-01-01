@@ -953,7 +953,11 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
             Observation::Reservation(owner) => {
                 if let Some(readers) = waiting.remove(&owner) {
                     let mut receipts = Vec::new();
+                    let reserved = shared.loans[&cut.at].place();
                     for d in readers {
+                        if !shared.loans[&d.issue].place().overlaps(reserved) {
+                            continue;
+                        }
                         // An older pending argument would need this
                         // place through the activation, which conflicts.
                         let Holder::Named { receipt, .. } = d.by else {
@@ -967,7 +971,9 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                         }
                         receipts.push(receipt);
                     }
-                    shared.at_reservation.insert(cut.at, receipts);
+                    if !receipts.is_empty() {
+                        shared.at_reservation.insert(cut.at, receipts);
+                    }
                 }
                 continue;
             }

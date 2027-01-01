@@ -50,7 +50,7 @@ impl Basis<'_> {
         // The child log already identifies each installation.
         // Only a write through a pointer or a mutable call can
         // supersede one without installing a new receipt.
-        let mut opaque = vec![None; f.bindings.len()];
+        let mut opaque = BTreeMap::<Subject, Id>::new();
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
         let mut indirect = BTreeMap::new();
@@ -72,7 +72,10 @@ impl Basis<'_> {
                         let State::Full(k) = child.before(id)? else {
                             bail!("no contents in field")
                         };
-                        opaque[place.slot].map_or(k, |at| k.max(at))
+                        [place, Subject::root(place.slot)]
+                            .into_iter()
+                            .filter_map(|p| opaque.get(&p).copied())
+                            .fold(k, Id::max)
                     }
                     _ => whole,
                 };
@@ -114,14 +117,13 @@ impl Basis<'_> {
                         _ => bail!("access without permission"),
                     };
                     let label = if let Some(index) = root.field {
-                        ensure!(matches!(e.action, Load { .. }), "store to a shared field");
                         let Origin::Issue(issued) = sources.references[receipt].origin else {
                             bail!("missing field borrow")
                         };
                         let Borrow {
                             field: Some(selection),
                             ..
-                        } = &self.events[issued].action
+                        } = &self.events[sources.paths[&issued][0]].action
                         else {
                             bail!("missing referent")
                         };
@@ -175,7 +177,7 @@ impl Basis<'_> {
                     );
                     need = Some(current(root)?);
                     if matches!(e.action, Store { .. }) {
-                        opaque[root.slot] = Some(id);
+                        opaque.insert(root, id);
                         latest[root.slot] = Some(id)
                     }
                 }
@@ -214,6 +216,7 @@ impl Basis<'_> {
                 }
                 Call { args, .. } => {
                     let mut grants = Vec::new();
+                    let mut fields = BTreeMap::<Slot, BTreeSet<Option<usize>>>::new();
                     for input in args {
                         let Input::From(k) = *input else { continue };
                         let root = match self.events[k].action {
@@ -221,7 +224,7 @@ impl Basis<'_> {
                                 source,
                                 receipt,
                                 access,
-                                ..
+                                ref field,
                             } => {
                                 let kind = forwarded
                                     .get(&k)
@@ -233,7 +236,7 @@ impl Basis<'_> {
                                 if access.through {
                                     address(receipt)?
                                 } else {
-                                    Subject::root(source.slot)
+                                    source.subject(field.as_ref())
                                 }
                             }
                             Read {
@@ -246,16 +249,25 @@ impl Basis<'_> {
                             }
                             _ => continue,
                         };
-                        ensure!(root.field.is_none(), "mutable argument from a shared field");
+                        let family = fields.entry(root.slot).or_default();
+                        ensure!(
+                            (family.is_empty() || root.field.is_some())
+                                && !family.contains(&None)
+                                && family.insert(root.field),
+                            "two mutable arguments overlap"
+                        );
                         grants.push(current(root)?);
                     }
                     if !grants.is_empty() {
                         for old in &grants {
-                            opaque[old.root] = Some(id);
-                            ensure!(
-                                latest[old.root].replace(id) == Some(old.since),
-                                "two mutable arguments overlap"
-                            )
+                            opaque.insert(
+                                Subject {
+                                    slot: old.root,
+                                    field: old.field,
+                                },
+                                id,
+                            );
+                            latest[old.root] = Some(id);
                         }
                         writable.insert(id, grants);
                     }

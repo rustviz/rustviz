@@ -230,6 +230,7 @@ impl Geometry {
     pub fn invalid(
         &self,
         h: &Facts<'_>,
+        contract: &Contract,
         reference: &history::Reference,
         loss: history::Loss,
     ) -> Result<Px> {
@@ -242,13 +243,14 @@ impl Geometry {
                     bail!("no local supplier")
                 };
                 let k = reference.ancestor.unwrap_or(head);
-                let owner = h.shared.loans[&k].owner;
+                let place = h.shared.loans[&k].place();
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
                 let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
-                    matches!(h.events[*id].action,history::Action::Borrow {source,access,..}
-                        if source.slot==owner && access.kind==history::BorrowKind::Reserved))
+                    matches!(h.events[*id].action,history::Action::Borrow {access,..}
+                        if h.shared.loans[id].place().overlaps(place) && access.kind==history::BorrowKind::Reserved))
                     .context("no activating argument")?;
+                let owner = contract.places.column(h.shared.loans[&id].place());
                 let end = h
                     .shared
                     .ends

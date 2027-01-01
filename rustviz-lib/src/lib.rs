@@ -534,9 +534,7 @@ pub enum FieldLimit {
     Nested,
     Through,
     Temporary,
-    Borrow,
     Packed,
-    Method,
     Base,
 }
 

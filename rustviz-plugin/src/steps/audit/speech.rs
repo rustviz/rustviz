@@ -575,7 +575,7 @@ impl Reader<'_> {
             sentence(self, place)?;
             self.take(format!(" moved on L{when}"))?;
         }
-        if !r.missing.is_empty() {
+        if !r.missing.is_empty() || !r.readable.is_empty() {
             sentence(self, "You can’t use ")?;
             self.take(&r.name)?;
             self.take(" as a whole")?;
@@ -603,8 +603,19 @@ impl Reader<'_> {
             }
             self.take(format!(". This borrow ends on L{}", l.until))?;
         }
-        if r.hidden.is_none() && r.missing.is_empty() {
-            if allowed.read() {
+        if r.hidden.is_none() && r.missing.is_empty() && r.readable.is_empty() {
+            let caller = r
+                .loans
+                .iter()
+                .find(|l| l.place == r.name && l.kind == BorrowKind::Reserved);
+            if let Some(loan) = caller.filter(|_| allowed.read()) {
+                ensure!(loan.holders.len() == 1, "reservation without one caller");
+                sentence(self, "Until ")?;
+                self.take(&loan.holders[0])?;
+                self.take(" begins, you can only read ")?;
+                self.take(&r.name)?;
+                self.take(" or borrow it immutably")?;
+            } else if allowed.read() {
                 sentence(self, "You can read ")?;
                 self.take(&r.name)?;
                 self.take(", but you can’t borrow it mutably here")?;
@@ -730,6 +741,11 @@ impl Reader<'_> {
                 | Change::Update(Some(field))
                 | Change::Move(Some(field))
                 | Change::Read(Some(field))
+                | Change::Borrow(Some(field))
+                | Change::Reservation(Some(field))
+                | Change::Activation {
+                    field: Some(field), ..
+                }
                 | Change::SharedBorrow(Some(field)) = cause
                 {
                     ensure!(!through, "projected conflict through a pointer");
@@ -740,14 +756,17 @@ impl Reader<'_> {
                     Change::Move(_) => " moved",
                     Change::Assignment(_) => " was reassigned",
                     Change::End => " went out of scope",
-                    Change::Borrow | Change::Activation(_) | Change::Reservation => {
+                    Change::Borrow(_) | Change::Activation { .. } | Change::Reservation(_) => {
                         " was borrowed mutably"
                     }
                     Change::SharedBorrow(_) => " was borrowed immutably",
                     Change::Read(_) => " was read",
                     Change::Update(_) => " was updated",
                 })?;
-                if let Change::Activation(Some(call)) = cause {
+                if let Change::Activation {
+                    call: Some(call), ..
+                } = cause
+                {
                     self.take(" once ")?;
                     self.take(call)?;
                     self.take("’s arguments were ready,")?;
@@ -980,12 +999,11 @@ impl Reader<'_> {
             } => {
                 if field.is_some() {
                     ensure!(
-                        access.direct_shared()
+                        !access.through
                             && (*joined || still.is_none())
                             && !closes
-                            && !weakened
-                            && readers.is_none()
-                            && !matches!(still, Some(BorrowedPlace::Referent)),
+                            && (!weakened || access.kind == BorrowKind::Mutable)
+                            && matches!(still, None | Some(BorrowedPlace::Named(_))),
                         "unproved field duration or subject"
                     );
                 }
@@ -999,20 +1017,21 @@ impl Reader<'_> {
                         "coexistence requires a distinct reservation"
                     );
                 }
+                let target = field.as_deref().unwrap_or(owner);
                 self.take(call)?;
                 if *weakened {
                     self.take(" receives an immutable reference. ")?;
-                    self.subject(owner, access.through)?;
+                    self.subject(target, access.through)?;
                     self.take(" is borrowed mutably")?;
                     if !closes {
                         self.take(format!(" until {call} returns"))?;
                     }
                 } else if *closes {
                     self.take(" ")?;
-                    self.borrowing(owner, *access)?;
+                    self.borrowing(target, *access)?;
                 } else if matches!(access.kind, BorrowKind::Reserved) && !joined {
                     self.take(" reserves a mutable borrow of ")?;
-                    self.target(owner, access.through)?;
+                    self.target(target, access.through)?;
                     if let Some(group) = readers {
                         if let Some(targets) = &group.targets {
                             ensure!(
@@ -1035,7 +1054,7 @@ impl Reader<'_> {
                             } else {
                                 " borrow "
                             })?;
-                            self.target(owner, access.through)?;
+                            self.target(target, access.through)?;
                             self.take(", because ")?;
                         }
                         ensure!(
@@ -1055,7 +1074,7 @@ impl Reader<'_> {
                     }
                 } else {
                     self.take(" ")?;
-                    self.borrowing(field.as_deref().unwrap_or(owner), *access)?;
+                    self.borrowing(target, *access)?;
                     self.take(" until it returns")?;
                     if let Some(place) = still {
                         self.take(". After that, ")?;
@@ -1168,9 +1187,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
         Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
         Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
-        Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
         Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
-        Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
         Notice::Field(FieldLimit::Base) => {
             "a field access doesn’t start from a local variable by name"
         }

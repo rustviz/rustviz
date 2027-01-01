@@ -486,14 +486,6 @@ impl Contract {
             Some((p, s)) => self.operand(p, Some(s)).1,
             None => self.name(from).to_owned(),
         };
-        if let Action::Borrow {
-            field: Some(_),
-            access,
-            ..
-        } = &e.action
-        {
-            ensure!(access.direct_shared(), "non-shared field loan");
-        }
         let indirect = match to {
             Destination::Binding(write, place, drop) => {
                 if matches!(e.action, Action::Load { direct: None, .. })

@@ -51,9 +51,9 @@ fn held(f: &Function, slot: Slot) -> Brush {
 
 // Find the saved argument whose activation conflicts with an old reference.
 // Its issue and end name the same call, even with several mutable arguments.
-fn reservation(h: &History, owner: Slot, call: Id) -> (usize, &history::LoanEnd) {
+fn reservation(h: &History, issue: Id, call: Id) -> (usize, &history::LoanEnd) {
     h.shared.ends.iter().enumerate().find(|(_, end)| {
-        h.shared.loans[&end.issue].owner == owner
+        h.shared.loans[&end.issue].place().overlaps(h.shared.loans[&issue].place())
             && matches!(end.by, Holder::Argument{call: c,..} if c == call)
             && matches!(h.events[end.issue].action, Borrow{access,..} if access.kind == BorrowKind::Reserved)
     }).expect("a reservation has one end")
@@ -73,8 +73,7 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
         | Loss::Reservation(id) => Fact::Event(id),
         Loss::Activation(call) => {
             let issue = reference.obstacle()?;
-            let owner = h.shared.loans[&issue].owner;
-            Fact::Release(reservation(h, owner, call).0)
+            Fact::Release(reservation(h, issue, call).0)
         }
         Loss::Replace(id) => match &h.events[id].action {
             Write { target, input }
@@ -195,28 +194,32 @@ impl Book<'_> {
                     )
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope), false),
-                Loss::Borrow(i) => conflict(i, Change::Borrow),
-                Loss::SharedBorrow(i) => {
-                    let Borrow { field, .. } = &h.events[i].action else {
-                        unreachable!()
-                    };
-                    selection = field.as_ref();
+                Loss::Borrow(i) | Loss::SharedBorrow(i) | Loss::Reservation(i) => {
+                    selection = h.events[i].action.selection().map(|(_, s)| s);
+                    let name = selection.map(|f| f.spelling.clone());
                     conflict(
                         i,
-                        Change::SharedBorrow(selection.map(|f| f.spelling.clone())),
+                        match loss {
+                            Loss::Borrow(_) => Change::Borrow(name),
+                            Loss::SharedBorrow(_) => Change::SharedBorrow(name),
+                            _ => Change::Reservation(name),
+                        },
                     )
                 }
-                Loss::Reservation(i) => conflict(i, Change::Reservation),
                 Loss::Activation(i) => {
                     let (name, path) = &body.calls[&i];
-                    let (_, end) = reservation(h, h.shared.loans[&k].owner, i);
+                    let (_, end) = reservation(h, k, i);
+                    selection = h.events[end.issue].action.selection().map(|(_, s)| s);
                     let (site, through) = address(end.issue);
                     let row = h.events[end.after].row;
                     let first = path.first.min(site.first);
                     (
-                        Change::Activation((first < row).then(|| name.clone())),
+                        Change::Activation {
+                            call: (first < row).then(|| name.clone()),
+                            field: selection.map(|s| s.spelling.clone()),
+                        },
                         row,
-                        *path,
+                        if selection.is_some() { site } else { *path },
                         through,
                     )
                 }
@@ -246,6 +249,9 @@ impl Book<'_> {
             links.extend(h.events[k].action.selection().map(|(_, s)| s.token));
             links.push(site);
             links.extend(selection.map(|f| f.token));
+            if let (Loss::Activation(i), Some(_)) = (loss, selection) {
+                links.push(body.calls[&i].1);
+            }
             Line::Invalid {
                 through,
                 name,
@@ -1552,7 +1558,7 @@ impl Book<'_> {
                             let mut distinct = std::collections::BTreeSet::new();
                             let mut holders = Vec::new();
                             let mut targets = vec![];
-                            let mut projected = false;
+                            let mut projected = field.is_some();
                             for receipt in earlier {
                                 let r = &h.shared.references[receipt];
                                 if let Origin::Issue(k) = r.origin {

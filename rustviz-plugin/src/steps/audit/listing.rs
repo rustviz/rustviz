@@ -329,21 +329,12 @@ fn expression(
             use FieldLimit::*;
             match (why, e.kind) {
                 (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
-                (Borrow, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, place)) => {
-                    !e.span.from_expansion() && self.at(place) && matches!(place.kind, E::Field(..))
-                }
                 (_, E::Field(base, ident)) if self.at(e) => match why {
                     Number => ident.name.as_str().parse::<usize>().is_ok(),
                     Nested => matches!(base.kind, E::Field(..)),
                     Packed => {
                         matches!(self.types.expr_ty(base).kind(), rustc_middle::ty::Adt(d,_) if d.repr().packed())
                     }
-                    Method => matches!(
-                        self.tcx.parent_hir_node(e.hir_id),
-                        hir::Node::Expr(hir::Expr { kind: E::MethodCall(_, receiver, ..), .. })
-                            if receiver.hir_id == e.hir_id && self.types.expr_adjustments(e).iter()
-                                .any(|step|matches!(step.kind,rustc_middle::ty::adjustment::Adjust::Borrow(_)))
-                    ),
                     Through => {
                         matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
                             || self.types.expr_adjustments(base).iter().any(|a| {

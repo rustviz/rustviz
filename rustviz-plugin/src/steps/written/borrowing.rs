@@ -172,42 +172,36 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })
             }
             E::AddrOf(hir::BorrowKind::Ref, m, target) => {
-                if matches!(target.kind, E::Field(..)) && !m.is_mut() {
-                    let (base, field) = self.field(target)?;
-                    return self.lent(
-                        e,
-                        base,
-                        Some(field),
-                        Access {
-                            kind: BorrowKind::Shared,
-                            through: false,
-                        },
-                        None,
-                    );
-                }
-                let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
-                    self.plain(target)?;
-                    (self.dereference(target, m.is_mut())?, true)
-                } else {
-                    let base = self.place(target)?;
-                    if self.bindings[base.slot].ty.is_reference() {
-                        return Err((Type, e.span));
-                    }
-                    (base, false)
-                };
                 let kind = if m.is_mut() {
                     BorrowKind::Mutable
                 } else {
                     BorrowKind::Shared
+                };
+                let (base, field, through) = match target.kind {
+                    E::Field(..) => {
+                        let (base, field) = self.selection(target, FieldRole::Address(kind))?;
+                        (base, Some(field), false)
+                    }
+                    E::Unary(hir::UnOp::Deref, _) => {
+                        self.plain(target)?;
+                        (self.dereference(target, m.is_mut())?, None, true)
+                    }
+                    _ => {
+                        let base = self.place(target)?;
+                        if self.bindings[base.slot].ty.is_reference() {
+                            return Err((Type, e.span));
+                        }
+                        (base, None, false)
+                    }
                 };
                 let forward = adjustment.map(|k| self.forward(e, k)).transpose()?;
                 if m.is_mut() && !through && adjustment != Some(BorrowKind::Reserved) {
                     // No silent input from x can survive the grant
                     // of write access to a new local reference to x.
                     self.exposed.insert(base.slot);
-                    self.changes[base.slot].write(None);
+                    self.changes[base.slot].write(field.as_ref().map(|f| f.index));
                 }
-                self.lent(e, base, None, Access { kind, through }, forward)
+                self.lent(e, base, field, Access { kind, through }, forward)
             }
             _ => Err((Expression, e.span)),
         }
@@ -233,16 +227,21 @@ impl<'tcx> Reader<'_, 'tcx> {
         if matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
             return self.expr(e, Use::Argument);
         }
-        let source = if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
-            self.dereference(e, mode != BorrowKind::Shared)?
-        } else {
-            self.local(e)?
+        let (source, field) = match e.kind {
+            E::Field(..) => {
+                let (p, field) = self.selection(e, FieldRole::Receiver(mode))?;
+                (p, Some(field))
+            }
+            E::Unary(hir::UnOp::Deref, _) => {
+                (self.dereference(e, mode != BorrowKind::Shared)?, None)
+            }
+            _ => (self.local(e)?, None),
         };
         let access = Access {
             kind: mode,
             through: self.bindings[source.slot].ty.is_reference(),
         };
-        self.lent(e, source, None, access, None)
+        self.lent(e, source, field, access, None)
     }
 
     pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: &Kind) -> Check<Form> {

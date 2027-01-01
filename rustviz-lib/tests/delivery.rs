@@ -873,7 +873,22 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (7, 0, 11),
+            (10, 0, 8),
+        ),
+        (
+            "contacts",
+            include_str!("../../rustviz-plugin/steps/72/contacts.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "field_calls",
+            include_str!("../../rustviz-plugin/steps/72/field_calls.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "side_by_side",
+            include_str!("../../rustviz-plugin/steps/72/side_by_side.rs"),
+            (9, 0, 0),
         ),
         (
             "stores_mail",

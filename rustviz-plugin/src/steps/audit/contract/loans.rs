@@ -125,13 +125,12 @@ impl Loans<'_> {
             let names = Readers {
                 holders,
                 loans: issues.len(),
-                targets: issues
-                    .iter()
-                    .any(|k| h.shared.loans[k].field.is_some())
-                    .then_some(targets),
+                targets: (loan.field.is_some()
+                    || issues.iter().any(|k| h.shared.loans[k].field.is_some()))
+                .then_some(targets),
             };
             let tr = c.transfers.get_mut(&id).context("missing reservation")?;
-            let dot = c.columns[loan.owner]
+            let dot = c.columns[c.places.column(loan.place())]
                 .changes
                 .iter_mut()
                 .find(|d| d.order == id)
@@ -261,6 +260,10 @@ impl Loans<'_> {
                     || due.iter().any(|k| {
                         matches!(h.events[*k].action, Action::Borrow { field: Some(_), .. })
                     }) {
+                    blocked = due.iter().any(|&k| {
+                        matches!(h.events[k].action, Action::Borrow { access, .. }
+                        if access.kind == BorrowKind::Mutable)
+                    });
                     self.record(c, slot, name, answer, &due, &until, &mut links)?
                 } else if let Some(lost) = answer.invalid {
                     let State::Full(receipt) = answer.state else {
@@ -364,11 +367,17 @@ impl Loans<'_> {
                                 bail!("missing borrow");
                             };
                             ensure!(
-                                source.slot == x && issue < k && k < gap.cut,
+                                source
+                                    .subject(field.as_ref())
+                                    .overlaps(h.shared.loans[&issue].place())
+                                    && issue < k
+                                    && k < gap.cut,
                                 "wrong conflicting issue"
                             );
                             let why = match (lost, access.kind) {
-                                (Loss::Borrow(_), BorrowKind::Mutable) => Why::Borrow,
+                                (Loss::Borrow(_), BorrowKind::Mutable) => {
+                                    Why::Borrow(field.as_ref().map(|s| s.spelling.clone()))
+                                }
                                 (Loss::SharedBorrow(_), BorrowKind::Shared)
                                     if initial.kind == BorrowKind::Mutable =>
                                 {
@@ -377,7 +386,7 @@ impl Loans<'_> {
                                 (Loss::Reservation(_), BorrowKind::Reserved)
                                     if initial.kind == BorrowKind::Mutable =>
                                 {
-                                    Why::Reservation
+                                    Why::Reservation(field.as_ref().map(|s| s.spelling.clone()))
                                 }
                                 _ => bail!("compatible loans"),
                             };
@@ -387,7 +396,6 @@ impl Loans<'_> {
                             ensure!(line == source.token.first, "wrong borrow link");
                             links.push(source.token);
                             if let Some(s) = field {
-                                ensure!(access.direct_shared(), "wrong kind of field conflict");
                                 links.push(s.token);
                             }
                             (why, line, access.through)
@@ -466,7 +474,8 @@ impl Loans<'_> {
                         }
                         Loss::Activation(call) => {
                             let mut ends=h.shared.ends.iter().filter(|e|matches!(e.by,Holder::Argument {call:c,..} if c==call) &&
-                                matches!(h.events[e.issue].action,Action::Borrow {source,access,..} if source.slot==x && access.kind==BorrowKind::Reserved));
+                                h.shared.loans[&e.issue].place().overlaps(h.shared.loans[&issue].place()) &&
+                                matches!(h.events[e.issue].action,Action::Borrow {access,..} if access.kind==BorrowKind::Reserved));
                             let reserved = ends.next().context("missing activation")?;
                             let after = reserved.after;
                             ensure!(
@@ -476,7 +485,6 @@ impl Loans<'_> {
                                 "wrong activation"
                             );
                             let path = self.last_token(after)?;
-                            links.push(path);
                             let Action::Borrow { source, access, .. } =
                                 h.events[reserved.issue].action
                             else {
@@ -485,7 +493,19 @@ impl Loans<'_> {
                             let date = h.events[after].row;
                             let call = (path.first < date || source.token.first < date)
                                 .then(|| c.calls[&call].0.clone());
-                            (Why::Activation(call), date, access.through)
+                            let field = h.events[reserved.issue].action.selection().map(|(_, s)| s);
+                            if let Some(s) = field {
+                                links.extend([source.token, s.token]);
+                            }
+                            links.push(path);
+                            (
+                                Why::Activation {
+                                    call,
+                                    field: field.map(|s| s.spelling.clone()),
+                                },
+                                date,
+                                access.through,
+                            )
                         }
                         Loss::Close(s) => {
                             ensure!(s == x, "wrong end of storage");

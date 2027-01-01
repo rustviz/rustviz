@@ -154,7 +154,7 @@ impl Interval {
                 let mut readable = r.readable.iter();
                 let mut movable = r.movable.iter();
                 let mut refill = r.refill.iter();
-                if partial {
+                if partial || (p.field.is_none() && !a.read && a.hidden_by.is_none()) {
                     ensure!(
                         no_use && a.fields.len() == b.members.len(),
                         "wrong partial value"
@@ -281,7 +281,9 @@ impl Interval {
                     // A mutable loan of p can be stopped by an address
                     // of p.x. Keep the root of the original loan. Check
                     // the selector of the first conflicting access.
-                    (Why::SharedBorrow(member), Some(Loss::SharedBorrow(k))) => {
+                    (Why::SharedBorrow(member), Some(Loss::SharedBorrow(k)))
+                    | (Why::Borrow(member), Some(Loss::Borrow(k)))
+                    | (Why::Reservation(member), Some(Loss::Reservation(k))) => {
                         let Action::Borrow {
                             source,
                             access,
@@ -291,9 +293,12 @@ impl Interval {
                         else {
                             bail!("missing conflicting address")
                         };
-                        source.slot == root
+                        source.subject(field.as_ref()).overlaps(h.shared.loans[&issue].place())
                             && access.through == *through
-                            && access.kind == BorrowKind::Shared
+                            && matches!((cause, access.kind),
+                                (Why::SharedBorrow(_), BorrowKind::Shared)
+                                | (Why::Borrow(_), BorrowKind::Mutable)
+                                | (Why::Reservation(_), BorrowKind::Reserved))
                             && member.as_deref() == field.as_ref().map(|s| s.spelling.as_str())
                     }
                     (Why::Move(member), Some(Loss::Move(k)))
@@ -313,10 +318,14 @@ impl Interval {
                             && *through == matches!(op, Action::Store { .. })
                             && member.as_deref() == sel.map(|s| s.spelling.as_str())
                     }
-                    (Why::End, Some(Loss::Close(_)))
-                    | (Why::Reservation, Some(Loss::Reservation(_)))
-                    | (Why::Borrow, Some(Loss::Borrow(_)))
-                    | (Why::Activation(_), Some(Loss::Activation(_))) => true,
+                    (Why::Activation { field, .. }, Some(Loss::Activation(k))) => {
+                        h.shared.arguments.iter().any(|(&id, operand)| operand.call == k
+                            && matches!(&h.events[id].action, Action::Borrow { source, access, field: selected, .. }
+                                if access.kind == BorrowKind::Reserved && access.through == *through
+                                && source.subject(selected.as_ref()).overlaps(h.shared.loans[&issue].place())
+                                && field.as_deref() == selected.as_ref().map(|f| f.spelling.as_str())))
+                    }
+                    (Why::End, Some(Loss::Close(_))) => true,
                     _ => false,
                 };
                 name == label

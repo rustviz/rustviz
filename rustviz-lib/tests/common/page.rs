@@ -852,7 +852,22 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             missing.push(source.bytes(*site).start..source.bytes(*part).end);
                         }
                     }
-                    assert!(!missing.is_empty(), "{sentence}");
+                    if missing.is_empty() {
+                        // All children are present. A mutable borrow
+                        // of a named child must block the whole.
+                        let borrowed = places.selected.iter().any(|(site, (part, subject))| {
+                            exclusive_issues.contains(site)
+                                && details.pieces.contains(&vec![*site])
+                                && details.pieces.contains(&vec![*part])
+                                && subject.starts_with(&format!("{name}."))
+                                && (sentence
+                                    .contains(&format!("{subject} is borrowed mutably by "))
+                                    || sentence.contains(&format!(
+                                        "{subject} is still borrowed mutably through "
+                                    )))
+                        });
+                        assert!(borrowed, "{sentence}");
+                    }
                 }
                 let mut active = vec![];
                 let mut invalid = None;
@@ -926,17 +941,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert!(path.contains(&issued), "{name} {sentence}");
                     invalid = Some(Conflict { code, issued, lost });
                 } else if pointer && sentence.contains(" is a mutable reference to ") {
-                    // A parameter links to itself, a local has an origin.
-                    assert!(matches!(details.pieces.len(), 1 | 2));
                     assert!(sentence.ends_with(&format!("You can read or write through {label}.")));
+                    places.referent(&details, sentence);
                 } else if reference && sentence.contains(" is an immutable reference to ") {
-                    if details.pieces.len() == 4 {
-                        let (key, place) = &places.selected[&details.pieces[2][0]];
-                        assert_eq!(details.pieces[3], [*key]);
-                        assert!(sentence.contains(&format!("reference to {place}.")));
-                    } else {
-                        assert!(matches!(details.pieces.len(), 1 | 2));
-                    }
+                    places.referent(&details, sentence);
                 } else if let Some(part) = field {
                     let n = prefix + usize::from(other.is_some());
                     let rest = &details.pieces[n..];
@@ -1184,9 +1192,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
             Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
             Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
-            Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
             Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
-            Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
             Notice::Field(FieldLimit::Base) => {
                 "a field access doesn’t start from a local variable by name"
             }

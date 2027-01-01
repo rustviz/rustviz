@@ -255,15 +255,18 @@ pub enum Change {
     Move(Option<String>),
     Assignment(Option<String>),
     End,
-    Borrow,
+    Borrow(Option<String>),
     /// Name the call when the end of its arguments is on a later row.
-    Activation(Option<String>),
+    Activation {
+        call: Option<String>,
+        field: Option<String>,
+    },
     Read(Option<String>),
     Update(Option<String>),
     /// A field can prevent another use of a reference to the
     /// whole. Name it on the conflicting access only.
     SharedBorrow(Option<String>),
-    Reservation,
+    Reservation(Option<String>),
 }
 
 /// A written `&mut` excludes readers immediately. A reservation
@@ -685,7 +688,8 @@ impl RecordLine {
         for (field, row) in &self.missing {
             sentences.push(format!("{field} moved on L{row}."));
         }
-        if !self.missing.is_empty() {
+        let whole = !self.missing.is_empty() || !self.readable.is_empty();
+        if whole {
             sentences.push(format!("You can’t use {name} as a whole."));
             if !self.readable.is_empty() {
                 sentences.push(format!("You can still read {}.", names(&self.readable)));
@@ -706,8 +710,17 @@ impl RecordLine {
             };
             sentences.push(format!("{words}. This borrow ends on L{until}."));
         }
-        if self.missing.is_empty() && self.hidden.is_none() {
-            if allowed.read() {
+        if !whole && self.hidden.is_none() {
+            let reservation = self
+                .loans
+                .iter()
+                .find(|l| l.kind == BorrowKind::Reserved && &l.place == name);
+            if let Some(loan) = reservation.filter(|_| allowed.read()) {
+                let call = names(&loan.holders);
+                sentences.push(format!(
+                    "Until {call} begins, you can only read {name} or borrow it immutably."
+                ));
+            } else if allowed.read() {
                 sentences.push(format!(
                     "You can read {name}, but you can’t borrow it mutably here."
                 ));
@@ -850,7 +863,7 @@ impl Line {
                     Change::Move(_) => "moved",
                     Change::Assignment(_) => "was reassigned",
                     Change::End => "went out of scope",
-                    Change::Borrow | Change::Activation(_) | Change::Reservation => {
+                    Change::Borrow(_) | Change::Activation { .. } | Change::Reservation(_) => {
                         "was borrowed mutably"
                     }
                     Change::Read(_) => "was read",
@@ -862,11 +875,19 @@ impl Line {
                     | Change::Update(Some(field))
                     | Change::Move(Some(field))
                     | Change::Read(Some(field))
+                    | Change::Borrow(Some(field))
+                    | Change::Reservation(Some(field))
+                    | Change::Activation {
+                        field: Some(field), ..
+                    }
                     | Change::SharedBorrow(Some(field)) => format!("{owner}.{field}"),
                     _ => subject(owner, *through),
                 };
                 let mut sentence = format!("{subject} {change}");
-                if let Change::Activation(Some(call)) = cause {
+                if let Change::Activation {
+                    call: Some(call), ..
+                } = cause
+                {
                     sentence.push_str(&format!(" once {call}’s arguments were ready,"));
                 }
                 sentence.push_str(&format!(" on L{line}, {}", unavailable(name, allowed)));
@@ -1027,16 +1048,17 @@ impl Claim {
                 joined,
                 still,
             } => {
-                let target = access.target(owner);
+                let borrowed = field.as_deref().unwrap_or(owner);
+                let target = access.target(borrowed);
                 if *weakened {
-                    let from = subject(owner, access.through);
+                    let from = subject(borrowed, access.through);
                     if *closes {
                         return format!("{call} receives an immutable reference. {from} is borrowed mutably.");
                     }
                     return format!("{call} receives an immutable reference. {from} is borrowed mutably until {call} returns.");
                 }
                 if *closes {
-                    return format!("{call} {}.", access.action(owner));
+                    return format!("{call} {}.", access.action(borrowed));
                 }
                 if access.kind == BorrowKind::Reserved && !joined {
                     let mut text = format!("{call} reserves a mutable borrow of {target}.");
@@ -1061,7 +1083,7 @@ impl Claim {
                     }
                     return text;
                 }
-                let mut text = format!("{call} {} until it returns.", access.action(field.as_deref().unwrap_or(owner)));
+                let mut text = format!("{call} {} until it returns.", access.action(borrowed));
                 if let Some(place) = still {
                     text.push_str(&format!(" After that, {}.", place.remains(owner)));
                 }
@@ -1212,9 +1234,7 @@ pub enum FieldLimit {
     Nested,
     Through,
     Temporary,
-    Borrow,
     Packed,
-    Method,
     Base,
 }
 
@@ -1254,9 +1274,7 @@ impl Notice {
             Self::Field(FieldLimit::Nested) => "an access goes through two fields",
             Self::Field(FieldLimit::Through) => "a field access needs a dereference",
             Self::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
-            Self::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
             Self::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
-            Self::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
             Self::Field(FieldLimit::Base) => {
                 "a field access doesn’t start from a local variable by name"
             }

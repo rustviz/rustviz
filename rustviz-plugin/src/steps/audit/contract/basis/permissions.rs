@@ -207,7 +207,7 @@ impl Basis<'_> {
                     continue;
                 }
                 let prior = &s.loans[&end.issue];
-                if prior.owner != loan.owner {
+                if !prior.place().overlaps(loan.place()) {
                     continue;
                 }
                 let held = match prior.field {
@@ -218,7 +218,11 @@ impl Basis<'_> {
                             .before(id)?
                             == State::Full(prior.receipt)
                     }
-                    None => prior.receipt == loan.receipt,
+                    None => {
+                        let states = &s.changes[prior.owner];
+                        let n = states.partition_point(|&(at, _)| at < id);
+                        n > 0 && states[n - 1].1 == State::Full(prior.receipt)
+                    }
                 };
                 ensure!(
                     held && matches!(self.events[end.issue].action,
@@ -240,7 +244,7 @@ impl Basis<'_> {
                 let Some(at) = s.last.get(&receipt).copied() else {
                     continue;
                 };
-                if at <= id || s.loans[&issue].owner != loan.owner {
+                if at <= id || !s.loans[&issue].place().overlaps(loan.place()) {
                     continue;
                 }
                 ensure!(

@@ -161,10 +161,12 @@ fn selections(
     let mut observed = Selections::default();
     observed.visit_body(tcx.hir_body_owned_by(record.def));
     families(tcx, record, &observed, locate)?;
+    use history::BorrowKind;
+    use ty::adjustment::{Adjust, Adjustment, AllowTwoPhase, AutoBorrow, AutoBorrowMutability};
     #[derive(PartialEq, Eq)]
     enum Role {
         Value,
-        Address,
+        Address(BorrowKind),
         Assignment,
         Update,
     }
@@ -195,8 +197,8 @@ fn selections(
                 access,
                 ..
             } => {
-                ensure!(access.direct_shared(), "non-shared field address");
-                (source, field, Role::Address)
+                ensure!(!access.through, "indirect field address");
+                (source, field, Role::Address(access.kind))
             }
             Action::Read {
                 source,
@@ -264,10 +266,33 @@ fn selections(
         let (issue, source, field, role) = fields
             .remove(&at.start)
             .context("missing field selection")?;
+        let autoref = match types.expr_adjustments(e) {
+            [] => None,
+            [Adjustment {
+                kind: Adjust::Borrow(AutoBorrow::Ref(m)),
+                target,
+            }] => {
+                let k = match m {
+                    AutoBorrowMutability::Not => BorrowKind::Shared,
+                    AutoBorrowMutability::Mut {
+                        allow_two_phase_borrow: AllowTwoPhase::Yes,
+                    } => BorrowKind::Reserved,
+                    _ => bail!("unexpected field adjustment"),
+                };
+                ensure!(
+                    matches!(*target.kind(), ty::Ref(_, t, mutability)
+                    if t == types.expr_ty(e) && mutability.is_mut() == (k == BorrowKind::Reserved)),
+                    "adjustment changed field type"
+                );
+                Some(k)
+            }
+            _ => bail!("adjusted field"),
+        };
         if let Some((span, index)) = observed.operands.get(&e.hir_id) {
             let inv = locate(*span).context("missing invocation")?;
             ensure!(
-                role == Role::Address
+                role == Role::Address(BorrowKind::Shared)
+                    && autoref.is_none()
                     && matches!(
                         inputs.get(&issue), Some((path, pos))
                             if pos == index && inv.start == path.start
@@ -276,12 +301,20 @@ fn selections(
                 "wrong format position for field"
             );
         } else {
-            let expected = match tcx.parent_hir_node(e.hir_id) {
+            let parent = tcx.parent_hir_node(e.hir_id);
+            let expected = match parent {
                 hir::Node::Expr(parent) => match parent.kind {
-                    E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x)
+                    E::AddrOf(hir::BorrowKind::Ref, m, x)
                         if !parent.span.from_expansion() && x.hir_id == e.hir_id =>
                     {
-                        Role::Address
+                        Role::Address(if m.is_mut() {
+                            BorrowKind::Mutable
+                        } else {
+                            BorrowKind::Shared
+                        })
+                    }
+                    E::MethodCall(_, receiver, ..) if receiver.hir_id == e.hir_id => {
+                        autoref.map_or(Role::Value, Role::Address)
                     }
                     E::AddrOf(..) => bail!("invalid field borrow"),
                     E::Assign(lhs, ..) if lhs.hir_id == e.hir_id => Role::Assignment,
@@ -292,6 +325,10 @@ fn selections(
             };
             ensure!(
                 expected == role
+                    && (autoref.is_none()
+                        || matches!(parent, hir::Node::Expr(hir::Expr {
+                        kind: E::MethodCall(_, recv, ..), ..
+                    }) if recv.hir_id == e.hir_id))
                     && !inputs.contains_key(&issue)
                     && !f
                         .bindings
@@ -324,10 +361,7 @@ fn selections(
             bail!("indirect field")
         };
         ensure!(
-            def.is_struct()
-                && def.did().is_local()
-                && types.expr_adjustments(base).is_empty()
-                && types.expr_adjustments(e).is_empty(),
+            def.is_struct() && def.did().is_local() && types.expr_adjustments(base).is_empty(),
             "adjusted or non-struct field"
         );
         // Look up by the resolved symbol first. Two Strings of the

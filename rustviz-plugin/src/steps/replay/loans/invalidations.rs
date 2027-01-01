@@ -2,7 +2,7 @@
 //! Start from rustc's invalidations, including those of loans not
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
-use super::{bad, covers, Check, Kind, PoloniusInput, Walk};
+use super::{bad, overlaps, Check, Kind, PoloniusInput, Walk};
 use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode, Subject};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
@@ -126,7 +126,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .get(&table.start_index(call))
                     .ok_or(bad(step, "activation off path"))?;
                 if count != 1
-                    || !covers(later.borrowed_place(), place)
+                    || !overlaps(later.borrowed_place(), place)
                     || later
                         .assigned_place()
                         .as_local()
@@ -201,9 +201,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     place: dropped,
                     replace,
                     ..
-                } if covers(dropped, place) || covers(place, dropped) => {
-                    drop = Some((dropped, replace))
-                }
+                } if overlaps(dropped, place) => drop = Some((dropped, replace)),
                 _ => {}
             }
         }
@@ -323,7 +321,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if !set.activation_map().get(&loc).is_some_and(|active| {
                         active
                             .iter()
-                            .any(|&i| covers(set[i].borrowed_place(), place))
+                            .any(|&i| overlaps(set[i].borrowed_place(), place))
                     }) {
                         continue;
                     }

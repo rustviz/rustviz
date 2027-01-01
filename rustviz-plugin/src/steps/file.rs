@@ -267,8 +267,14 @@ impl File {
     }
 
     /// Read a field operand at an instruction. Rustc retains
-    /// parentheses and, for a shared address, the leading ampersand.
-    pub fn projected(&self, span: Span, address: bool) -> Option<(Site, Site)> {
+    /// parentheses. An explicit address has an ampersand while
+    /// an adjusted receiver spans the place alone.
+    pub fn projected(
+        &self,
+        span: Span,
+        address: Option<history::BorrowKind>,
+    ) -> Option<(Site, Site)> {
+        use history::BorrowKind::*;
         if span.from_expansion() {
             return None;
         }
@@ -284,20 +290,25 @@ impl File {
                 | K::BlockComment { .. }
                 | K::OpenParen
                 | K::CloseParen => continue,
-                K::And if address && tokens.is_empty() => {
+                K::And if address.is_some() && tokens.is_empty() => {
                     tokens.push((K::And, self.original_site(here)?))
                 }
                 K::Ident | K::RawIdent | K::Dot => tokens.push((t.kind, self.original_site(here)?)),
                 _ => return None,
             }
-            if tokens.len() > 4 {
+            if tokens.len() > 5 {
                 return None;
             }
         }
-        let tail = if address {
-            tokens.strip_prefix(&[(K::And, tokens.first()?.1)])?
-        } else {
-            &tokens
+        let tail = match (address, &tokens[..]) {
+            (Some(Mutable), [(K::And, _), (K::Ident, word), tail @ ..])
+                if self.original_text(*word)? == "mut" =>
+            {
+                tail
+            }
+            (Some(Shared), [(K::And, _), tail @ ..]) => tail,
+            (None | Some(Shared | Reserved), tail) => tail,
+            _ => return None,
         };
         match tail {
             [(K::Ident | K::RawIdent, base), (K::Dot, _), (K::Ident | K::RawIdent, member)] => {

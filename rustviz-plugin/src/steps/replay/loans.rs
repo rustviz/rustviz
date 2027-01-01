@@ -25,12 +25,16 @@ use rustc_mir_dataflow::Analysis;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-/// A whole access includes a field of the same local. The old
-/// rule for an indirect place remains equality of the projection.
-fn covers<'tcx>(operation: mir::Place<'tcx>, borrowed: mir::Place<'tcx>) -> bool {
-    operation == borrowed
-        || (operation.as_local() == Some(borrowed.local)
-            && matches!(borrowed.projection.as_ref(), [mir::PlaceElem::Field(..)]))
+/// Either end can be the parent. A projection through a pointer
+/// lives in a different object from the pointer itself.
+fn overlaps<'tcx>(a: mir::Place<'tcx>, b: mir::Place<'tcx>) -> bool {
+    use mir::ProjectionElem::Field;
+    a == b
+        || (a.local == b.local
+            && matches!(
+                (a.projection.as_ref(), b.projection.as_ref()),
+                ([], [Field(..)]) | ([Field(..)], [])
+            ))
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -212,7 +216,7 @@ struct Walk<'a, 'tcx> {
     points: &'a [usize],
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
-    writes: BTreeMap<Id, Vec<Slot>>,
+    writes: BTreeMap<Id, Vec<Subject>>,
     last_operand: LastOperand,
     file: &'a super::File,
     /// For a loan of *r only the lifetime of that base matters to a
@@ -359,8 +363,10 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(i, "reserve kind"));
         };
         // Read the complete borrowed place once more at reserve.
-        let (access, selected) = match place.projection.as_ref() {
-            [mir::PlaceElem::Field(field, _)] if *actual == mir::BorrowKind::Shared => {
+        let access = crate::steps::lowered::access(*actual, *place, b.source_info(loc).span)
+            .map_err(|_| bad(i, "borrowed place"))?;
+        let selected = match place.projection.as_ref() {
+            [mir::PlaceElem::Field(field, _)] => {
                 let ty::Adt(def, _) = *b.local_decls[place.local].ty.kind() else {
                     return Err(bad(i, "field owner"));
                 };
@@ -372,16 +378,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .fields
                     .get(*field)
                     .ok_or(bad(i, "field position"))?;
-                (
-                    Access::SHARED,
-                    Some((declared.did.index.as_u32(), field.index())),
-                )
+                Some((declared.did.index.as_u32(), field.index()))
             }
-            _ => (
-                crate::steps::lowered::access(*actual, *place, b.source_info(loc).span)
-                    .map_err(|_| bad(i, "borrowed place"))?,
-                None,
-            ),
+            _ => None,
         };
         let point = self
             .facts
