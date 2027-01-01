@@ -40,7 +40,10 @@ impl Book<'_> {
                     };
                     (
                         source.slot,
-                        Stretch::Moved { line: e.row, call },
+                        Stretch::Moved {
+                            line: source.token.first,
+                            call,
+                        },
                         source.token,
                         None,
                     )
@@ -87,7 +90,7 @@ impl Book<'_> {
             };
             let s = source.slot;
             let name = f.bindings[s].label.clone();
-            let until = self.until[&k];
+            let until = demand(f, h, self.until[&k]);
             let what = if access.kind == BorrowKind::Reserved {
                 let Destination::Argument(call) = self.to[k] else {
                     unreachable!()
@@ -99,7 +102,7 @@ impl Book<'_> {
             } else {
                 Stretch::Borrow {
                     access,
-                    until: h.events[until].row,
+                    until: until.end,
                 }
             };
             let word = Word::new(
@@ -107,7 +110,7 @@ impl Book<'_> {
                 Claim::Between(name, what),
                 source.token,
             )
-            .also(last_use(f, h, until));
+            .also(until.site);
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
                 end: match end.by {

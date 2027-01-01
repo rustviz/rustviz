@@ -361,6 +361,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     Store {
                         target,
                         receipt,
+                        rhs: store.rhs,
                         input: value.input,
                     },
                 );
@@ -375,6 +376,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 row,
                 Write {
                     target,
+                    rhs: store.rhs,
                     input: value.input,
                 },
             );

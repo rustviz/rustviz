@@ -161,6 +161,7 @@ struct Source<'a> {
     physical: Vec<usize>,
     visible: Vec<String>,
     baselines: Vec<usize>,
+    ends: std::cell::OnceCell<(usize, dates::Ends)>,
 }
 
 impl<'a> Source<'a> {
@@ -200,6 +201,7 @@ impl<'a> Source<'a> {
             physical,
             visible,
             baselines,
+            ends: Default::default(),
         }
     }
 
@@ -343,6 +345,7 @@ struct Question<'a> {
     active: Vec<Bytes>,
     invalid: Option<Conflict>,
     moved_pointer: bool,
+    transfer: Option<Bytes>,
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
@@ -450,6 +453,19 @@ impl Question<'_> {
                 }
             } else {
                 assert!(primary(&inserted), "{}", context());
+                if let Some(site) = self.transfer.as_ref().filter(|_| code == "E0382") {
+                    if !secondary(site) {
+                        assert!(
+                            spans.iter().any(|s| s["is_primary"] == false
+                                && s["label"]
+                                    .as_str()
+                                    .is_some_and(|l| l.ends_with("moved due to this method call"))),
+                            "{}",
+                            context()
+                        );
+                        dates::braced(source, site, offset, &stmt, &inserted, &errors);
+                    }
+                }
                 match code {
                     "E0382" if self.moved_pointer => spent = true,
                     "E0381" | "E0382"
@@ -708,6 +724,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         assert!(ids.insert(mark.attribute("data-rv-id").unwrap()));
         r.marks += 1;
         let details = caption(mark, source);
+        let transfer = dates::inspect(mark, source, &details);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
         assert!(a > 0 && a <= b && b <= source.visible.len());
@@ -916,7 +933,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert!(path.contains(&issued), "{name} {sentence}");
                     invalid = Some(Conflict {
                         code,
-                        line: dates::conflict(source, sentence, loss[0]),
+                        line: dates::number_in(sentence).unwrap(),
                         issued,
                         lost: source.bytes(loss[0]),
                     });
@@ -960,6 +977,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     invalid,
                     path,
                     moved_pointer,
+                    transfer,
                 };
                 // Check every break offered by the line.
                 for row in a..b.max(a + 1) {

@@ -310,6 +310,7 @@ impl Loans<'_> {
                 let (Action::Write {
                     target,
                     input: Input::Computed(id),
+                    ..
                 }
                 | Action::Store {
                     target,
@@ -349,7 +350,7 @@ impl Loans<'_> {
                 let Action::Borrow { source, access, .. } = h.events[reserved.issue].action else {
                     bail!("missing receiver");
                 };
-                let date = h.events[after].row;
+                let date = h.end(after)?;
                 let call = (path.first < date || source.token.first < date)
                     .then(|| c.calls[&call].0.clone());
                 activation = Some(date);
@@ -393,7 +394,7 @@ impl Loans<'_> {
             let detail = match access.kind {
                 BorrowKind::Shared | BorrowKind::Mutable => Stretch::Borrow {
                     access,
-                    until: h.events[last].row,
+                    until: h.end(last)?,
                 },
                 BorrowKind::Reserved => {
                     let saved = h
@@ -597,12 +598,12 @@ impl Loans<'_> {
                         owner: name,
                         holders,
                         several: due.len() > 1,
-                        until: h.events[last].row,
+                        until: h.end(last)?,
                         hidden,
                     }
                 } else if let Some(current) = other {
                     let value = match answer.state {
-                        State::Moved(i) => Hidden::Moved(h.events[i].row),
+                        State::Moved(i) => Hidden::Moved(h.moved(i)?),
                         State::Full(_) => Hidden::Full,
                         State::Empty => Hidden::Empty,
                     };
@@ -617,7 +618,7 @@ impl Loans<'_> {
                         State::Empty => Line::Empty(name),
                         State::Moved(id) => Line::Lost {
                             name,
-                            line: h.events[id].row,
+                            line: h.moved(id)?,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
                             self.reference(slot, receipt, &mut links)?
@@ -774,7 +775,7 @@ impl Loans<'_> {
                         access,
                         still,
                         last: f.bindings[s].label.clone(),
-                        line: row,
+                        line: h.end(l.after)?,
                         owner: label,
                     };
                     let word = Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));

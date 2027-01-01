@@ -83,11 +83,49 @@ fn an_assignment_cites_the_target_even_if_its_dot_is_lower() {
 fn the_borrower_can_outlive_an_intermediate_pointer() {
     let page = draw("17/surviving");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    for row in ["44", "45"] {
+    for row in ["44", "45", "46"] {
         let mark = marks(&doc, "line").find(|&n| at(n, row, "q")).unwrap();
         assert_eq!(
             details(mark)["pieces"],
             json!([[[41, 8, 9]], [[40, 12, 13]]])
         );
+    }
+}
+
+// In the same statement, before and after the assignment. The
+// closing parenthesis on L11 surrounds an already completed write.
+#[test]
+fn borrow_ends_after_the_write() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("borrow_ends_after_the_write.rs");
+    for op in ["=", "+="] {
+        let src = include_str!("../91/borrow_ends_after_the_write.rs")
+            .replace("*r =", &format!("*r {op}"));
+        std::fs::write(&file, &src).unwrap();
+        let page = output("page", "count_pages", &file);
+        let xml = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let tips: Vec<_> = xml
+            .descendants()
+            .filter_map(|m| m.attribute("data-tooltip-text"))
+            .collect();
+        for phrase in [
+            "r isn’t used after L",
+            "borrow of pages ends on L",
+            "This borrow ends on L",
+        ] {
+            let mut found = false;
+            for text in &tips {
+                if let Some((_, tail)) = text.split_once(phrase) {
+                    assert!(tail.starts_with("10.") || tail.starts_with("10,"), "{text}");
+                    found = true;
+                }
+            }
+            assert!(found, "missing {phrase} for {op}");
+        }
+        let before = src.replace("3,", "{ let _ = &mut pages; 3 },");
+        let after = src.replace("(),\n", "{ let _ = &mut pages; },\n");
+        assert_ne!(after, src);
+        super::super::check_compiler(&before, &[("E0499", 9, 5)]);
+        super::super::check_compiler(&after, &[]);
     }
 }

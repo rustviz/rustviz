@@ -49,6 +49,7 @@ pub(super) struct Between {
 
 pub(super) struct Store {
     pub target: Target,
+    pub rhs: Site,
     pub point: usize,
     pub brace: Option<Site>,
 }
@@ -454,6 +455,7 @@ impl Outline {
                 };
                 stores.push(Store {
                     target: Target::direct(Place { slot: index, token }),
+                    rhs: site(file, rhs.span.source_callsite())?,
                     point,
                     brace,
                 });
@@ -526,8 +528,8 @@ impl Outline {
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
         for e in syntax.assignments {
-            let left = match e.kind {
-                E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
+            let (left, rhs) = match e.kind {
+                E::Assign(left, rhs, _) | E::AssignOp(_, left, rhs) => (left, rhs),
                 _ => return Err(Error::Destination),
             };
             places.insert(left.hir_id);
@@ -550,6 +552,7 @@ impl Outline {
             }
             stores.push(Store {
                 target,
+                rhs: site(file, rhs.span.source_callsite())?,
                 point: site(file, e.span)?.end,
                 brace: None,
             });

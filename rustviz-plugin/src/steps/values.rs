@@ -3,7 +3,7 @@
 use super::{
     history::{Action::*, *},
     written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot, Target},
-    Kind, Paths,
+    Kind, Paths, Site,
 };
 use serde::Serialize;
 
@@ -29,7 +29,7 @@ struct Pending {
 
 #[derive(Clone, Copy)]
 enum Destination {
-    Local(Place),
+    Local(Place, Site),
     Caller,
     Operand,
 }
@@ -152,10 +152,10 @@ impl Frame<'_> {
 
     // Evaluate the entire RHS first. It may have taken the named
     // value or changed what a still initialized pointer points at.
-    fn install(&mut self, dest: Target, value: Pending) -> Check<usize> {
+    fn install(&mut self, dest: Target, value: Pending, rhs: Site) -> Check<usize> {
         let row = dest.place.token.first.max(value.row.unwrap_or(0));
         self.before_store(dest, row)?;
-        self.write(dest, row, value.input)?;
+        self.write(dest, row, value.input, rhs)?;
         Ok(row)
     }
 
@@ -175,7 +175,7 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn write(&mut self, dest: Target, row: usize, input: Input) -> Check<()> {
+    fn write(&mut self, dest: Target, row: usize, input: Input, rhs: Site) -> Check<()> {
         let target = dest.place;
         if dest.through {
             let receipt = self.receipt(target.slot)?;
@@ -184,6 +184,7 @@ impl Frame<'_> {
                 Store {
                     target,
                     receipt,
+                    rhs,
                     input,
                 },
             );
@@ -197,7 +198,7 @@ impl Frame<'_> {
                     }
                 }
             }
-            let id = self.emit(row, Write { target, input });
+            let id = self.emit(row, Write { target, input, rhs });
             self.slots[target.slot] = State::Full(id);
         }
         Ok(())
@@ -266,12 +267,12 @@ impl Frame<'_> {
         if let Form::Build { shape, fields } = &e.form {
             if shape.constructor == Constructor::Tuple {
                 let value = self.build(e, shape, fields, Some(target))?;
-                self.write(target, e.ungrouped.last, value.input)?;
+                self.write(target, e.ungrouped.last, value.input, e.site)?;
                 return Ok(e.ungrouped.last);
             }
         }
         let rhs = self.eval(e)?;
-        self.install(target, rhs)
+        self.install(target, rhs, e.site)
     }
 
     // Each operand is consumed exactly once. Ordinary literals do
@@ -349,6 +350,7 @@ impl Frame<'_> {
                 input: Input::Computed(id),
                 row: Some(row),
             },
+            value.site,
         )?;
         Ok(Pending {
             input: Input::Constant,
@@ -521,13 +523,14 @@ impl Frame<'_> {
                     Some(Expr {
                         form: Form::Block(inner),
                         ty,
+                        site,
                         ..
                     }) => {
-                        self.scope(inner, ty, Destination::Local(target), false)?;
+                        self.scope(inner, ty, Destination::Local(target, *site), false)?;
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
-                        self.install(Target::direct(target), value)?;
+                        self.install(Target::direct(target), value, e.site)?;
                     }
                     None => {
                         self.emit(token.first, Empty { slot });
@@ -579,8 +582,8 @@ impl Frame<'_> {
     fn deliver(&mut self, dest: Destination, ty: &Kind, result: Pending) -> Check<Option<Pending>> {
         match dest {
             Destination::Operand => return Ok(Some(result)),
-            Destination::Local(target) => {
-                self.install(Target::direct(target), result)?;
+            Destination::Local(target, rhs) => {
+                self.install(Target::direct(target), result, rhs)?;
             }
             Destination::Caller => {
                 if *ty != Kind::UNIT || result.input != Input::Constant {

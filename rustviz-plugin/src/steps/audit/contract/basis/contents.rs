@@ -106,6 +106,7 @@ impl Basis<'_> {
                                 Some(Write {
                                     target,
                                     input: Input::From(k),
+                                    ..
                                 }) if *k == id && target.token == f.bindings[target.slot].token => {
                                     ensure!(f.bindings[target.slot].ty == ty, "wrong receipt type");
                                     Some(target.slot)

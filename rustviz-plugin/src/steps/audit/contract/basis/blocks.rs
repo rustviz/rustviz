@@ -26,6 +26,7 @@ struct Scan<'a> {
     basis: &'a Basis<'a>,
     margins: Vec<(usize, usize)>,
     operands: BTreeMap<usize, Id>,
+    writes: BTreeMap<usize, Site>,
     result: Syntax,
 }
 
@@ -45,10 +46,22 @@ impl Basis<'_> {
             basis: self,
             margins: vec![],
             operands,
+            writes: BTreeMap::new(),
             result: Syntax::default(),
         };
         scan.scope(&self.f.body, true)?;
         scan.lines(file)?;
+        for event in self.events {
+            if let Action::Write { target, rhs, .. } | Action::Store { target, rhs, .. } =
+                event.action
+            {
+                ensure!(
+                    scan.writes.get(&target.token.start) == Some(&rhs)
+                        && file.lines.partition_point(|&n| n < rhs.end) == rhs.last,
+                    "wrong right operand"
+                );
+            }
+        }
         for block in &scan.result.closes {
             for pair in block.statements.windows(2) {
                 let row = pair[0].last;
@@ -132,6 +145,9 @@ impl Scan<'_> {
                         f.bindings[*slot].declared == s.site,
                         "different declaration extent"
                     );
+                    if let Some(e) = value {
+                        self.writes.insert(f.bindings[*slot].token.start, e.site);
+                    }
                     slots.push(*slot);
                     value.as_ref()
                 }
@@ -213,7 +229,8 @@ impl Scan<'_> {
                     self.expression(arg)?;
                 }
             }
-            Form::Update { value, .. } | Form::Assign { value, .. } => {
+            Form::Update { value, target, .. } | Form::Assign { value, target } => {
+                self.writes.insert(target.place.token.start, value.site);
                 self.expression(value)?;
             }
             Form::Format { args, .. } => {
