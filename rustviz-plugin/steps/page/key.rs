@@ -67,7 +67,7 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
             mark.attribute("data-rv-state").unwrap()
         }
         // Where its state is settled a join looks like an answer. The
-        // page check decides where. The key explains both alike.
+        // page check decides where. Only an answer promises a hover.
         "connector" if !mark.has_attribute("opacity") => mark.attribute("data-rv-state").unwrap(),
         "scope" | "connector" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
@@ -463,21 +463,21 @@ fn each_kind_has_its_own_visible_explanation() {
         ("full_privilege", "You can read the variable, change it or borrow it mutably."),
         ("partial_privilege", concat!(
             "You can read the variable, but not borrow the variable itself mutably. ",
-            "While it's borrowed, you can't move it either. ",
-            "For a &mut reference, the hover says whether you can write through it."
+            "You can't move it while it's borrowed or still needed later. ",
+            "Where you can add a statement, the hover says whether you can write through a &mut reference."
         )),
         ("hidden", "The variable has a value, but here its name means another variable."),
         ("full_privilege_uninit", concat!(
-            "You can't use the variable here; the hover says why. ",
+            "You can't use the variable here. Where you can add a statement, the hover says why. ",
             "You may still be able to give it a new value."
         )),
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
         ("dot", "Something happens here."),
         ("move", "A value moves, for example a String."),
         ("copy", "A value that can be copied, such as a number, is passed on."),
-        ("borrow_mut", "A variable, or what it points to, is borrowed mutably. The arrow leads away from it."),
+        ("borrow_mut", "A mutable borrow starts here, or is reserved for a call. The arrow leads away from what was borrowed."),
         ("borrow", "A variable, or what it points to, is borrowed immutably. The arrow leads away from it."),
-        ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed."),
+        ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
         ("drop", "A value is dropped, for example a String."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
@@ -623,4 +623,170 @@ fn a_borrow_and_its_end_can_both_point_left() {
         let xy = numbers(shaft.attribute("points").unwrap());
         assert!(xy[0] > xy[xy.len() - 2]);
     }
+}
+
+#[test]
+fn a_call_can_lose_its_base_before_it_releases_the_original_variable() {
+    let page = draw("19/braces");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = super::marks(&doc, "arrow")
+        .filter(|a| matches!(a.attribute("data-rv-line"), Some("29" | "30" | "31" | "32")))
+        .map(|a| {
+            (
+                kind(a),
+                a.attribute("data-rv-label").unwrap(),
+                a.attribute("data-rv-to-label").unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        arrows,
+        [("borrow_mut", "r", "add"), ("end_borrow_mut", "add", "x")]
+    );
+    let close = super::marks(&doc, "dot")
+        .find(|&n| super::at(n, "30", "r"))
+        .unwrap();
+    assert_eq!(
+        close.attribute("data-tooltip-text"),
+        Some("r goes out of scope. x stays borrowed. add still needs the reference.")
+    );
+    assert_eq!(
+        super::details(close)["items"][1]["pieces"],
+        serde_json::json!([2, 3, 4])
+    );
+}
+
+#[test]
+fn the_three_copies_in_a_swap_carry_values_between_the_right_dots() {
+    use super::{at, center, details, marks};
+    let page = draw("19/swap");
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == true));
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, from, to, left, right) in [
+        ("4", "a", "t", "star", "dot"),
+        ("5", "b", "a", "star", "star"),
+        ("6", "t", "b", "dot", "star"),
+        ("13", "b", "a", "star", "star"),
+        ("19", "b", "a", "star", "star"),
+        ("35", "b", "a", "star", "star"),
+    ] {
+        let mut copies = marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-line") == Some(row) && kind(*n) == "copy");
+        let arrow = copies.next().unwrap();
+        assert!(copies.next().is_none());
+        assert!(at(arrow, row, from));
+        assert_eq!(arrow.attribute("data-rv-to-label"), Some(to));
+        let endpoint = |s, sample| {
+            let n = marks(&doc, "dot")
+                .find(|&d| at(d, row, s) && kind(d) == sample)
+                .unwrap();
+            assert_eq!(details(n), details(arrow));
+            center(n)
+        };
+        assert_eq!(endpoint(from, left), endpoint(to, right));
+        let info = details(arrow);
+        match row {
+            "5" | "19" => {
+                assert_eq!(
+                    info["items"][0]["text"],
+                    "What b points to is copied into what a points to."
+                );
+            }
+            "13" => {
+                assert_eq!(
+                    info["items"][0]["text"],
+                    "y is copied through b into x through a."
+                );
+                assert_eq!(
+                    info["pieces"],
+                    serde_json::json!([[[13, 10, 11]], [[13, 5, 6]], [[9, 25, 26]], [[9, 13, 14]]])
+                );
+            }
+            "35" => assert_eq!(
+                info["items"][0]["text"],
+                "x₁ is copied through b into what a points to."
+            ),
+            _ => {}
+        }
+    }
+    for row in ["24", "29"] {
+        assert!(!marks(&doc, "arrow")
+            .any(|a| a.attribute("data-rv-line") == Some(row) && kind(a) == "copy"));
+        let mut stars = marks(&doc, "dot")
+            .filter(|d| d.attribute("data-rv-line") == Some(row) && kind(*d) == "star")
+            .map(center)
+            .collect::<Vec<_>>();
+        stars.sort();
+        assert_eq!(stars.len(), 2);
+        assert!(stars[0] < stars[1]);
+        if row == "29" {
+            let end = marks(&doc, "dot")
+                .find(|&n| at(n, row, "a") && details(n)["items"][0]["fact"]["Release"].is_number())
+                .unwrap();
+            assert!(stars[0] < center(end) && center(end) < stars[1]);
+        }
+    }
+}
+
+#[test]
+fn a_double_line_with_no_borrow_can_still_forbid_a_move() {
+    let p = draw("17/obstacles");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let checked = super::super::checked("17/obstacles");
+    let h = &checked[0]["values"]["Ok"];
+    for (above, can_move) in [(5, false), (6, true)] {
+        let row = (above - 1).to_string();
+        let mark = super::marks(&doc, "line")
+            .find(|&n| super::at(n, &row, "r"))
+            .unwrap();
+        assert_eq!(kind(mark), "partial_privilege");
+        let fact = &super::details(mark)["items"][0]["fact"]["Gap"];
+        let g = &h["gaps"][fact[0].as_u64().unwrap() as usize];
+        assert_eq!(g["first"], above);
+        assert_eq!(fact[1], 1);
+        let r = &super::super::gap(h, above)[1];
+        assert!(r.get("demands").is_none());
+        assert_eq!(r["through"]["write"], true);
+        assert_eq!(r["take"], can_move);
+        super::super::check_edit(
+            include_str!("../17/obstacles.rs"),
+            h,
+            above,
+            1,
+            "take",
+            "    let other = r;",
+            if can_move { &[] } else { &[("E0382", 6, 5)] },
+        );
+    }
+}
+
+#[test]
+fn full_ink_inside_a_call_cannot_repeat_either_neighbouring_answer() {
+    use super::{ends, last_tracks, marks};
+    let page = draw("15/joins");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let lasts = last_tracks(&code);
+    let above = |row: usize| {
+        let y = lasts[row - 1];
+        let mut on_name = marks(&doc, "line")
+            .chain(marks(&doc, "connector"))
+            .filter(|&n| {
+                let (top, bottom) = ends(n);
+                n.attribute("data-rv-label") == Some("name") && top <= y && y < bottom
+            });
+        let stroke = on_name.next().unwrap();
+        assert!(on_name.next().is_none());
+        (kind(stroke), stroke.attribute("data-tooltip-text"))
+    };
+    // keep has taken name, but the assignment hasn't put it back.
+    // a_join_keeps_its_ink_exactly_where_rustc_agrees tries the edits.
+    let full = ("full_privilege", Some("name owns a String."));
+    assert_eq!(above(139), full);
+    assert_eq!(above(141), ("full_privilege_uninit", None));
+    assert_eq!(above(143), full);
 }

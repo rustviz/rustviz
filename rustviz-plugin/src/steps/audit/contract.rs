@@ -2,12 +2,13 @@
 //! or discard names the exact value it consumes. Look up its producer
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
+mod basis;
+pub(super) use basis::Facts;
 mod construction;
 mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
-mod permissions;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Loss, Mode, Origin, State},
@@ -154,17 +155,16 @@ pub(super) struct Contract {
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
+    // History end index -> position among releases on the page.
+    pub release_rank: Vec<usize>,
     pub free: BTreeMap<Id, (usize, Option<Id>, Sentence)>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub builds: BTreeMap<Id, Diamond>,
     pub loose: BTreeMap<Fact, (Subject, usize, Sentence)>,
     pub groups: BTreeMap<Fact, Fact>,
     fresh: BTreeMap<Id, (Id, written::Place)>,
-    indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
-    // (call, issue) -> all the operands by which that call holds it.
-    held: BTreeMap<(Id, Id), Vec<(Id, Site)>>,
 }
 
 // These are projections of the checked MIR classification. Use
@@ -197,16 +197,14 @@ fn whole(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
 }
 
-fn supply<'a>(f: &'a Function, h: &'a History, id: Id) -> Result<&'a Kind> {
-    Ok(
-        match &h.events.get(id).context("unknown producer")?.action {
-            Action::Read { source, .. } => &f.bindings[source.slot].ty,
-            Action::Call { result, .. }
-            | Action::Build { result, .. }
-            | Action::Load { result, .. } => result,
-            _ => bail!("missing value producer"),
-        },
-    )
+fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&'a Kind> {
+    Ok(match &events.get(id).context("unknown producer")?.action {
+        Action::Read { source, .. } => &f.bindings[source.slot].ty,
+        Action::Call { result, .. }
+        | Action::Build { result, .. }
+        | Action::Load { result, .. } => result,
+        _ => bail!("missing value producer"),
+    })
 }
 
 fn spelling(raw: &str) -> String {
@@ -287,7 +285,7 @@ impl Contract {
         &mut self,
         file: &File,
         f: &Function,
-        h: &History,
+        h: &Facts<'_>,
         write: Id,
         k: Id,
     ) -> Result<()> {
@@ -392,7 +390,7 @@ impl Contract {
 
     fn use_input(
         &mut self,
-        h: &History,
+        h: &Facts<'_>,
         id: Id,
         to: Destination,
         seen: &mut BTreeSet<Id>,
@@ -438,37 +436,34 @@ impl Contract {
             To::Named(self.name(dest).into())
         };
         let who = self.name(from).to_owned();
-        let mut link = None;
         let indirect = match to {
             Destination::Binding(write, place, drop) => {
                 if matches!(e.action, Action::Load { direct: None, .. })
-                    && (self.indirect.contains_key(&write)
-                        || h.shared.contents[&id].root == place.slot
-                        || h.shared.ends.iter().any(|end| end.after == id))
+                    && self.saved(h, id, write, place)?
                 {
                     ensure!(drop.is_none(), "destruction of a saved copy");
-                    return self.saved(h, id, write, place);
+                    return Ok(());
                 }
-                self.indirect.get(&write)
+                h.indirect.get(&write)
             }
             _ => None,
         };
-        let claim = if let Some((p, site)) = indirect {
-            link = *site;
-            let (ty, src) = match from {
-                Call(_) => {
-                    let Action::Call { result, .. } = &e.action else {
-                        bail!("missing producer")
-                    };
-                    (result.clone(), WriteFrom::Call(who))
+        let source = h.indirect.get(&id);
+        let claim = if let Some((p, _)) = indirect {
+            let (ty, src) = match (&e.action, from) {
+                (Action::Load { result, .. }, Slot(_)) => {
+                    let (q, _) = source.context("missing indirect source")?;
+                    (result.clone(), WriteFrom::Through(q.clone()))
                 }
-                Slot(s) => (self.columns[s].kind.clone(), WriteFrom::Binding(who)),
+                (Action::Call { result, .. }, Call(_)) => (result.clone(), WriteFrom::Call(who)),
+                (Action::Read { .. }, Slot(s)) => {
+                    (self.columns[s].kind.clone(), WriteFrom::Binding(who))
+                }
                 _ => bail!("unsupported indirect input"),
             };
             ensure!(takes(&ty) == moves, "wrong transfer to pointee");
             Claim::IndirectWrite(p.clone(), ty, src)
-        } else if let Some((p, site)) = self.indirect.get(&id) {
-            link = *site;
+        } else if let Some((p, _)) = source {
             Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
         } else {
             match (from, moves) {
@@ -510,11 +505,32 @@ impl Contract {
                         let Action::Borrow { access, .. } = e.action else {
                             bail!("missing loan")
                         };
+                        // A dashed arrow to a call makes a promise
+                        // even if no arrow returns. Its own restriction
+                        // ends by completion. A parent loan is separate.
+                        let end = h
+                            .shared
+                            .ends
+                            .iter()
+                            .find(|e| e.issue == id)
+                            .context("missing argument end")?;
+                        let closes = matches!(end.by, Holder::Storage { .. });
+                        ensure!(
+                            if closes {
+                                end.after + 1 < i
+                            } else {
+                                end.after + 1 == i
+                                    && end.by
+                                        == Holder::Argument {
+                                            operand: id,
+                                            call: i,
+                                        }
+                            },
+                            "argument loan outlives or misses its call"
+                        );
                         Claim::CallBorrow {
                             readers: None,
-                            closes: h.shared.ends.iter().find(|e| e.issue == id).is_some_and(
-                                |end| end.after < i && matches!(end.by, Holder::Storage { .. }),
-                            ),
+                            closes,
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
                                 steps.iter().any(|s| s.kind == BorrowKind::Shared)
                             }),
@@ -569,7 +585,10 @@ impl Contract {
                 _ => bail!("unexpected producer"),
             }
         };
-        let word = Sentence::event(id, claim, origin).to(token).to(link);
+        let word = Sentence::event(id, claim, origin)
+            .to(token)
+            .to(source.and_then(|p| p.1))
+            .to(indirect.and_then(|p| p.1));
 
         if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
             // Only a direct argument read immediately before the
@@ -621,7 +640,7 @@ impl Contract {
         match to {
             Destination::Binding(write, p, drop) => {
                 ensure!(row == h.events[write].row, "transfer dates differ");
-                if self.indirect.contains_key(&write) {
+                if h.indirect.contains_key(&write) {
                     let col = &mut self.columns[p.slot];
                     col.changes.push(Change {
                         order: write,
@@ -739,7 +758,7 @@ impl Contract {
 
     // Recover the assignment that dates both the line and the
     // explanation. A replacing drop must be on this very dot.
-    fn assignment(&self, h: &History, k: Id) -> Result<(usize, written::Place)> {
+    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
         let cause = h.events.get(k).context("missing cause of loss")?;
         let (slot, dropped) = match cause.action {
             Action::Drop {
@@ -790,7 +809,7 @@ impl Contract {
     // Compare each dot with the place in the source where its change
     // happens. Follow the required states down the column. An equal
     // state on both sides is true in between, whatever its reason.
-    fn settle(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
+    fn settle(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let finish = |token: Site| {
             h.closes
                 .iter()
@@ -843,7 +862,7 @@ impl Contract {
                 }
                 before = after;
             }
-            for e in &h.events {
+            for e in h.events {
                 if let Action::Borrow { source, .. } = e.action {
                     if source.slot == slot && b.mutable {
                         rows.push((source.token.first, e.row));
@@ -875,7 +894,7 @@ impl Contract {
         Ok(())
     }
 
-    fn calculated(h: &History, k: Id, by: Id, seen: &mut BTreeSet<Id>) -> Result<(Kind, Site)> {
+    fn calculated(h: &Facts<'_>, k: Id, by: Id, seen: &mut BTreeSet<Id>) -> Result<(Kind, Site)> {
         ensure!(
             k < by && seen.insert(k),
             "missing or repeated numerical input"
@@ -889,18 +908,13 @@ impl Contract {
         Ok((result.clone(), site))
     }
 
-    pub fn derive(
-        file: &File,
-        f: &Function,
-        h: &History,
-        mut literal: Option<Site>,
-    ) -> Result<Self> {
+    pub fn derive(file: &File, f: &Function, h: &Facts<'_>) -> Result<Self> {
         use Action::*;
+        let mut literal = h.literal;
         let mut c = Self::default();
         c.declarations(file, f)?;
-        c.contents(f, h)?;
         c.constructions(file, f, h)?;
-        let mut discards = f.discards.iter();
+        let mut discards = h.discards.iter();
         let mut seen = BTreeSet::new();
         let mut replacement: Option<(Slot, Id)> = None;
         let mut exit = vec![None; f.bindings.len()];
@@ -1040,7 +1054,7 @@ impl Contract {
                     };
                     if let Store { receipt, .. } = e.action {
                         ensure!(
-                            drops(&c.receives(i, slot)?) == dropped.is_some(),
+                            drops(&c.receives(h, i, slot)?) == dropped.is_some(),
                             "wrong projected destruction"
                         );
                         if let Some(old) = dropped {
@@ -1071,9 +1085,9 @@ impl Contract {
                         Input::From(k) => {
                             c.use_input(h, k, Destination::Binding(i, *target, dropped), &mut seen)?
                         }
-                        Input::Constant | Input::Computed(_) if c.indirect.contains_key(&i) => {
-                            let (p, site) = &c.indirect[&i];
-                            let ty = c.receives(i, slot)?;
+                        Input::Constant | Input::Computed(_) if h.indirect.contains_key(&i) => {
+                            let (p, site) = &h.indirect[&i];
+                            let ty = c.receives(h, i, slot)?;
                             let col = &mut c.columns[slot];
                             ensure!(scalar(&ty) && dropped.is_none(), "not a scalar assignment");
                             let origin = if let Input::Computed(k) = *input {
@@ -1114,7 +1128,7 @@ impl Contract {
                 Unused { value } => {
                     let id = *value;
                     ensure!(id < i && seen.insert(id), "reused discard");
-                    let kind = supply(f, h, id)?;
+                    let kind = supply(f, h.events, id)?;
                     ensure!(
                         (whole(kind) || matches!(kind, Kind::Mutable(_))) && !drops(kind),
                         "unaccounted drop"
@@ -1166,7 +1180,7 @@ impl Contract {
                     Cause::Discard => {
                         let s = c.columns.len();
                         let n = s + 1 - f.bindings.len();
-                        let kind = supply(f, h, *value)?;
+                        let kind = supply(f, h.events, *value)?;
                         ensure!(drops(kind), "drop without glue");
                         c.columns.push(Column {
                             kind: kind.clone(),

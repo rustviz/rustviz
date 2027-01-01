@@ -508,6 +508,7 @@ impl Reader<'_> {
                         self.take(x)?;
                         self.take(if takes(t) { " moves" } else { " is copied" })?;
                     }
+                    WriteFrom::Through(source) => self.copied(source, None)?,
                     WriteFrom::Call(f) if takes(t) => {
                         self.take(f)?;
                         self.take(" moves ")?;

@@ -328,7 +328,8 @@ An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
 `vec![]` needs no inputs. Lists with elements and repeat counts are
 outside the lesson.
 
-A thick dashed arrow shows a [mutable borrow in a call](rustviz-plugin/steps/16-exclusive.md).
+A thick dashed arrow starts a mutable borrow or
+[reserves one for a call](rustviz-plugin/steps/16-exclusive.md).
 In `v.push(v.len())` follow the reservation, the read and the return
 of exclusive access. Try [the same question with an explicit `&mut`](rustviz-plugin/steps/16/reservations.rs).
 You can also [lend through a reference](rustviz-plugin/steps/17-reborrows.md)

@@ -4,7 +4,7 @@
 //! tell this reader what to require.
 use super::{
     file::{File, Site},
-    history::{self, History, Id},
+    history::{self, Id},
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
     written::{Function, Slot},
@@ -102,7 +102,7 @@ struct Member<'a> {
     owner: u32,
     top: usize,
     f: &'a Function,
-    h: &'a History,
+    h: Facts<'a>,
     contract: Contract,
 }
 
@@ -158,13 +158,16 @@ fn members<'a>(
                     .and_then(|v| v.as_ref().ok())
                     .and_then(|proofs| proofs.single())
                     .context("expected single replay")?;
+                let h =
+                    Facts::check(file, f, proof).with_context(|| format!("answers {}", r.owner))?;
+                let contract = Contract::derive(file, f, &h)
+                    .with_context(|| format!("history {}", r.owner))?;
                 bodies.push(Member {
                     owner: r.owner,
                     top: r.heading.first,
                     f,
-                    h: &proof.observed,
-                    contract: Contract::derive(file, f, &proof.observed, proof.literal)
-                        .with_context(|| format!("history {}", r.owner))?,
+                    h,
+                    contract,
                 });
                 (true, None)
             }

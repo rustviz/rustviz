@@ -35,7 +35,16 @@ even a full join can have no hover, as on p above line 8 of
 [through](18/store_tracks.rs). A faded stroke gives no permission
 information. It can still locate a declaration's semicolon.
 
-At a break take the [reader's derivation](../src/steps/audit/contract/permissions.rs)
+A join cannot generally repeat the answer next to it. In
+[replaced](15/joins.rs), name owns a String just above line 139
+and again just above 143. Between the two, the dashes above 141
+are at full strength. The first argument of keep has taken the
+String and the assignment has yet to restore it. Neither nearby
+answer applies. The [test](page.rs) tries a use there on both
+sides of the line break. The two rows that mention a line's hover
+promise it only where a statement can be added.
+
+At a break take the [reader's derivation](../src/steps/audit/contract/basis/permissions.rs)
 of the contents and the restrictions still needed. Call a value
 usable if present, still valid and free of an active exclusive
 restriction. This test precedes name lookup.
@@ -54,7 +63,18 @@ restriction. This test precedes name lookup.
 * **Double.** The binding is visible and the value usable. A fixed
   binding or a remaining restriction rules out `&mut r`. Either a
   shared loan or a reservation suffices to prevent a move. Without
-  a loan the answer about a move still depends on later demand.
+  a loan a move takes the current receipt away. It therefore
+  fails if the suffix still needs that receipt. A use of a
+  replacement value or a drop at scope exit does not require
+  keeping this one. Passing a Copy value leaves the original
+  in place.
+
+  In [before](17/obstacles.rs) look at the double line for r
+  just above lines 5 and 6. In both places no borrow blocks
+  a move. Inserting `let other = r;` above 5 would leave the
+  next reborrow without its supplier. Above 6 the same edit
+  works. The two hovers give the same answer about writing
+  through r.
 
 For the last case let r have type `&mut T`. Without a restriction
 the line's sentence grants writing through r. Otherwise the remaining
@@ -104,9 +124,25 @@ Project each occurrence as follows.
   On line 30 of [change](16/change.rs) both arguments finish
   with the call and only x gets a separate arrow back.
 
+A call's own borrow is the one issued on a dashed arrow to
+that call. Its only consumer is that argument. No call can
+return a reference or keep an argument in a value. Thus the
+holder interval ends at completion. On a pointer the restriction
+can end **earlier** if the slot itself goes away. In
+[local](19/braces.rs) the loan through r on line 29 ends at
+the brace on 30. The original loan on x continues to line 32.
+The page reader requires the end of each such issued loan at
+completion or an earlier storage end. This bound says nothing
+about the end of a supplying loan. Passing a copy of an
+existing reference on a solid arrow starts no loan of its own.
+
 These cases exhaust the timeline marks. They imply no converse
 from an absent sign. A calculation can need a read dot without
-a copy arrow. See [compare](18/compare.rs) on line 33. The
+a copy arrow. See [compare](18/compare.rs) on line 33.
+In [swap](19/swap.rs) compare line 5 with lines 24 and 29.
+The two stars need different heights on a single column or
+across an intervening end. The same rule about an intervening
+end applies to a copy into an ordinary variable. The
 [delivery rules](delivery-proof.md) also explain the omissions
 between calls and calls with no displayed transfers or result.
 

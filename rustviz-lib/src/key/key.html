@@ -10,11 +10,11 @@
     <dt><svg role="img" aria-label="Thick line" data-sample="full_privilege" viewBox="40 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="5" points="64,64 64,100"/></g></svg></dt>
     <dd>You can read the variable, change it or <b>borrow it mutably</b>.</dd>
     <dt><svg role="img" aria-label="Double line" data-sample="partial_privilege" viewBox="144 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" points="166,64 166,100"/><polyline stroke-width="1.6" points="170,64 170,100"/></g></svg></dt>
-    <dd>You can read the variable, but <b>not</b> borrow the variable itself mutably. While it's borrowed, you can't move it either. For a <code>&amp;mut</code> reference, the hover says whether you can write through it.</dd>
+    <dd>You can read the variable, but <b>not</b> borrow the variable itself mutably. You can't move it while it's borrowed or still needed later. Where you can add a statement, the hover says whether you can write through a <code>&amp;mut</code> reference.</dd>
     <dt><svg role="img" aria-label="Dotted line" data-sample="hidden" viewBox="40 139 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="64,136 64,172"/></g></svg></dt>
     <dd>The variable has a value, but here its name means <b>another variable</b>.</dd>
     <dt><svg role="img" aria-label="Short dashes" data-sample="full_privilege_uninit" viewBox="248 136 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" stroke-dasharray="4 3" points="270,136 270,172"/><polyline stroke-width="1.6" stroke-dasharray="4 3" points="274,136 274,172"/></g></svg></dt>
-    <dd>You <b>can't use the variable</b> here; the hover says why. You may still be able to give it a new value.</dd>
+    <dd>You <b>can't use the variable</b> here. Where you can add a statement, the hover says why. You may still be able to give it a new value.</dd>
     <dt aria-label="Faded line">
       <svg role="img" aria-label="Faded thick line" data-sample="faded" data-example="15/lines" data-label="amount" viewBox="58 752 12 28"><g fill="none" stroke="var(--ink)" opacity="0.32"><polyline stroke-width="5" points="64,748 64,784"/></g></svg>
       <svg role="img" aria-label="Faded double line" data-sample="faded" data-example="15/lines" data-label="price" viewBox="58 212 12 28"><g fill="none" stroke="var(--ink)" opacity="0.32"><polyline stroke-width="1.6" points="62,208 62,244"/><polyline stroke-width="1.6" points="66,208 66,244"/></g></svg>
@@ -29,14 +29,14 @@
     <dt><svg role="img" aria-label="Thin arrow" data-sample="copy" viewBox="326 86 48 28"><g><polyline class="shaft arrow-shaft" points="174,100 370,100" stroke-width="2"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(370 100) rotate(0.000)"/></g></svg></dt>
     <dd>A value that can be <b>copied</b>, such as a number, is passed on.</dd>
     <dt><svg role="img" aria-label="Thick dashed arrow from a dot" data-sample="borrow_mut" data-example="16/reservations" data-label="values" viewBox="35 176 48 28"><g transform="translate(118 0) scale(-1 1)"><g><polyline class="shaft arrow-shaft" points="70,190 36,190" stroke-width="4" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(36 190) rotate(180.000)"/></g><g><circle cx="76" cy="190" r="6" fill="var(--ink)"/></g></g></svg></dt>
-    <dd>A variable, or what it points to, is <b>borrowed mutably</b>. The arrow leads away from it.</dd>
+    <dd>A <b>mutable borrow</b> starts here, or is reserved for a call. The arrow leads away from what was borrowed.</dd>
     <dt><svg role="img" aria-label="Thin dashed arrow from a dot" data-sample="borrow" data-example="16/reservations" data-label="values" viewBox="35 212 48 28"><g transform="translate(118 0) scale(-1 1)"><g><polyline class="shaft arrow-shaft" points="70,226 36,226" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(36 226) rotate(180.000)"/></g><g><circle cx="76" cy="226" r="6" fill="var(--ink)"/></g></g></svg></dt>
     <dd>A variable, or what it points to, is <b>borrowed immutably</b>. The arrow leads away from it.</dd>
     <dt class="rv-key-back">
       <svg role="img" aria-label="Thick dashed arrow back to a dot" data-sample="end_borrow_mut" data-example="16/reservations" data-label="push" viewBox="69 252 48 20"><g><g><polyline class="shaft arrow-shaft" points="116,262 82,262" stroke-width="4" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(82 262) rotate(180.000)"/></g><g><circle cx="76" cy="262" r="6" fill="var(--ink)"/></g></g></svg>
       <svg role="img" aria-label="Thin dashed arrow back to a dot" data-sample="end_borrow" data-example="19/activation" data-label="len" viewBox="69 252 48 20"><g><g><polyline class="shaft arrow-shaft" points="116,262 82,262" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(82 262) rotate(180.000)"/></g><g><circle cx="76" cy="262" r="6" fill="var(--ink)"/></g></g></svg>
     </dt>
-    <dd>That borrow <b>ends</b>. The arrow leads back to what was borrowed.</dd>
+    <dd>That borrow <b>ends</b>. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns.</dd>
     <dt><svg role="img" aria-label="Dot with a triangle" data-sample="drop" data-example="15/key" data-label="c" viewBox="260 590 48 28"><g><circle cx="284" cy="604" r="6" fill="var(--ink)"/><polygon class="notch" points="280,602 288,602 284,608"/></g></svg></dt>
     <dd>A value is <b>dropped</b>, for example a <code>String</code>.</dd>
     <dt>

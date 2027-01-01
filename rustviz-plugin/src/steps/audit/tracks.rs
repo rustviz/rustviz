@@ -44,7 +44,9 @@ pub(super) struct Geometry {
     literals: BTreeMap<Fact, Stamp>,
     reserved: BTreeMap<Stamp, Stamp>,
     count: usize,
-    releases: Vec<Id>,
+    // Indexed by history identity. Each release has both an event
+    // and a rank for breaking ties on separate tracks.
+    releases: Vec<(Id, usize)>,
     storage: BTreeSet<Stamp>,
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
@@ -64,7 +66,7 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    pub fn new(width: Px, h: &History, c: &Contract) -> Result<Self> {
+    pub fn new(width: Px, h: &Facts<'_>, c: &Contract) -> Result<Self> {
         let mut literals = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
@@ -106,11 +108,15 @@ impl Geometry {
                 .shared
                 .ends
                 .iter()
-                .map(|e| match h.events[e.after].action {
-                    history::Action::Load {
-                        direct: Some(_), ..
-                    } => e.after + 1,
-                    _ => e.after,
+                .enumerate()
+                .map(|(id, e)| {
+                    let after = match h.events[e.after].action {
+                        history::Action::Load {
+                            direct: Some(_), ..
+                        } => e.after + 1,
+                        _ => e.after,
+                    };
+                    (after, c.release_rank[id])
                 })
                 .collect(),
             storage: BTreeSet::new(),
@@ -159,7 +165,7 @@ impl Geometry {
 
     pub fn invalid(
         &self,
-        h: &History,
+        h: &Facts<'_>,
         reference: &history::Reference,
         loss: history::Loss,
     ) -> Result<Px> {
@@ -197,11 +203,8 @@ impl Geometry {
 
     pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
         let key = if let Some(end) = index.checked_sub(self.count) {
-            (
-                *self.releases.get(end).context("unaccounted release")?,
-                usize::MAX,
-                end + 1,
-            )
+            let &(after, rank) = self.releases.get(end).context("unaccounted release")?;
+            (after, usize::MAX, rank + 1)
         } else {
             (index, usize::MAX, 0)
         };
@@ -236,7 +239,7 @@ impl Geometry {
                     for id in first..first + n {
                         let event = self.release(id)?;
                         ensure!(
-                            self.releases[id] < effect.order
+                            self.releases[id].0 < effect.order
                                 && self.events.insert((s, event), y).is_none(),
                             "misdated storage end"
                         );
@@ -263,7 +266,7 @@ impl Geometry {
                 let id = match sentence.fact {
                     Fact::Event(i) => i,
                     Fact::Direct(i, end) => {
-                        let last = self.releases[end] - 1;
+                        let last = self.releases[end].0 - 1;
                         self.joined.entry(last).or_default().entry(s).or_insert(y);
                         i
                     }
