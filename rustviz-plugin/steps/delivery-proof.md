@@ -32,7 +32,32 @@ The reader does not see the receipt flag. It matches a dot to a nonempty consecu
 
 **Adding a body preserves all earlier placements.** Start rows are nondecreasing. Keep the ending row and reserved right edge of each earlier body on a stack. Pop a top entry if its ending row precedes the new start. Each push has right edge at least that of the old top. When the top survives it bounds every earlier body still present. Placing to its right works for repeated, touching and nested definitions. An expired entry below a live one is harmless. A body is pushed once and popped at most once. The reader instead compares measured extents using the greatest right edge whose end row has not passed.
 
-**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks, 36 units per step. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from each baseline and track count, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
+**Two tracks on one row leave room for both targets.** Measure
+above and below each centre, taking both maxima over all bodies on
+the row. Count the invisible hit strokes too. Reserve 6 units each
+way for a dot or straight shaft, 15 above a star, 14 above a bend
+to or from the caller and 16 each way for a loop (10 plus half the
+11-unit hit stroke, rounded up). Allow 13 each way for a function
+sign and 15 for a diamond, assuming the lettering fits as before.
+
+Take the least even step of at least 22 strictly greater than
+the sum of the upper track's downward reach and the lower track's
+upward reach. In [last](19/swap.rs) the arrow reaches down 5½
+towards the star 15 above the next dot. In [siblings](19/call_ends.rs)
+two 26-unit function targets need 28. Also require at least 28
+between adjacent dots of one column before the last row of its
+declaration. This leaves 16 units between their radii for the faded
+[scope explanation](17/last_loan.rs). This is a geometric clearance.
+It makes no claim about the accuracy of a finger.
+
+The reader measures the tracks at the marks, including their
+checked shapes and targets, and recognizes pending declarations by
+their dates. It requires separation and the applicable minimum,
+then checks that two units less would fail one of these conditions.
+Horizontal packing, effect order and the partition into tracks are
+unchanged.
+
+**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
 
 **Full ink shows an answer or a settled state.** Fix a surviving
 column. An answer belongs to that column and a sequence of physical

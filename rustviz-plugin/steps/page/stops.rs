@@ -3,6 +3,31 @@
 use super::super::{check_compiler, compiler_errors};
 use super::{at, center, draw, ends, faded, last_tracks, marks, Document};
 
+#[test]
+fn an_extra_track_leaves_room_for_the_marks_and_their_targets() {
+    for (example, row, who, step) in [
+        // The write star below the return arrow.
+        ("19/swap", "29", "a", 22),
+        // The two ƒ boxes beside r would overlap at 22.
+        ("19/call_ends", "14", "r", 28),
+        // Keep the scope explanation reachable between two dots.
+        ("17/last_loan", "5", "child", 28),
+    ] {
+        let page = draw(example);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let ys: Vec<_> = marks(&doc, "dot")
+            .filter(|&d| at(d, row, who))
+            .map(center)
+            .collect();
+        assert_eq!(ys.len(), 2, "{example}");
+        assert_eq!(ys[1] - ys[0], step, "{example}");
+        if who == "child" {
+            assert!(marks(&doc, "scope")
+                .any(|s| s.attribute("data-rv-label") == Some(who) && ends(s) == (ys[0], ys[1])));
+        }
+    }
+}
+
 fn pale(
     doc: &Document<'_>,
     name: &str,
@@ -32,7 +57,7 @@ fn a_loss_is_a_stop_on_both_sides() {
             .find(|&m| at(m, &row.to_string(), "book"))
             .unwrap();
         assert_eq!(drop.attribute("data-rv-drop"), Some("true"));
-        assert_eq!(center(drop) + 36, last[row]);
+        assert_eq!(center(drop) + 22, last[row]);
         pale(
             &doc,
             "old",
@@ -44,7 +69,7 @@ fn a_loss_is_a_stop_on_both_sides() {
     }
     // Conversely, between the last dot of old and the assignment
     // nothing promises a read. A move takes effect at once.
-    pale(&doc, "old", last[19] - 36, last[19], &["1.6", "1.6"], None);
+    pale(&doc, "old", last[19] - 22, last[19], &["1.6", "1.6"], None);
     let moved = marks(&doc, "line").find(|&m| at(m, "26", "old")).unwrap();
     assert_eq!(
         moved.attribute("data-rv-state"),
@@ -81,7 +106,7 @@ fn a_change_of_name_has_a_row_but_no_track_of_its_own() {
         pale(
             &doc,
             name,
-            last[row] - 36 * (tracks - 1),
+            last[row] - 22 * (tracks - 1),
             last[row],
             &["5"],
             None,
@@ -90,7 +115,7 @@ fn a_change_of_name_has_a_row_but_no_track_of_its_own() {
     pale(
         &doc,
         "price",
-        last[40] - 36,
+        last[40] - 22,
         last[40],
         &["1.6", "1.6"],
         Some("4 3"),
@@ -129,7 +154,7 @@ fn the_triangle_and_the_store_are_stops_for_old() {
             panic!("missing store or end")
         };
         assert_eq!(center(end), last[row]);
-        assert_eq!(center(change) + 36, center(end));
+        assert_eq!(center(change) + 22, center(end));
         assert_eq!(change.has_attribute("data-rv-drop"), row == 8);
         assert!(
             marks(&doc, "connector").any(|m| m.attribute("data-rv-label") == Some("old")

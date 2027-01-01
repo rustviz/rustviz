@@ -13,7 +13,8 @@ struct Row {
     last: Px,
     // Absolute byte position and UTF-16 column after a wide token.
     offsets: Vec<(usize, usize)>,
-    tracks: BTreeSet<Px>,
+    tracks: BTreeMap<Px, (Px, Px)>,
+    count: Px,
 }
 
 impl Row {
@@ -29,6 +30,8 @@ impl Row {
 
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Two measured dots on a column still awaiting its semicolon.
+    pub scope_pairs: BTreeSet<(Px, Px)>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
@@ -53,12 +56,14 @@ impl Grid {
                     first: 0,
                     last: 0,
                     offsets: vec![],
-                    tracks: BTreeSet::new(),
+                    tracks: BTreeMap::new(),
+                    count: 0,
                 }
             })
             .collect();
         Self {
             rows,
+            scope_pairs: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
     }
@@ -74,23 +79,49 @@ impl Grid {
         self.rows.partition_point(|r| r.last < y) + 1
     }
 
-    pub fn use_track(&mut self, row: usize, y: Px) -> Result<()> {
+    pub fn use_track(&mut self, row: usize, y: Px, up: Px, down: Px) -> Result<()> {
         let r = &mut self.rows[row - 1];
         ensure!(
-            (r.first..=r.last).contains(&y) && (y - r.first) % 36 == 0,
+            (r.first..=r.last).contains(&y),
             "off track at {y} on row {row}"
         );
-        r.tracks.insert(y);
+        let (top, bottom) = r.tracks.entry(y).or_insert((y, y));
+        *top = (*top).min(y - up);
+        *bottom = (*bottom).max(y + down);
         Ok(())
     }
 
     pub fn complete(&self) -> Result<()> {
         for (i, r) in self.rows.iter().enumerate() {
             ensure!(
-                r.last - r.first == 36 * (r.tracks.len().max(1) as Px - 1),
+                r.count == r.tracks.len().max(1) as Px
+                    && r.tracks.keys().next().is_none_or(|&p| p == r.first)
+                    && r.tracks.keys().next_back().is_none_or(|&p| p == r.last),
                 "unused track on row {}",
                 i + 1
             );
+            let mut last = None;
+            for (&y, &(top, bottom)) in &r.tracks {
+                if let Some((at, end)) = last {
+                    let step: Px = y - at;
+                    // The rectangles are disjoint, and moving the lower
+                    // track two pixels up must violate a constraint.
+                    let floor = if self.scope_pairs.contains(&(at, y)) {
+                        12 + 16
+                    } else {
+                        22
+                    };
+                    ensure!(
+                        top > end
+                            && step >= floor
+                            && step % 2 == 0
+                            && (step == floor || top - 2 <= end),
+                        "unsafe or excess room on line {}",
+                        i + 1
+                    );
+                }
+                last = Some((y, bottom));
+            }
         }
         Ok(())
     }
@@ -127,7 +158,7 @@ fn read_line<'a>(
     digits: usize,
     spans: &mut Spans<'a>,
     raw: &str,
-) -> Result<(Px, Px)> {
+) -> Result<(Px, Px, Px)> {
     let mut tag = Tag::open(node, "text")?;
     tag.expect("class", "code")?;
     tag.expect("x", "12")?;
@@ -136,6 +167,11 @@ fn read_line<'a>(
     tag.expect("data-rv-line", n.to_string())?;
     let y = tag.coord("y")?;
     let tracks = tag.coord("data-rv-tracks")?;
+    let span = if tracks > 1 {
+        tag.coord("data-rv-spread")?
+    } else {
+        0
+    };
     tag.finish()?;
 
     let mut parts = node.children();
@@ -162,7 +198,7 @@ fn read_line<'a>(
         s.chars().eq(visible_text(raw)),
         "source changed on line {n}"
     );
-    Ok((y - 5, tracks))
+    Ok((y - 5, tracks, span))
 }
 
 // Resolve each individual identifier, including every component of
@@ -368,13 +404,16 @@ pub(super) fn inspect(
         let start = row.start;
         let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;
-        let (center, tracks) = read_line(line, i + 1, digits, &mut spans, raw)?;
+        let (center, tracks, spread) = read_line(line, i + 1, digits, &mut spans, raw)?;
         // Every advertised track must be occupied (see complete).
         ensure!(
-            (1..=height / 36 + 1).contains(&tracks),
-            "invalid track count"
+            (1..=height / 22 + 1).contains(&tracks)
+                && spread % 2 == 0
+                && (22 * (tracks - 1)..=34 * (tracks - 1)).contains(&spread),
+            "invalid track count or extent"
         );
-        let half = (tracks - 1) * 18;
+        row.count = tracks;
+        let half = spread / 2;
         row.first = center - half;
         row.last = center + half;
         let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
