@@ -99,7 +99,7 @@ by exclusion of another exclusive borrow of the same
 place. This justifies the unqualified wording and the
 limit “until `push` begins”.
 
-The [writer](../src/steps/page/branch/gaps.rs)
+The [writer](../src/steps/page/branch/table/gaps.rs)
 takes unions by declaration and occurrence. The
 [reader](../src/steps/audit/marks/branch/family/gaps.rs)
 sorts the contributing names and partitions their

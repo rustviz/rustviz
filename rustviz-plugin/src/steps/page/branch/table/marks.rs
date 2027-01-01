@@ -34,8 +34,6 @@ impl Shape {
 #[derive(Default)]
 pub(super) struct Marks {
     pub ordinary: BTreeMap<Date, Shape>,
-    // Departures are always in reverse declaration order.
-    pub closes: BTreeMap<Date, Vec<Slot>>,
     pub charged_reads: BTreeSet<Date>,
 }
 
@@ -48,15 +46,6 @@ impl Marks {
             }
         }
         for (at, c) in t.columns.iter().enumerate() {
-            if matches!(c.position.role, Operation::Close(_)) {
-                let slots = t
-                    .together(at, |_, h, k| {
-                        let Local::Close(i) = k else { return None };
-                        Some(h.closes[i].slots.iter().rev().copied().collect::<Vec<_>>())
-                    })
-                    .context("different departures at one close")?;
-                result.closes.insert(at, slots);
-            }
             let mut common = None;
             for (row, &k) in c.visits.iter() {
                 let mark = result.shape(f, t, at, row, k)?;
@@ -93,7 +82,7 @@ impl Marks {
             if w.alone() {
                 Saved(span)
             } else {
-                Binding(w.slot)
+                Binding(w.target.slot)
             }
         };
         let assembly = |date| {

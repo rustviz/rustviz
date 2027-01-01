@@ -10,7 +10,7 @@ impl Book<'_> {
             return;
         };
         let f = self.f;
-        let r = self.plan.places[&choice.start];
+        let r = self.view.names().places[&choice.start];
         if r.slot == target.slot {
             // A result in the empty destination's column.
             // Input transfers and literal supplies are dated

@@ -83,11 +83,14 @@ impl Links {
         };
         let branches = fig.body.branches.as_mut().unwrap();
         for dot in &fig.dots {
-            let mut pending = dot.ways;
-            while pending != 0 {
-                branches.walks[pending.trailing_zeros() as usize].measure(dot.item.slot, dot.y);
-                pending &= pending - 1;
+            let mut paid = 0;
+            for (v, facts) in &dot.item.witnesses {
+                let bit = 1 << v;
+                assert_eq!(paid & bit, 0, "repeated arrival at a dot");
+                paid |= bit;
+                branches.walks[*v].measure(facts, dot.y);
             }
+            assert_eq!(paid, dot.ways, "missing arrival at a dot");
         }
         for (t, x, ways, item) in self.stems {
             fig.stems.push(At {
@@ -247,7 +250,6 @@ struct Drawing<'a> {
     x: Vec<usize>,
     pitch: Vec<usize>,
     pen: Vec<Option<Pen>>,
-    lost: BTreeMap<Fact, std::collections::BTreeSet<Slot>>,
     no_variable: usize,
     free: BTreeMap<usize, usize>,
     edits: std::collections::BTreeSet<usize>,
@@ -287,7 +289,7 @@ impl Drawing<'_> {
         });
     }
 
-    fn point(&mut self, m: Moment, ways: Ways, support: Ways) {
+    fn point(&mut self, m: Moment, ways: Ways, support: Ways, cuts: Vec<Slot>) {
         let free = m.arrow.as_ref().is_some_and(|a| {
             matches!(
                 (a.from, a.to),
@@ -356,17 +358,15 @@ impl Drawing<'_> {
         }
         // This reference is still initialized. The conflicting
         // action on its owner closes the usable part of the stem.
-        for w in m.dots.iter().flat_map(|d| &d.words) {
-            for s in self.lost.remove(&w.fact).into_iter().flatten() {
-                let pen = self.pen[s].expect("loss within lifetime");
-                self.edge(s, pen, when, 0);
-                self.pen[s] = Some(Pen {
-                    when,
-                    shoulder: 0,
-                    brush: Brush::Missing,
-                    ..pen
-                });
-            }
+        for s in cuts {
+            let pen = self.pen[s].expect("loss within lifetime");
+            self.edge(s, pen, when, 0);
+            self.pen[s] = Some(Pen {
+                when,
+                shoulder: 0,
+                brush: Brush::Missing,
+                ..pen
+            });
         }
         for d in &m.dots {
             if let Some(pen) = self.pen[d.slot] {
@@ -464,7 +464,7 @@ impl Drawing<'_> {
                         tracks.last_mut().unwrap().margin = Margin::AfterEdit;
                     }
                 }
-                Stage::Point(m, support) => self.point(m, trail.ways, support),
+                Stage::Point(m, support, cuts) => self.point(m, trail.ways, support, cuts),
                 Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
                 Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
             }
@@ -610,7 +610,7 @@ impl Drawing<'_> {
 fn space(trail: &Trail, pad: &mut [Room]) {
     for stage in &trail.stages {
         match stage {
-            Stage::Point(m, _) => Room::include(pad, m),
+            Stage::Point(m, ..) => Room::include(pad, m),
             Stage::Return { .. } | Stage::Edit { .. } => {}
             Stage::Split { arms, .. } => {
                 for arm in arms {
@@ -652,7 +652,6 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
         x: x.clone(),
         pitch,
         pen: vec![None; x.len()],
-        lost: std::mem::take(&mut branches.lost),
         no_variable,
         free: BTreeMap::new(),
         edits: body
@@ -670,7 +669,7 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     branches.root.ways = ways;
     d.trail(root);
     debug_assert!(d.edits.is_empty());
-    debug_assert!(d.pen.iter().all(Option::is_none) && d.lost.is_empty());
+    debug_assert!(d.pen.iter().all(Option::is_none));
     (
         Plan {
             body,

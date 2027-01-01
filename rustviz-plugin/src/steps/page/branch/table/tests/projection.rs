@@ -2,7 +2,7 @@
 //! the original history, including every demand.
 use super::*;
 
-pub(super) fn row(t: &Table<'_>, r: Row, file: &File, order: &order::Sheet) {
+pub(super) fn row(t: &Table<'_>, r: Row, file: &File) {
     continuations(t, r);
     let a = t.arrivals[r.0];
     let h = a.history;
@@ -42,7 +42,7 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File, order: &order::Sheet) {
         if let Some(state) = states.get(r) {
             assert_eq!(*state, h.exit[s]);
             assert_eq!(
-                t.marks.closes[&date]
+                t.structure.closes[&date]
                     .iter()
                     .filter(|&&slot| slot == s)
                     .count(),
@@ -50,7 +50,7 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File, order: &order::Sheet) {
             );
         }
     }
-    for (&date, slots) in &t.marks.closes {
+    for (&date, slots) in &t.structure.closes {
         assert!(t.packing.departures[&date].iter().flatten().eq(slots));
     }
     let paid = t
@@ -61,7 +61,27 @@ pub(super) fn row(t: &Table<'_>, r: Row, file: &File, order: &order::Sheet) {
         .filter_map(|end| end.debts.get(r))
         .copied()
         .collect::<Vec<_>>();
-    assert_eq!(paid, order.ordered);
+    assert_eq!(paid, t.payments.ordered[r.0]);
+    let mut seen = BTreeSet::new();
+    let mut previous = None;
+    for &k in &paid {
+        let end = &h.shared.ends[k];
+        let when = end.at(&h.turns);
+        assert!(previous.is_none_or(|p| p <= when));
+        previous = Some(when);
+        let mut child = end.issue;
+        while let Some(parent) = h.shared.loans[&child]
+            .parent
+            .or_else(|| h.shared.arguments.get(&child).and_then(|a| a.through))
+        {
+            let other = t.payments.until[r.0][&parent];
+            if h.shared.ends[other].at(&h.turns) == when {
+                assert!(!seen.contains(&other));
+            }
+            child = parent;
+        }
+        assert!(seen.insert(k));
+    }
     assert_eq!(paid.len(), h.shared.ends.len());
     for (&date, ends) in &t.payments.ends {
         if t.crossing(date) & r.bit() == 0 {
@@ -203,7 +223,7 @@ fn continuations(t: &Table<'_>, r: Row) {
     assert!(pending.is_empty());
     for (&(at, s), ends) in &t.consequences.storage {
         if let Some(survives) = ends.get(r) {
-            assert!(t.marks.closes[&at].contains(&s));
+            assert!(t.structure.closes[&at].contains(&s));
             for &i in &survives.issues {
                 assert!(storage.remove(&(s, i)));
             }

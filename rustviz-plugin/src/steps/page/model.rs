@@ -157,6 +157,10 @@ pub(super) struct Dot {
     // The release on its owner can also be due for a lifetime
     // on visits which owe no returning arrow.
     pub paid: Option<u64>,
+    // For each arrival owing this dot, keep the local revisions,
+    // costs and returns dated by this level. Never infer the
+    // correspondence from a column's vertical order.
+    pub witnesses: Vec<(usize, Vec<Fact>)>,
     // This dot is an access to the contents, not a transfer of
     // the pointer kept in this column.
     pub through: bool,
@@ -202,6 +206,7 @@ pub(super) enum Port {
     Literal,
 }
 
+#[derive(PartialEq, Eq)]
 pub(super) struct Arrow {
     pub from: Port,
     pub to: Port,
@@ -238,14 +243,6 @@ pub(super) struct Moment {
 }
 
 impl Moment {
-    pub fn column_input(&self, call: Id, row: usize) -> Option<&Arrow> {
-        self.arrow.as_ref().filter(|arrow| {
-            self.row == row
-                && arrow.to == Port::Function(call)
-                && matches!(arrow.from, Port::Column(_))
-        })
-    }
-
     // Each payment for a construction occupies its own track. A
     // direct last payment may already contain the final receipt.
     pub fn construction(&self) -> bool {

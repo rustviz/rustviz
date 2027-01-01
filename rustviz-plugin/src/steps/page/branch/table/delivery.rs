@@ -33,7 +33,7 @@ pub(super) struct Deliveries {
 }
 
 pub(super) struct Waiting {
-    pub slot: Slot,
+    pub target: Place,
     pub occupied: Ways,
     pub assignments: BTreeMap<Date, On<Id>>,
 }
@@ -51,9 +51,9 @@ impl Waiting {
         let mut state = State::Empty;
         for (i, e) in h.events[..k].iter().enumerate() {
             match e.action {
-                Enter { slot } if slot == self.slot => state = State::Full(i),
-                Empty { slot } if slot == self.slot => state = State::Empty,
-                Write { target, .. } if target.slot == self.slot => {
+                Enter { slot } if slot == self.target.slot => state = State::Full(i),
+                Empty { slot } if slot == self.target.slot => state = State::Empty,
+                Write { target, .. } if target.slot == self.target.slot => {
                     if i < t.arrivals[row.0].first || target.token.start < choice.start {
                         state = State::Full(i);
                     } else {
@@ -65,7 +65,7 @@ impl Waiting {
                     source,
                     mode: Mode::Move,
                     ..
-                } if source.slot == self.slot
+                } if source.slot == self.target.slot
                     && (i < t.arrivals[row.0].first || source.token.start < choice.start) =>
                 {
                     state = State::Moved(i);
@@ -149,14 +149,11 @@ impl Deliveries {
                         to[*k] = Use::Write(i, *target);
                         if let Save { choice, .. } = h.events[*k].action {
                             let w = d.results.entry(choice.into()).or_insert_with(|| Waiting {
-                                slot: target.slot,
+                                target: *target,
                                 occupied: 0,
                                 assignments: BTreeMap::new(),
                             });
-                            ensure!(
-                                w.slot == target.slot,
-                                "different targets of one saved result"
-                            );
+                            ensure!(w.target == *target, "different targets of one saved result");
                             w.observe(t, row, *k, choice)?;
                         }
                     }

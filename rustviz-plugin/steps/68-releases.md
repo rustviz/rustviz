@@ -61,8 +61,8 @@ for an inspection or retirement, and the specific edge of
 the specific choice for an entrance. These are unique on
 a word by the correspondence of 36 and 43, even on a row
 with several operations or at a cut with several empty
-bodies. The [writer](../src/steps/page/branch/after.rs)
-uses starts of tokens and test positions. The
+bodies. The [writer](../src/steps/page/branch/table/position.rs)
+uses the written position and the enclosing arm. The
 [second derivation](../src/steps/audit/contract/loans/order.rs)
 uses full extents, including the extent of a choice at an
 entrance. Restricting the ordinary evaluation order with
@@ -174,7 +174,7 @@ In particular the same completion fixes the call sign. On
 an entrance all the departed names must have the stated
 address in their supplying chains to warrant the transfer
 from the first. An obligation by lifetime alone still has an
-owner and an end. The [writer](../src/steps/page/branch/releases.rs)
+owner and an end. The [writer](../src/steps/page/branch/table/paint/release.rs)
 compares the actual arrows whenever present. The
 [reader](../src/steps/audit/marks/branch/family/payments.rs)
 starts at the owner changes and finds any corresponding

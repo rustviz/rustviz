@@ -13,8 +13,6 @@ const SIDE: usize = 34;
 const MARGIN: usize = 12;
 const CALL_RADIUS: usize = 10;
 
-pub(super) mod calls;
-
 // A numbered diamond needs room for the digits even halfway
 // between its centre and either tip. Its hit box includes the ink.
 pub(super) fn radius(port: Port) -> usize {

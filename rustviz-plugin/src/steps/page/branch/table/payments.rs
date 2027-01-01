@@ -13,6 +13,9 @@ pub(super) struct Payments {
     // More than one installation of the same reference may
     // cite the same obstacle. Keep every actual receipt.
     pub lost: BTreeMap<(Date, Slot), On<Vec<Id>>>,
+    pub ordered: Vec<Vec<Id>>,
+    pub placement: Vec<BTreeMap<Id, (Date, usize)>>,
+    pub until: Vec<BTreeMap<Id, Id>>,
     pub ends: BTreeMap<Date, Vec<Expiry>>,
     pub obstacles: BTreeMap<(Row, Id), Date>,
 }
@@ -119,19 +122,27 @@ impl Table<'_> {
                 self.dates[i][&local]
             },
         );
-        let mut words = vec![];
+        // Extend the local orders separately at each written
+        // position. An earlier cost on just one arrival cannot
+        // break a tie between unrelated releases at this one.
+        let mut batches = BTreeMap::<Date, Vec<_>>::new();
         for (i, sheet) in sheets.iter().enumerate() {
             let row = Row(i);
             let a = self.arrivals[i];
             let h = a.history;
-            let mut closing = BTreeMap::new();
-            for (j, c) in h.closes.iter().enumerate() {
-                if c.cut >= a.first {
-                    for &s in &c.slots {
-                        closing.insert(s, Local::Close(j));
-                    }
-                }
-            }
+            let closing = |slot: Slot| -> Option<Local> {
+                let d = *self.structure.closing.get(&slot)?;
+                self.columns[d].visits.get(row).copied()
+            };
+            self.payments.until.push(
+                h.shared
+                    .ends
+                    .iter()
+                    .enumerate()
+                    .map(|(id, e)| (e.issue, id))
+                    .collect(),
+            );
+            self.payments.placement.push(BTreeMap::new());
             let mut next = BTreeMap::new();
             let mut activation = BTreeMap::new();
             for (id, event) in h.events.iter().enumerate().skip(a.first).rev() {
@@ -151,7 +162,7 @@ impl Table<'_> {
                     Action::Drop {
                         cause: Cause::Exit(s),
                         ..
-                    } => (*closing.get(&s).context("missing close")?, s),
+                    } => (closing(s).context("missing close")?, s),
                     _ => continue,
                 };
                 let date = self.date(row, place)?;
@@ -167,8 +178,8 @@ impl Table<'_> {
             for (&receipt, reference) in &h.shared.references {
                 let Some(loss) = reference.lost else { continue };
                 let site = match loss {
-                    Loss::Close(slot) => match closing.get(&slot) {
-                        Some(&close) => close,
+                    Loss::Close(slot) => match closing(slot) {
+                        Some(close) => close,
                         None if a.first != 0 && receipt < a.first => continue,
                         None => bail!("loss at a missing close"),
                     },
@@ -204,41 +215,57 @@ impl Table<'_> {
                     .or_default()
                     .put(row, receipts)?;
             }
-            let mut ordered = vec![];
-            for &id in &sheet.ordered {
-                let e = &h.shared.ends[id];
-                ordered.push(((sheet.class(id), reason(h, e)), id));
+            for group in sheet
+                .ordered
+                .chunk_by(|&i, &j| sheet.class(i).date == sheet.class(j).date)
+            {
+                let date = sheet.class(group[0]).date;
+                let ordered = group
+                    .iter()
+                    .map(|&id| ((sheet.class(id), reason(h, &h.shared.ends[id])), id))
+                    .collect();
+                batches.entry(date).or_default().push((row, ordered));
             }
-            words.push((row, ordered));
         }
-        for ((class, reason), debts) in align(words)? {
-            let date = class.date;
-            let owner = debts
-                .unanimous(|r, &k| {
-                    let h = self.history(r);
-                    Some(h.shared.loans[&h.shared.ends[k].issue].owner)
-                })
-                .context("different owners at one payment")?;
-            let mut arrows = 0;
-            let mut from = None;
-            for (r, &id) in debts.iter() {
-                let Some(sender) = self.sender(r, id)? else {
-                    continue;
-                };
-                arrows |= r.bit();
-                ensure!(
-                    *from.get_or_insert(sender) == sender,
-                    "different senders of one return"
-                );
+        for (date, words) in batches {
+            for ((_, reason), debts) in align(words)? {
+                let owner = debts
+                    .unanimous(|r, &k| {
+                        let h = self.history(r);
+                        Some(h.shared.loans[&h.shared.ends[k].issue].owner)
+                    })
+                    .context("different owners at one payment")?;
+                let mut arrows = 0;
+                let mut from = None;
+                for (r, &id) in debts.iter() {
+                    let Some(sender) = self.sender(r, id)? else {
+                        continue;
+                    };
+                    arrows |= r.bit();
+                    ensure!(
+                        *from.get_or_insert(sender) == sender,
+                        "different senders of one return"
+                    );
+                }
+                let group = self.payments.ends.entry(date).or_default();
+                for (r, &id) in debts.iter() {
+                    ensure!(
+                        self.payments.placement[r.0]
+                            .insert(id, (date, group.len()))
+                            .is_none(),
+                        "repeated payment"
+                    );
+                }
+                group.push(Expiry {
+                    owner,
+                    debts,
+                    arrows,
+                    from,
+                    reason,
+                });
             }
-            self.payments.ends.entry(date).or_default().push(Expiry {
-                owner,
-                debts,
-                arrows,
-                from,
-                reason,
-            });
         }
+        self.payments.ordered = sheets.into_iter().map(|s| s.ordered).collect();
         Ok(())
     }
 }

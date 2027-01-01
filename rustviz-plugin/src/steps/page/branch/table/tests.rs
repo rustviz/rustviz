@@ -1,6 +1,6 @@
 //! Start with the checked histories, never with a laid-out page.
-//! Re-expand the incidence columns on each row. As a transition
-//! check also compare the obligations to the old per-visit drafts.
+//! Re-expand the incidence columns on each row. Check the
+//! individual drafts against the prescribed parts before joining.
 use super::*;
 use crate::steps::{compiler_test::with_compiler, evidence, read, Record, Trace};
 use stops::Place;
@@ -54,7 +54,7 @@ fn inspect(source: &str, mut look: impl FnMut(&Record, &Table<'_>) + Send) {
             {
                 let t = Table::ordinary(&file, f, paths)
                     .unwrap_or_else(|e| panic!("{source} {} {e:#}", record.name));
-                comparison::check(&file, record, &t, paths, f);
+                comparison::check(&file, record, &t, f);
                 look(record, &t);
             }
         }
@@ -326,4 +326,58 @@ fn a_paid_prefix_does_not_repeat_a_release_or_a_loss() {
         assert!(receipt < first && id >= first);
         assert!(h.shared.references.values().any(|r| r.lost.is_some()));
     })
+}
+
+#[test]
+fn unrelated_earlier_costs_do_not_decide_a_tie_below_the_join() {
+    let mut seen = false;
+    inspect("67/retiring_base", |r, t| {
+        if r.name != "some" {
+            return;
+        }
+        // The four visits send q to a, t, b, t. A debt to t
+        // must wait for both t visits, but that wait belongs
+        // to the preceding position. It cannot put b ahead of t.
+        let payments = t
+            .payments
+            .ends
+            .values()
+            .find(|v| v.len() == 3 && v.iter().all(|e| e.arrows != 0))
+            .expect("three alternative returns");
+        let debts = payments.iter().map(|e| e.debts.ways).collect::<Vec<_>>();
+        assert_eq!(debts, [1, 10, 4]);
+        seen = true;
+    });
+    assert!(seen);
+}
+
+#[test]
+fn a_shortened_return_still_orders_its_neighbours() {
+    use stops::Stop::*;
+    let mut seen = 0;
+    inspect("68/direct_order", |r, t| {
+        if r.name == "pair" {
+            return;
+        }
+        seen += 1;
+        let (&at, ends) = t.payments.ends.first_key_value().unwrap();
+        let support = ends.iter().map(|e| e.debts.ways).collect::<Vec<_>>();
+        // In one row the direct loan precedes the one from b.
+        // In the other, the loan of a to p precedes that same
+        // direct loan. Neither row alone fixes both orders.
+        assert_eq!(support, [2, 3, 1]);
+        assert_eq!(ends[0].owner, ends[1].owner);
+        assert_ne!(ends[1].owner, ends[2].owner);
+        let d = t.packing.returns[&(at, 1)];
+        assert_eq!(t.schedule.carrier[&Payment(at, 1)], Ordinary(d.argument));
+        assert_eq!(d.argument == d.final_input, r.name == "last");
+        let level = t.schedule.at[&d.final_input]
+            .iter()
+            .find(|l| l.anchor == Ordinary(d.final_input))
+            .unwrap();
+        let c = &level.columns[&marks::Port::Binding(ends[1].owner)];
+        assert_eq!(c.restored, 3);
+        assert_eq!(c.dots, if r.name == "last" { 3 } else { 0 });
+    });
+    assert_eq!(seen, 2);
 }

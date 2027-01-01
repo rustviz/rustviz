@@ -175,3 +175,27 @@ fn a_return_arrow_requires_an_address_even_when_the_owner_is_common() {
         }
     }
 }
+
+#[test]
+fn a_direct_payment_does_not_disappear_from_the_shared_order() {
+    let page = draw("68/direct_order");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for line in ["3", "10"] {
+        let transfers = arrows(&d, line);
+        assert_eq!(transfers.len(), 2);
+        for (&m, (name, visits)) in transfers.iter().zip([("a", 2), ("b", 1)]) {
+            assert_eq!(m.attribute("data-rv-to-label"), Some(name));
+            assert_eq!(support(m), visits);
+        }
+        let mut direct = marks(&d, "arrow").filter(|&m| {
+            at(m, line, "a") && m.attribute("data-rv-event") == Some("borrow")
+        });
+        let paid = direct.next().unwrap();
+        assert!(direct.next().is_none());
+        assert_eq!(support(paid), 3);
+        assert_eq!(
+            paid.attribute("data-tooltip-text"),
+            Some("pair borrows a immutably until it returns.")
+        );
+    }
+}

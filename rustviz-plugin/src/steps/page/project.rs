@@ -318,21 +318,22 @@ impl Request {
         };
         b.moments.retain_mut(restrict);
         if let Some(forest) = &mut b.branches {
-            forest.lost.retain(|_, slots| {
-                slots.retain(|&s| !gone[s]);
-                !slots.is_empty()
-            });
-            restrict_points(&mut forest.root, &restrict);
+            restrict_points(&mut forest.root, &restrict, &gone);
         }
     }
 }
 
-fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool) {
+fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool, gone: &[bool]) {
     trail.stages.retain_mut(|stage| match stage {
-        branch::Stage::Point(m, _) => keep(m),
+        branch::Stage::Point(m, _, cuts) => {
+            cuts.retain(|&s| !gone[s]);
+            let kept = keep(m);
+            assert!(kept || cuts.is_empty(), "loss without its obstacle");
+            kept
+        }
         branch::Stage::Split { arms, .. } => {
             for arm in arms {
-                restrict_points(arm, keep);
+                restrict_points(arm, keep, gone);
             }
             true
         }

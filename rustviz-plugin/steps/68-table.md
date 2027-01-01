@@ -1,5 +1,10 @@
 # One picture for all the visits
 
+The [switch to this table](68-picture.md) uses the finished
+[page of 90](90-joined.md). Its statement below records
+the earlier construction. In particular see the switch
+for inline edit dates and the rule for chains of calls.
+
 Take [a common read](66/common_reads.rs). On just one visit
 the read of `n` on line 9 costs `p` its use. Which visits
 get the dot? All of them. Which lose that reference **there**?

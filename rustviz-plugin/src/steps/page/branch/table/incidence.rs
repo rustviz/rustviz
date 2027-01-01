@@ -57,6 +57,31 @@ impl<T> On<T> {
         })
     }
 
+    pub fn into_rows(self) -> impl ExactSizeIterator<Item = (Row, T)> {
+        let mut left = self.ways;
+        self.entries.into_iter().map(move |v| {
+            let row = Row(left.trailing_zeros() as usize);
+            left &= left - 1;
+            (row, v)
+        })
+    }
+
+    // Move out a shared contribution only after checking it
+    // over the whole of its own support.
+    pub fn common(self, expected: Ways) -> Result<T>
+    where
+        T: PartialEq,
+    {
+        ensure!(self.ways == expected, "wrong support for a common part");
+        let mut entries = self.entries.into_iter();
+        let one = entries.next().context("empty contribution")?;
+        ensure!(
+            entries.all(|x| x == one),
+            "different values of a common part"
+        );
+        Ok(one)
+    }
+
     /// A categorical claim needs every crossing. A mark on
     /// just one of them can still carry a categorical claim.
     pub fn supporting(&self, mut holds: impl FnMut(Row, &T) -> bool) -> Ways {

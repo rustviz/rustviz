@@ -23,6 +23,10 @@ pub(super) enum Place {
 
 #[derive(Default)]
 pub(super) struct Stops {
+    pub paid: Vec<BTreeMap<Id, Stop>>,
+    // When an installation might first destroy an old value,
+    // distinguish a move from a never-initialized destination.
+    pub previous: BTreeMap<(Stop, Slot), On<Id>>,
     pub installs: BTreeMap<(Stop, Place), On<Id>>,
     pub drops: BTreeMap<(Stop, Place), On<Id>>,
     pub lost: BTreeMap<(Stop, Slot), On<Vec<Id>>>,
@@ -39,14 +43,6 @@ impl Stops {
         let date = |k| t.date(r, Local::Event(k));
         let mut stop = BTreeMap::new();
         let mut through = BTreeMap::new();
-        let mut closing = BTreeMap::new();
-        for (i, c) in h.closes.iter().enumerate() {
-            if c.cut >= a.first {
-                for &s in &c.slots {
-                    closing.insert(s, Departure(t.date(r, Local::Close(i))?, s));
-                }
-            }
-        }
         for (i, e) in h.events.iter().enumerate().skip(a.first).rev() {
             let at = date(i)?;
             let now = match e.action {
@@ -82,7 +78,7 @@ impl Stops {
                     cause: Cause::Exit(s),
                     ..
                 } => {
-                    let p = closing[&s];
+                    let p = Departure(at, s);
                     self.drops
                         .entry((p, Place::Binding(s)))
                         .or_default()
@@ -126,7 +122,7 @@ impl Stops {
                 continue;
             };
             let p = match x.lost.context("missing obstruction")? {
-                Loss::Close(s) => closing[&s],
+                Loss::Close(s) => Departure(at, s),
                 Loss::Activation(call) => {
                     let issue = x.obstacle().context("missing reservation conflict")?;
                     let slot = h.shared.loans[&issue].owner;
@@ -176,6 +172,26 @@ impl Stops {
         for (key, receipts) in changes {
             self.lost.entry(key).or_default().put(r, receipts)?;
         }
+        let mut earlier = BTreeMap::new();
+        for (k, e) in h.events.iter().enumerate() {
+            match e.action {
+                Enter { slot } => {
+                    earlier.insert(slot, k);
+                }
+                Write { target, .. } => {
+                    if let Some(prior) = earlier.insert(target.slot, k) {
+                        if k >= a.first {
+                            self.previous
+                                .entry((stop[&k], target.slot))
+                                .or_default()
+                                .put(r, prior)?;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.paid.push(stop);
         Ok(())
     }
 

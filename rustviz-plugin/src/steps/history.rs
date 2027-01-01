@@ -78,14 +78,6 @@ pub(super) struct Turn {
 }
 
 impl History {
-    /// Ends at an entrance precede the event at the same cut.
-    pub fn ends_after(&self, event: Id) -> bool {
-        self.shared
-            .ends
-            .binary_search_by_key(&(event, usize::MAX), |e| e.at(&self.turns))
-            .is_ok()
-    }
-
     /// A whole temporary originates at a named use or at the return
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {

@@ -76,16 +76,14 @@ fn ranks(rows: &[Row<'_>]) -> BTreeMap<Issue, usize> {
     ranks
 }
 
-use super::after::At;
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Class<D = At> {
+pub(super) struct Class<D> {
     pub date: D,
     group: usize,
     ordinal: usize,
 }
 
-pub(super) struct Sheet<D = At> {
+pub(super) struct Sheet<D> {
     pub ordered: Vec<Id>,
     classes: BTreeMap<Id, Class<D>>,
 }
@@ -189,10 +187,6 @@ fn sender(e: &history::LoanEnd) -> From {
             _ => From::Owner,
         },
     }
-}
-
-pub(super) fn sheets(paths: &Paths<History>) -> Vec<Sheet> {
-    sheets_for(paths.iter().map(|p| (&p.value, 0)), |_, h, e| At::end(h, e))
 }
 
 impl<D: Copy> Sheet<D> {

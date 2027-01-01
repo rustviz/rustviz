@@ -7,6 +7,10 @@ use position::{Leg, Span};
 #[derive(Default)]
 pub(super) struct Structure {
     pub main: Vec<Date>,
+    // Store departures in reverse declaration order, together
+    // with the inverse for storage, losses and destruction.
+    pub closes: BTreeMap<Date, Vec<Slot>>,
+    pub closing: BTreeMap<Slot, Date>,
     pub forks: BTreeMap<Span, Choice>,
     pub arms: BTreeMap<Leg, Vec<Date>>,
 }
@@ -24,6 +28,21 @@ impl Structure {
         for (date, c) in t.columns.iter().enumerate() {
             let pos = c.position;
             match pos.role {
+                Close(_) => {
+                    let slots = t
+                        .together(date, |_, h, k| {
+                            let Local::Close(i) = k else { return None };
+                            Some(h.closes[i].slots.iter().rev().copied().collect::<Vec<_>>())
+                        })
+                        .context("different departures at one close")?;
+                    for &slot in &slots {
+                        ensure!(
+                            s.closing.insert(slot, date).is_none(),
+                            "ambiguous storage close"
+                        );
+                    }
+                    s.closes.insert(date, slots);
+                }
                 Split(k) => {
                     let n = t
                         .together(date, |_, h, x| {

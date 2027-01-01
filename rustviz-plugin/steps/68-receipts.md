@@ -449,7 +449,7 @@ assignment over the continuations of this end. With one
 first assignment common to the continuations, cite the
 actual token. With differing continuations refer to this
 value. With none, the old last-use wording is valid.
-The [writer](../src/steps/page/branch/after.rs) sweeps later
+The [writer](../src/steps/page/branch/table/consequences.rs) sweeps later
 writes backwards and groups their first sites at the end.
 The [reader](../src/steps/audit/contract/loans.rs) checks
 common prefixes and searches forwards from the boundary on

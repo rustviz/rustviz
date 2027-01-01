@@ -8,7 +8,11 @@ use stops::Stop::{self, *};
 
 #[derive(Default)]
 pub(super) struct Schedule {
+    // In evaluation order, before sharing a level. Removing the
+    // parts absent on a visit gives the local writer its work.
+    pub parts: Vec<Stop>,
     pub at: BTreeMap<Date, Vec<Level>>,
+    pub carrier: BTreeMap<Stop, Stop>,
 }
 
 pub(super) struct Level {
@@ -111,15 +115,6 @@ impl Table<'_> {
     // then pay simultaneous ends, and close in declaration order
     // reversed. The choice of an anchor never changes this order.
     fn groups(&self) -> Result<Vec<(Stop, Stop)>> {
-        let mut close = BTreeMap::new();
-        for (&d, slots) in &self.marks.closes {
-            for &slot in slots {
-                ensure!(
-                    close.insert(slot, Departure(d, slot)).is_none(),
-                    "ambiguous storage close"
-                );
-            }
-        }
         let mut out = vec![];
         for d in 0..self.columns.len() {
             if self.marks.ordinary.contains_key(&d) {
@@ -128,7 +123,14 @@ impl Table<'_> {
             }
             for (n, e) in self.payments.ends.get(&d).into_iter().flatten().enumerate() {
                 let anchor = if let Reason::Storage(slot) = e.reason {
-                    *close.get(&slot).context("storage without departure")?
+                    Departure(
+                        *self
+                            .structure
+                            .closing
+                            .get(&slot)
+                            .context("storage without departure")?,
+                        slot,
+                    )
                 } else if let Some(x) = self.packing.returns.get(&(d, n)) {
                     Ordinary(x.argument)
                 } else if self.packing.stem == Some(d) {
@@ -156,6 +158,7 @@ impl Schedule {
             carrier.len() == groups.len(),
             "two placements for one payment"
         );
+        let parts = groups.iter().map(|&(part, _)| part).collect();
         let mut levels = BTreeMap::new();
         let mut order = vec![];
         // A storage end on a departing name can itself belong
@@ -202,7 +205,11 @@ impl Schedule {
                 .or_default()
                 .restored |= end.debts.ways;
         }
-        let mut schedule = Self::default();
+        let mut schedule = Self {
+            parts,
+            carrier,
+            at: BTreeMap::new(),
+        };
         for p in order {
             let level = levels.remove(&p).context("lost an anchor")?;
             schedule.at.entry(p.at()).or_default().push(level);

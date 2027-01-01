@@ -109,7 +109,7 @@ On line 51 the block closes between deliveries. On line 60 both
 deliveries precede the close. On line 56 the other input to full
 is on the preceding line and still counts.
 
-**Room.** The [writer](../src/steps/page/layout/calls.rs) counts
+**Room.** The [writer](../src/steps/page/branch/table/packing.rs) counts
 incoming arrows and identifies continuations before placement.
 On each drawing row keep the right edge of all space used so far,
 initially the edge of the columns. Each new pair fits to its

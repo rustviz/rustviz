@@ -117,27 +117,20 @@ pub(super) fn offer<'a>(
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
                     bodies.push(drawing::one(r.owner, || {
-                        let mut products = describe::construction::mounts(f, h);
+                        let table = branch::Table::ordinary(file, f, h)?;
                         let mut body = match h.single() {
                             Some(path) => {
-                                let mut b = describe::body(
-                                    file,
-                                    r.owner,
-                                    r.heading,
-                                    f,
-                                    (path, 0),
-                                    &branch::Plan::new(file, f, h),
-                                    products.pop().unwrap(),
-                                );
-                                branch::extensions(file, f, path, &mut b);
+                                let mut b =
+                                    describe::body(file, r.owner, r.heading, f, table.view(0));
+                                table.extensions(file, f, &mut b)?;
                                 if let Some(mut request) = project::Request::new(file, f, &b) {
                                     request.observe(path, &b);
                                     request.apply(&mut b);
                                 }
-                                describe::divide(path, &mut b);
+                                table.divide(&mut b)?;
                                 b
                             }
-                            None => branch::describe(file, r.owner, r.heading, f, h, products),
+                            None => table.paint(file, r.owner, r.heading, f)?,
                         };
                         for gap in body.intervals.iter_mut().flatten() {
                             gap.anchor();

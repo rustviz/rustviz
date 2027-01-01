@@ -515,6 +515,10 @@ Two [arms](rustviz-plugin/steps/68/teams.rs) borrow `red`.
 How many [return arrows](rustviz-plugin/steps/68-releases.md)
 should lead back to it on line 7? Compare `duplicate` in
 [several ends](rustviz-plugin/steps/68/several_ends.rs).
+In [first](rustviz-plugin/steps/68/direct_order.rs), both arms
+go on to the same call. Why are the two arrows back [in this
+order](rustviz-plugin/steps/68-picture.md) even though the
+borrow of `a` for the first argument has no arrow back?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

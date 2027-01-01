@@ -159,17 +159,9 @@ impl Consequences {
                     q.readers.entry((at, slot)).or_default().put(r, demands)?;
                 }
             }
-            let mut closing = BTreeMap::new();
-            for (i, c) in h
-                .closes
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.cut >= a.first)
-            {
-                let at = t.date(r, Local::Close(i))?;
-                for &s in &c.slots {
+            for (&s, &at) in &t.structure.closing {
+                if t.crossing(at) & r.bit() != 0 {
                     q.leaving.entry((at, s)).or_default().put(r, h.exit[s])?;
-                    closing.insert(s, at);
                 }
             }
             let mut writes = h.shared.references.iter().rev().peekable();
@@ -204,7 +196,9 @@ impl Consequences {
                             ..
                         } => later(t.date(r, Local::Event(u.after))?, slot),
                         Holder::Storage { slot, .. } => {
-                            let date = *closing
+                            let date = *t
+                                .structure
+                                .closing
                                 .get(&slot)
                                 .context("no closing name for storage end")?;
                             retired

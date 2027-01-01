@@ -1,12 +1,10 @@
-//! Rebuild visit-local dates from the retained dots. Combining
-//! captions can replace a release fact, but cannot change the order
-//! of two payments on one column of a visit. See 90-joined.md.
+//! Every dot carries the local obligations assigned to it by
+//! the table. Anchor each of them at its measured height.
 use super::*;
 use crate::steps::words::Stretch;
 
 pub(in crate::steps::page) struct Walk {
     columns: Vec<Inside>,
-    pending: Vec<VecDeque<Vec<Fact>>>,
     dates: BTreeMap<Fact, usize>,
 }
 
@@ -32,28 +30,17 @@ impl Walk {
                 inside
             })
             .collect();
-        let mut pending = vec![VecDeque::new(); body.columns.len()];
-        for m in &body.moments {
-            for (i, dot) in m.dots.iter().enumerate() {
-                let mut dates: Vec<_> = dot.dates().collect();
-                if let Some(a) = m.arrow.as_ref().filter(|_| i == 0) {
-                    // A last argument may date the end of a restriction
-                    // on an earlier argument's column.
-                    dates.extend(a.returns.iter().map(|&(_, k)| Fact::Release(k)));
-                }
-                pending[dot.slot].push_back(dates);
-            }
-        }
         Self {
             columns,
-            pending,
             dates: BTreeMap::new(),
         }
     }
 
-    pub(in crate::steps::page) fn measure(&mut self, slot: Slot, y: usize) {
-        for key in self.pending[slot].pop_front().expect("extra payment") {
-            self.dates.insert(key, y);
+    pub(in crate::steps::page) fn measure(&mut self, facts: &[Fact], y: usize) {
+        for &key in facts {
+            if let Some(other) = self.dates.insert(key, y) {
+                assert_eq!(other, y, "one fact at two heights");
+            }
         }
     }
 }
@@ -128,7 +115,6 @@ impl Branches {
                 assert!(self.legs.contains_key(&ways));
                 return vec![];
             };
-            debug_assert!(v.pending[slot].is_empty());
             let mut w = column.word(&v.dates, rows, start, end);
             if let Some(prior) = words
                 .iter_mut()

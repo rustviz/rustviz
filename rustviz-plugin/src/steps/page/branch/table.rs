@@ -10,19 +10,25 @@ use std::collections::{BTreeMap, BTreeSet};
 
 mod consequences;
 mod delivery;
+mod gaps;
 mod incidence;
+mod labels;
 mod marks;
 mod packing;
+mod paint;
 mod payments;
 mod position;
 mod questions;
 mod schedule;
 mod stops;
 mod structure;
+#[cfg(test)]
 mod tests;
+mod view;
 use consequences::Consequences;
 use delivery::Deliveries;
 use incidence::{align, On, Row};
+pub(super) use labels::Labels;
 use marks::Marks;
 use packing::Packing;
 use payments::Payments;
@@ -31,6 +37,7 @@ use questions::Questions;
 use schedule::Schedule;
 use stops::Stops;
 use structure::Structure;
+pub(in crate::steps::page) use view::{Item, View};
 
 /// A leaf of an entry. Prefix receipts are available as witnesses
 /// but incur no new events. Control incidences between pieces are
@@ -49,7 +56,7 @@ struct Cell {
     visits: On<Local>,
 }
 
-pub(super) struct Table<'h> {
+pub(in crate::steps::page) struct Table<'h> {
     arrivals: Vec<Arrival<'h>>,
     columns: Vec<Cell>,
     // A named destruction belongs to the following write or close.
@@ -64,10 +71,22 @@ pub(super) struct Table<'h> {
     structure: Structure,
     stops: Stops,
     schedule: Schedule,
+    labels: Labels,
 }
 
 impl<'h> Table<'h> {
-    pub(super) fn ordinary(file: &File, f: &Function, paths: &'h Paths<History>) -> Result<Self> {
+    pub(in crate::steps::page) fn view(&self, row: usize) -> View<'_> {
+        View {
+            table: self,
+            row: Row(row),
+        }
+    }
+
+    pub(in crate::steps::page) fn ordinary(
+        file: &File,
+        f: &Function,
+        paths: &'h Paths<History>,
+    ) -> Result<Self> {
         let arrivals = paths
             .iter()
             .map(|p| Arrival {
@@ -120,6 +139,7 @@ impl<'h> Table<'h> {
             structure: Structure::default(),
             stops: Stops::default(),
             schedule: Schedule::default(),
+            labels: Labels::default(),
         };
         table.structure = Structure::collect(&table)?;
         table.collect_payments()?;
@@ -130,6 +150,7 @@ impl<'h> Table<'h> {
         table.packing = Packing::select(&table)?;
         table.stops = Stops::collect(&table)?;
         table.schedule = Schedule::collect(&table)?;
+        table.labels = Labels::collect(&table, file, f)?;
         Ok(table)
     }
 

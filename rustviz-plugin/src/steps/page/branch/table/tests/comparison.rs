@@ -1,33 +1,16 @@
-//! Transition check against the individual pre-fold drawings.
+//! Check the individual drafts against the schedule.
 //! The page reader gets none of these computed premises.
-use super::super::super::{describe, Body, Fact, Plan, Port as Old};
+use super::super::super::{describe, Body, Fact, Port as Old};
 use super::*;
 use marks::{Port, Shape};
 use stops::Stop;
 
-pub(super) fn check(
-    file: &File,
-    record: &Record,
-    t: &Table<'_>,
-    paths: &Paths<History>,
-    f: &Function,
-) {
-    let sheets = order::sheets(paths);
-    let plan = Plan::new(file, f, paths);
-    let products = describe::construction::mounts(f, paths);
-    assert_eq!(plan.stem, t.packing.stem.is_some());
-    for ((r, a), builds) in t.rows().zip(products) {
+pub(super) fn check(file: &File, record: &Record, t: &Table<'_>, f: &Function) {
+    let plan = &t.labels;
+    for (r, a) in t.rows() {
         let h = a.history;
-        projection::row(t, r, file, &sheets[r.0]);
-        let b = describe::body(
-            file,
-            record.owner,
-            record.heading,
-            f,
-            (h, r.0),
-            &plan,
-            builds,
-        );
+        projection::row(t, r, file);
+        let b = describe::body(file, record.owner, record.heading, f, t.view(r.0));
         let date = |k| t.date(r, Local::Event(k)).unwrap();
         let mut ports = (0..f.bindings.len())
             .map(|s| (s, Port::Binding(s)))

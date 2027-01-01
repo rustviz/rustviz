@@ -16,6 +16,9 @@ pub(super) struct Packing {
     pub products: BTreeMap<Date, Date>,
     pub chains: BTreeSet<Date>,
     pub returns: BTreeMap<(Date, usize), Direct>,
+    // Multiple visible returns with the same owner and mode
+    // at one position need the line of the issuing borrow.
+    pub identify: BTreeSet<(Date, usize)>,
     pub departures: BTreeMap<Date, Vec<Vec<Slot>>>,
     pub stem: Option<Date>,
 }
@@ -222,6 +225,7 @@ impl Packing {
             }
         }
         for (&date, ends) in &t.payments.ends {
+            let mut groups = BTreeMap::<_, Vec<_>>::new();
             for (rank, end) in ends.iter().enumerate() {
                 if let Some(direct) = t.joined(date, end) {
                     ensure!(
@@ -229,10 +233,27 @@ impl Packing {
                         "direct payment across a choice"
                     );
                     p.returns.insert((date, rank), direct);
+                } else if !matches!(end.reason, payments::Reason::Storage(_)) {
+                    let mode = end
+                        .debts
+                        .unanimous(|r, &id| {
+                            let h = t.history(r);
+                            let Action::Borrow { access, .. } =
+                                h.events[h.shared.ends[id].issue].action
+                            else {
+                                return None;
+                            };
+                            Some(access)
+                        })
+                        .context("different modes on one release")?;
+                    groups.entry((end.owner, mode)).or_default().push(rank);
                 }
             }
+            for ranks in groups.values().filter(|g| g.len() > 1) {
+                p.identify.extend(ranks.iter().map(|&n| (date, n)));
+            }
         }
-        for (&date, departing) in &t.marks.closes {
+        for (&date, departing) in &t.structure.closes {
             let mut tracks = vec![];
             let mut group = vec![];
             let mut paid = false;

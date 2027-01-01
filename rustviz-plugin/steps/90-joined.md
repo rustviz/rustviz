@@ -73,6 +73,10 @@ the numbering of marks. Recheck arrow targets when that work joins.
 
 ## Reading a vertical after a fork
 
+The [operation table](68-picture.md) now carries these
+witnesses on the charged dots themselves. The enumeration
+below describes the correspondence they must realize.
+
 On a visit, number the dots of each retained column from top
 to bottom, including receipts, ends and the final dot. Before
 combining the pictures save the local

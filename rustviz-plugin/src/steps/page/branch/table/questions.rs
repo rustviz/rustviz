@@ -119,18 +119,7 @@ fn keeper(
 impl<'h> Questions<'h> {
     pub fn collect(f: &Function, t: &Table<'h>) -> Result<Self> {
         let mut result = Questions::default();
-        let ends = t
-            .rows()
-            .map(|(_, a)| {
-                a.history
-                    .shared
-                    .ends
-                    .iter()
-                    .enumerate()
-                    .map(|(id, e)| (e.issue, id))
-                    .collect::<BTreeMap<_, _>>()
-            })
-            .collect::<Vec<_>>();
+        let ends = &t.payments.until;
         for (date, c) in t.columns.iter().enumerate() {
             if !matches!(c.position.role, Operation::Question(_)) {
                 continue;
@@ -262,19 +251,32 @@ impl Question<'_> {
     /// Read demands as conjunctions only on equal domains, in
     /// declaration and call order within each access mode.
     pub fn clauses(&self) -> Vec<Clause> {
+        self.on(self.answers.ways)
+    }
+
+    pub fn on(&self, rows: Ways) -> Vec<Clause> {
         let mut indices = BTreeMap::new();
         let mut out = Vec::<Clause>::new();
         for (&Reason { access, by, .. }, reasons) in &self.holders {
-            let i = *indices.entry((access, reasons.ways)).or_insert_with(|| {
+            let support = rows & reasons.ways;
+            if support == 0 {
+                continue;
+            }
+            let i = *indices.entry((access, support)).or_insert_with(|| {
                 let i = out.len();
                 out.push(Clause {
                     access,
-                    support: reasons.ways,
+                    support,
                     names: vec![],
                 });
                 i
             });
-            let strength = reasons.iter().map(|(_, s)| s.need).max().unwrap();
+            let strength = reasons
+                .iter()
+                .filter(|(r, _)| r.bit() & support != 0)
+                .map(|(_, s)| s.need)
+                .max()
+                .unwrap();
             out[i].names.push((by, strength));
         }
         out
