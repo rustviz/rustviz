@@ -1783,6 +1783,11 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "entrances",
+            include_str!("../../rustviz-plugin/steps/68/entrances.rs"),
+            (5, 0, 0),
+        ),
+        (
             "base_ends",
             include_str!("../../rustviz-plugin/steps/70/base_ends.rs"),
             (5, 0, 0),

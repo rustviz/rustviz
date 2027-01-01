@@ -1113,16 +1113,23 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "missing end"));
         }
-        // The two edges of an empty candidate project to
-        // one public entrance. Use issue order just within
-        // that entrance. Preserve the actual edges above.
-        for group in h.shared.ends.chunk_by_mut(|a, b| {
-            matches!(
-                (&a.point, &b.point),
-                (End::Entry { turn: i, .. }, End::Entry { turn: j, .. }) if i == j
-            )
-        }) {
-            group.sort_by_key(|end| end.issue);
+        // An instruction loses a SET of issues. In a switch the
+        // last load and departure can share that transition. An
+        // empty candidate's FalseEdge can split the same departure
+        // in two. The public account puts the load first, then
+        // the entrance, then breaks ties by issue. Apply that order
+        // only within one instruction (including its empty edge).
+        // The evidence above keeps every actual transition.
+        // Both indices are prefix lengths including that instruction.
+        let step = |e: &LoanEnd| match e.point {
+            End::Use(u) => self.points[u.after],
+            End::Entry { turn, .. } => self.visits[turn].first,
+        };
+        if !h.shared.ends.iter().map(step).is_sorted() {
+            return Err(bad(0, "unordered loan ends"));
+        }
+        for group in h.shared.ends.chunk_by_mut(|a, b| step(a) == step(b)) {
+            group.sort_by_key(|e| (e.at(&h.turns), e.issue));
         }
         Ok(())
     }
