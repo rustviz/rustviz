@@ -268,6 +268,7 @@ impl Loans<'_> {
             let mut links = vec![];
             let mut names = BTreeSet::new();
             let mut calls = BTreeSet::new();
+            let mut lifetime = false;
             for (offset, &id) in ids.iter().enumerate() {
                 let end = &h.shared.ends[id];
                 ensure!(
@@ -288,6 +289,11 @@ impl Loans<'_> {
                 for (&receipt, r) in h.shared.references.range(..at) {
                     if let Origin::Issue(head) = r.origin {
                         if h.named_after(receipt, at) && self.keeps(head, end.issue) {
+                            // A lifetime can outlast every value access,
+                            // including at an ignored match subject.
+                            lifetime |= !h.value_last.get(&receipt).is_some_and(|&k| {
+                                k > at && !matches!(h.events[k].action, Action::Inspect { .. })
+                            });
                             names.insert(r.slot);
                         }
                     }
@@ -305,6 +311,7 @@ impl Loans<'_> {
                 Claim::Survives {
                     possible: false,
                     owners: vec![owner],
+                    lifetime,
                     held,
                     waiting: calls.iter().map(|i| c.calls[i].0.clone()).collect(),
                 },

@@ -665,6 +665,7 @@ pub enum Claim {
     Survives {
         possible: bool,
         owners: Vec<Option<String>>,
+        lifetime: bool,
         held: Vec<String>,
         waiting: Vec<String>,
     },
@@ -1244,7 +1245,7 @@ impl Claim {
             }
             OneReturn(call) => format!("{call} has returned. One immutable borrow ends here."),
             SelectedEnd(owner) => format!("The immutable borrow of {owner} ends here on this way."),
-            Survives { possible, owners, held, waiting } => {
+            Survives { possible, owners, lifetime, held, waiting } => {
                 let what=if matches!(owners.as_slice(),[None]){
                     "What it pointed to".to_owned()
                 }else{
@@ -1255,6 +1256,8 @@ impl Claim {
                     else{format!("{what} may stay borrowed for {}.",conjunction(held))}
                 }else if held.is_empty(){
                     format!("{what} stays borrowed.")
+                }else if *lifetime {
+                    format!("{what} stays borrowed for {}.",conjunction(held))
                 }else{
                     let verb=if held.len()==1{"is"}else{"are"};
                     format!("{what} stays borrowed, because {} {verb} still used.",conjunction(held))

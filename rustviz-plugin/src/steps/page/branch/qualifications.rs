@@ -64,6 +64,7 @@ pub(super) fn storage(dot: &mut Dot, i: usize, first: Ways, rest: &[Point<'_>], 
         };
         let Claim::Survives {
             owners,
+            lifetime,
             held,
             waiting,
             ..
@@ -81,9 +82,15 @@ pub(super) fn storage(dot: &mut Dot, i: usize, first: Ways, rest: &[Point<'_>], 
         *same &= group.fact == w.fact;
         *mask |= bit;
         *total += n;
-        let Claim::Survives { owners: roots, .. } = &mut group.claim else {
+        let Claim::Survives {
+            owners: roots,
+            lifetime: only,
+            ..
+        } = &mut group.claim
+        else {
             unreachable!()
         };
+        *only |= lifetime;
         if !roots.contains(&owners[0]) {
             roots.push(owners[0].clone());
         }

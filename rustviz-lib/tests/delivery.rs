@@ -832,6 +832,11 @@ fn accounting(
             assert!(gap(r, "b", 17) && !gap(r, "b", 20) && gap(r, "b", 21));
             assert!(!gap(r, "a", 36) && gap(r, "a", 37));
         }
+        "tail_mention" => {
+            assert!(!gap(r, "a", 9) && gap(r, "a", 10));
+            assert!(!gap(r, "a", 19) && gap(r, "a", 24));
+            assert!(!gap(r, "a", 33) && gap(r, "a", 34));
+        }
         "the_other_arm" => {
             assert!(gap(r, "r", 11) && !gap(r, "r", 12));
             assert!(!gap(r, "r", 14) && !gap(r, "r", 19));
@@ -1721,6 +1726,11 @@ fn moves_and_omissions_reach_the_library() {
         (
             "retiring_base",
             include_str!("../../rustviz-plugin/steps/67/retiring_base.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "tail_mention",
+            include_str!("../../rustviz-plugin/steps/67/tail_mention.rs"),
             (3, 0, 0),
         ),
         (

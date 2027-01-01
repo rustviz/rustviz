@@ -1250,6 +1250,7 @@ impl Reader<'_> {
             Survives {
                 possible,
                 owners,
+                lifetime,
                 held,
                 waiting,
             } => {
@@ -1271,7 +1272,7 @@ impl Reader<'_> {
                     " stays borrowed"
                 })?;
                 if !held.is_empty() {
-                    if *possible {
+                    if *possible || *lifetime {
                         self.take(" for ")?;
                         self.list(held)?;
                     } else {

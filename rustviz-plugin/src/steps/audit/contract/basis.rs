@@ -58,6 +58,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub saved: BTreeSet<Id>,
     pub targets: BTreeMap<Id, Slot>,
     pub(super) last: BTreeMap<Id, Id>,
+    pub(super) value_last: BTreeMap<Id, Id>,
 }
 
 impl<'a> Facts<'a> {
@@ -237,6 +238,7 @@ impl<'a> Basis<'a> {
             loans,
             paths,
             last,
+            value_last,
             exit,
             ..
         } = sources;
@@ -255,6 +257,7 @@ impl<'a> Basis<'a> {
                 held,
                 through_use,
                 last,
+                value_last,
                 indirect: BTreeMap::new(),
                 barriers: BTreeSet::new(),
                 saved: BTreeSet::new(),

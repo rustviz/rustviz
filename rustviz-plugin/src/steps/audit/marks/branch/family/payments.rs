@@ -304,6 +304,7 @@ pub(super) fn survivors(
             owners,
             held,
             waiting,
+            ..
         } = &w.claim
         else {
             bail!("wrong extra claim")
@@ -322,6 +323,7 @@ pub(super) fn survivors(
         let mut sites = Vec::new();
         let mut owners = Vec::new();
         let mut lengths = BTreeSet::new();
+        let mut lifetime = false;
         let mut total = 0;
         let mut support = 0;
         for (bit, n, word) in terms {
@@ -329,9 +331,15 @@ pub(super) fn survivors(
             support |= bit;
             total += n;
             lengths.insert(n);
-            let Claim::Survives { owners: names, .. } = word.claim else {
+            let Claim::Survives {
+                owners: names,
+                lifetime: just_region,
+                ..
+            } = word.claim
+            else {
                 unreachable!()
             };
+            lifetime |= just_region;
             for name in names {
                 if !owners.contains(&name) {
                     owners.push(name);
@@ -351,6 +359,7 @@ pub(super) fn survivors(
         };
         let claim = Claim::Survives {
             owners,
+            lifetime,
             held,
             waiting,
             possible,

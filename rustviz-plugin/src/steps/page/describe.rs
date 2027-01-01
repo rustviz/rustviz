@@ -1145,14 +1145,24 @@ impl Book<'_> {
                 }
             }
         }
+        let mut used = std::collections::BTreeSet::new();
         for e in &h.events[end.after + 1..] {
-            let (Read { receipt, .. }
-            | Borrow { receipt, .. }
-            | Load { receipt, .. }
-            | Store { receipt, .. }
-            | DropThrough { receipt, .. }) = e.action
-            else {
-                continue;
+            // Both a use of the value and a mention of its place
+            // can require the lifetime. Only the former warrants
+            // "is still used" on this visit.
+            let (receipt, value) = match e.action {
+                Read { receipt, .. }
+                | Borrow { receipt, .. }
+                | Load { receipt, .. }
+                | Store { receipt, .. }
+                | DropThrough { receipt, .. } => (receipt, true),
+                Mention {
+                    receipt, former, ..
+                } => match receipt.or(former) {
+                    Some(k) => (k, false),
+                    None => continue,
+                },
+                _ => continue,
             };
             if receipt >= end.after {
                 continue;
@@ -1166,6 +1176,9 @@ impl Book<'_> {
                     .any(|k| issues.binary_search(&k).is_ok())
                 {
                     keep.insert(r.slot);
+                    if value {
+                        used.insert(r.slot);
+                    }
                 }
             }
         }
@@ -1192,6 +1205,7 @@ impl Book<'_> {
         let claim = Claim::Survives {
             possible: false,
             owners: vec![owner],
+            lifetime: used != keep,
             held,
             waiting,
         };
