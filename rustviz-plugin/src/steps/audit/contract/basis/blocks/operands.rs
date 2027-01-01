@@ -248,11 +248,41 @@ impl Scan<'_> {
                     } else {
                         self.expression(arg)?
                     };
-                    if let Some(view) = view {
+                    if let Some(View::PromotedText { site, .. }) = view {
+                        ensure!(
+                            arg.ty == Kind::STR
+                                && matches!(arg.form, Form::Literal(s) if site.start<=s.start && s.end<=site.end)
+                                && input == Input::Constant,
+                            "wrong promoted text"
+                        );
+                    } else if let Some(view) = view {
                         let Input::From(id) = input else {
                             bail!("constant view")
                         };
                         match view {
+                            View::PromotedText { .. } => bail!("promotion delivered by name"),
+                            View::SavedPointer => {
+                                ensure!(
+                                    arg.ty.is_reference()
+                                        && matches!(
+                                            self.basis.events[id].action,
+                                            Borrow { .. }
+                                                | Lend { .. }
+                                                | Read {
+                                                    mode: Mode::Share | Mode::Copy,
+                                                    ..
+                                                }
+                                        ),
+                                    "missing inner pointer"
+                                );
+                            }
+                            View::Pointer => {
+                                ensure!(
+                                    matches!(self.basis.events[id].action, Borrow {source, access, .. }
+                                    if access.direct_shared() && arg.ty.is_reference() && arg.ty==self.basis.f.bindings[source.slot].ty),
+                                    "wrong pointer at argument"
+                                );
+                            }
                             View::MutableSlice => {
                                 ensure!(
                                     matches!(self.basis.events[id].action, Borrow { access, .. } | Lend { access, .. }

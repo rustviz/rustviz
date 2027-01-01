@@ -226,7 +226,10 @@ impl Basis<'_> {
                     ensure!(!tuple || cursor == 0, "missing lifetime position");
                 }
                 Call {
-                    args, parameters, ..
+                    args,
+                    parameters,
+                    views,
+                    ..
                 } => {
                     if !parameters.is_empty() {
                         ensure!(parameters.len() == args.len() + 1, "formal count");
@@ -252,6 +255,15 @@ impl Basis<'_> {
                         let Some(row) = parameters.get(index) else {
                             continue;
                         };
+                        let offset = usize::from(matches!(
+                            views.get(&index),
+                            Some(history::View::SavedPointer)
+                        ));
+                        ensure!(
+                            offset == 0 || row.first() == Some(&0),
+                            "saved pointer needs an independent lifetime"
+                        );
+                        let row = &row[offset..];
                         ensure!(row.len() == shapes[k].width(), "argument lifetime count");
                         for (n, &p) in row.iter().enumerate() {
                             if p != 0 {

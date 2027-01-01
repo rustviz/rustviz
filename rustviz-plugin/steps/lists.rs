@@ -784,30 +784,37 @@ fn lending_the_contents_still_borrows_the_original_owner() {
         assert!(xml.contains(line), "{line}");
     }
     assert!(!xml.contains("sort reserves"));
-    let doc = roxmltree::Document::parse(&xml).unwrap();
-    for (text, width, dash, count) in [
-        ("last is copied into +.", "2", None, 1),
-        ("title is copied into push_str.", "2", None, 1),
-        ("books is copied into starts_with.", "2", None, 2),
-        (
-            "push_str immutably reborrows what b points to until it returns.",
-            "2",
-            Some("5 3"),
-            1,
-        ),
-        (
-            "sort mutably reborrows what pages points to until it returns.",
-            "4",
-            Some("5 3"),
-            1,
-        ),
-        (
-            "push_str borrows last immutably until it returns.",
-            "2",
-            Some("5 3"),
-            1,
-        ),
-    ] {
+    check_arrows(
+        &xml,
+        &[
+            ("last is copied into +.", "2", None, 1),
+            ("title is copied into push_str.", "2", None, 1),
+            ("books is copied into starts_with.", "2", None, 2),
+            (
+                "push_str immutably reborrows what b points to until it returns.",
+                "2",
+                Some("5 3"),
+                1,
+            ),
+            (
+                "sort mutably reborrows what pages points to until it returns.",
+                "4",
+                Some("5 3"),
+                1,
+            ),
+            (
+                "push_str borrows last immutably until it returns.",
+                "2",
+                Some("5 3"),
+                1,
+            ),
+        ],
+    );
+}
+
+fn check_arrows(xml: &str, checks: &[(&str, &str, Option<&str>, usize)]) {
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    for &(text, width, dash, count) in checks {
         let arrows = doc.descendants().filter(|n| {
             n.attribute("data-rv-kind") == Some("arrow")
                 && n.attribute("data-tooltip-text") == Some(text)
@@ -822,4 +829,64 @@ fn lending_the_contents_still_borrows_the_original_owner() {
             assert_eq!(line.attribute("stroke-dasharray"), dash, "{text}");
         }
     }
+}
+
+#[test]
+fn comparing_pointers_preserves_both_the_pointer_and_its_older_borrow() {
+    let rows = inside("20/comparing_titles");
+    let named = history(&rows, "compare_titles");
+    assert_eq!(
+        named["events"][11]["views"],
+        json!({"0":"Pointer","1":"Pointer"})
+    );
+    for (n, earlier) in [(8, 2), (9, 5)] {
+        assert_eq!(
+            named["shared"]["arguments"][n.to_string()],
+            json!({"issue":n,"through":earlier,"call":11})
+        );
+    }
+    let returned = history(&rows, "returned");
+    assert_eq!(
+        returned["events"][11]["views"],
+        json!({"0":"Pointer","1":"SavedPointer"})
+    );
+    assert_eq!(returned["events"][9]["mode"], "Share");
+    assert_eq!(
+        returned["shared"]["arguments"]["9"],
+        json!({"issue":5,"call":11})
+    );
+    let title = history(&rows, "yellow_cover");
+    assert_eq!(
+        title["events"][3]["views"]["1"]["PromotedText"]["text"],
+        "Yellow"
+    );
+    assert_eq!(title["events"][3]["args"][1], "Constant");
+    let mutable = history(&rows, "compare_mut_names");
+    assert_eq!(
+        mutable["shared"]["writable"],
+        json!({"15":[{"root":0,"since":0}],"18":[{"root":1,"since":1}]})
+    );
+    let more = inside("20/finding_titles");
+    let ends = history(&more, "later")["shared"]["ends"]
+        .as_array()
+        .unwrap();
+    for (loan, after) in [(2, 16), (5, 10)] {
+        assert_eq!(
+            ends.iter().find(|x| x["issue"] == loan).unwrap()["after"],
+            after
+        );
+    }
+    let both = history(&more, "two_mutable_addresses");
+    assert!(both["shared"].get("writable").is_none());
+    assert_eq!(both["shared"]["ends"].as_array().unwrap().len(), 2);
+
+    let xml = panel("20/comparing_titles");
+    check_arrows(&xml,&[
+        ("== borrows other immutably until it returns.","2",Some("5 3"),1),
+        ("== borrows r immutably until it returns.","2",Some("5 3"),2),
+        ("other is copied into <.","2",None,1),
+        (">= receives an immutable reference. What last points to is borrowed mutably until >= returns.","4",Some("5 3"),1),
+    ]);
+    assert!(panel("20/finding_titles")
+        .contains("== receives an immutable reference. b is borrowed mutably until == returns."));
 }

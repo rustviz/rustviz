@@ -8,6 +8,7 @@ mod contents;
 mod enclosed;
 mod format;
 mod invalidations;
+mod pointers;
 mod relations;
 mod views;
 
@@ -40,6 +41,9 @@ pub(super) struct Evidence {
     /// A temporary has a real issue but no named slot.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     temporaries: BTreeMap<Id, Witness>,
+    /// Address of the private pointer itself, keyed by that local.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pointer_slots: BTreeMap<usize, Witness>,
     /// Each borrow of *scratch is a loan in its own right.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     forwarded: BTreeMap<Id, Vec<Witness>>,
@@ -62,6 +66,7 @@ impl Evidence {
     pub(super) fn empty(&self) -> bool {
         self.issues.is_empty()
             && self.temporaries.is_empty()
+            && self.pointer_slots.is_empty()
             && self.activations.is_empty()
             && self.forwarded.is_empty()
             && self.flows.is_empty()
@@ -207,6 +212,7 @@ struct Walk<'a, 'tcx> {
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
     views: &'a crate::steps::lowered::views::Program,
+    addresses: &'a crate::steps::lowered::pointers::Program,
     packed: Vec<format::Held>,
     path: &'a [Location],
     points: &'a [usize],
@@ -255,6 +261,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         outline: &m.outline,
         formats: &m.program.formats,
         views: &m.program.temporaries.views,
+        addresses: &m.program.temporaries.addresses,
         packed: vec![],
         path: &m.path,
         points: &m.points,
@@ -398,6 +405,25 @@ impl<'tcx> Walk<'_, 'tcx> {
             {
                 if !access.direct_shared() {
                     return Err(bad(i, "private format borrow"));
+                }
+            } else if let Some(&slot) = self.addresses.saved.get(&loc) {
+                if !access.direct_shared()
+                    || place.as_local() != Some(slot)
+                    || self.outline.named(slot).is_some()
+                    || !self.events(i).is_empty()
+                    || self
+                        .evidence
+                        .pointer_slots
+                        .insert(
+                            slot.index(),
+                            Witness {
+                                index,
+                                reserve: position(loc),
+                            },
+                        )
+                        .is_some()
+                {
+                    return Err(bad(i, "private pointer address"));
                 }
             } else if !access.through && self.outline.named(place.local).is_none() {
                 let k = self.events(i).find(|&k|
@@ -719,6 +745,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                         )
                     }
                 }
+                Rvalue::Ref(_, _, p) if self.addresses.saved.contains_key(&loc) => {
+                    let (index, region, None) = self.reserve(h, i, &issues)? else {
+                        return Err(bad(i, "public outer address"));
+                    };
+                    let inner = self
+                        .carriers
+                        .get(&p.local)
+                        .ok_or(bad(i, "unsupplied pointer"))?;
+                    trail.push(index);
+                    (None, region, None, inner.operand)
+                }
                 Rvalue::Ref(_, _, p) => {
                     let owner = self.outline.named(p.as_local().ok_or(Error::Operand)?);
                     let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
@@ -737,7 +774,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let ty::ReVar(v) = r.kind() else {
                         return Err(bad(i, "literal region"));
                     };
-                    if !t.is_str() {
+                    if !t.is_str() && !self.addresses.promotions.contains(&loc) {
                         return Err(bad(i, "literal type"));
                     }
                     (Some(Origin::Literal), v.as_usize(), None, None)
@@ -817,7 +854,12 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
-        if map.len() != self.issued.len() + hidden + forwarded + self.evidence.temporaries.len()
+        if map.len()
+            != self.issued.len()
+                + hidden
+                + forwarded
+                + self.evidence.temporaries.len()
+                + self.evidence.pointer_slots.len()
             || issues.len() != map.len()
             || self.evidence.issues.len() != self.issued.len()
             || h.shared.loans.len() != self.issued.len()

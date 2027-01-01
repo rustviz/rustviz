@@ -8,6 +8,7 @@ use mir::{visit::Visitor, Local, Location};
 #[derive(Default)]
 pub(in crate::steps) struct Program {
     pub views: super::views::Program,
+    pub addresses: super::pointers::Program,
     pub borrows: BTreeMap<Location, (Location, Site)>,
     pub ends: BTreeMap<Location, (Local, Site)>,
     pub pointers: BTreeSet<Local>,
@@ -15,7 +16,7 @@ pub(in crate::steps) struct Program {
 }
 
 #[derive(Default)]
-struct Occurrences(BTreeMap<Local, Vec<Location>>);
+pub(super) struct Occurrences(pub(super) BTreeMap<Local, Vec<Location>>);
 impl<'tcx> Visitor<'tcx> for Occurrences {
     fn visit_local(&mut self, l: Local, _: mir::visit::PlaceContext, at: Location) {
         self.0.entry(l).or_default().push(at);
@@ -26,11 +27,12 @@ impl Program {
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
-        b: &Body<'tcx>,
+        facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
         path: &[Location],
         forms: &mut Formats,
         vectors: &Vectors,
     ) -> Check<Self> {
+        let b = &facts.body;
         let mut out = Self::default();
         let stmt = |l: Location| {
             b[l.block]
@@ -47,7 +49,10 @@ impl Program {
             let Rvalue::Ref(_, _, p) = pair.1 else {
                 continue;
             };
-            if p.as_local().is_some_and(private) && !forms.steps.contains_key(&loc) {
+            if p.as_local().is_some_and(private)
+                && !forms.steps.contains_key(&loc)
+                && !b.local_decls[p.local].ty.is_ref()
+            {
                 let at = b.source_info(loc).span;
                 let pointer = pair.0.as_local().ok_or((Projection, at))?;
                 if !private(pointer) || !out.pointers.insert(pointer) {
@@ -56,7 +61,12 @@ impl Program {
                 loans.push((loc, p.local, pointer));
             }
         }
-        if loans.is_empty()
+        let nested = b
+            .local_decls
+            .iter_enumerated()
+            .any(|(l, d)| super::pointers::nested(d.ty) && !forms.private.contains_key(&l));
+        if !nested
+            && loans.is_empty()
             && !path.iter().any(|&l| {
                 b.terminator_loc(l.block) == l
                     && matches!(
@@ -82,6 +92,17 @@ impl Program {
         }
         out.views = super::views::Program::read(tcx, b, path, &uses.0)?;
         out.support.extend(&out.views.storage);
+        if nested {
+            out.addresses = super::pointers::Program::read(
+                tcx,
+                file,
+                facts,
+                path,
+                forms,
+                &uses.0,
+                &mut out.views.arguments,
+            )?;
+        }
         let mut owners = BTreeSet::new();
         for (address, owner, pointer) in loans {
             let at = b.source_info(address).span;

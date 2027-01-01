@@ -208,6 +208,42 @@ impl<'tcx> Walk<'_, 'tcx> {
                     local: p.local.index(),
                     region,
                 });
+                // A private pointer slot has its own shared issue.
+                // The visible input is the value stored in the slot.
+                let base = self.addresses.locals.get(&p.local).copied().flatten();
+                let c = if let Some(slot) = base.filter(|l| self.outline.named(*l).is_none()) {
+                    let w = self
+                        .evidence
+                        .pointer_slots
+                        .get(&slot.index())
+                        .ok_or(bad(i, "missing outer address"))?;
+                    let pointer = self
+                        .carriers
+                        .get(&slot)
+                        .ok_or(bad(i, "missing private pointer"))?;
+                    let start = pointer.last.ok_or(bad(i, "unused private pointer"))?;
+                    if c.trail.as_slice() != [w.index]
+                        || position(self.path[start]) != w.reserve
+                        || c.origin.is_some()
+                        || pointer.operand != c.operand
+                        || c.first <= start
+                    {
+                        return Err(bad(i, "different saved pointer"));
+                    }
+                    if let Input::From(operand) = *input {
+                        self.packed.extend(pointer.trail.iter().map(|&index| {
+                            super::format::Held {
+                                start,
+                                until: i,
+                                index,
+                                by: Some(Holder::Argument { operand, call }),
+                            }
+                        }));
+                    }
+                    pointer
+                } else {
+                    c
+                };
                 if *input == Input::Constant && c.origin == Some(Origin::Literal) {
                     continue;
                 }
@@ -257,6 +293,30 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let Some(Origin::Issue(issue)) = c.origin else {
                     continue;
                 };
+                let mut through = None;
+                if let Some(base) = base.filter(|l| self.outline.named(*l).is_some()) {
+                    let loan = h.shared.loans.get(&issue).ok_or(bad(i, "pointer loan"))?;
+                    let pointer = self.carriers.get(&base).ok_or(bad(i, "pointer source"))?;
+                    let start = self.points[operand] - 1;
+                    if self.outline.named(base) != Some(loan.owner)
+                        || pointer.receipt != Some(loan.receipt)
+                        || !pointer.live(start)
+                    {
+                        return Err(bad(start, "pointer receipt"));
+                    }
+                    if let Some(Origin::Issue(inner)) = pointer.origin {
+                        through = Some(inner);
+                        self.packed.extend(pointer.trail.iter().map(|&index| {
+                            super::format::Held {
+                                start,
+                                until: i,
+                                index,
+                                by: Some(Holder::Argument { operand, call }),
+                            }
+                        }));
+                        self.last_operand.record(call, operand, &pointer.trail);
+                    }
+                }
                 if self
                     .saved
                     .insert(p.local, Holder::Argument { operand, call })
@@ -268,7 +328,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             Waiting {
                                 issue,
                                 call,
-                                through: None,
+                                through,
                             },
                         )
                         .is_some()

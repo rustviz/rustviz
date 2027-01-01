@@ -2,6 +2,7 @@
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
 mod borrowing;
+pub(super) mod pointers;
 pub(super) mod temporaries;
 pub(super) mod views;
 pub(super) use borrowing::access;
@@ -317,6 +318,9 @@ fn interface<'tcx>(
         // A slice pointer has no public local. For every such
         // argument the storage scan requires a whole Vec supplier.
         match *input.kind() {
+            ty::Ref(_, t, m) if method && !m.is_mut() && t.is_ref() => {
+                classify(tcx, file, t, at)?;
+            }
             ty::Ref(_, t, _) if method && t.is_slice() => {
                 let ty::Slice(item) = *t.kind() else {
                     return Err((Type, at));
@@ -689,8 +693,12 @@ fn instructions<'tcx>(
             {
                 continue;
             }
-            let temporary =
-                temps.borrows.contains_key(&loc) || temps.views.reborrows.contains(&loc);
+            if temps.addresses.promotions.contains(&loc) {
+                continue;
+            }
+            let temporary = temps.borrows.contains_key(&loc)
+                || temps.views.reborrows.contains(&loc)
+                || temps.addresses.definitions.contains(&loc);
             if !temporary {
                 statement(tcx, file, b, s, cleanup)?;
             }
@@ -824,7 +832,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
 
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
-    let (formats, temporaries) = Formats::read(tcx, file, b, &normal, &mut bangs, &vectors)?;
+    let (formats, temporaries) = Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
@@ -908,7 +916,22 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         // use a projection of an overflow pair.
         if named || !d.ty.is_never() {
             let source = temporaries.views.private.get(&l).copied().unwrap_or(l);
-            let kind = classify(tcx, file, b.local_decls[source].ty, at)?;
+            let kind = if temporaries.addresses.locals.contains_key(&l) {
+                // Only the outer shared pointer is transferred. Its
+                // independent check also validates the inner type.
+                let ty::Ref(_, inner, m) = *d.ty.kind() else {
+                    return Err((Type, at));
+                };
+                if named || m.is_mut() || !inner.is_ref() {
+                    return Err((Type, at));
+                }
+                let (Kind::Shared(g) | Kind::Mutable(g)) = classify(tcx, file, inner, at)? else {
+                    return Err((Type, at));
+                };
+                Kind::Shared(g)
+            } else {
+                classify(tcx, file, b.local_decls[source].ty, at)?
+            };
             // A classification cannot excuse itself from these checks.
             // Ask for every public declaration, including scalar, tuple,
             // reference, return and scratch types.

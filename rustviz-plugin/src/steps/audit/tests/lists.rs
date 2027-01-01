@@ -355,3 +355,81 @@ fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
         );
     });
 }
+
+#[test]
+fn a_comparison_borrows_the_right_slot_and_uses_the_written_constant() {
+    use crate::steps::written;
+    with_compiler("20/comparing_titles", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        let original = draw().timeline_panel;
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (before, after) in [
+            (
+                "== borrows other immutably until it returns.",
+                "other is copied into ==.",
+            ),
+            (
+                "other is copied into &lt;.",
+                "&lt; borrows other immutably until it returns.",
+            ),
+            (
+                "== has returned, so this immutable borrow of a ends here.",
+                "== has returned, so this immutable borrow of first ends here.",
+            ),
+            (
+                "What last points to is borrowed mutably until",
+                "last is borrowed mutably until",
+            ),
+        ] {
+            let mut changed = draw();
+            assert!(changed.timeline_panel.contains(before), "{before}");
+            changed.timeline_panel = changed.timeline_panel.replace(before, after);
+            Document::parse(&changed.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, changed).is_err(), "{after}");
+        }
+
+        // No ink is owed for the literal, so agreement on the ink
+        // cannot distinguish two different promoted strings.
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "yellow_cover")
+            .unwrap();
+        let wrong = |views: &mut history::Views| {
+            let Some(history::View::PromotedText { text, .. }) = views.get_mut(&1) else {
+                panic!()
+            };
+            assert_eq!(text, "Yellow");
+            *text = "Purple".into();
+        };
+        let tail = r.written.as_mut().ok().unwrap().body.tail.as_mut().unwrap();
+        let written::Form::Call { views, .. } = &mut tail.form else {
+            panic!()
+        };
+        wrong(views);
+        for h in [
+            r.values.as_mut().unwrap().as_mut().unwrap().single_mut(),
+            &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed,
+        ] {
+            let Action::Call { views, .. } = &mut h.events[3].action else {
+                panic!()
+            };
+            wrong(views);
+        }
+        let changed = page::render(&file, &records);
+        assert_eq!(original, changed.timeline_panel);
+        let err = publish(tcx, &file, &records, changed).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong call conversion"),
+            "{err:#}"
+        );
+    });
+}

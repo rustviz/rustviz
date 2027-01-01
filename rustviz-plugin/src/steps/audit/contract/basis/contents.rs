@@ -10,6 +10,7 @@ pub(super) struct Objects {
     pub writable: BTreeMap<Id, Vec<Contents>>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     pub targets: BTreeMap<Id, Slot>,
+    pub weakened: BTreeSet<Id>,
 }
 
 impl Sources {
@@ -47,6 +48,7 @@ impl Basis<'_> {
         let mut latest = vec![None; f.bindings.len()];
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
+        let mut weakened = BTreeSet::new();
         let mut indirect = BTreeMap::new();
         // The object named beside a reference and the one reached
         // through it in a later operation must be the same.
@@ -166,23 +168,30 @@ impl Basis<'_> {
                         latest[*slot] = None
                     }
                 }
-                Call { args, .. } => {
+                Call { args, views, .. } => {
                     let mut grants = Vec::new();
-                    for input in args {
+                    for (n, input) in args.iter().enumerate() {
                         let Input::From(k) = *input else { continue };
+                        if let Borrow { access, .. } | Lend { access, .. } = self.events[k].action {
+                            let last = forwarded
+                                .get(&k)
+                                .and_then(|s| s.last())
+                                .map_or(access.kind, |s| s.kind);
+                            if last == BorrowKind::Shared
+                                || matches!(views.get(&n), Some(history::View::SavedPointer))
+                            {
+                                if access.kind == BorrowKind::Mutable {
+                                    weakened.insert(k);
+                                }
+                                continue;
+                            }
+                        }
                         let root = match self.events[k].action {
                             Borrow {
                                 source,
                                 receipt,
                                 access,
                             } => {
-                                let kind = forwarded
-                                    .get(&k)
-                                    .and_then(|v| v.last())
-                                    .map_or(access.kind, |step| step.kind);
-                                if kind == BorrowKind::Shared {
-                                    continue;
-                                }
                                 if access.through {
                                     address(receipt)?
                                 } else {
@@ -219,6 +228,7 @@ impl Basis<'_> {
         Ok(Objects {
             contents,
             writable,
+            weakened,
             indirect,
             targets,
         })

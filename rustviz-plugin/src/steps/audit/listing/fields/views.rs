@@ -1,6 +1,7 @@
 //! Recover a conversion at its argument by walking forward from
 //! the unadjusted HIR type. No order or position comes from the
 //! instructions which deliver the pointer.
+mod pointers;
 use super::*;
 use history::View;
 use rustc_middle::ty::adjustment::{
@@ -13,6 +14,8 @@ pub(super) fn check<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     e: &hir::Expr<'tcx>,
     call: &Action,
+    h: &history::History,
+    locate: &impl Fn(Span) -> Option<Site>,
 ) -> Result<()> {
     let Action::Call {
         args,
@@ -37,6 +40,13 @@ pub(super) fn check<'tcx>(
     let mut actual = BTreeMap::new();
     for (i, expr) in inputs.into_iter().enumerate() {
         let steps = types.expr_adjustments(expr);
+        if let ty::Ref(_, pointer, mir_mutability) = *types.expr_ty_adjusted(expr).kind() {
+            if pointer.is_ref() && !mir_mutability.is_mut() {
+                let view = pointers::check(types, expr, &args[i], pointer, h, locate)?;
+                actual.insert(i, view);
+                continue;
+            }
+        }
         if !steps
             .iter()
             .any(|s| matches!(s.kind, Adjust::Deref(DerefAdjustKind::Overloaded(_))))

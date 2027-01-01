@@ -183,3 +183,28 @@ fn add_surname(mut first: String, last: String) {
 fn make_label(first: String, last: &String) -> String {
     first + last
 }
+
+fn same_book(a: &String, b: &String) -> bool {
+    a == b
+}
+
+fn compare_references(a: String, b: String) {
+    let first = &a;
+    let other = &b;
+    let same = first == other;
+    let titles = vec![a, b];
+}
+
+fn blue_cover(title: String) {
+    let blue = title == "Blue";
+    let books = vec![title];
+}
+
+fn earlier_title(a: String, b: String) {
+    let first = &a;
+    let other = &b;
+    let before = first < other;
+    let book = b;
+    println!("{first}");
+    let next = a;
+}

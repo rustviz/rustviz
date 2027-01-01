@@ -5,6 +5,7 @@ mod construction;
 mod format;
 mod operators;
 mod parameters;
+mod pointers;
 mod vector;
 mod views;
 

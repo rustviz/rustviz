@@ -41,13 +41,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err(err);
         }
         let mut views = Views::new();
-        let first = self.receiver(left, params[0].expect_ty())?;
+        let first = if comparison {
+            self.compared(left, params[0].expect_ty(), 0, &mut views)?
+        } else {
+            self.receiver(left, params[0].expect_ty())?
+        };
         let second = if comparison {
-            let arg = self.receiver(right, params[1].expect_ty())?;
-            if !matches!(first.ty, Kind::Shared(_)) || !matches!(arg.ty, Kind::Shared(_)) {
-                return Err(err);
-            }
-            arg
+            self.compared(right, params[1].expect_ty(), 1, &mut views)?
         } else {
             self.argument(right, 1, &mut views)?
         };

@@ -513,7 +513,7 @@ impl Contract {
                         access,
                         readers: None,
                         separate_end: false,
-                        weakened: false,
+                        weakened: h.weakened.contains(&id),
                         joined: false,
                         still: None,
                     }
@@ -582,9 +582,7 @@ impl Contract {
                         Claim::CallBorrow {
                             readers: None,
                             separate_end,
-                            weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
-                                steps.iter().any(|s| s.kind == BorrowKind::Shared)
-                            }),
+                            weakened: h.weakened.contains(&id),
                             access,
                             joined: false,
                             still: None,

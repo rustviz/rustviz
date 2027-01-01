@@ -67,6 +67,7 @@ impl Flow {
         values: &[Value],
         inputs: &[Input],
         rows: &[Vec<usize>],
+        views: &Views,
         result: &Value,
     ) -> Check<()> {
         if rows.is_empty() {
@@ -81,6 +82,11 @@ impl Flow {
                 None => result,
                 Some(Input::From(k)) => &values[*k],
                 _ => continue,
+            };
+            let row = if matches!(views.get(&n), Some(View::SavedPointer)) {
+                row.strip_prefix(&[0]).ok_or(Error::Carrier)?
+            } else {
+                row
             };
             if value.cells.len() != row.len() {
                 return Err(Error::Carrier);
@@ -271,12 +277,13 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
             }
             Call {
                 parameters,
+                views,
                 args,
                 result,
                 ..
             } => {
                 value = flow.value(result);
-                flow.connect(&values, args, parameters, &value)?;
+                flow.connect(&values, args, parameters, views, &value)?;
                 for arg in args {
                     if let Input::From(k) = *arg {
                         consumers.insert(

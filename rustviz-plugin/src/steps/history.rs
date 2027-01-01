@@ -21,7 +21,20 @@ pub(super) struct History {
     pub exit: Vec<State>,
 }
 
+impl Action {
+    // An immutable address of a freshly reborrowed mutable pointer
+    // keeps the exclusive loan, but does not grant a write.
+    pub fn saved_pointer(&self, operand: Id) -> bool {
+        matches!(self, Self::Call{args,views,..} if views.iter().any(|(index,v)|
+            *v==View::SavedPointer && args.get(*index)==Some(&Input::From(operand))))
+    }
+}
+
 impl History {
+    pub fn shared_input(&self, call: Id, operand: Id) -> bool {
+        self.shared.weakens(operand) || self.events[call].action.saved_pointer(operand)
+    }
+
     /// A whole temporary originates at a named use or at the return
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
@@ -84,8 +97,17 @@ pub(super) enum Operator {
 
 /// A view is consumed by one argument. Its address still names the
 /// supplier before the standard Deref or DerefMut conversion.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum View {
+    /// The callee borrows the variable holding this pointer.
+    Pointer,
+    /// An address of the fresh pointer supplied by this argument.
+    SavedPointer,
+    PromotedText {
+        site: Site,
+        text: String,
+        reborrow: bool,
+    },
     Text,
     Slice,
     MutableSlice,
@@ -537,7 +559,7 @@ pub(super) struct LoanEnd {
 pub(super) struct Waiting {
     pub issue: Id,
     pub call: Id,
-    /// Taking the address of r for formatting can also require
+    /// Taking the address of r for an argument can also require
     /// the existing loan behind the reference in r.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Id>,

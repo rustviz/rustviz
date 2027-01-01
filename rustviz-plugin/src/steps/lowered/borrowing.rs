@@ -70,7 +70,10 @@ pub(super) fn check<'tcx>(
         if !same(tcx, inner, target) || (mutable.is_mut() && !pointer.is_mut()) {
             return Err((Projection, at));
         }
-    } else if !(named || temporary) || decl.ty.is_ref() || !same(tcx, target, decl.ty) {
+    } else if !(named || temporary)
+        || decl.ty.is_ref() && (!temporary || mutable.is_mut())
+        || !same(tcx, target, decl.ty)
+    {
         return Err((UnsupportedValue, at));
     }
     let address = receivers

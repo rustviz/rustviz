@@ -336,7 +336,7 @@ impl Basis<'_> {
             }
         }
         for (call, e) in self.events.iter().enumerate() {
-            let Call { args, format, .. } = &e.action else {
+            let Call { args, .. } = &e.action else {
                 continue;
             };
             for arg in args {
@@ -357,10 +357,12 @@ impl Basis<'_> {
                     Some(Origin::Issue(i)) => Some(i),
                     _ => None,
                 };
-                // Only formatting takes the address of a slot and
-                // needs the pointer in it on a second, distinct path.
+                // A loan of the slot and the loan carried by the
+                // pointer in it have separate paths to this call.
                 let (issue, through) = if address {
-                    (operand, format.as_ref().and(inner))
+                    let slot_address =
+                        matches!(self.events[operand].action, Borrow{access,..} if !access.through);
+                    (operand, inner.filter(|_| slot_address))
                 } else if let Some(head) = inner {
                     (head, None)
                 } else {

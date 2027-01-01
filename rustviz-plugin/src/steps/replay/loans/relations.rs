@@ -145,9 +145,23 @@ pub(super) fn origins<'tcx>(
     if actual != regions.locals {
         return Err(bad(0, "use lifetime inventory"));
     }
+    let inner = super::pointers::transfers(w, tcx, raw)?;
+    for (&l, &r) in &inner {
+        let expected = w.addresses.locals[&l]
+            .and_then(|source| w.carriers.get(&source))
+            .into_iter()
+            .flat_map(|pointer| pointer.trail.iter().copied())
+            .collect::<BTreeSet<_>>();
+        if !actual.contains(&(l, r)) || reach[component(r)?.as_usize()] != expected {
+            return Err(bad(w.carriers[&l].first - 1, "inner address loans"));
+        }
+    }
     let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
     for (l, r) in actual {
-        if w.formats.private.contains_key(&l) || w.carriers.get(&l).is_some_and(|c| c.region == r) {
+        if inner.get(&l) == Some(&r)
+            || w.formats.private.contains_key(&l)
+            || w.carriers.get(&l).is_some_and(|c| c.region == r)
+        {
             continue;
         }
         let issues = &reach[component(r)?.as_usize()];

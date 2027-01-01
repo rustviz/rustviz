@@ -286,7 +286,7 @@ impl Book<'_> {
                     }
                     Holder::Argument { operand, call } => {
                         if access.kind == BorrowKind::Mutable
-                            && (operand != d.issue || h.shared.weakens(operand))
+                            && (operand != d.issue || h.shared_input(call, operand))
                         {
                             restriction.indirect = true
                         }
@@ -1585,7 +1585,7 @@ impl Book<'_> {
                         call: name.clone(),
                         readers: None,
                         separate_end: false,
-                        weakened: false,
+                        weakened: access.kind == BorrowKind::Mutable && h.shared_input(call, id),
                         joined: false,
                         still: None,
                     };
@@ -1644,7 +1644,7 @@ impl Book<'_> {
                                 .ends
                                 .iter()
                                 .any(|e| e.issue == id && !matches!(h.events[e.after].action,Complete{call:c} if c==call)),
-                            weakened: h.shared.weakens(id),
+                            weakened: access.kind==BorrowKind::Mutable && h.shared_input(call,id),
                             joined: false,
                             still: None,
                             call: name.clone(),

@@ -75,6 +75,10 @@ compare `println!("{}", book.len() + 1)`, `println!("{}", book.clone())`
 and [printing a list directly](steps/20/display_lists.rs).
 A [comparison](steps/20-comparisons.md) such as `first == second`
 borrows two Strings. Try moving both of them into a list afterwards.
+When [the variables are references](steps/20-comparing-references.md),
+the comparison can borrow each variable and keep the original
+borrows alive too. In [earlier_title](steps/20/lists.rs), why does
+the borrow of b end before the borrow of a?
 With [a borrow of the contents](steps/20-call-conversions.md),
 compare `first + &last` with `first.push_str(&last)`.
 Both borrow last. Only the first takes ownership of first.

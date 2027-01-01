@@ -13,6 +13,11 @@ impl<'tcx> Reader<'_, 'tcx> {
         i: usize,
         views: &mut Views,
     ) -> Check<Expr> {
+        if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x) = e.kind {
+            if self.types.expr_ty(x).is_ref() {
+                return self.pointer_argument(e, x, i, views);
+            }
+        }
         match self.view(e, None, i, views)? {
             Some(input) => Ok(input),
             None => self.expr(e, Use::Argument),

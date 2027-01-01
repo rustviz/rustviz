@@ -607,10 +607,7 @@ impl Loans<'_> {
                                         .context("unrelated argument")?,
                                 );
                                 if access.kind == BorrowKind::Mutable
-                                    && (operand != d.issue
-                                        || h.shared.forwarded.get(&operand).is_some_and(|steps| {
-                                            steps.iter().any(|t| t.kind == BorrowKind::Shared)
-                                        }))
+                                    && (operand != d.issue || h.weakened.contains(&operand))
                                 {
                                     restriction.indirect = true;
                                 }

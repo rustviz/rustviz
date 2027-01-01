@@ -79,3 +79,51 @@ ends of an argument and the separate returns still belong
 to those particular loans. Only the interpretation of the
 comparison operator, the key and the English needs the
 human reading. No conclusion about equality is drawn.
+
+The operation decides which right operand is saved. On the
+pinned compiler an ordering of two &String names can first
+take a shared reborrow through the right operand. BorrowSet
+issues no loan there. That input reads the existing pointer
+as in `&*last`, with its copy arrow. An ordering of two
+&mut String names can instead make a fresh mutable loan
+there. Equality can take the two slot addresses directly,
+even when both names contain mutable pointers. Check actual
+adjustments and issues, without a table keyed by operators.
+
+For an address of a private pointer, prove its one definition
+and one address use in storage. Require the BorrowSet issue
+of that address and an edge from the original pointer's
+lifetime into its new position, even if that position has
+no named ancestors. Carry the inner issue through the call
+as the argument itself. The extra outer lifetime is always
+a fresh input binder. Check that it cannot feed another
+parameter before skipping it when matching the argument to
+other lifetime positions. In a constant promotion any shared
+reborrow must read the very literal just checked and supply
+the next address, with no extra statement or local.
+
+## Who may change the String?
+
+In `&mut a == &mut b` both inner loans are exclusive.
+Each delivered argument is a shared reference to one of
+those pointers. The comparison cannot write through that
+reference. Keep the thick dashed arrow for the borrow
+of a. The sentence says the call receives an immutable
+reference and a stays mutably borrowed until it returns.
+The compiler account finds the outer mutability at the
+terminator. The source account and the reader separately
+use the kind of the pointer transfer to withhold a write.
+They also require the exclusive issue and its duration.
+
+See [comparing titles](20/comparing_titles.rs) and
+[finding titles](20/finding_titles.rs). At a break after
+an ordering the two older borrows can end on different
+lines. In `later`, b can move before a. In the compiler
+tests remove a lifetime edge at the definition or the
+call. In the page tests change a literal in both histories
+and in the written argument even though its spelling
+does not contribute a single arrow. These checks exercise
+the two boundaries of the proof. The code that recognizes
+a particular promotion shape on this nightly and the
+choice of human words for a double reference still need
+review.

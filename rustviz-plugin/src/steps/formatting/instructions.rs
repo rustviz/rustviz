@@ -602,11 +602,12 @@ impl Program {
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
-        b: &Body<'tcx>,
+        facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
         normal: &[usize],
         bangs: &mut BTreeSet<rustc_span::BytePos>,
         vectors: &Vectors,
     ) -> Check<(Self, lowered::temporaries::Program)> {
+        let b = &facts.body;
         let mut program = Self::default();
         let mut macro_results: BTreeMap<_, _> = vectors
             .calls
@@ -722,7 +723,7 @@ impl Program {
             program.calls.push(expansion);
         }
         let temps =
-            lowered::temporaries::Program::read(tcx, file, b, &path, &mut program, vectors)?;
+            lowered::temporaries::Program::read(tcx, file, facts, &path, &mut program, vectors)?;
         if !program.calls.is_empty() {
             let other = vectors.support.union(&temps.support).copied().collect();
             program.storage(b, &path, &other)?;

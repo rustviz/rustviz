@@ -126,6 +126,39 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Forwarding { kind, storage })
     }
 
+    pub(super) fn address(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        m: hir::Mutability,
+        target: &hir::Expr<'tcx>,
+        adjustment: Option<BorrowKind>,
+        ty: Kind,
+    ) -> Check<Expr> {
+        let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
+            self.plain(target)?;
+            (self.dereference(target, m.is_mut())?, true)
+        } else {
+            let base = self.place(target)?;
+            if self.bindings[base.slot].ty.is_reference() {
+                return Err((Type, e.span));
+            }
+            (base, false)
+        };
+        let kind = if m.is_mut() {
+            BorrowKind::Mutable
+        } else {
+            BorrowKind::Shared
+        };
+        let forward = adjustment.map(|k| self.forward(e, k)).transpose()?;
+        if m.is_mut() && !through && adjustment != Some(BorrowKind::Reserved) {
+            // No silent input from x can survive the grant
+            // of write access to a new local reference to x.
+            self.exposed.insert(base.slot);
+            self.changes[base.slot] += 1;
+        }
+        self.lent_as(e, base, Access { kind, through }, forward, ty)
+    }
+
     // Read the original value first, then apply the ordered adjustment.
     // Only a remaining place used by value can move the pointer.
     pub(super) fn reference(&mut self, e: &hir::Expr<'tcx>, raw: Kind, usage: Use) -> Check<Expr> {
@@ -177,29 +210,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })
             }
             E::AddrOf(hir::BorrowKind::Ref, m, target) => {
-                let (base, through) = if matches!(target.kind, E::Unary(hir::UnOp::Deref, _)) {
-                    self.plain(target)?;
-                    (self.dereference(target, m.is_mut())?, true)
-                } else {
-                    let base = self.place(target)?;
-                    if self.bindings[base.slot].ty.is_reference() {
-                        return Err((Type, e.span));
-                    }
-                    (base, false)
-                };
-                let kind = if m.is_mut() {
-                    BorrowKind::Mutable
-                } else {
-                    BorrowKind::Shared
-                };
-                let forward = adjustment.map(|k| self.forward(e, k)).transpose()?;
-                if m.is_mut() && !through && adjustment != Some(BorrowKind::Reserved) {
-                    // No silent input from x can survive the grant
-                    // of write access to a new local reference to x.
-                    self.exposed.insert(base.slot);
-                    self.changes[base.slot] += 1;
-                }
-                self.lent(e, base, Access { kind, through }, forward)
+                let ty = kind(
+                    self.cx,
+                    self.file,
+                    self.types.hir_owner.def_id,
+                    self.types.expr_ty_adjusted(e),
+                    e.span,
+                )?;
+                self.address(e, m, target, adjustment, ty)
             }
             _ => Err((Expression, e.span)),
         }

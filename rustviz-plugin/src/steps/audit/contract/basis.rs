@@ -50,6 +50,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     component: BTreeMap<Id, Id>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     pub targets: BTreeMap<Id, Slot>,
+    pub weakened: BTreeSet<Id>,
     last: BTreeMap<Id, Id>,
     next_write: BTreeMap<Id, Id>,
 }
@@ -173,6 +174,7 @@ impl<'a> Basis<'a> {
             writable,
             indirect,
             targets,
+            weakened,
         } = self.objects(&sources, &forwarded)?;
         let hits = self.conflicts(&mut sources, &closes)?;
         let positions = self.positions(&sources, &forwarded)?;
@@ -225,6 +227,7 @@ impl<'a> Basis<'a> {
             next_write,
             indirect,
             targets,
+            weakened,
             shared: Shared {
                 references,
                 loans,

@@ -132,7 +132,7 @@ pub(super) fn predict(
                                 Loss::Activation(*call),
                             );
                         }
-                        if format.is_some() && f.bindings[source.slot].ty.is_reference() {
+                        if !access.through && f.bindings[source.slot].ty.is_reference() {
                             let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
                             if let Origin::Issue(inner) = r.origin {
                                 through = Some(inner)
@@ -383,7 +383,10 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             source,
                             receipt,
                             access,
-                        } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
+                        } if access.kind != BorrowKind::Shared
+                            && !shared.weakens(k)
+                            && !e.action.saved_pointer(k) =>
+                        {
                             if access.through {
                                 referent(shared, receipt)?
                             } else {

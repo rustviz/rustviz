@@ -520,6 +520,12 @@ impl<'tcx> Machine<'_, 'tcx> {
     ) -> Check<Value> {
         let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
         let here = self.path.last().ok_or(Error::Operand)?;
+        if let Some(&base) = self.program.temporaries.addresses.saved.get(here) {
+            if place.as_local() != Some(base) || !access.direct_shared() {
+                return Err(Error::Operand);
+            }
+            return self.scratch[base.index()].take().ok_or(Error::Operand);
+        }
         if let Some(&(producer, site)) = self.program.temporaries.borrows.get(here) {
             let Some(Value {
                 input: Input::From(k),
