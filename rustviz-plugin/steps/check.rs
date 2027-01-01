@@ -1506,7 +1506,11 @@ fn check_edit(
     edit: &str,
     denials: &[(&str, u64, u64)],
 ) {
-    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+    let permitted = key
+        .split('.')
+        .fold(&gap(h, row)[slot], |field, k| &field[k])
+        .as_bool()
+        .unwrap();
     assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
     let mut lines: Vec<_> = src.lines().collect();
     lines.insert(row as usize - 1, edit);

@@ -613,19 +613,17 @@ impl Claim {
                     "This borrow"
                 };
                 loan.push(format!("{end} ends on L{until}."));
-                if let Some(call) = reservation.filter(|_| !restriction.replace) {
-                    loan.push(if through {
-                        format!("Until {call} begins, you can only read through {owner} or borrow what it points to immutably.")
-                    } else {
-                        format!("Until {call} begins, you can only read {owner} or borrow it immutably.")
-                    });
-                } else if through {
+                if through {
                     loan.push(match (active, restriction.replace) {
                         (true, true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
                         (true, false) => format!("You can’t move {owner} or read or write through it here."),
                         (false, true) => format!("You can reassign {owner} and read through it, but you can’t write through it or move it here."),
                         (false, false) => format!("You can read through {owner}, but you can’t write through it or move it here."),
                     });
+                } else if let Some(call) = reservation {
+                    loan.push(format!(
+                        "Until {call} begins, you can only read {owner} or borrow it immutably."
+                    ));
                 } else if !active {
                     loan.push(format!(
                         "While it’s borrowed, you can only read {owner} or borrow it immutably."

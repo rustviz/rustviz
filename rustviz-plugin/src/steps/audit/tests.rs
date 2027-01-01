@@ -969,7 +969,9 @@ fn recover_the_permissions_even_if_both_readings_change_the_same_answer() {
         flip(&mut records, |a| &mut a.assign);
         let p = page::render(&file, &records);
         assert!(p.inventory.iter().all(|r| r.drawn));
-        assert!(p.timeline_panel.contains("Until suffix begins"));
+        assert!(p
+            .timeline_panel
+            .contains("You can read through r, but you can’t write through it or move it here."));
         let e = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{e:#}").contains("wrong permissions at break"),
