@@ -176,3 +176,58 @@ Meet these accesses, including for incident slopes at a later
 decision. This is the same rule used for the released column.
 The witnesses of a conflict and the checks of its position
 are unchanged.
+
+## Which mark dates the start of a call?
+
+A previous description of the loss of an address said that
+the reservation always had a returning arrow. Try the following
+variant of earlier_score in [record_score](82/record_score.rs).
+
+    let mut page = &mut first;
+    let mut saved = &other;
+    record(page, ready && {
+        page = &mut second;
+        saved = &*page;
+        read(saved)
+    });
+    // read(saved);
+
+The new loan on the right can end after read. Adding the last
+read gives E0502 on the call to record. I checked this both
+with and without the skip. The old page could find no return
+on page for the right visit. The assignment had removed that
+restriction. An earlier dot for the assignment cannot date a
+conflict at the later call. In fact the loan about to be
+invalidated had not even started at that assignment.
+
+Use the existing function sign, “The call to record starts
+here.” A call needs this date if on some visit a receipt loses
+access at activation and the corresponding through restriction
+has already ended. The obligation belongs to that one written
+call on all visits, as with a calculated read of 80. The
+history already has a unique completion operation immediately
+before the result of this call. It is later than every argument,
+close and join in the argument list. No editable line occurs
+between activation and return. Put the sign at that operation
+before its releases and distinguish it from every argument and
+result on the same line. Link the function and the reserved
+inputs. A changed base has consumed an earlier end instead of
+its usual end at completion. That pays for the new track in
+the call's bound, which already counts all inputs there.
+
+When a reservation through a mutable binding causes a loss,
+say that rustc **checked** the place for a mutable borrow at
+the call. Saying that the new target was actually borrowed
+would be false. Retain the earlier reference read and its
+address as the supplier. Intersect the strokes separately
+from the certainty of the call as in 34. The extra question
+about a last read is the same on the two visits. It is the
+first conflict on only one of them.
+
+For the inverse, recover the reserved argument on the slot
+of the conflicting loan, including all primary changes to its
+base and the call which consumes its operand. Locate the first
+loss on each receipt. If its ordinary date is missing, charge
+the whole call occurrence, then require just that sign and its
+links at the measured completion. The call and all its
+activations are checked even where a sign is unnecessary.
