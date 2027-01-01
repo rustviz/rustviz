@@ -474,8 +474,8 @@ fn embedded_variants() {
                 Notice::PatternBinding
             }
             "if_let_guard" => {
-                witness(0, 7, 7, "&&");
-                Notice::And
+                witness(0, 7, 7, "Some(_n)");
+                Notice::PatternBinding
             }
             "same_holder" => {
                 assert_eq!((report.bodies, report.drawn), (4, 2));
@@ -486,14 +486,14 @@ fn embedded_variants() {
                         .collect::<Vec<_>>(),
                     [
                         ("take", None),
-                        ("no_else", Some(&Notice::And)),
-                        ("with_else", Some(&Notice::And)),
+                        ("no_else", Some(&Notice::PatternBinding)),
+                        ("with_else", Some(&Notice::PatternBinding)),
                         ("main", None)
                     ]
                 );
-                witness(1, 12, 12, "&&");
-                witness(2, 19, 19, "&&");
-                Notice::And
+                witness(1, 12, 12, "Some(x)");
+                witness(2, 19, 19, "Some(x)");
+                Notice::PatternBinding
             }
             "repointed" => {
                 assert_eq!((report.bodies, report.drawn), (1, 0));

@@ -98,6 +98,12 @@ impl Conflict {
                         }
                     }
                 }
+                let check = phrase.contains(" checked for a mutable borrow when ");
+                if subject && check {
+                    assert!(!mutable);
+                    assert!(phrase.contains(" started on L"));
+                    self.codes.insert("E0502");
+                }
                 if subject && phrase.contains("’s arguments were ready, on L") {
                     assert!(!mutable);
                     assert!(phrase.contains(if possible {
@@ -108,7 +114,8 @@ impl Conflict {
                     self.codes.insert("E0502");
                 }
                 if let Some(inherited) = prior {
-                    if last.is_none() && !phrase.contains("’s arguments were ready, on L") {
+                    if last.is_none() && !check && !phrase.contains("’s arguments were ready, on L")
+                    {
                         if subject {
                             assert!(
                                 phrase.starts_with(&format!("{owner} on L"))
@@ -343,11 +350,23 @@ impl<'a> Loans<'a> {
         let links: Vec<_> = item
             .pieces
             .iter()
-            .map(|&n| {
-                let [site] = details.pieces[n - 1][..] else {
-                    panic!("long link in {sentence}")
-                };
-                site
+            .filter_map(|&n| {
+                let piece = &details.pieces[n - 1];
+                if let [site] = piece[..] {
+                    return Some(site);
+                }
+                // At an entrance the link can span the right side.
+                // It has to identify a whole leg. Do not use a
+                // fragment of it as a name or a conflict witness.
+                assert!(!active.is_empty() && branching);
+                assert!(
+                    mark.parent_element().unwrap().children().any(|m| {
+                        m.attribute("data-rv-kind") == Some("leg")
+                            && caption(m, source).pieces.as_slice() == std::slice::from_ref(piece)
+                    }),
+                    "long link in {sentence}"
+                );
+                None
             })
             .collect();
         assert_eq!(links[0], token);

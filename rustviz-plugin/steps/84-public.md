@@ -1,0 +1,58 @@
+# Reading a page through the library
+
+The artifact is public in two pieces. Even a correct page
+cannot arrive if the inventory lists a reason for omission
+that rustviz-lib does not understand. Notice order also decides
+how names are grouped in the list under the drawing. Keep the
+same relative order in the plugin and in the library. The old
+reader names for a previous plugin can remain readable. No new
+plugin page can justify a refusal at an ordinary Boolean operator.
+
+A pattern with a name in a chain is a binding obstruction.
+A chain without such a name can still require evaluating a series
+of refutable matches and dropping each subject at its own place.
+Use the let-chain reason there. Check the site of the particular
+`let` that witnesses it.
+
+The public tests can recover answers without the internal walks.
+The stem after `c && keep(s)` offers no read of s, though the
+triangle belongs to just one side. The rows between parts of an
+expression offer no new statement unless there is a block there.
+In `saved_on_both` the readable line for the new reference inside
+the argument ends at the call, so the stem afterwards cannot
+offer a read. The conflict is a mutable check of the referent
+against an immutable borrow. As with an unmodified reservation
+the error for an added use is E0502. Use the same edit reader on
+the whole page and require the diagnostics to locate an
+appropriate witness even in a multiline expression.
+
+## Two links that can no longer be treated as tokens
+
+In `choose_page` Rust permits a write of `first` on entry to
+the block but refuses the same write before the split. One
+possible end of the loan is thus the entrance to the whole
+right side. The public reader expected a single token as for
+the opening brace of an if block. A link spanning rows on
+such a line must cover the same source as a leg. Check that
+link separately. It cannot act as a declaration or a use.
+
+In `before_else` the String lent to find still exists when
+the resulting Option is tested. Both have separate ends on
+the two arms. The old public reader took every single ring
+apart from the Option’s as a join. Here the ring is at the
+split. Check every such temporary in exactly the same way
+as the tested value. Its loan is above the split. Each arm
+has one end inside the fork with exactly that arm’s visits
+and the same temporary identity. The result need not have
+a destructor even though its operand does, and conversely.
+
+## First reading through the installed plugin
+
+The sixteen lessons in 80 to 82 reached the library’s reader.
+It found 110 functions, 108 drawings and the two expected
+pattern omissions in `80/patterns`. It read 3,185 hovers and
+made 2,099 edits with RV_ORACLE. The compiler agreed with
+every answer. This measures the cases in this set before the
+join with step 7. A public edit starts from just the program
+text and the two finished panels. No checked history or date
+chosen by the drawing code is an input.

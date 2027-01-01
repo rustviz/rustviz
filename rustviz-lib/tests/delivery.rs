@@ -1,6 +1,8 @@
 //! A few positive and negative controls, independent of the wider corpus.
 //! In CI both plain and mutable uses are compiled at every offered gap.
 mod common;
+#[path = "delivery/short_circuit.rs"]
+mod short_circuit;
 
 use common::page::{self, Report};
 use rustviz_lib::Rustviz;
@@ -1014,13 +1016,16 @@ fn accounting(
             assert!(!gap(r, "y", 10) && !gap(r, "s", 14));
         }
         "if_boundaries" => {
-            use rustviz_lib::Notice::{And, IfWildcard, PatternBinding, PatternOr};
+            use rustviz_lib::Notice::{IfWildcard, LetChain, PatternBinding, PatternOr};
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|v| v.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&PatternBinding, &IfWildcard, &And, &PatternOr]);
+            assert_eq!(
+                reasons,
+                [&PatternBinding, &IfWildcard, &LetChain, &PatternOr]
+            );
             assert!(gap(r, "p", 4) && !gap(r, "s", 4));
             assert!(r.gaps.iter().all(|g| g.row < 7 || g.row > 21));
         }
@@ -1921,7 +1926,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "whole_test",
             include_str!("../../rustviz-plugin/steps/53/whole_test.rs"),
-            (2, 0, 5),
+            (6, 0, 1),
         ),
         (
             "zero_times",
@@ -1931,7 +1936,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "conditions",
             include_str!("../../rustviz-plugin/steps/50/conditions.rs"),
-            (2, 0, 5),
+            (4, 0, 3),
         ),
         (
             "print_length",
@@ -1956,7 +1961,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "early",
             include_str!("../../rustviz-plugin/steps/48/early.rs"),
-            (3, 0, 3),
+            (5, 0, 1),
         ),
         (
             "arm",
@@ -2576,7 +2581,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "comparisons",
             include_str!("../../rustviz-plugin/steps/9/comparisons.rs"),
-            (2, 0, 5),
+            (4, 0, 3),
         ),
         (
             "contributions",

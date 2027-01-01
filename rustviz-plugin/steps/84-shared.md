@@ -64,3 +64,14 @@ table these paths are relative to rustviz-plugin/src/steps.
 The integration tests in rustviz-plugin/steps/short_circuit.rs
 and page/short_circuit.rs also cover these additions. The
 independent argument and examples are in 82-short-receipts.md.
+
+## Public reader
+
+All paths here are relative to rustviz-lib. The inventory in
+src/lib.rs now decodes the LetChain notice. tests/common/page.rs
+checks it and applies the same two-end rule to a tested result
+and a lent operand. tests/common/page/loans.rs reads links to
+multiline legs and checks at the start of a call. tests/corpus.rs
+and tests/delivery.rs update the expected witnesses and the
+four counts which rose. The latter registers the separate
+short_circuit tests. See [84-public](84-public.md).

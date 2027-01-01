@@ -334,22 +334,30 @@ impl Source<'_> {
 
 mod loans;
 
-// A tested temporary has either a split with two private drops
-// or no rings and a common drop. In both cases the subject starts
-// between the start of the choice and the callee token. Grouping
-// can make the start of the subject earlier than the callee.
+// A tested subject and a temporary lent in its evaluation can
+// both finish on the two arms of the same if let. A tested
+// subject can also have no rings and a common drop. Its choice
+// starts between the start of the subject and the callee token.
 #[derive(Default)]
-struct Tested {
-    start: usize,
+struct Temporary {
+    subject: Option<usize>,
     split: bool,
     receipt: Option<(usize, u64, usize)>,
     ring: Option<(usize, u64, usize)>,
     endings: BTreeMap<Option<usize>, (usize, u64, usize)>,
 }
 
-impl Tested {
+impl Temporary {
     fn dot(&mut self, fact: &serde_json::Value, ways: u64, y: usize, drop: bool) {
-        if drop {
+        if self.subject.is_none() {
+            if let Some(site) = fact["LentAt"].as_u64() {
+                assert!(self.receipt.replace((site as usize, ways, y)).is_none());
+            } else if let Some(end) = fact["EndAt"].as_array() {
+                let site = end[0].as_u64().unwrap() as usize;
+                let leg = end[2].as_u64().unwrap() as usize;
+                assert!(self.endings.insert(Some(leg), (site, ways, y)).is_none());
+            }
+        } else if drop {
             let site = fact["TestEnd"][0].as_u64().unwrap() as usize;
             let leg = fact["TestEnd"][1].as_u64().map(|i| i as usize);
             assert_eq!(self.split, leg.is_some());
@@ -362,9 +370,16 @@ impl Tested {
 
     fn verify(self, bounds: &BTreeMap<usize, (usize, usize)>, paths: &BTreeMap<usize, Vec<u64>>) {
         let (call, ways, receipt) = self.receipt.unwrap();
-        let mut matches = bounds.range(self.start..=call);
-        let (&choice, &(top, bottom)) = matches.next().unwrap();
-        assert!(matches.next().is_none() && receipt < top);
+        let choice = if let Some(start) = self.subject {
+            let mut matches = bounds.range(start..=call);
+            let (&choice, _) = matches.next().unwrap();
+            assert!(matches.next().is_none());
+            choice
+        } else {
+            self.ring.unwrap().0
+        };
+        let (top, bottom) = bounds[&choice];
+        assert!(receipt < top);
         let arms = &paths[&choice];
         assert_eq!(ways, arms.iter().fold(0, |set, arm| set | arm));
         if self.split {
@@ -616,7 +631,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut paths = BTreeMap::new();
     let mut bounds = BTreeMap::new();
     let mut joins = Vec::new();
-    let mut tested = BTreeMap::<&str, Tested>::new();
+    let mut tested = BTreeMap::<&str, Temporary>::new();
+    let unnamed: BTreeSet<_> = group
+        .children()
+        .filter(|m| m.attribute("data-rv-kind") == Some("temporary"))
+        .map(|m| m.attribute("data-rv-var").unwrap())
+        .collect();
+    for ring in group
+        .children()
+        .filter(|m| m.attribute("data-rv-kind") == Some("fork"))
+    {
+        if let Some(slot) = ring.attribute("data-rv-var") {
+            if unnamed.contains(slot) && ring.children().filter(Node::is_element).count() == 1 {
+                assert!(tested
+                    .insert(
+                        slot,
+                        Temporary {
+                            split: true,
+                            ..Temporary::default()
+                        }
+                    )
+                    .is_none());
+            }
+        }
+    }
     let mut dots = BTreeMap::<&str, Vec<(u64, usize)>>::new();
     for mark in group.children().filter(|c| c.has_tag_name("g")) {
         let kind = mark.attribute("data-rv-kind").unwrap();
@@ -750,10 +788,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     "match" => "match",
                     _ => panic!("test without choice"),
                 };
-                let t = Tested {
-                    start: details.items[0].fact["TestColumn"].as_u64().unwrap() as usize,
+                let t = Temporary {
+                    subject: Some(details.items[0].fact["TestColumn"].as_u64().unwrap() as usize),
                     split: keyword == "if let",
-                    ..Tested::default()
+                    ..Temporary::default()
                 };
                 assert!(tested.insert(slot, t).is_none());
                 let call = details.pieces[0]
@@ -1176,6 +1214,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     | Notice::Generic
                     | Notice::NamedLifetime
                     | Notice::Destructure
+                    | Notice::LetChain
                     | Notice::And
                     | Notice::Or
                     | Notice::IfWildcard
@@ -1282,6 +1321,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Generic => "this version doesn’t show generic functions",
             Notice::NamedLifetime => "this version doesn’t show named lifetime parameters",
             Notice::Destructure => "a `let` statement uses a destructuring pattern",
+            Notice::LetChain => "a chain of conditions includes a `let`",
             Notice::And => "this version doesn’t show `&&`",
             Notice::Or => "this version doesn’t show `||`",
             Notice::IfWildcard => "this version doesn’t show `if let _`",

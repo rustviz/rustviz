@@ -1,0 +1,75 @@
+//! Use the installed plugin and the public panels only. With
+//! RV_ORACLE, compile the edits offered by every recovered line.
+use super::*;
+
+#[test]
+fn short_circuit_expressions_reach_the_library() {
+    macro_rules! lesson {
+        ($path:literal, $count:literal) => {
+            (
+                $path.to_owned(),
+                include_str!(concat!("../../../rustviz-plugin/steps/", $path, ".rs")).to_owned(),
+                $count,
+            )
+        };
+    }
+    let files = [
+        lesson!("80/first_steps", 5),
+        lesson!("80/borrow_ends", 6),
+        lesson!("80/lines", 7),
+        lesson!("80/input_dates", 12),
+        lesson!("80/no_use", 3),
+        lesson!("80/patterns", 1),
+        lesson!("80/positions", 12),
+        lesson!("80/ways", 8),
+        lesson!("81/book_title", 11),
+        lesson!("81/temporary_string", 5),
+        lesson!("81/ticket", 6),
+        lesson!("81/which_end", 5),
+        lesson!("82/first_argument", 5),
+        lesson!("82/later_reader", 6),
+        lesson!("82/page_numbers", 8),
+        lesson!("82/record_score", 8),
+    ];
+    common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
+        assert_eq!(r.drawn, count, "{path}");
+        assert_eq!(r.author, 0);
+        if path == "80/patterns" {
+            assert_eq!(r.bodies, 3);
+            assert_eq!(
+                rv.inventory()
+                    .iter()
+                    .filter_map(|f| f.notice)
+                    .collect::<Vec<_>>(),
+                [rustviz_lib::Notice::PatternBinding; 2]
+            );
+        } else {
+            assert_eq!(r.bodies, count);
+            assert!(rv.notes().is_empty());
+        }
+        match path {
+            "80/first_steps" => {
+                assert!(!gap(r, "s", 12));
+                assert!(gap(r, "ok", 12));
+                let page = rv.timeline_panel_string();
+                assert!(page.contains("s may have moved on L12, so you can’t use s."));
+                assert!(page.contains("data-rv-drop-ways=\"2\""));
+            }
+            "80/lines" => {
+                assert!(!gap(r, "s", 12));
+                assert!(gap(r, "s", 14));
+                assert!(!r
+                    .gaps
+                    .iter()
+                    .any(|g| matches!(g.row, 10 | 11 | 19 | 20 | 33 | 46 | 47)));
+            }
+            "82/later_reader" => {
+                assert!(gap(r, "saved", 24));
+                assert!(!gap(r, "saved", 26));
+                assert!(!gap(r, "saved", 37));
+                assert!(gap(r, "saved", 47));
+            }
+            _ => {}
+        }
+    });
+}

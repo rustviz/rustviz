@@ -515,6 +515,8 @@ pub enum Notice {
     Generic,
     NamedLifetime,
     Destructure,
+    LetChain,
+    // Also accept notices from older installed plugins.
     And,
     Or,
     IfWildcard,
