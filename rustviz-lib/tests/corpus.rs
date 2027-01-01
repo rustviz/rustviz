@@ -97,10 +97,12 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
                 );
             }
             "return_shared_ref" => {
-                // The slicing body needs projections. Its resolved
-                // signature already suffices for its caller.
-                assert!(drawn("make") && !drawn("first_word") && drawn("pick") && drawn("main"));
+                assert!(drawn("make") && drawn("first_word") && drawn("pick") && drawn("main"));
                 let timeline = page.timeline_panel_string();
+                assert!(timeline.contains("Rust borrows through s immutably to call Index::index."));
+                assert!(timeline.contains(
+                    "The immutable reference that Index::index returns goes to the caller."
+                ));
                 assert!(timeline.contains("t moves to the caller."));
                 assert!(timeline.contains("r is copied to the caller."));
                 for (name, call) in [("w", "first_word"), ("p", "pick")] {
