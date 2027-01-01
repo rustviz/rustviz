@@ -63,6 +63,74 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn the_arrow_to_the_caller_points_to_the_producer_inside_the_return() {
+    for (case, expected) in [
+        (
+            "last_reference",
+            &[
+                (5, "s is copied to the caller.", json!([[[5, 8, 9]]])),
+                (9, "s is copied to the caller.", json!([[[9, 11, 12]]])),
+                (13, "s is copied to the caller.", json!([[[13, 4, 5]]])),
+            ][..],
+        ),
+        (
+            "last_field",
+            &[
+                (
+                    8,
+                    "The caller receives an immutable reference to self.0.",
+                    json!([[[8, 16, 20]], [[8, 21, 22]]]),
+                ),
+                (
+                    15,
+                    "The caller receives an immutable reference to self.n.",
+                    json!([[[15, 13, 17]], [[15, 18, 19]]]),
+                ),
+            ][..],
+        ),
+        (
+            "last_owner",
+            &[
+                (6, "s moves to the caller.", json!([[[6, 12, 13]]])),
+                (12, "x is copied to the caller.", json!([[[12, 11, 12]]])),
+                (
+                    17,
+                    "The String from String::new moves to the caller.",
+                    json!([[[17, 11, 22]]]),
+                ),
+            ][..],
+        ),
+        (
+            "earlier_return",
+            &[(17, "s moves to the caller.", json!([[[17, 11, 12]]]))][..],
+        ),
+    ] {
+        let page = draw(&format!("49/{case}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let arrows = marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-to") == Some("caller"))
+            .collect::<Vec<_>>();
+        assert_eq!(arrows.len(), expected.len());
+        for (n, (row, text, pieces)) in arrows.into_iter().zip(expected) {
+            assert_eq!(
+                n.attribute("data-rv-line")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap(),
+                *row
+            );
+            assert_eq!(n.attribute("data-tooltip-text"), Some(*text));
+            assert_eq!(&details(n)["pieces"], pieces);
+        }
+        if case == "last_owner" {
+            let end = marks(&doc, "dot").find(|&n| at(n, "9", "waiting")).unwrap();
+            assert!(end.has_attribute("data-rv-drop"));
+            assert!(!marks(&doc, "line").any(|n| n.attribute("data-rv-line") == Some("12")));
+        }
+    }
+}
+
+#[test]
 fn the_dashes_name_the_call_when_the_last_argument_comes_later() {
     for (case, slot, owner, method, receiver, start, col, finish, mutable) in [
         ("ready", "r", "y", "push_str", 7, 7, 6, 10, false),

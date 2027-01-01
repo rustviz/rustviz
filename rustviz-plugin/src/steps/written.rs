@@ -826,10 +826,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
 
-        let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
-        if block.expr.is_some() {
-            enclosure = Some(Enclosure::TailStatement(ranges.tail()?));
+        if let Some(e) = block.expr {
+            let extent = ranges.tail()?;
+            if let (true, E::Ret(Some(operand))) = (outer, e.kind) {
+                source(self.cx, e.hir_id, e.span)?;
+                tail = Some(operand);
+                enclosure = Some(Enclosure::Terminal(extent));
+            } else {
+                enclosure = Some(Enclosure::TailStatement(extent));
+            }
         }
+        let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {
                 self.visible
@@ -1172,17 +1179,29 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Expansion, block.span));
     }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
-    // The function body ending in a return diverges. This adjustment
-    // applies only to the block, never to the value being returned.
-    match r.types.expr_adjustments(e) {
-        [] => {}
+    // A final return can make the block diverge or can itself be
+    // the coerced expression. Neither adjustment supplies a value.
+    let boundary = |node: &hir::Expr<'_>| match r.types.expr_adjustments(node) {
+        [] => Ok(()),
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
         }] if scope.ends_in_return()
-            && r.types.expr_ty(e).is_never()
-            && kind(tcx, def, *target, e.span)? == result => {}
-        _ => return Err((Adjustment, e.span)),
+            && r.types.expr_ty(node).is_never()
+            && kind(tcx, def, *target, node.span)? == result =>
+        {
+            Ok(())
+        }
+        _ => Err((Adjustment, node.span)),
+    };
+    boundary(e)?;
+    if scope.ends_in_return() {
+        if let Some(node) = block.expr {
+            if !r.types.expr_ty(node).is_never() {
+                return Err((Type, node.span));
+            }
+            boundary(node)?;
+        }
     }
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));

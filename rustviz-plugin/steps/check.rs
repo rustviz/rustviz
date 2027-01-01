@@ -840,6 +840,46 @@ fn compiler_spans_recover_raw_names_and_qualified_calls() {
 }
 
 #[test]
+fn a_final_return_without_a_semicolon_has_no_cut_before_the_brace() {
+    let p = checked("49/last_owner");
+    let send = &p[0]["values"]["Ok"];
+    assert_eq!(
+        ops(send),
+        [
+            ("Enter", 3),
+            ("Enter", 3),
+            ("Read", 6),
+            ("Return", 6),
+            ("Drop", 9)
+        ]
+    );
+    let done = &p[1]["values"]["Ok"];
+    assert_eq!(ops(done), [("Enter", 11), ("Read", 12), ("Return", 12)]);
+    let finish = &p[2]["values"]["Ok"];
+    assert_eq!(ops(finish), [("Call", 17), ("Return", 17)]);
+    for (h, line) in [(send, 4), (done, 12), (finish, 17)] {
+        let gaps = h["gaps"].as_array().unwrap();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0]["first"], line);
+        assert_eq!(gaps[0]["last"], line);
+    }
+    let rows = checked("49/earlier_return");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("early", "Outside"),
+            ("nested", "Outside"),
+            ("bare", "Outside"),
+            ("last", "Inside")
+        ]
+    );
+    assert_eq!(
+        ops(&rows[3]["values"]["Ok"]),
+        [("Enter", 16), ("Read", 17), ("Return", 17)]
+    );
+}
+
+#[test]
 fn only_the_direct_final_return_keeps_a_value_without_a_following_gap() {
     let p = checked("8/end");
     assert_eq!(

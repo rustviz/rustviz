@@ -600,6 +600,26 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "last_reference",
+            include_str!("../../rustviz-plugin/steps/49/last_reference.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "last_field",
+            include_str!("../../rustviz-plugin/steps/49/last_field.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "last_owner",
+            include_str!("../../rustviz-plugin/steps/49/last_owner.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "earlier_return",
+            include_str!("../../rustviz-plugin/steps/49/earlier_return.rs"),
+            (1, 0, 3),
+        ),
+        (
             "ready",
             include_str!("../../rustviz-plugin/steps/48/ready.rs"),
             (2, 0, 0),

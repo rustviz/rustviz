@@ -3,6 +3,50 @@
 use super::*;
 
 #[test]
+fn the_final_return_keeps_the_loan_and_the_move_of_the_operand() {
+    let src = include_str!("49/last_reference.rs");
+    let rows = checked("49/last_reference");
+    for (body, at) in [(0, 4), (1, 9), (2, 13)] {
+        let h = &rows[body]["values"]["Ok"];
+        check_edit(src, h, at, 0, "read", "let again = s;", &[]);
+    }
+    let h = &rows[3]["values"]["Ok"];
+    check_edit(src, h, 19, 2, "read", "let again = copy;", &[]);
+    check_edit(
+        src,
+        h,
+        20,
+        2,
+        "read",
+        "let again = copy;",
+        &[("E0506", 19, 17)],
+    );
+
+    let src = include_str!("49/last_field.rs");
+    let rows = checked("49/last_field");
+    let h = &rows[2]["values"]["Ok"];
+    check_edit(src, h, 22, 2, "read", "let copy = n;", &[]);
+    check_edit(src, h, 23, 2, "read", "let copy = n;", &[("E0505", 22, 20)]);
+    check_edit(src, h, 23, 3, "read", "let copy = x;", &[]);
+    check_edit(src, h, 24, 3, "read", "let copy = x;", &[("E0505", 23, 21)]);
+
+    let src = include_str!("49/last_owner.rs");
+    let rows = checked("49/last_owner");
+    let h = &rows[0]["values"]["Ok"];
+    check_edit(src, h, 4, 0, "take", "let taken = s;", &[("E0382", 6, 4)]);
+    check_edit(src, h, 4, 1, "take", "let taken = waiting;", &[]);
+    check_edit(
+        src,
+        &rows[1]["values"]["Ok"],
+        12,
+        0,
+        "read",
+        "let copy = x;",
+        &[],
+    );
+}
+
+#[test]
 fn a_result_can_still_be_read_during_the_arguments_of_a_mutable_call() {
     let src = include_str!("48/ready.rs");
     let rows = checked("48/ready");

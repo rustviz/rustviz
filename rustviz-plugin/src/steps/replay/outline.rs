@@ -354,11 +354,14 @@ impl Outline {
         syntax.visit_body(body);
         let formats = &program.formats;
         let route = Route::read(file, &mut syntax, via, program)?;
-        let returned = block.stmts.last().and_then(|s| match s.kind {
-            S::Semi(hir::Expr {
-                kind: E::Ret(Some(arg)),
-                ..
-            }) => Some(*arg),
+        // The enclosing return occupies the entire last interval. Only
+        // its operand is delivered, without a following gap even for ().
+        let last = block.expr.or_else(|| match block.stmts.last()?.kind {
+            S::Semi(e) => Some(e),
+            _ => None,
+        });
+        let returned = last.and_then(|e| match e.kind {
+            E::Ret(Some(arg)) => Some(arg),
             _ => None,
         });
         let tail = returned

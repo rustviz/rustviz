@@ -25,6 +25,29 @@ fn reject_word_change(case: &str, original: &str, changed: &str) {
 }
 
 #[test]
+fn the_keyword_and_operand_do_not_leave_a_place_for_an_insertion() {
+    alter_both("49/last_reference", "text", "extra insertion point", |h| {
+        let [gap] = &mut h.gaps[..] else {
+            panic!("expected one gap")
+        };
+        assert_eq!((gap.first, gap.last), (4, 4));
+        gap.last = 5;
+    });
+    alter_both(
+        "49/last_field",
+        "Book::value",
+        "extra insertion point",
+        |h| {
+            let [gap] = &mut h.gaps[..] else {
+                panic!("expected one gap")
+            };
+            assert_eq!((gap.first, gap.last), (14, 14));
+            gap.last = 15;
+        },
+    );
+}
+
+#[test]
 fn the_method_and_the_activation_date_must_agree_with_the_call() {
     for (case, from, to) in [
         (
