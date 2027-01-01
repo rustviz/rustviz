@@ -1659,6 +1659,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         // precede the declaration and issue of each base
                         // that has a conflict on a reaching alternative.
                         let at_result = results.get(&links[0]);
+                        let mutable_input = mutable_results.get(&links[0]);
                         if let Some((call, kept)) = at_result {
                             let owners = kept.as_ref().expect("missing required owners");
                             let old = !fixed && other.is_none();
@@ -1694,13 +1695,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             let was_mutable = exclusive_issues.contains(&issue);
                             let phrase = clauses.next().expect("a reason on every named base");
                             if at_result.is_some() {
-                                assert!(!was_mutable && !path.contains(&issued));
+                                if let Some(expected) = mutable_input {
+                                    assert!(was_mutable);
+                                    assert_eq!(&issue, expected);
+                                    assert_eq!(path.last(), Some(&issued));
+                                } else {
+                                    assert!(!was_mutable && !path.contains(&issued));
+                                    path.push(issued.clone());
+                                }
                                 let (_, owner, ..) = headers
                                     .values()
                                     .find(|(_, _, t, ..)| *t == links[0][0])
                                     .unwrap();
                                 assert!(phrase.starts_with(&format!("{owner} ")), "{phrase}");
-                                path.push(issued.clone());
                             } else {
                                 assert!(path.contains(&issued), "{name} {sentence}");
                                 if !was_mutable && !phrase.starts_with("What ") {

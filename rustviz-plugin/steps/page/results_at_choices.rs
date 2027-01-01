@@ -6,7 +6,10 @@ use super::*;
 fn page(name: &str) -> Value {
     let doc = draw(&format!("63/{name}"));
     let records = doc["inventory"].as_array().unwrap();
-    assert_eq!(records.iter().filter(|r| r["drawn"] == true).count(), 2);
+    assert_eq!(
+        records.iter().filter(|r| r["drawn"] == true).count(),
+        if name == "after_change" { 5 } else { 2 }
+    );
     doc
 }
 
@@ -99,6 +102,44 @@ fn the_two_obstacles_to_using_the_result_have_different_owners() {
             &[("E0502", 11, 8), ("E0506", 13, 8)],
         );
     }
+}
+
+#[test]
+fn a_read_on_both_ways_is_the_first_obstacle_on_only_one() {
+    let rows = checked("63/after_change");
+    let paths = rows[3]["values"]["Ok"].as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    let left = &paths[0]["value"];
+    let right = &paths[1]["value"];
+    assert_eq!(
+        left["shared"]["references"]["5"]["lost"],
+        json!({"Update":13})
+    );
+    assert_eq!(
+        right["shared"]["references"]["5"]["lost"],
+        json!({"Read":8})
+    );
+    let src = include_str!("../63/after_change.rs");
+    check_edit(src, left, 27, 0, "read", "let before = score;", &[]);
+    check_edit(
+        src,
+        left,
+        29,
+        2,
+        "through.write",
+        "*p = 6;",
+        &[("E0503", 27, 24)],
+    );
+    let moved = &rows[4]["values"]["Ok"][0]["value"];
+    check_edit(
+        src,
+        moved,
+        39,
+        2,
+        "through.write",
+        "*p = 6;",
+        &[("E0382", 39, 36)],
+    );
 }
 
 #[test]

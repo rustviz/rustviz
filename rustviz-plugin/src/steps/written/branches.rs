@@ -434,7 +434,6 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(Cost::ONE)
         }
-        Form::Call { .. } if e.ty.is_mutable_reference() => Err((Branch, e.site)),
         Form::Call { args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.

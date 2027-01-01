@@ -3367,7 +3367,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "after_change",
             include_str!("../../rustviz-plugin/steps/63/after_change.rs"),
-            (2, 0, 0),
+            (5, 0, 0),
         ),
         (
             "fixed_caption",
