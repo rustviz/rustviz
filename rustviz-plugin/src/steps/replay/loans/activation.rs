@@ -123,7 +123,7 @@ impl Walk<'_, '_> {
         let mut expected = BTreeMap::<usize, Location>::new();
         for (&local, &holder) in &self.saved {
             let operand = match holder {
-                Holder::Argument { operand, .. } | Holder::Element { operand, .. } => operand,
+                Holder::Argument { operand, .. } | Holder::Contribution { operand, .. } => operand,
                 _ => return Err(bad(0, "unsaved operand")),
             };
             let mut reservation = match h.events[operand].action {

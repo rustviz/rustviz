@@ -218,7 +218,7 @@ impl Interval {
                     );
                     count += match d.by {
                         Holder::Named { receipt, .. } => usize::from(waiting.insert(receipt)),
-                        Holder::Element { build, .. } => usize::from(waiting.insert(build)),
+                        Holder::Contribution { build, .. } => usize::from(waiting.insert(build)),
                         Holder::Argument { call, .. } => usize::from(waiting.insert(call)),
                         Holder::Storage { .. } => bail!("storage as holder"),
                     };

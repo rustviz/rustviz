@@ -200,7 +200,7 @@ impl Loans<'_> {
                         continue;
                     }
                     match held.by {
-                        Holder::Element { build, .. } => {
+                        Holder::Contribution { build, .. } => {
                             calls.insert(build);
                         }
                         Holder::Named { slot, .. } if h.named_after(source, at) => {
@@ -531,7 +531,7 @@ impl Loans<'_> {
                             .any(|p| p.by == d.by && p.issues.contains(&d.issue));
                         let label = match d.by {
                             Holder::Storage { .. } => bail!("storage cannot keep a loan alive"),
-                            Holder::Element { operand, build } => {
+                            Holder::Contribution { operand, build } => {
                                 let saved = h
                                     .shared
                                     .enclosed
@@ -636,7 +636,7 @@ impl Loans<'_> {
                             Holder::Storage { last, .. } => last,
                             Holder::Named { .. }
                             | Holder::Argument { .. }
-                            | Holder::Element { .. } => end.after,
+                            | Holder::Contribution { .. } => end.after,
                         };
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
                     }
@@ -809,7 +809,7 @@ impl Loans<'_> {
                     );
                     continue;
                 }
-                Holder::Element { operand, build } => {
+                Holder::Contribution { operand, build } => {
                     let record = h
                         .shared
                         .enclosed

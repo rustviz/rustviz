@@ -69,7 +69,7 @@ pub enum Holder {
         call: Id,
     },
     /// A previously evaluated position, waiting for its product.
-    Element {
+    Contribution {
         operand: Id,
         build: Id,
     },

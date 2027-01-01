@@ -248,7 +248,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                         consumers.insert(
                             k,
                             (
-                                Holder::Element {
+                                Holder::Contribution {
                                     operand: k,
                                     build: id,
                                 },
@@ -332,7 +332,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
     }
     for (producer, (by, last)) in consumers {
         let value = &values[producer];
-        let skip = if matches!(by, Holder::Element { .. }) {
+        let skip = if matches!(by, Holder::Contribution { .. }) {
             0
         } else {
             value.skip

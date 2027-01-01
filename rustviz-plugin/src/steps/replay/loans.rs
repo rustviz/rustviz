@@ -8,7 +8,7 @@ mod contents;
 mod enclosed;
 mod format;
 mod invalidations;
-mod pointers;
+mod pointer_arguments;
 mod relations;
 mod views;
 
@@ -1211,7 +1211,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             for (&local, &by) in &self.saved {
                 let (operand, last) = match by {
                     Holder::Argument { operand, call } => (operand, call - 1),
-                    Holder::Element { operand, build } => (operand, build),
+                    Holder::Contribution { operand, build } => (operand, build),
                     _ => unreachable!(),
                 };
                 if operand < g.cut && g.cut <= last {

@@ -182,7 +182,7 @@ impl Walk<'_, '_> {
                             return Err(bad(i, "saved input"));
                         };
                         let local = p.as_local().ok_or(bad(i, "position projection"))?;
-                        saved.push((local, consumer, Holder::Element { operand, build: id }));
+                        saved.push((local, consumer, Holder::Contribution { operand, build: id }));
                     }
                 }
                 Call {
@@ -227,7 +227,7 @@ impl Walk<'_, '_> {
                 return Err(bad(i, "saved product lifetime"));
             }
             let (operand, last) = match by {
-                Holder::Element { operand, build } => {
+                Holder::Contribution { operand, build } => {
                     if let Some(c) = self.carriers.get(&local) {
                         if c.last != Some(i) || c.operand != Some(operand) {
                             return Err(bad(i, "address in wrong position"));
@@ -340,7 +340,7 @@ impl Walk<'_, '_> {
                 let key = if let Some(receipt) = period.receipt {
                     receipt
                 } else if let Some(
-                    Holder::Argument { operand, .. } | Holder::Element { operand, .. },
+                    Holder::Argument { operand, .. } | Holder::Contribution { operand, .. },
                 ) = self.saved.get(&period.local)
                 {
                     *operand

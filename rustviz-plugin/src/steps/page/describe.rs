@@ -248,7 +248,7 @@ impl Book<'_> {
                 restriction.through = access.through;
                 let key = match d.by {
                     Holder::Named { receipt, .. } => receipt,
-                    Holder::Element { operand, .. } | Holder::Argument { operand, .. } => operand,
+                    Holder::Contribution { operand, .. } | Holder::Argument { operand, .. } => operand,
                     Holder::Storage { .. } => unreachable!(),
                 };
                 restriction.carried |= h
@@ -271,7 +271,7 @@ impl Book<'_> {
                         links.push(f.bindings[s].token);
                         f.bindings[s].label.clone()
                     }
-                    Holder::Element { operand, build } => {
+                    Holder::Contribution { operand, build } => {
                         let construction::Mount::Number(n) = self.builds[&build] else {
                             unreachable!()
                         };
@@ -664,7 +664,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             // if the intermediate pointer will have left the page.
             let last = match end.by {
                 Holder::Storage { last, .. } => last,
-                Holder::Named { .. } | Holder::Argument { .. } | Holder::Element { .. } => {
+                Holder::Named { .. } | Holder::Argument { .. } | Holder::Contribution { .. } => {
                     end.after
                 }
             };
@@ -1076,7 +1076,7 @@ impl Book<'_> {
                 Holder::Argument { call, .. } => {
                     pending.insert(call);
                 }
-                Holder::Element { build, .. } => {
+                Holder::Contribution { build, .. } => {
                     pending.insert(build);
                 }
                 _ => {}
@@ -1137,7 +1137,7 @@ impl Book<'_> {
         };
         let (from, claim) = match end.by {
             Holder::Storage { .. } => return, // paid on the pointer's closing dot
-            Holder::Element { build, .. } => {
+            Holder::Contribution { build, .. } => {
                 let construction::Mount::Number(number) = self.builds[&build] else {
                     unreachable!()
                 };

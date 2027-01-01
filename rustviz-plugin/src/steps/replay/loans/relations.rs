@@ -145,7 +145,7 @@ pub(super) fn origins<'tcx>(
     if actual != regions.locals {
         return Err(bad(0, "use lifetime inventory"));
     }
-    let inner = super::pointers::transfers(w, tcx, raw)?;
+    let inner = super::pointer_arguments::transfers(w, tcx, raw)?;
     for (&l, &r) in &inner {
         let expected = w.temporaries.addresses.locals[&l]
             .and_then(|source| w.carriers.get(&source))

@@ -216,7 +216,7 @@ impl Basis<'_> {
                             consumers.insert(
                                 k,
                                 (
-                                    Holder::Element {
+                                    Holder::Contribution {
                                         operand: k,
                                         build: i,
                                     },
@@ -304,7 +304,7 @@ impl Basis<'_> {
             }
         }
         for (k, (by, last)) in consumers {
-            let first = if matches!(by, Holder::Element { .. }) {
+            let first = if matches!(by, Holder::Contribution { .. }) {
                 0
             } else {
                 shapes[k].outer

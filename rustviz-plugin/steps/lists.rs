@@ -264,7 +264,7 @@ fn a_list_keeps_several_loans_until_its_final_use() {
     let later = history(&rows, "later_element");
     assert_eq!(
         gap(later, 25)[0]["demands"][0]["by"],
-        json!({"Element":{"operand":2,"build":8}})
+        json!({"Contribution":{"operand":2,"build":8}})
     );
     let waiting = history(&rows, "later_argument");
     assert_eq!(
