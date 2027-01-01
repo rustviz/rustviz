@@ -136,6 +136,16 @@ borrows v. A written `(&mut v)` has already excluded that read,
 even though the final adjustment can reserve through the
 temporary.
 
+The kind of the final input alone cannot answer the edit question.
+In [two_inputs](methods/interfaces.rs), `record` takes `&self`.
+At line 49 the caller first takes `&mut *item`, then passes a
+shared reborrow of it. The latter needs the former through the
+call. An extra use of view just above line 50 would require its
+shared loan across the written `&mut`. The other input, entries,
+has an implicit mutable reborrow. It is still waiting at the same
+break. Even just after `old.len()` another read of old fits before
+activation. After line 52 neither older reader can be used.
+
 At a break, prolonging an earlier pointer requires following its
 whole supplier path to the proposed use. The first conflicting
 access on any such path rules the use out. In `restart` an extra
@@ -166,11 +176,10 @@ For every ordinary call, compare the definition index and crate of
 that `FnDef` with the item rustc selected at the linked occurrence.
 A path string alone cannot justify this test. Charge each operand
 at its position, require the separate terminal edges, compare all
-issued loans and match each
-reservation with its activation index in both directions. In
-particular two mutable arguments at one terminator can activate
-together. Check the complete live sets on both sides of the
-instructions and the first invalidations as in [19](19-pointers.md)
+issued loans and match each reservation with its activation index
+in both directions. Two mutable arguments at one terminator can
+activate together. Check the complete live sets on both sides of
+the instructions and the first invalidations as in [19](19-pointers.md)
 and [29](29-conflicts.md). Matching the two histories includes
 the events, private paths, saved arguments, releases and result
 dispositions. A disagreement on a member is a failure.

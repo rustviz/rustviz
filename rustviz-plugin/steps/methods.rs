@@ -68,6 +68,34 @@ fn append_has_two_activations_and_two_independent_formals() {
 }
 
 #[test]
+fn a_written_mutable_address_and_a_reservation_can_wait_for_the_same_call() {
+    let records = checked("methods/interfaces");
+    let both = records.iter().find(|r| r["name"] == "two_inputs").unwrap();
+    let h = &both["values"]["Ok"];
+    let events = ops(h);
+    // view and old are the two older readers. The method takes
+    // &self but the caller wrote &mut *item to supply it.
+    assert_eq!(gap(h, 49)[2]["read"], true);
+    let issue = gap(h, 50)[2]["invalid"]["Borrow"].as_u64().unwrap() as usize;
+    assert_eq!(events[issue], ("Borrow", 49));
+    assert_eq!(h["events"][issue]["access"]["kind"], "Mutable");
+    assert_eq!(
+        h["shared"]["forwarded"][issue.to_string()][0]["kind"],
+        "Shared"
+    );
+    for row in [50, 51] {
+        let slots = gap(h, row);
+        assert_eq!(slots[0]["read"], false);
+        assert_eq!(slots[1]["read"], true);
+        assert_eq!(slots[1]["through"]["write"], false);
+        assert_eq!(slots[2]["read"], false);
+        assert_eq!(slots[3]["read"], true);
+    }
+    let call = gap(h, 53)[3]["invalid"]["Activation"].as_u64().unwrap() as usize;
+    assert_eq!(events[call], ("Call", 52));
+}
+
+#[test]
 fn either_reader_can_exclude_a_borrowed_result_or_a_consuming_receiver() {
     let rows = checked("methods/method_limits");
     let callers = rows

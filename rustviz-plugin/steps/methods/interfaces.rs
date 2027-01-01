@@ -5,6 +5,10 @@ impl Counter {
         self.0 += 1;
         1
     }
+
+    fn record(&self, entries: &mut Vec<i32>, at: usize) {
+        entries.insert(at, self.0);
+    }
 }
 
 trait Inspect {
@@ -36,4 +40,14 @@ fn length(word: &str) -> usize {
 
 fn reset(mut item: Option<String>) -> Option<String> {
     item.take()
+}
+
+fn two_inputs(item: &mut Counter, entries: &mut Vec<i32>) {
+    let view = &*item;
+    view.record(entries, 0);
+    let old = &*entries;
+    (&mut *item).record(entries, {
+        let next = old.len();
+        next
+    });
 }

@@ -808,7 +808,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "interfaces",
             include_str!("../../rustviz-plugin/steps/methods/interfaces.rs"),
-            (4, 0, 2),
+            (5, 0, 3),
         ),
         (
             "method_limits",
