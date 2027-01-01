@@ -380,10 +380,10 @@ fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = page::render(&file, &records);
         publish(tcx, &file, &records, draft).unwrap();
-        let change = |records: &mut [Record], damage: fn(&mut History)| {
+        let change = |records: &mut [Record], edit: fn(&mut History)| {
             let target = records.iter_mut().find(|r| r.name == "separate").unwrap();
             let h = target.values.as_mut().unwrap().as_mut().unwrap();
-            damage(h);
+            edit(h);
         };
         // Before a = r, both r and s are needed. Omit r without
         // changing the owner's access, final date or winning name.
@@ -671,7 +671,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "published {new}");
         }
-        for damage in ["number", "missing", "repeat", "label", "position"] {
+        for edit in ["number", "missing", "repeat", "label", "position"] {
             let mut p = draft();
             let xml = &mut p.timeline_panel;
             let doc = Document::parse(xml).unwrap();
@@ -686,7 +686,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
                 .unwrap();
             let numeral = endpoint.last_element_child().unwrap();
             let range = endpoint.range();
-            let (region, replacement) = match damage {
+            let (region, replacement) = match edit {
                 "number" => (numeral.first_child().unwrap().range(), "1".into()),
                 "missing" => (range, String::new()),
                 "repeat" => (range.clone(), xml[range].repeat(2)),
@@ -707,7 +707,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
             Document::parse(xml).unwrap();
             assert!(
                 publish(tcx, &file, &records, p).is_err(),
-                "published {damage}"
+                "published {edit}"
             );
         }
     });
@@ -720,7 +720,7 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         publish(tcx, &file, &records, draft()).unwrap();
-        for (row, damage) in ["7", "12"]
+        for (row, edit) in ["7", "12"]
             .into_iter()
             .flat_map(|row| ["destruction", "caption", "build", "link"].map(|kind| (row, kind)))
         {
@@ -741,13 +741,13 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
             let old = drop.value().parse::<u64>().unwrap();
             let build = items[0]["fact"]["Event"].as_u64().unwrap();
             assert_ne!(old, build);
-            if damage == "destruction" {
+            if edit == "destruction" {
                 xml.replace_range(drop.range_value(), &build.to_string());
                 Document::parse(xml).unwrap();
                 assert!(publish(tcx, &file, &records, p).is_err());
                 continue;
             }
-            match damage {
+            match edit {
                 "caption" => {
                     items[0]["text"] =
                         "◇1 moves into p. The old value of p is dropped afterwards.".into()
@@ -789,7 +789,7 @@ fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
         publish(tcx, &file, &records, draft()).unwrap();
         // In `((), n = 1, ...)` the assignment owes a unit result
         // even though the literal in position zero does not.
-        for damage in ["exchange", "omit", "repeat"] {
+        for edit in ["exchange", "omit", "repeat"] {
             let mut p = draft();
             let xml = &mut p.timeline_panel;
             let doc = Document::parse(xml).unwrap();
@@ -802,7 +802,7 @@ fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
                 })
                 .unwrap();
             let r = sign.range();
-            let extra = match damage {
+            let extra = match edit {
                 "exchange" => xml[r.clone()].replace("element 1", "element 0"),
                 "omit" => String::new(),
                 "repeat" => xml[r.clone()].repeat(2),
@@ -813,7 +813,7 @@ fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
             Document::parse(xml).unwrap();
             assert!(
                 publish(tcx, &file, &records, p).is_err(),
-                "published {damage}"
+                "published {edit}"
             );
         }
     });
@@ -1068,9 +1068,8 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
 
 #[test]
 fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
-    // Both examples have each kind of line. The second one has the
-    // joins that must stay faded beside those that must not.
-    for name in ["15/lines", "15/joins"] {
+    // Change every stroke, including those wholly within a row.
+    for name in ["15/lines", "15/joins", "15/stops"] {
         ink(name);
     }
 }

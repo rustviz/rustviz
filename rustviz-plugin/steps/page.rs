@@ -5,6 +5,7 @@ use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
 mod grouping;
+mod stops;
 
 fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
