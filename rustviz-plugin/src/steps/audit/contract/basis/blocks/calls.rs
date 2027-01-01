@@ -173,17 +173,18 @@ impl Scan<'_> {
         field: &history::ProjectedField,
     ) -> Result<Id> {
         let k = self.need(At::Read(source))?;
-        let (base, member) = self
+        let (slot, base, member) = self
             .program
             .fields
             .get(&field.token.start)
             .context("no such field occurrence")?;
         ensure!(
-            source.slot == 0
+            source.slot == *slot
+                && *slot < self.basis.f.parameters
                 && source.token == *base
                 && member == field
                 && matches!(&self.basis.events[k].action,Action::Read{mode:Mode::Field(used),..} if used==field),
-            "wrong field or receiver"
+            "wrong field or parameter"
         );
         Ok(k)
     }

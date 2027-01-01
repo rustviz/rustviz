@@ -1251,14 +1251,14 @@ impl Reader<'_> {
                 self.take(x)?;
                 self.take(" points to and gives the caller this mutable reference")?;
             }
-            FieldBorrow { field, as_slice } => {
+            FieldBorrow { place, as_slice } => {
                 self.take("The caller receives ")?;
                 self.take(if *as_slice {
-                    "a slice of the String in self."
+                    "a slice of the String in "
                 } else {
-                    "an immutable reference to self."
+                    "an immutable reference to "
                 })?;
-                self.take(field)?;
+                self.take(place)?;
             }
             IndexThrough(name) => {
                 self.take("Rust borrows through ")?;

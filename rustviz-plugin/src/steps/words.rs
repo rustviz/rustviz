@@ -693,7 +693,7 @@ pub enum Claim {
     SliceRead(String, To),
     ReturnBorrow(String),
     FieldBorrow {
-        field: String,
+        place: String,
         as_slice: bool,
     },
     SameValue(String, String),
@@ -1491,16 +1491,16 @@ impl Claim {
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             ReturnBorrow(x) => format!("Rust reborrows what {x} points to and gives the caller this mutable reference."),
             FieldBorrow {
-                field,
+                place,
                 as_slice: false,
             } => {
-                format!("The caller receives an immutable reference to self.{field}.")
+                format!("The caller receives an immutable reference to {place}.")
             }
             FieldBorrow {
-                field,
+                place,
                 as_slice: true,
             } => {
-                format!("The caller receives a slice of the String in self.{field}.")
+                format!("The caller receives a slice of the String in {place}.")
             }
             SliceRead(x, to) => format!(
                 "A slice of the String that {x} refers to goes {}.",
@@ -2072,8 +2072,8 @@ mod tests {
             (Copy(x(), To::DiscardingCall("id".into())), "x is copied into id. The reference it returns isn’t used."),
             (Move(x(), To::DiscardingCall("take".into())), "x moves into take. The reference it returns isn’t used."),
             (SliceRead(x(), To::DiscardingCall("pass".into())), "A slice of the String that x refers to goes into pass. The reference it returns isn’t used."),
-            (FieldBorrow { field: "n".into(), as_slice: false }, "The caller receives an immutable reference to self.n."),
-            (FieldBorrow { field: "name".into(), as_slice: true }, "The caller receives a slice of the String in self.name."),
+            (FieldBorrow { place: "self.n".into(), as_slice: false }, "The caller receives an immutable reference to self.n."),
+            (FieldBorrow { place: "self.name".into(), as_slice: true }, "The caller receives a slice of the String in self.name."),
             (Copy(x(), To::Caller), "x is copied to the caller."),
             (
                 SameValue("q".into(), "r".into()),

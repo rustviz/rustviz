@@ -171,7 +171,7 @@ impl Container{
 }
 
 #[test]
-fn a_field_address_must_be_the_last_value_from_a_shared_receiver() {
+fn a_field_address_must_be_the_last_value_from_a_shared_parameter() {
     let rows = membership(
         "places",
         r#"
@@ -198,10 +198,10 @@ fn free(p:&Data)->&u8 { &p.n }
             ("Data::borrowed_mut", "Outside"),
             ("Data::slice", "Inside"),
             ("Data::saved_slice", "Outside"),
-            ("Data::other", "Outside"),
-            ("Data::other_slice", "Outside"),
+            ("Data::other", "Inside"),
+            ("Data::other_slice", "Inside"),
             ("Pair::nested", "Outside"),
-            ("free", "Outside"),
+            ("free", "Inside"),
         ]
     );
 }

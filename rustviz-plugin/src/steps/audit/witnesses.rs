@@ -352,7 +352,7 @@ fn losses(f: &Function, h: &History) -> Result<()> {
 // underlined tokens, ignoring grouping and comments inside its span.
 // A later shared reborrow has only Deref, so it cannot provide a
 // second instance of this projection.
-fn returned_field(file: &File, proof: &Proof) -> Result<()> {
+fn returned_field(file: &File, f: &Function, proof: &Proof) -> Result<()> {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 
     let mut actual = proof.loans.fields();
@@ -365,9 +365,12 @@ fn returned_field(file: &File, proof: &Proof) -> Result<()> {
         else {
             continue;
         };
-        let (index, span) = actual.next().context("missing field instruction")?;
+        let (local, index, span) = actual.next().context("missing field instruction")?;
         ensure!(
-            index == field.index && source.slot == 0,
+            index == field.index
+                && source.slot < f.parameters
+                && local == source.slot + 1
+                && matches!(f.bindings[source.slot].ty, Kind::Shared(_)),
             "wrong projected field"
         );
         let outer = file.site(span).context("missing address span")?;
@@ -396,7 +399,9 @@ fn returned_field(file: &File, proof: &Proof) -> Result<()> {
                 && base == source.token
                 && last == field.token
                 && file.snippet(dot) == "."
-                && file.snippet(base) == "self"
+                && rustc_parse::lexer::nfc_normalize(file.snippet(base).trim_start_matches("r#"))
+                    .as_str()
+                    == f.bindings[source.slot].name
                 && file.snippet(last) == field.name,
             "wrong field tokens"
         );
@@ -555,7 +560,7 @@ pub(super) fn verify(
     future: &Continuations,
 ) -> Result<()> {
     temporary_borrows(file, f, proof)?;
-    returned_field(file, proof)?;
+    returned_field(file, f, proof)?;
     results(file, proof)?;
     arguments(&proof.observed)?;
     holders::verify(file, f, proof, future)?;

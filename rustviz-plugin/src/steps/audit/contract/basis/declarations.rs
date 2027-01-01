@@ -30,7 +30,7 @@ pub(super) struct Occurrence {
 pub(super) struct Program {
     pub calls: BTreeMap<usize, Occurrence>,
     pub selected: BTreeMap<u32, Vec<usize>>,
-    pub fields: BTreeMap<usize, (Site, history::ProjectedField)>,
+    pub fields: BTreeMap<usize, (Slot, Site, history::ProjectedField)>,
 }
 
 // The arguments that an additional use of this return value needs.
@@ -181,12 +181,24 @@ impl Program {
                                     token,
                                     name: file.snippet(token).to_owned(),
                                 };
+                                // Resolve the use to its original parameter. Two
+                                // identical structs can supply different addresses.
+                                let E::Path(q) = &base.kind else { continue };
+                                let rustc_hir::def::Res::Local(binding) =
+                                    types.qpath_res(q, base.hir_id)
+                                else {
+                                    continue;
+                                };
+                                let params = tcx.hir_body_owned_by(def).params;
+                                let Some(slot) = params.iter().position(|p| matches!(
+                                    p.pat.kind, rustc_hir::PatKind::Binding(_, id, _, None) if id==binding
+                                )) else {continue};
                                 let base = file
                                     .ungrouped(base)
                                     .ok()
                                     .context("unknown field receiver")?;
                                 ensure!(
-                                    fields.insert(token.start, (base, field)).is_none(),
+                                    fields.insert(token.start, (slot, base, field)).is_none(),
                                     "duplicate field occurrence"
                                 );
                             }

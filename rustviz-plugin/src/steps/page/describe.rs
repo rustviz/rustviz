@@ -1499,6 +1499,7 @@ impl Book<'_> {
         let (dest, to, site) = self.destination(receiver);
         let load = matches!(self.h.events[id].action, Load { .. });
         let word = if let Read {
+            source,
             mode: Mode::Field(field),
             ..
         } = &self.h.events[id].action
@@ -1506,7 +1507,7 @@ impl Book<'_> {
             Word::new(
                 Fact::Event(id),
                 Claim::FieldBorrow {
-                    field: field.name.clone(),
+                    place: format!("{}.{}", self.body.columns[source.slot].label, field.name),
                     as_slice: self.h.shared.slices.contains(&id),
                 },
                 token,

@@ -7,7 +7,8 @@ use rustc_middle::ty::adjustment::{
 
 impl<'tcx> Reader<'_, 'tcx> {
     // Only the final returned address can have a field path. The
-    // base is exactly the shared receiver of this inherent method.
+    // base must be a shared parameter. The receiver of a method
+    // is the parameter at position zero.
     pub(super) fn field_address(&mut self, field: &hir::Expr<'tcx>) -> Check<Form> {
         let E::Field(base, ident) = field.kind else {
             return Err((Projection, field.span));
@@ -22,8 +23,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let ty::Adt(adt, args) = *owner.kind() else {
             return Err(bad);
         };
-        if place.slot != 0
-            || self.bindings[place.slot].name != "self"
+        if place.slot >= self.parameters
             || !adt.is_struct()
             || !adt.did().is_local()
             || !args.is_empty()

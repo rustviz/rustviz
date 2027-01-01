@@ -1,5 +1,5 @@
 //! Direct borrows of whole values, builtin pointer dereferences and
-//! one field returned through a shared receiver. A method consumes
+//! one field returned through a shared input. A method consumes
 //! a fresh loan or a saved pointer checked during operand replay.
 use super::*;
 use crate::steps::history::{Access, BorrowKind};
@@ -29,8 +29,8 @@ pub(super) struct Receiver {
     direct: bool,
 }
 
-// A projection through &self is one of rustc's untracked shared
-// reborrows. It must supply a reference to the declared field type.
+// A projection through a shared parameter is an untracked
+// reborrow. It must supply a reference to the declared field type.
 fn check_field<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
@@ -44,13 +44,8 @@ fn check_field<'tcx>(
     else {
         return Err(bad);
     };
-    let owner = b.source.def_id();
     if kind != mir::BorrowKind::Shared
-        || p.local.index() != 1
-        || b.arg_count == 0
-        || tcx.def_kind(owner) != DefKind::AssocFn
-        || !tcx.associated_item(owner).is_method()
-        || tcx.inherent_impl_of_assoc(owner).is_none()
+        || !(1..=b.arg_count).contains(&p.local.index())
         || (dst != mir::RETURN_PLACE
             && (dst.index() <= b.arg_count || b.local_decls[dst].is_user_variable()))
     {

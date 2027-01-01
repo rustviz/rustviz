@@ -556,6 +556,7 @@ pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> b
 }
 
 struct Reader<'a, 'tcx> {
+    parameters: usize,
     suppliers: Vec<Supplier>,
     interfaces: Interfaces,
     bangs: BTreeSet<BytePos>,
@@ -1505,6 +1506,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, at));
     }
     let mut r = Reader {
+        parameters: body.params.len(),
         interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
         bangs,
         branching: false,

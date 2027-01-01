@@ -147,10 +147,12 @@ impl Evidence {
         self.slices.keys().copied()
     }
 
-    pub(in crate::steps) fn fields(&self) -> impl Iterator<Item = (usize, rustc_span::Span)> + '_ {
+    pub(in crate::steps) fn fields(
+        &self,
+    ) -> impl Iterator<Item = (usize, usize, rustc_span::Span)> + '_ {
         self.reborrows
             .values()
-            .filter_map(|r| r.field.map(|index| (index, r.span)))
+            .filter_map(|r| r.field.map(|index| (r.source, index, r.span)))
     }
 
     pub(in crate::steps) fn temporaries(
@@ -1021,7 +1023,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let field = match p.projection.as_ref() {
                         [mir::ProjectionElem::Deref] => None,
                         [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(index, _)]
-                            if p.local.index() == 1 && *kind == mir::BorrowKind::Shared =>
+                            if (1..=b.arg_count).contains(&p.local.index())
+                                && *kind == mir::BorrowKind::Shared =>
                         {
                             Some(index.index())
                         }
@@ -1061,10 +1064,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                     };
                     if field.is_some()
                         && (mutability.is_mut()
-                            || parent != Origin::Parameter(0)
+                            || parent != Origin::Parameter(p.local.index() - 1)
                             || !trail.is_empty())
                     {
-                        return Err(bad(i, "field receiver"));
+                        return Err(bad(i, "field parameter"));
                     }
                     if mutability.is_mut() {
                         let (index, region, public) = self.reserve(h, i, &issues)?;

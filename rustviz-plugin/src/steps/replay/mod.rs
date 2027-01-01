@@ -708,7 +708,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             let outer = site(self.file, span)?;
             if kind != mir::BorrowKind::Shared
                 || self.outline.named(place.local) != Some(source.slot)
-                || source.slot != 0
+                || source.slot >= self.body.arg_count
+                || place.local.index() != source.slot + 1
                 || source.token.start < outer.start
                 || source.token.end > token.start
                 || token.end > outer.end

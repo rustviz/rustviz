@@ -771,18 +771,17 @@ pub(super) fn verify(
         ensure!(h.shared.returned.is_none(), "unpromised mutable loan");
     }
     // The private addresses may include a conversion. Follow them
-    // through to _0 even though no loan of the slot self is issued.
+    // through to _0 even though no loan of the parameter slot is issued.
     for (id, e) in h.events.iter().enumerate() {
-        if matches!(
-            e.action,
-            Read {
-                mode: Mode::Field(_),
-                ..
-            }
-        ) {
+        if let Read {
+            source,
+            mode: Mode::Field(_),
+            ..
+        } = &e.action
+        {
             let result = locals.get(&0).context("missing field reference")?;
             ensure!(
-                result.origin == Origin::Parameter(0)
+                result.origin == Origin::Parameter(source.slot)
                     && result.operand == Some(id)
                     && result.name.is_none()
                     && result.slice == h.shared.slices.contains(&id),

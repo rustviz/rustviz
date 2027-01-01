@@ -563,13 +563,13 @@ impl Contract {
         } = &e.action
         {
             ensure!(
-                dest == Caller && from == Slot(0) && who == "self" && !moves,
+                dest == Caller && matches!(from, Slot(_)) && !moves,
                 "field destination"
             );
             Sentence::event(
                 id,
                 Claim::FieldBorrow {
-                    field: field.name.clone(),
+                    place: format!("{who}.{}", field.name),
                     as_slice: h.shared.slices.contains(&id),
                 },
                 origin,
