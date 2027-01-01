@@ -151,3 +151,20 @@ the common/page, common/page/loans and common/page/loans/edits
 modules follow loans inside lists and calls using the same
 public links. delivery.rs counts and names the combined
 examples that reach the library.
+
+## After the join with lists
+
+See [84-macro-inputs](84-macro-inputs.md) for the reasoning.
+
+* expansion, written/format, written/branches, lowered/flow/conditions,
+  audit/listing/routes and audit/contract/basis/blocks/operands
+  read the expressions in a macro argument, including negation.
+* lowered, vectors/instructions and vectors/instructions/boxed
+  account for storage ending on different edges.
+* formatting/instructions, replay, replay/boolean keep every possible
+  write of a printed argument and check the one on each visit.
+* replay/loans, replay/loans/enclosed and values/choices use the
+  continuation of the actual test for loans kept in a list.
+* audit/marks checks the activation of a method on a temporary.
+  The step and delivery tests in short_circuit and the changes to
+  private evidence in audit/tests/short_circuit cover these inputs.

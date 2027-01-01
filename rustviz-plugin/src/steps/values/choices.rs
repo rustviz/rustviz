@@ -200,18 +200,8 @@ struct Schedule {
 }
 
 fn keeper(h: &History, slot: Slot, receipt: Option<Id>, i: Id) -> Holder {
-    if let Some(id) = receipt {
-        if h.shared
-            .references
-            .get(&id)
-            .is_some_and(|r| h.shared.obligations(r.origin).contains(&i))
-            || h.shared
-                .enclosed
-                .get(&id)
-                .is_some_and(|held| held.issues.contains(&i))
-        {
-            return Holder::Named { slot, receipt: id };
-        }
+    if let Some(id) = receipt.filter(|&id| h.shared.carries(id, i)) {
+        return Holder::Named { slot, receipt: id };
     }
     Holder::Lifetime {
         slot,

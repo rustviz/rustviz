@@ -30,6 +30,7 @@ struct Syntax<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
+            crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
         if matches!(

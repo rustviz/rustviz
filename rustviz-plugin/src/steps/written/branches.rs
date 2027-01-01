@@ -404,7 +404,15 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // The direct expansion has no editable break or control
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
-        Form::Format { .. } => Ok(Cost::ONE),
+        Form::Format { args, .. } => {
+            let mut cost = Cost::ONE;
+            for arg in args {
+                if let FormatInput::Produced(value) = arg {
+                    cost.then(expression(value, position.operand())?);
+                }
+            }
+            Ok(cost)
+        }
         Form::Build { fields, .. } => {
             let mut cost = Cost::ONE;
             for input in fields {

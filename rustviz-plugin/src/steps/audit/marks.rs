@@ -539,6 +539,7 @@ fn arrows(
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
             fact @ (Fact::At(_)
+            | Fact::StartAt(_)
             | Fact::LentAt(_)
             | Fact::StoreAt(_)
             | Fact::Calculated(..)

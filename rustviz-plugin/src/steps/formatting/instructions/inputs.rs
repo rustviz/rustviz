@@ -1,0 +1,120 @@
+//! A borrowed scalar can have a different assignment on each visit.
+//! Look up the actual place in the package. The last block visited
+//! while reading the body need not supply this address on this way.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Definitions(BTreeMap<Local, Vec<Location>>);
+
+impl Definitions {
+    pub(super) fn read(b: &Body<'_>, ops: &[Location]) -> Self {
+        let mut writes = Self::default();
+        for &loc in ops {
+            let bb = &b[loc.block];
+            let dest = match bb.statements.get(loc.statement_index).map(|s| &s.kind) {
+                Some(S::Assign(a))
+                    if matches!(
+                        a.1,
+                        R::UnaryOp(..) | R::BinaryOp(..) | R::Use(..) | R::Aggregate(..)
+                    ) =>
+                {
+                    a.0.as_local()
+                }
+                None => match bb.terminator().kind {
+                    T::Call {
+                        destination,
+                        target: Some(_),
+                        ..
+                    } => destination.as_local(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(local) = dest {
+                writes.0.entry(local).or_default().push(loc);
+            }
+        }
+        writes
+    }
+}
+
+impl Reader<'_, '_> {
+    pub(super) fn input(&self, local: Local, address: Span) -> Option<(Site, Vec<Location>)> {
+        let writes = self.definitions.0.get(&local)?;
+        if let [at] = writes[..] {
+            let span = self.body.source_info(at).span;
+            if (span.lo(), span.hi()) != (address.lo(), address.hi()) {
+                return None;
+            }
+            // The address in a vector expansion has library coordinates.
+            if let Some(&site) = self.macro_results.get(&at) {
+                return Some((site, writes.clone()));
+            }
+            if span.from_expansion() {
+                return None;
+            }
+        } else if !self.ty(local).is_bool()
+            || !writes.iter().all(|&at| {
+                let span = self.body.source_info(at).span;
+                !span.from_expansion() && address.contains(span)
+            })
+        {
+            return None;
+        }
+        Some((self.file.original_site(address)?, writes.clone()))
+    }
+}
+
+impl Program {
+    pub(in crate::steps) fn inputs(
+        &self,
+        b: &Body<'_>,
+        paths: &crate::steps::Paths<Vec<usize>>,
+    ) -> Check<()> {
+        if self.temporaries.is_empty() {
+            return Ok(());
+        }
+        let ways = lowered::visits(b, paths);
+        for temp in self.temporaries.values() {
+            let mut owed = ways[temp.borrow.block.index()];
+            for &loc in &temp.producers {
+                let taking = ways[loc.block.index()];
+                if taking == 0 || taking & !owed != 0 {
+                    return Err((UnsupportedOperand, b.source_info(loc).span));
+                }
+                owed &= !taking;
+            }
+            if owed != 0 {
+                return Err((MissingSource, b.source_info(temp.borrow).span));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn both_writes_are_needed_for_the_one_printed_address() {
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("84/printing_a_test", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "both")
+            .unwrap();
+        let mut chain = lowered::read(tcx, &file, def).unwrap();
+        let b = &rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def).body;
+        let path = &chain.normal;
+        let check = |forms: &Program| forms.inputs(b, path);
+        let forms = &mut chain.formats;
+        let (&slot, temp) = forms.temporaries.first_key_value().unwrap();
+        assert_eq!(temp.producers.len(), 2);
+        check(forms).unwrap();
+        let assignments = temp.producers.clone();
+        for &one in &assignments {
+            for writes in [vec![one], vec![one, one]] {
+                forms.temporaries.get_mut(&slot).unwrap().producers = writes;
+                assert!(check(forms).is_err());
+            }
+        }
+    })
+}

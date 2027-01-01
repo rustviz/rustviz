@@ -1,6 +1,7 @@
 //! Read a standard format operation backwards from its consumer.
 //! Every producer must feed the operand just read, in evaluation
 //! order. No fixed local or basic block number has a meaning.
+mod inputs;
 use super::{Format, Sink};
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
 use crate::steps::vectors::instructions::Program as Vectors;
@@ -38,7 +39,7 @@ pub(crate) struct Address {
 /// The producer remains an ordinary instruction.
 /// Its unnamed destination is lent once to this format operation.
 pub(crate) struct Temporary {
-    pub producer: Location,
+    pub producers: Vec<Location>,
     borrow: Location,
     pub whole: bool,
     pub dropped: bool,
@@ -143,6 +144,7 @@ struct Reader<'a, 'tcx> {
     file: &'a File,
     body: &'a Body<'tcx>,
     before: &'a [Location],
+    definitions: &'a inputs::Definitions,
     macro_results: &'a BTreeMap<Location, Site>,
     inv: Invocation,
     tokens: Tokens,
@@ -368,54 +370,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
                 ));
                 continue;
             }
-            // The last producer must supply this exact place.
-            // Candidate drops of moved inputs are still checked
-            // by replay. No retained event can intervene.
-            let producer = *self.before.iter().rev().find(|&&op| {
-                op != self.body.terminator_loc(op.block)
-                    || !matches!(
-                        self.body[op.block].terminator().kind,
-                        T::Drop { replace: false, .. }
-                    )
-            })?;
-            let block = &self.body[producer.block];
-            let dest = match block
-                .statements
-                .get(producer.statement_index)
-                .map(|s| &s.kind)
-            {
-                Some(S::Assign(a))
-                    if matches!(
-                        a.1,
-                        R::UnaryOp(..) | R::BinaryOp(..) | R::Use(O::Move(_)) | R::Aggregate(..)
-                    ) =>
-                {
-                    a.0.as_local()?
-                }
-                None => match &block.terminator().kind {
-                    T::Call {
-                        destination,
-                        target: Some(_),
-                        ..
-                    } => destination.as_local()?,
-                    _ => return None,
-                },
-                _ => return None,
-            };
-            let span = self.body.source_info(producer).span;
-            // For vec! the format address uses coordinates inside
-            // alloc. Only the producer supplies the invocation id.
-            if span.lo() != address.lo() || span.hi() != address.hi() {
-                return None;
-            }
-            let token = if let Some(&invocation) = self.macro_results.get(&producer) {
-                invocation
-            } else {
-                if span.from_expansion() {
-                    return None;
-                }
-                self.file.original_site(span)?
-            };
+            let (token, producers) = self.input(source, address)?;
             inputs.push((
                 position,
                 Address {
@@ -427,13 +382,12 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             ));
             if source == mir::RETURN_PLACE
                 || kind.is_reference()
-                || dest != source
                 || self
                     .temporaries
                     .insert(
                         source,
                         Temporary {
-                            producer,
+                            producers,
                             borrow: loc,
                             whole: kind.marked_result(),
                             dropped: kind.needs_drop(),
@@ -637,6 +591,7 @@ impl Program {
             ops.push(end);
             path.push(end);
         }
+        let mut definitions = None;
         for (i, &sink) in ops.iter().enumerate() {
             let at = b.source_info(sink).span;
             if !at.from_expansion() {
@@ -658,6 +613,7 @@ impl Program {
                 file,
                 body: b,
                 before: &ops[..i],
+                definitions: definitions.get_or_insert_with(|| inputs::Definitions::read(b, &ops)),
                 macro_results: &macro_results,
                 inv,
                 tokens,
@@ -758,7 +714,7 @@ impl Program {
             lowered::temporaries::Program::read(tcx, file, facts, &path, &mut program, vectors)?;
         if !program.calls.is_empty() {
             let other = vectors.support.union(&temps.support).copied().collect();
-            program.storage(b, &path, &other)?;
+            program.storage(file, b, &path, &other)?;
         }
         Ok((program, temps))
     }
@@ -783,6 +739,7 @@ impl Program {
 
     fn storage(
         &mut self,
+        file: &File,
         b: &Body<'_>,
         path: &[Location],
         other_storage: &BTreeSet<Location>,
@@ -805,7 +762,7 @@ impl Program {
         // argument dies on return. The scope of that slot can
         // end in the expansion after the consumer. Index the
         // written calls whose results it has actually consumed.
-        let mut consumed = BTreeMap::<_, (Span, SyntaxContext)>::new();
+        let mut consumed = BTreeMap::<_, (Site, SyntaxContext)>::new();
         let mut visits = Touches::default();
         // Every anonymous whole needs a unique end after this sink.
         // Numbers leave no public storage, even when interspersed.
@@ -868,9 +825,13 @@ impl Program {
                             || d.is_user_variable()
                             || l.index() <= b.arg_count
                             || site.from_expansion()
-                            || !consumed.range(..=site.lo()).next_back().is_some_and(
-                                |(_, &(call, context))| call.contains(site) && at.ctxt() == context,
-                            )
+                            || !file.original_site(site).is_some_and(|s| {
+                                consumed.range(..=s.start).next_back().is_some_and(
+                                    |(_, &(call, context))| {
+                                        s.end <= call.end && at.ctxt() == context
+                                    },
+                                )
+                            })
                         {
                             return Err((Expansion, at));
                         }
@@ -910,9 +871,10 @@ impl Program {
                         if value.whole {
                             pending.push((a.source, i, at.ctxt()));
                         }
-                        let site = b.source_info(value.producer).span.source_callsite();
                         if !live.contains(&a.source)
-                            || consumed.insert(site.lo(), (site, at.ctxt())).is_some()
+                            || consumed
+                                .insert(a.token.start, (a.token, at.ctxt()))
+                                .is_some()
                         {
                             return Err((UnsupportedOperand, at));
                         }
@@ -922,7 +884,7 @@ impl Program {
             for l in &visits.0 {
                 if let Some(value) = self.temporaries.get(l) {
                     if !live.contains(l)
-                        || !(loc == value.producer || loc == value.borrow)
+                        || !(loc == value.borrow || value.producers.contains(&loc))
                         || !uses.insert((*l, loc))
                     {
                         return Err((UnsupportedOperand, at));
@@ -937,7 +899,12 @@ impl Program {
         }
         if !live.is_empty()
             || seen.len() != self.private.len() + self.temporaries.len()
-            || uses.len() != 2 * self.temporaries.len()
+            || uses.len()
+                != self
+                    .temporaries
+                    .values()
+                    .map(|t| t.producers.len() + 1)
+                    .sum::<usize>()
         {
             return Err((UnsupportedStatement, b.span));
         }

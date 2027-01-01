@@ -171,3 +171,23 @@ fn a_later_check_cannot_be_dated_at_the_assignment() {
         }
     });
 }
+
+#[test]
+fn the_end_of_pop_and_its_result_need_separate_arrows() {
+    with_compiler("84/decisions_on_lists", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        let mut wrong = draw();
+        publish(tcx, &file, &records, draw()).unwrap();
+        let pop = file.text.find("pop().is_some()").unwrap();
+        let end = format!("&quot;StartAt&quot;:{pop}");
+        let result = format!("&quot;At&quot;:{pop}");
+        let page = &mut wrong.timeline_panel;
+        assert_eq!(page.matches(&end).count(), 2);
+        assert!(page.contains(&result));
+        *page = page.replace(&end, &result);
+        Document::parse(page).unwrap();
+        assert!(publish(tcx, &file, &records, wrong).is_err());
+    });
+}

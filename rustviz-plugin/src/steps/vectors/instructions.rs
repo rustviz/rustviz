@@ -282,6 +282,7 @@ impl Program {
         file: &File,
         body: &Body<'tcx>,
         normal: &[usize],
+        paths: &crate::steps::Paths<Vec<usize>>,
         bangs: &mut BTreeSet<BytePos>,
     ) -> Check<Self> {
         let mut program = Self::default();
@@ -333,7 +334,8 @@ impl Program {
                 }
             }
         }
-        program.storage(body, &path, slots)?;
+        let ways = lowered::visits(body, paths);
+        program.storage(body, &path, slots, &ways)?;
         let calls = program
             .calls
             .iter()
@@ -359,6 +361,15 @@ impl Program {
                 _ => continue,
             };
             let call = *calls.get(&owner).ok_or((Expansion, span))?;
+            // StorageLive belongs to the whole call. The deaths of
+            // a scratch can partition those visits at a later test.
+            // storage has checked their disjoint union.
+            if ways[loc.block.index()] != ways[call.block.index()]
+                && matches!(body[loc.block].statements.get(loc.statement_index).map(|s| &s.kind),
+                    Some(S::StorageDead(l)) if program.scratch.contains(l))
+            {
+                continue;
+            }
             program.visits.insert(loc, call);
         }
         Ok(program)
@@ -388,6 +399,7 @@ fn each_zero_input_call_must_belong_to_its_own_invocation() {
                 &file,
                 &body,
                 chain.normal.single().unwrap(),
+                &chain.normal,
                 &mut unresolved,
             )
             .is_ok()

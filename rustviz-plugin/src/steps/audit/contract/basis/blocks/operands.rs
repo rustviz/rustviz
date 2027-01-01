@@ -234,13 +234,14 @@ impl Scan<'_> {
                 FormatInput::Produced(x) => {
                     ensure!(
                         (scalar(&x.ty) || whole(&x.ty))
-                            && matches!(
-                                x.form,
-                                Form::Call { .. }
-                                    | Form::Calculate { .. }
-                                    | Form::Build { .. }
-                                    | Form::Format { .. }
-                            ),
+                            && (matches!(&x.form,Form::Choose { arms, .. } if matches!(arms[0].label, history::Label::Right(_)))
+                                || matches!(
+                                    x.form,
+                                    Form::Call { .. }
+                                        | Form::Calculate { .. }
+                                        | Form::Build { .. }
+                                        | Form::Format { .. }
+                                )),
                         "wrong format result"
                     );
                     if whole(&x.ty) {

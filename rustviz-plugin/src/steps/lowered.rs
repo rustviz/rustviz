@@ -29,7 +29,7 @@ use rustc_middle::ty::{self, Ty};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn visits(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> Vec<u64> {
+pub(super) fn visits(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> Vec<u64> {
     let mut ways = vec![0u64; b.basic_blocks.len()];
     for (i, path) in paths.iter().enumerate() {
         for &n in &path.value {
@@ -966,9 +966,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     }
 
     let (normal, cleanup) = blocks(b)?;
-    let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
-    let (formats, temporaries) = Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
     let conditions = flow::conditions::Conditions::read(tcx, id, file, &mut bangs)?;
+    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
+    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
+    let vectors = Vectors::read(tcx, file, b, &normal, &routes.paths, &mut bangs)?;
+    let (formats, temporaries) = Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
@@ -1083,9 +1085,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
             }
         }
     }
-    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
-    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
+    formats.inputs(b, &routes.paths)?;
     temporaries.storage.verify(b, &routes.paths)?;
     let mut interfaces = instructions(
         tcx,

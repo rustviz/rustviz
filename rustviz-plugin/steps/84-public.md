@@ -87,3 +87,11 @@ functions, 119 drawings, the same two pattern notices, 4,147
 hovers and 2,845 edits. This count records the first join.
 The original compiler errors and the isolated controls agreed
 with the refusal and with each linked issue.
+
+## Written inputs of print and list operations
+
+With 20-joined and the four lessons in 84 about these inputs
+the set has 22 pages, 169 functions, 167 drawings, 5,872 hovers
+and 3,550 edits. The same two pattern notices remain. All the
+edits agreed with rustc, including the uses of a borrowed title
+after a short circuit in [choosing_a_title](84/choosing_a_title.rs).

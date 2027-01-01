@@ -149,18 +149,19 @@ impl<'tcx> Reader<'_, 'tcx> {
                 E::Call(..)
                 | E::MethodCall(..)
                 | E::Binary(..)
-                | E::Unary(hir::UnOp::Neg, _)
+                | E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _)
                 | E::Tup(..)
                 | E::Struct(..) => {
                     let value = self.expr(arg)?;
                     if value.ty.is_reference()
-                        || !matches!(
-                            value.form,
-                            Form::Call { .. }
-                                | Form::Calculate { .. }
-                                | Form::Build { .. }
-                                | Form::Format { .. }
-                        )
+                        || !(value.logical().is_some()
+                            || matches!(
+                                value.form,
+                                Form::Call { .. }
+                                    | Form::Calculate { .. }
+                                    | Form::Build { .. }
+                                    | Form::Format { .. }
+                            ))
                     {
                         return Err((Type, arg.span));
                     }

@@ -1222,7 +1222,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         }
                         _ => return Err(Error::Operand),
                     };
-                    if self.path.get(self.points[k] - 1) != Some(&temp.producer)
+                    let step = self
+                        .booleans
+                        .writes
+                        .get(&k)
+                        .copied()
+                        .unwrap_or(self.points[k]);
+                    if !temp.producers.contains(&self.path[step - 1])
                         || self.parts[k] != input.token.end
                     {
                         return Err(Error::Operand);

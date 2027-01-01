@@ -121,6 +121,7 @@ impl Program {
         b: &Body<'_>,
         path: &[Location],
         mut inputs: BTreeMap<Local, rustc_span::ExpnId>,
+        ways: &[u64],
     ) -> Check<()> {
         if self.calls.is_empty() {
             return Ok(());
@@ -149,8 +150,7 @@ impl Program {
                 return Err((UnsupportedOperand, s.source_info.span));
             }
         }
-        let mut live = BTreeSet::new();
-        let mut seen = BTreeSet::new();
+        let mut live = BTreeMap::<Local, u64>::new();
         let mut visits = Touches::default();
         let generated = |l: Local, at: Span| {
             let id = at.ctxt().outer_expn();
@@ -163,13 +163,15 @@ impl Program {
             let at = b.source_info(loc).span;
             let bb = &b[loc.block];
             let bad = (UnsupportedStatement, at);
+            let mask = ways[loc.block.index()];
+            let present = |l| live.get(&l).is_some_and(|v| mask != 0 && mask & !*v == 0);
             visits.0.clear();
             if let Some(stmt) = bb.statements.get(loc.statement_index) {
                 match stmt.kind {
                     S::StorageLive(l) if self.scratch.contains(&l) => {
                         if b.local_decls[l].source_info.span != at
-                            || !seen.insert(l)
-                            || !live.insert(l)
+                            || mask == 0
+                            || live.insert(l, mask).is_some()
                         {
                             return Err(bad);
                         }
@@ -177,8 +179,11 @@ impl Program {
                         continue;
                     }
                     S::StorageDead(l) => {
-                        if self.scratch.contains(&l) && !live.remove(&l) {
-                            return Err(bad);
+                        if self.scratch.contains(&l) {
+                            if !present(l) {
+                                return Err(bad);
+                            }
+                            *live.get_mut(&l).unwrap() &= !mask;
                         }
                         // In an arm even the conversion of a written
                         // argument can have its storage ended by vec!.
@@ -212,7 +217,7 @@ impl Program {
                     if generated(place.local, at) {
                         if !place.projection.is_empty()
                             || !drops.insert(place.local)
-                            || (self.scratch.contains(&place.local) && !live.contains(&place.local))
+                            || (self.scratch.contains(&place.local) && !present(place.local))
                         {
                             return Err(bad);
                         }
@@ -223,7 +228,7 @@ impl Program {
                 visits.visit_terminator(term, loc);
             }
             for &l in &visits.0 {
-                if self.scratch.contains(&l) && !live.contains(&l) {
+                if self.scratch.contains(&l) && !present(l) {
                     return Err(bad);
                 }
                 if self.boxes.contains(&l)
@@ -235,7 +240,7 @@ impl Program {
                 }
             }
         }
-        if !live.is_empty() || seen != self.scratch {
+        if live.len() != self.scratch.len() || live.values().any(|&mask| mask != 0) {
             return Err((UnsupportedStatement, b.span));
         }
         for (block, bb) in b
@@ -294,6 +299,7 @@ fn the_array_and_both_boxes_belong_to_one_invocation() {
                 &file,
                 &body,
                 chain.normal.single().unwrap(),
+                &chain.normal,
                 &mut bangs,
             )
             .is_ok()

@@ -69,8 +69,9 @@ impl Extent {
 
 impl<'tcx> Visitor<'tcx> for Extent {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
-        // A checked expansion contributes one continuation.
+        // Only the written inputs of a checked expansion can branch.
         if e.span.from_expansion() {
+            crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
         let mut split = Self::default();

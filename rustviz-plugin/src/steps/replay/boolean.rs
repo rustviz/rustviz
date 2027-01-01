@@ -13,6 +13,7 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Results {
     active: BTreeMap<usize, Pending>,
+    pub(super) writes: BTreeMap<Id, usize>,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -217,6 +218,10 @@ impl<'tcx> Machine<'_, 'tcx> {
         let Pending { step, span, right } =
             self.booleans.active.remove(&i).ok_or(Error::Destination)?;
         let value = self.finish_boolean(test, right)?;
+        let Input::Computed(id) = value.input else {
+            unreachable!()
+        };
+        self.booleans.writes.insert(id, step);
         self.deliver_boolean(saved.place.into(), value, span, step)
     }
 }

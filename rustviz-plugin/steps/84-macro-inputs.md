@@ -37,3 +37,45 @@ location of that call. Look up the same transfer and require
 its exact endpoints, occurrence, visits, date and words.
 The ordinary proof that each transfer is paid once still
 applies. A key without a required transfer cannot pay.
+
+## A value borrowed by the printer
+
+The expression `println!("{}", a && b)` has one address and
+two possible definitions of its referent. Taking the nearest
+instruction to the address in a list of blocks can select the
+wrong definition. The compiler's address supplies the local.
+Index the normal writes to that local and require them to
+partition the visits of the address. Each must be inside the
+input source extent. For an expanded input the verified
+invocation supplies that extent. No extra touch is admitted.
+
+On each visit the ordinary operation reader checks the actual
+calculation, which must supply the address with no intervening
+public event. A Boolean has a physical store date as well as
+the date on which all its operands have finished. Keep the
+former even when a cleanup separates them, and match the
+store to the address's definitions. An already saved print
+input must survive a subsequent choice. The two sides of the
+choice inherit only the inputs actually saved so far. The
+public check reads the generated argument tuple and the source
+expressions at its addresses and requests each input in order.
+It counts turns by reading those expressions independently.
+
+## A list arriving at a test
+
+A list can contain a loan needed only by the skipped expression.
+In `if ready && shelf.len() == 2 { println!("{shelf:?}"); }`,
+an edge can both skip the right side and determine the outcome
+of the if. The second decision has only the continuation on
+that edge. Counting all continuations again for a contained
+loan would keep the list across a second choice the compiler
+never made. Query the same continuation for every lifetime
+position of the arriving name, including its contents.
+
+A vector printed as an argument illustrates why the identity
+above must be the *written input*. The package addresses of
+two vector literals can refer to the same library source.
+Recording those raw coordinates lost both lists in two_lists.
+The checked vector producer already gives the invocation's
+own extent. Use that same extent for a late StorageDead as for
+the source link and the ordinal of the printed input.

@@ -2106,19 +2106,25 @@ impl<'tcx> Walk<'_, 'tcx> {
             .ok_or(bad(i, "no carrier at last point"))
     }
 
+    // A consequence has only the selected continuation of
+    // this switch remaining, for both the address and its contents.
+    fn after_test(&self, h: &History, turn: usize, switch: usize, local: Local) -> bool {
+        if h.turns[turn].determined {
+            self.live.needed(local, self.path[self.visits[turn].entry])
+        } else {
+            self.live.across(local, self.path[switch])
+        }
+    }
+
     fn questions(&self, m: &Machine<'_, '_>, h: &mut History) -> Check<()> {
         for (turn, visit) in self.visits.iter().enumerate() {
             let test = visit.first.checked_sub(1).ok_or(Error::Choices)?;
             for (l, c) in self.carriers.all() {
                 if let (Some(id), Some(origin)) = (c.receipt, c.origin) {
-                    // A consequence has only the selected
-                    // continuation of this switch remaining.
-                    let later = if h.turns[turn].determined {
-                        self.live.needed(l, self.path[visit.entry])
-                    } else {
-                        self.live.across(l, self.path[test])
-                    };
-                    if !origin.issues(&h.shared.results).is_empty() && c.live(test) && later {
+                    if !origin.issues(&h.shared.results).is_empty()
+                        && c.live(test)
+                        && self.after_test(h, turn, test, l)
+                    {
                         h.shared.carried.insert(id, turn);
                     }
                 }

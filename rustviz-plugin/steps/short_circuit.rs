@@ -509,3 +509,57 @@ fn a_later_argument_can_change_the_name_but_not_the_saved_address() {
         check_insertion(src, line, edit, false, &denials);
     }
 }
+
+#[test]
+fn one_vector_can_close_at_two_edges_of_the_same_switch() {
+    let rows = checked("84/decisions_on_lists");
+    let find = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+    assert_eq!(paths(find("first_two")).len(), 4);
+    assert_eq!(paths(find("repeat")).len(), 2);
+    let visits = paths(find("try_both"));
+    assert_eq!(visits.len(), 5);
+    let mut edges = [false; 2];
+    for path in visits {
+        let entered = path["via"][0]["arm"] == 0;
+        let events = path["value"]["events"].as_array().unwrap();
+        let count = |op: &str| events.iter().filter(|e| e["op"] == op).count();
+        for what in ["Build", "Lend", "EndTemporary"] {
+            assert_eq!(count(what), usize::from(entered), "{what}");
+        }
+        if entered {
+            edges[path["via"][1]["arm"].as_u64().unwrap() as usize] = true;
+            let end = events.iter().find(|e| e["op"] == "EndTemporary").unwrap();
+            assert_eq!(end["dropped"], true);
+            assert_eq!(
+                events[end["value"].as_u64().unwrap() as usize]["op"],
+                "Build"
+            );
+        }
+    }
+    assert_eq!(edges, [true, true]);
+}
+
+#[test]
+fn a_printed_test_has_one_address_after_either_definition() {
+    let rows = checked("84/printing_a_test");
+    let named = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap();
+    for (name, ways) in [
+        ("both", 2),
+        ("either", 2),
+        ("printed_move", 2),
+        ("two_tests", 4),
+        ("printed_score", 4),
+    ] {
+        let visits = paths(named(name));
+        assert_eq!(visits.len(), ways, "{name}");
+        for path in visits {
+            let events = path["value"]["events"].as_array().unwrap();
+            let print = events.iter().rev().find(|e| e["op"] == "Call").unwrap();
+            assert!(print["format"].is_object());
+            for arg in print["args"].as_array().unwrap() {
+                let k = arg["Computed"].as_u64().unwrap() as usize;
+                assert_eq!(events[k]["op"], "Compute");
+            }
+        }
+    }
+}

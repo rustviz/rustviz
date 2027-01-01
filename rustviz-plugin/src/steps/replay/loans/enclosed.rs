@@ -103,9 +103,7 @@ impl Walk<'_, '_> {
         for (turn, visit) in self.visits.iter().enumerate() {
             let switch = visit.first.checked_sub(1).ok_or(Error::Choices)?;
             for &local in self.interior.keys() {
-                if self.outline.named(local).is_none()
-                    || !self.live.across(local, self.path[switch])
-                {
+                if self.outline.named(local).is_none() || !self.after_test(h, turn, switch, local) {
                     continue;
                 }
                 let first = definitions
