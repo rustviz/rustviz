@@ -153,7 +153,7 @@ fn main() {
             "method" => (&["print_area", "main"], Some(Impl)),
             "parameter" | "field_reference" => (&["main"], Some(Outside)),
             "shared" | "two_shared" | "print_scalars" | "mutable" => (&["main"], None),
-            "structure" | "fields" | "dimensions" => (&[], Some(Outside)),
+            "structure" | "fields" | "dimensions" => (&["main"], None),
             _ => panic!("unexpected example {case}"),
         };
         let omitted = usize::from(notice.is_some());
@@ -188,6 +188,8 @@ fn main() {
             "two_shared" => &["y", "z"],
             "parameter" => &["x"],
             "print_scalars" => &["n", "s"],
+            "structure" => &["r.w", "r.h"],
+            "fields" | "dimensions" => &["f.x", "f.y"],
             _ => &[],
         } {
             assert!(

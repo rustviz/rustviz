@@ -43,6 +43,24 @@ fn book_corpus() {
                 .contains("some_string moves to the caller."));
         }
         let expected = match id {
+            "c5_01_struct_field_read" => Some((
+                "println! borrows user1.username immutably until it returns.",
+                "println! borrows user1.email immutably until it returns.",
+            )),
+            "c5_03_build_user_shorthand" => Some((
+                "println! borrows u.active immutably until it returns.",
+                "println! borrows u.username immutably until it returns.",
+            )),
+            "c5_06_method_mut_self"
+            | "x02_mut_self_field_assign_plain"
+            | "x03_free_fn_mut_ref_field_compound" => Some((
+                "println! borrows c.n immutably until it returns.",
+                ">c.n</text>",
+            )),
+            "c10_04_trait_default" => Some((
+                "println! borrows a.title immutably until it returns.",
+                "println! borrows s immutably until it returns.",
+            )),
             "c5_07_method_self_consume" => Some((
                 "p moves into into_name.",
                 "into_name moves a String into n.",

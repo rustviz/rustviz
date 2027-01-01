@@ -1795,9 +1795,27 @@ fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
 }
 
 #[test]
-fn an_omission_needs_the_actual_function_or_the_list_arm() {
-    use crate::steps::{Exclusion, Reason::*};
+fn the_omitted_field_or_call_needs_the_actual_operation_at_its_site() {
+    use crate::steps::{words::FieldLimit, Exclusion, Reason::*};
     for (lesson, name, token, reason) in [
+        (
+            "60/field_limits",
+            "before",
+            "p.x",
+            FieldUse(FieldLimit::Borrow),
+        ),
+        (
+            "60/field_limits",
+            "before",
+            "p.x",
+            FieldUse(FieldLimit::Use),
+        ),
+        (
+            "60/field_limits",
+            "before",
+            "p.x",
+            FieldUse(FieldLimit::BeforeCall),
+        ),
         ("19/which_calls", "return_ticket", "library::drop", DropCall),
         (
             "19/which_calls",
@@ -2006,6 +2024,42 @@ fn the_short_reborrow_the_parent_and_the_older_reader_have_distinct_ends() {
             p.timeline_panel = p.timeline_panel.replace(true_text, false_text);
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{false_text}");
+        }
+    });
+}
+
+#[test]
+fn a_field_label_its_words_and_links_must_say_the_same_thing() {
+    with_compiler("60/field_prints", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (from, to) in [
+            (">p.x</text>", ">p.y</text>"),
+            (">p.x</text>", "></text>"),
+            (
+                "println! borrows p.x immutably",
+                "println! borrows p.y immutably",
+            ),
+            (
+                "After that, user is still borrowed.",
+                "After that, user.name is still borrowed.",
+            ),
+            (
+                "user.name was borrowed immutably",
+                "user.age was borrowed immutably",
+            ),
+            ("[[9,30,34]]", "[[9,41,44]]"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(from), "{from}");
+            p.timeline_panel = p.timeline_panel.replace(from, to);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "published {from} as {to}"
+            );
         }
     });
 }

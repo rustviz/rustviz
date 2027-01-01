@@ -6,7 +6,7 @@ mod cost;
 mod fields;
 mod names;
 use super::*;
-use crate::steps::{facts, inputs::Identity, Reason};
+use crate::steps::{facts, inputs::Identity, words::FieldLimit, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{ExpnKind, FileName, MacroKind, Span};
@@ -249,6 +249,7 @@ pub(super) fn notices(file: &File, records: &[Record]) -> BTreeMap<u32, String> 
 pub(super) fn notice(r: &Record) -> Result<Notice> {
     let excluded = r.written.as_ref().err().context("outside with no reason")?;
     Ok(match excluded.reason {
+        Reason::FieldUse(why) => Notice::Field(why),
         Reason::Repeated => Notice::Repeated,
         Reason::Substitution => Notice::Substitution,
         Reason::DropHint => Notice::DropHint,
@@ -293,6 +294,8 @@ fn expression(
             | Reason::BlockAssignment
             | Reason::MutableBlock
             | Reason::DropCall
+            | Reason::FieldUse(_)
+            | Reason::SelectionLimit(_)
             | Reason::VectorElements
     ) {
         return Ok(());
@@ -320,6 +323,64 @@ fn expression(
         }
         fn at(&self, e: &hir::Expr<'_>) -> bool {
             !e.span.from_expansion() && (self.locate)(e.span) == Some(self.site)
+        }
+        fn field(&self, why: FieldLimit, e: &hir::Expr<'_>) -> bool {
+            use FieldLimit::*;
+            match (why, e.kind) {
+                (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
+                (BeforeCall, E::Tup(items)) => {
+                    // A tuple of shared addresses introduced by the format
+                    // expansion, in argument order regardless of placeholders.
+                    if !matches!(
+                        e.span.ctxt().outer_expn_data().kind,
+                        ExpnKind::Desugaring(rustc_span::DesugaringKind::FormatLiteral {
+                            source: true
+                        })
+                    ) {
+                        return false;
+                    }
+                    let mut seen = false;
+                    for item in items {
+                        let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, input) =
+                            item.kind
+                        else {
+                            return false;
+                        };
+                        if seen
+                            && !input.span.from_expansion()
+                            && matches!(input.kind, E::Call(..) | E::MethodCall(..))
+                        {
+                            return true;
+                        }
+                        seen |= self.at(input) && matches!(input.kind, E::Field(..));
+                    }
+                    false
+                }
+                (Store, E::Assign(place, ..) | E::AssignOp(_, place, _))
+                | (Borrow, E::AddrOf(hir::BorrowKind::Ref, _, place)) => {
+                    !e.span.from_expansion() && self.at(place) && matches!(place.kind, E::Field(..))
+                }
+                (_, E::Field(base, ident)) if self.at(e) => match why {
+                    Number => ident.name.as_str().parse::<usize>().is_ok(),
+                    Nested => matches!(base.kind, E::Field(..)),
+                    Through => {
+                        matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
+                            || self.types.expr_adjustments(base).iter().any(|a| {
+                                matches!(a.kind, rustc_middle::ty::adjustment::Adjust::Deref(_))
+                            })
+                    }
+                    Temporary => {
+                        matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..))
+                    }
+                    Use => !matches!(
+                        self.tcx.parent_hir_node(e.hir_id),
+                        hir::Node::Expr(hir::Expr { kind: E::AddrOf(..), span, .. })
+                            if span.from_expansion()
+                    ),
+                    _ => false,
+                },
+                _ => false,
+            }
         }
         fn drop_call(&self, f: &hir::Expr<'_>) -> bool {
             use rustc_middle::ty;
@@ -414,6 +475,31 @@ fn expression(
         }
     }
     impl<'tcx> Visitor<'tcx> for Find<'_, 'tcx> {
+        fn visit_pat(&mut self, p: &'tcx hir::Pat<'tcx>) {
+            if self.found {
+                return;
+            }
+            if !p.span.from_expansion() && (self.locate)(p.span) == Some(self.site) {
+                self.found = match self.reason {
+                    Reason::FieldUse(FieldLimit::Pattern) => {
+                        matches!(p.kind, hir::PatKind::Struct(..))
+                    }
+                    Reason::FieldUse(FieldLimit::Reference) => {
+                        use rustc_middle::ty;
+                        matches!(
+                            *self.types.pat_ty(p).kind(),
+                            ty::Adt(def, args) if def.is_struct() && def.did().is_local()
+                                && def.all_fields().take(crate::steps::whole::GRAPH)
+                                    .any(|f| matches!(f.ty(self.tcx, args).kind(), ty::Ref(..)))
+                        )
+                    }
+                    _ => false,
+                };
+            }
+            if !self.found {
+                intravisit::walk_pat(self, p)
+            }
+        }
         fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
             if self.found {
                 return;
@@ -421,6 +507,15 @@ fn expression(
             self.found = match (self.reason, e.kind) {
                 (Reason::DropCall, E::Call(f, _)) => self.drop_call(f),
                 (Reason::VectorElements, _) => self.vector_elements(e),
+                (Reason::FieldUse(why), _) => self.field(why, e),
+                (Reason::SelectionLimit(n), E::Field(base, field)) if self.at(e) => {
+                    let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
+                        return;
+                    };
+                    let size = |span| (self.locate)(span).map(|s| s.end - s.start);
+                    let owner = path.segments.last().and_then(|s| size(s.ident.span));
+                    matches!((owner,size(field.span)),(Some(a),Some(b)) if a+b+1==n)
+                }
                 (Reason::If, E::If(..)) => self.at(e) && self.keyword("if"),
                 (
                     Reason::Match,

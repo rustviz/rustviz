@@ -746,3 +746,35 @@ fn two_calls_on_string_named_clear_must_keep_their_selected_items() {
         ));
     });
 }
+
+#[test]
+fn the_second_reader_checks_the_projection_of_the_field_address() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("60/field_prints", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "point")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        for edit in 0..3 {
+            let mut paths = values::evaluate(&f).unwrap();
+            let h = paths.single_mut();
+            let Borrow { field, .. } = &mut h.events[1].action else {
+                panic!()
+            };
+            match edit {
+                0 => *field = None,
+                1 => field.as_mut().unwrap().index = 1,
+                _ => field.as_mut().unwrap().spelling = "y".into(),
+            }
+            assert!(
+                matches!(
+                    check(tcx, &file, def, &f, &paths, &chain),
+                    Err(Error::Different { .. })
+                ),
+                "alteration {edit}"
+            );
+        }
+    });
+}

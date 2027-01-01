@@ -386,6 +386,7 @@ impl Frame<'_> {
                     row,
                     Borrow {
                         source: *place,
+                        field: None,
                         receipt,
                         access: *access,
                     },
@@ -418,12 +419,13 @@ impl Frame<'_> {
                 let mut inputs = vec![];
                 for (arg, row) in FormatInput::scheduled(args, finish) {
                     let input = match arg {
-                        FormatInput::Variable(source) => {
+                        FormatInput::Address { source, field } => {
                             let receipt = self.receipt(source.slot)?;
                             Input::From(self.emit(
                                 row,
                                 Borrow {
                                     source: *source,
+                                    field: field.clone(),
                                     receipt,
                                     access: Access::SHARED,
                                 },

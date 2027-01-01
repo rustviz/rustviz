@@ -50,6 +50,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 source,
                 receipt,
                 access,
+                ..
             } => {
                 let watching = &mut pending[source.slot];
                 match access.kind {
@@ -107,6 +108,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         source,
                         receipt,
                         access,
+                        ..
                     } = events[operand].action
                     {
                         if access.kind == BorrowKind::Reserved {
@@ -356,6 +358,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             source,
                             receipt,
                             access,
+                            field: None,
                         } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
                             if access.through {
                                 referent(shared, receipt)?

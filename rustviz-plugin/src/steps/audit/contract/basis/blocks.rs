@@ -183,7 +183,7 @@ impl Scan<'_> {
                 access,
                 forward,
             } => {
-                let id = self.address(*source, *access, source.token.first)?;
+                let id = self.address(*source, None, *access, source.token.first)?;
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
@@ -229,12 +229,15 @@ impl Scan<'_> {
                 format,
             } => {
                 let mut fields = Vec::with_capacity(args.len());
+                let mut selected = false;
                 for (arg, at) in format_sites(args, e.ungrouped) {
                     let id = match arg {
-                        FormatInput::Variable(p) => {
-                            self.address(*p, history::Access::SHARED, at.last)?
+                        FormatInput::Address { source, field } => {
+                            selected |= field.is_some();
+                            self.address(*source, field.as_ref(), history::Access::SHARED, at.last)?
                         }
                         FormatInput::Scalar(x) => {
+                            ensure!(!selected, "field loan before computed input");
                             ensure!(
                                 scalar(&x.ty) && matches!(x.form, Form::Call { .. }),
                                 "wrong format result"
@@ -302,15 +305,24 @@ impl Scan<'_> {
         Ok(id)
     }
 
-    fn address(&self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
+    fn address(
+        &self,
+        name: written::Place,
+        member: Option<&history::Selection>,
+        kind: history::Access,
+        dot: usize,
+    ) -> Result<Id> {
         let id = *self
             .operands
             .get(&(name.slot, name.token.start))
             .context("missing address")?;
         let event = &self.basis.events[id];
         ensure!(
-            matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)
-                && event.row == dot,
+            matches!(
+                event.action,
+                Action::Borrow { source, ref field, access, .. }
+                    if source == name && field.as_ref() == member && access == kind
+            ) && event.row == dot,
             "wrong address or borrow dot"
         );
         Ok(id)

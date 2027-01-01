@@ -562,6 +562,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else {
             Borrow {
                 source,
+                field: None,
                 receipt,
                 access,
             }
@@ -726,6 +727,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         row,
                         Borrow {
                             source,
+                            field: input.field.clone(),
                             receipt,
                             access: Access::SHARED,
                         },

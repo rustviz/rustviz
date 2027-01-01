@@ -225,14 +225,22 @@ impl Tokens {
     // Consume the exact HIR expression, including any commas
     // inside the call. Only a comma and an optional named prefix
     // can intervene between successive explicit arguments.
-    pub fn accepts(&self, args: impl Iterator<Item = (Site, bool)>) -> bool {
+    pub fn accepts(&self, args: &[super::written::FormatInput]) -> bool {
+        use super::written::FormatInput::*;
         let mut rest = self.rest.as_slice();
-        for (site, call) in args {
+        for input in args {
+            let (start, end) = match input {
+                Address { source, field } => (
+                    source.token,
+                    field.as_ref().map_or(source.token, |f| f.token),
+                ),
+                Scalar(e) => (e.site, e.site),
+            };
             if matches!(rest, [] | [(K::Comma, _)]) {
-                if call
+                if !matches!(input, Address { field: None, .. })
                     || !self
                         .template
-                        .is_some_and(|s| s.start <= site.start && site.end <= s.end)
+                        .is_some_and(|s| s.start <= start.start && end.end <= s.end)
                 {
                     return false;
                 }
@@ -243,15 +251,18 @@ impl Tokens {
                 [(K::Comma, _), more @ ..] => more,
                 _ => return false,
             };
-            let len = rest.partition_point(|(_, s)| s.end <= site.end);
+            let len = rest.partition_point(|(_, s)| s.end <= end.end);
             let (inside, tail) = rest.split_at(len);
-            if !call && !matches!(inside, [(K::Ident | K::RawIdent, _)]) {
-                return false;
-            }
-            if inside.first().map(|x| x.1.start) != Some(site.start)
-                || inside.last().map(|x| x.1.end) != Some(site.end)
-            {
-                return false;
+            match (input, inside) {
+                (Address { field: None, .. }, [(K::Ident | K::RawIdent, at)]) if *at == start => {}
+                (
+                    Address { field: Some(_), .. },
+                    [(K::Ident | K::RawIdent, left), (K::Dot, _), (K::Ident | K::RawIdent, right)],
+                ) if *left == start && *right == end => {}
+                (Scalar(_), _)
+                    if inside.first().map(|x| x.1.start) == Some(start.start)
+                        && inside.last().map(|x| x.1.end) == Some(end.end) => {}
+                _ => return false,
             }
             rest = tail;
         }

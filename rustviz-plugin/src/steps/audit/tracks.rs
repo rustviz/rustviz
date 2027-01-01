@@ -3,6 +3,7 @@
 //! endpoints, and there must be room for its whole path.
 use super::captions::Fact;
 use super::*;
+use unicode_width::UnicodeWidthStr;
 
 type Point = (Px, Px);
 type Stamp = (Id, usize, usize);
@@ -16,6 +17,12 @@ fn cut(p: Subject) -> Px {
 }
 
 fn arm(port: Subject, word: &Claim) -> Px {
+    if let Claim::CallBorrow {
+        field: Some(name), ..
+    } = word
+    {
+        return 34 + 14 * name.width() as Px;
+    }
     match port {
         Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
         Subject::Build(..) => cut(port) + 26,
@@ -361,7 +368,15 @@ impl Geometry {
     // outline. Counting endpoints would admit a doubled-back stroke.
     pub fn route(&mut self, el: Element<'_>, id: Id, t: &Transfer) -> Result<Px> {
         use Subject::*;
-        let [hit, shaft, head] = children(el)?;
+        let ([hit, shaft, head], field) = if let Claim::CallBorrow {
+            field: Some(name), ..
+        } = &t.word.claim
+        {
+            let [hit, shaft, head, label] = children(el)?;
+            ([hit, shaft, head], Some((name, label)))
+        } else {
+            (children(el)?, None)
+        };
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
             || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
@@ -500,6 +515,34 @@ impl Geometry {
                 ),
             ],
         )?;
+        if let Some((name, label)) = field {
+            let Slot(owner) = t.from else {
+                bail!("unowned field name")
+            };
+            let mut ink = Tag::open(label, "text")?;
+            ink.expect("class", "label")?;
+            ink.expect("style", "font-size:12px")?;
+            ink.expect("text-anchor", "middle")?;
+            let x = ink.coord("x")?;
+            let half = 7 * name.width() as Px;
+            // Check the actual clearances, including any intervening
+            // vertical even if it carries no event on this row.
+            ensure!(
+                matches!(t.to, Call(_))
+                    && matches!(t.word.fact, Fact::Direct(..))
+                    && self
+                        .columns
+                        .range(..owner)
+                        .next_back()
+                        .is_none_or(|(_, p)| *p + 16 < b)
+                    && x - half >= b + 23
+                    && x + half <= a - 11
+                    && ink.coord("y")? + 7 == y
+                    && text(label)? == name,
+                "wrong field name or position"
+            );
+            ink.finish()?;
+        }
         self.bounds.include(lo - 6, hi + 6);
         self.spans.entry(y).or_default().push((lo, hi));
         for (port, x) in [(t.from, a), (t.to, b)] {

@@ -158,6 +158,7 @@ impl Book<'_> {
                 // invocation. Cite the same operand we underline.
                 (kind, site.first, site, through)
             };
+            let mut selection = None;
             let (cause, row, site, through) = match loss {
                 Loss::Move(i) => (Change::Move, h.events[i].row, argument(h, i), false),
                 Loss::Replace(i) => {
@@ -166,7 +167,16 @@ impl Book<'_> {
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope), false),
                 Loss::Borrow(i) => conflict(i, Change::Borrow),
-                Loss::SharedBorrow(i) => conflict(i, Change::SharedBorrow),
+                Loss::SharedBorrow(i) => {
+                    let Borrow { field, .. } = &h.events[i].action else {
+                        unreachable!()
+                    };
+                    selection = field.as_ref();
+                    conflict(
+                        i,
+                        Change::SharedBorrow(selection.map(|f| f.spelling.clone())),
+                    )
+                }
                 Loss::Reservation(i) => conflict(i, Change::Reservation),
                 Loss::Activation(i) => {
                     let (name, path) = &body.calls[&i];
@@ -197,6 +207,7 @@ impl Book<'_> {
             };
             let (source, _) = address(k);
             links.extend([owner.token, source, site]);
+            links.extend(selection.map(|f| f.token));
             Line::Invalid {
                 through,
                 name,
@@ -523,7 +534,13 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                         .is_some_and(|s| s.start <= source.token.start && source.token.end <= s.end)
                 });
                 if !capture {
-                    b.tokens.push((source.token, Port::Column(source.slot)))
+                    b.tokens.push((source.token, Port::Column(source.slot)));
+                    if let Borrow {
+                        field: Some(field), ..
+                    } = &e.action
+                    {
+                        b.tokens.push((field.token, Port::Column(source.slot)));
+                    }
                 }
             }
             Compute { args, .. } => {
@@ -1408,7 +1425,12 @@ impl Book<'_> {
                     self.named(*slot, word, Brush::Missing)
                 }
                 Inspect { .. } | Retire { .. } | Complete { .. } => continue,
-                Borrow { source, access, .. } => {
+                Borrow {
+                    source,
+                    access,
+                    field,
+                    ..
+                } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
                         let mut links = Vec::new();
@@ -1431,6 +1453,9 @@ impl Book<'_> {
                         });
                         let claim =
                             Claim::CallBorrow {
+                                field: field.as_ref().map(|s| {
+                                    format!("{}.{}", f.bindings[source.slot].label, s.spelling)
+                                }),
                                 readers,
                                 access: *access,
                                 closes: h.shared.ends.iter().any(|e| {
@@ -1442,7 +1467,11 @@ impl Book<'_> {
                                 call: name.clone(),
                                 owner: f.bindings[source.slot].label.clone(),
                             };
-                        let mut word = Word::new(fact, claim, source.token).also(*path);
+                        let mut word = Word::new(fact, claim, source.token);
+                        if let Some(s) = field {
+                            word = word.also(s.token);
+                        }
+                        word = word.also(*path);
                         for link in links {
                             word = word.also(link);
                         }

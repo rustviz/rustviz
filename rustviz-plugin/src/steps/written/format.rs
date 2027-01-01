@@ -36,8 +36,8 @@ impl FormatInput {
             .unwrap_or(0);
         args.iter().enumerate().map(move |(i, arg)| {
             let row = match arg {
-                Self::Variable(p) if i < last => p.token.first,
-                Self::Variable(_) => finish,
+                Self::Address { source, .. } if i < last => source.token.first,
+                Self::Address { .. } => finish,
                 Self::Scalar(x) => x.site.last,
             };
             (arg, row)
@@ -89,6 +89,64 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(pack)
     }
 
+    fn selected(&self, e: H<'tcx>) -> Check<FormatInput> {
+        let E::Field(base, name) = e.kind else {
+            unreachable!()
+        };
+        let why = || self.field_limit(e);
+        self.plain(e)?;
+        if !self.types.expr_adjustments(base).is_empty()
+            || !matches!(base.kind, E::Path(hir::QPath::Resolved(_, p)) if matches!(p.res, Res::Local(_)))
+        {
+            return Err(why());
+        }
+        let source = self.place(base)?;
+        let ty::Adt(def, args) = *self.types.expr_ty(base).kind() else {
+            return Err(why());
+        };
+        if !def.is_struct()
+            || !def.did().is_local()
+            || name.name.as_str().starts_with(|c: char| c.is_ascii_digit())
+        {
+            return Err(why());
+        }
+        let index = self.types.field_index(e.hir_id);
+        let member = def
+            .non_enum_variant()
+            .fields
+            .get(index)
+            .ok_or((Projection, e.span))?;
+        let actual = self.types.expr_ty(e);
+        if member.name != name.name || member.ty(self.cx, args) != actual {
+            return Err((Projection, e.span));
+        }
+        let ty = kind(
+            self.cx,
+            self.file,
+            self.types.hir_owner.def_id,
+            actual,
+            e.span,
+        )?;
+        if ty.is_reference() {
+            return Err((Type, e.span));
+        }
+        let token = self.file.written(name.span)?;
+        let measured = self.file.snippet(source.token).len() + 1 + self.file.snippet(token).len();
+        if measured > Selection::MAX_BYTES {
+            return Err((SelectionLimit(measured), e.span));
+        }
+        Ok(FormatInput::Address {
+            source,
+            field: Some(Selection {
+                definition: member.did.index.as_u32(),
+                index: index.index(),
+                token,
+                spelling: self.file.snippet(token).to_owned(),
+                ty,
+            }),
+        })
+    }
+
     fn package(
         &mut self,
         pack: H<'tcx>,
@@ -134,6 +192,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Expansion, b.span));
         }
         let mut inputs = vec![];
+        let mut selection = None;
         for elem in *elements {
             let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, arg) = elem.kind else {
                 return Err((Projection, elem.span));
@@ -141,11 +200,20 @@ impl<'tcx> Reader<'_, 'tcx> {
             if elem.span.ctxt() != ctx || !self.types.expr_adjustments(arg).is_empty() {
                 return Err((Adjustment, arg.span));
             }
-            // The generated & either borrows the slot itself (even
-            // for a pointer) or materializes the result of a call.
+            // An address of a field may wait only for more addresses.
             inputs.push(match arg.kind {
-                E::Path(..) => FormatInput::Variable(self.place(arg)?),
+                E::Path(..) => FormatInput::Address {
+                    source: self.place(arg)?,
+                    field: None,
+                },
+                E::Field(..) if !arg.span.from_expansion() => {
+                    selection = Some(arg.span);
+                    self.selected(arg)?
+                }
                 E::Call(..) | E::MethodCall(..) if !arg.span.from_expansion() => {
+                    if let Some(at) = selection {
+                        return Err((FieldUse(FieldLimit::BeforeCall), at));
+                    }
                     // Recover only original expressions inside this
                     // expansion. A second bang needs a separate proof.
                     if self
@@ -189,7 +257,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             // A count through &usize would need an extra dereference.
             // Its outer address need not live until the consumer.
             let ty = match &inputs[ix] {
-                FormatInput::Variable(p) => &self.bindings[p.slot].ty,
+                FormatInput::Address { source, field } => field
+                    .as_ref()
+                    .map_or(&self.bindings[source.slot].ty, |f| &f.ty),
                 FormatInput::Scalar(e) => &e.ty,
             };
             if op == rustc_span::sym::from_usize && *ty != Kind::Value(Ground::Usize) {
@@ -267,10 +337,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let pack = self.sink(e, inv)?;
         let (args, format) = self.package(pack, inv, &tokens)?;
-        if !tokens.accepts(args.iter().map(|arg| match arg {
-            FormatInput::Variable(p) => (p.token, false),
-            FormatInput::Scalar(e) => (e.site, true),
-        })) {
+        if !tokens.accepts(&args) {
             return Err((Expansion, inv.span));
         }
         self.charge(tokens.path);

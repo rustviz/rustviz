@@ -353,7 +353,12 @@ Compare [`unwrap_or` on numbers](rustviz-plugin/tests/book/c6_09_option_unwrap_o
 with [`expect` on a String](rustviz-plugin/tests/book/c9_03_expect_string.rs).
 Methods that return a reference are outside these rules.
 
-Functions using field access, control flow, closures or
+In a [print of several fields](rustviz-plugin/tests/book/c5_01_struct_field_read.rs),
+each dashed arrow names the field being borrowed. The username
+is still in the struct when printing finishes. Compare
+[printing twice](rustviz-plugin/steps/60/field_prints.rs).
+
+Functions using field moves, control flow, closures or
 unsupported macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its
 drawing. On a `let` it requests omission of that variable. All

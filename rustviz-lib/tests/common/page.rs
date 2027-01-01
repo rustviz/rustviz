@@ -3,7 +3,7 @@
 //! The stricter history-to-geometry comparison runs in the plugin.
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
-use rustviz_lib::{Decision, Function, Notice, Rustviz};
+use rustviz_lib::{Decision, FieldLimit, Function, Notice, Rustviz};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -481,6 +481,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
+    let mut field_issues = BTreeMap::new();
     // Follow only transfers that install a reference. Its supplying
     // transfer is unique even when the same slot has several outgoing
     // transfers, or the source has already closed.
@@ -520,6 +521,21 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to").unwrap();
         let evidence = caption(mark, source);
         let site = evidence.pieces[0][0];
+        if let Some(label) = mark.children().find(|n| n.has_tag_name("text")) {
+            assert_eq!(event, "borrow");
+            let [field] = evidence.pieces[1][..] else {
+                panic!("a selector is one source token")
+            };
+            let name = mark.attribute("data-rv-label").unwrap();
+            let subject = format!("{name}.{}", source.token(field));
+            assert_eq!(label.text(), Some(subject.as_str()));
+            let item = &evidence.items[0];
+            assert!(item
+                .text
+                .contains(&format!(" borrows {subject} immutably until it returns.")));
+            assert!(item.pieces.contains(&1) && item.pieces.contains(&2));
+            assert!(field_issues.insert(site, (field, subject)).is_none());
+        }
         if pointers.contains(to)
             && !evidence.items[0].fact["Event"]
                 .as_u64()
@@ -824,9 +840,24 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         Some("full_privilege_uninit")
                     );
                 } else if reference && sentence.contains(", so you can’t use ") {
-                    let [.., issue, loss] = details.pieces.as_slice() else {
+                    let base = 2 + usize::from(other.is_some());
+                    let [issue, loss, rest @ ..] = &details.pieces[base..] else {
                         panic!("no conflict")
                     };
+                    let mut lost = source.bytes(loss[0]);
+                    if let Some((field, subject)) = field_issues.get(&loss[0]) {
+                        // The same occurrence as the labelled arrow.
+                        // Require a primary diagnostic across the whole
+                        // field expression, even if it spans lines.
+                        assert_eq!(rest, &[vec![*field]]);
+                        assert!(sentence.starts_with(&format!(
+                            "{subject} was borrowed immutably on L{},",
+                            loss[0][0]
+                        )));
+                        lost.end = source.bytes(*field).end;
+                    } else {
+                        assert!(rest.is_empty());
+                    }
                     let was_mutable = exclusive_issues.contains(&issue[0]);
                     let code = if sentence.contains(" moved on L") {
                         "E0505"
@@ -854,14 +885,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert!(sentence.contains(" went out of scope on L"));
                         "E0597"
                     };
-                    assert_eq!(details.pieces.len(), 4 + usize::from(other.is_some()));
                     let issued = source.bytes(issue[0]);
                     assert!(path.contains(&issued), "{name} {sentence}");
-                    invalid = Some(Conflict {
-                        code,
-                        issued,
-                        lost: source.bytes(loss[0]),
-                    });
+                    invalid = Some(Conflict { code, issued, lost });
                 } else if pointer && sentence.contains(" is a mutable reference to ") {
                     // A parameter links to itself, a local has an origin.
                     assert!(matches!(details.pieces.len(), 1 | 2));
@@ -1016,6 +1042,15 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 })
             }
             Decision::Outside => match f.notice {
+                Some(Notice::Field(why)) => {
+                    match why {
+                        FieldLimit::Pattern => assert!(normalized[f.heading.end..].contains('{')),
+                        // The definition can be earlier in the file.
+                        FieldLimit::Reference => assert!(normalized.contains("struct")),
+                        _ => assert!(normalized[f.heading.end..].contains('.')),
+                    }
+                    Some(Notice::Field(why))
+                }
                 Some(Notice::If) => {
                     assert!(normalized[f.heading.end..].contains("if"));
                     Some(Notice::If)
@@ -1067,6 +1102,21 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {
             Notice::Outside => "RustViz doesn't cover everything used here yet",
+            Notice::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
+            Notice::Field(FieldLimit::Number) => "a field is named by number",
+            Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
+            Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
+            Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
+            Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
+            Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
+            Notice::Field(FieldLimit::Store) => "an assignment writes a field",
+            Notice::Field(FieldLimit::Borrow) => "there’s an explicit borrow of a field",
+            Notice::Field(FieldLimit::Use) => {
+                "a field is used outside a direct print or format argument"
+            }
+            Notice::Field(FieldLimit::BeforeCall) => {
+                "a field argument comes before a call in the same print or format"
+            }
             Notice::If if names.len() == 1 => "it has an `if`",
             Notice::If => "each has an `if`",
             Notice::Match if names.len() == 1 => "it has a `match`",

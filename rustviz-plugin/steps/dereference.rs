@@ -247,9 +247,9 @@ fn again(r:&mut i32){let q:&mut i32=&mut *r; *q=8;}
     assert_eq!(f.len(), 6);
     for (row, notice) in f.iter().zip([
         None,
-        Some("Outside"),
-        Some("Outside"),
-        Some("Outside"),
+        Some(json!("Outside")),
+        Some(json!({"Field":"Number"})),
+        Some(json!("Outside")),
         None,
         None,
     ]) {

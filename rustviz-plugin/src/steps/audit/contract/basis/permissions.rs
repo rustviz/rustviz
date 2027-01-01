@@ -73,7 +73,10 @@ impl Basis<'_> {
                 let mut direct = false;
                 for d in &demands {
                     let Action::Borrow {
-                        access, receipt, ..
+                        access,
+                        receipt,
+                        field: None,
+                        ..
                     } = self.events[d.issue].action
                     else {
                         bail!("missing issue at break");

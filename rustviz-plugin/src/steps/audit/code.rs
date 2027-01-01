@@ -241,6 +241,14 @@ impl Links {
                     }
                     | Load { implicit: true, .. } => {}
                     Borrow { .. } if captures.contains(&id) => {}
+                    Borrow {
+                        source,
+                        field: Some(ref field),
+                        ..
+                    } => {
+                        add(source.token.start, Subject::Slot(source.slot));
+                        add(field.token.start, Subject::Slot(source.slot))
+                    }
                     Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
                         add(source.token.start, Subject::Slot(source.slot))
                     }

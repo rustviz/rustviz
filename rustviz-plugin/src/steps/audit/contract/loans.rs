@@ -302,7 +302,13 @@ impl Loans<'_> {
                             (Why::Assignment, row, through)
                         }
                         Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
-                            let Action::Borrow { source, access, .. } = h.events[k].action else {
+                            let Action::Borrow {
+                                source,
+                                access,
+                                ref field,
+                                ..
+                            } = h.events[k].action
+                            else {
                                 bail!("missing borrow");
                             };
                             ensure!(
@@ -314,7 +320,7 @@ impl Loans<'_> {
                                 (Loss::SharedBorrow(_), BorrowKind::Shared)
                                     if initial.kind == BorrowKind::Mutable =>
                                 {
-                                    Why::SharedBorrow
+                                    Why::SharedBorrow(field.as_ref().map(|s| s.spelling.clone()))
                                 }
                                 (Loss::Reservation(_), BorrowKind::Reserved)
                                     if initial.kind == BorrowKind::Mutable =>
@@ -328,6 +334,10 @@ impl Loans<'_> {
                             let line = file.lines.partition_point(|&p| p <= source.token.start);
                             ensure!(line == source.token.first, "wrong borrow link");
                             links.push(source.token);
+                            if let Some(s) = field {
+                                ensure!(access.direct_shared(), "wrong kind of field conflict");
+                                links.push(s.token);
+                            }
                             (why, line, access.through)
                         }
                         Loss::Read(k) => {
@@ -787,6 +797,10 @@ impl Loans<'_> {
                             continue;
                         }
                     }
+                    ensure!(
+                        !matches!(h.events[k].action, Action::Borrow { field: Some(_), .. }),
+                        "unaccounted interval after field operand"
+                    );
                     if k == operand && access.kind == BorrowKind::Shared {
                         (word, None)
                     } else {

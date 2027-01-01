@@ -21,6 +21,11 @@ pub(super) fn radius(port: Port) -> usize {
 }
 
 fn arm(port: Port, arrow: &Arrow) -> usize {
+    if let Some(name) = arrow.field() {
+        // At 12 px allow a 14 px cell. Keep the lettering
+        // clear of the dot, the sign and the head of the arrow.
+        return 34 + 14 * name.width();
+    }
     match port {
         Port::Build(..) => 26 + radius(port),
         // After the dot (6), sign (10) and arrowhead (9), leave
@@ -283,13 +288,21 @@ impl Plan {
         // call's result sign. Reserve the largest group in each column.
         let mut extra = vec![0; body.columns.len()];
         let mut arms = vec![52; body.columns.len()];
+        let mut fields = vec![0; body.columns.len()];
         for m in &body.moments {
             if let Some(a) = &m.arrow {
                 use Port::*;
                 if let (Column(s), p @ (Build(..) | Function(_)))
                 | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
                 {
-                    arms[s] = arms[s].max(arm(p, a) + radius(p) + 4);
+                    // A long name on an outgoing address needs
+                    // space only on the left of its column.
+                    let pad = if a.field().is_some() {
+                        &mut fields[s]
+                    } else {
+                        &mut arms[s]
+                    };
+                    *pad = (*pad).max(arm(p, a) + radius(p) + 4);
                 }
             }
             if let Some(Arrow {
@@ -308,8 +321,9 @@ impl Plan {
             }
             // Allow a 16px cell for bold fallback fonts at 14px.
             let half = (8 * col.label.width() + 4).max(space);
-            x.push(right + half);
-            right += 2 * half + pad;
+            let before = half.max(fields[slot]);
+            x.push(right + before);
+            right += before + half + pad;
         }
         let end = right;
         rows[body.top].header |= right > left;

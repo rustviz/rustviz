@@ -267,18 +267,32 @@ impl Tokens {
         Self::parse(file, span, true)
     }
 
+    // Split the original interval of a projected Ref. No HIR selector,
+    // capture, grouping or temporary can supply either end.
+    pub fn selection(&self, operand: Site) -> Option<(Site, Site)> {
+        let k = self
+            .operands
+            .partition_point(|(_, s)| s.start < operand.start);
+        let [(K::Ident | K::RawIdent, base), (K::Dot, _), (K::Ident | K::RawIdent, field)] =
+            self.operands.get(k..k + 3)?
+        else {
+            return None;
+        };
+        (base.start == operand.start && field.end == operand.end).then_some((*base, *field))
+    }
+
     pub fn accepts(&self, sites: impl DoubleEndedIterator<Item = (Site, bool)>) -> bool {
         let mut written = self.operands.as_slice();
         let mut explicit = false;
         // Captures in the literal follow the explicit arguments.
         // Recover the latter backwards by the byte ranges of the
         // actual Ref instructions in the original token stream.
-        for (site, temporary) in sites.rev() {
+        for (site, expression) in sites.rev() {
             if self.template.is_some_and(|lit| {
                 site == lit
                     || (lit.start < site.start && site.start < site.end && site.end < lit.end)
             }) {
-                if explicit || temporary {
+                if explicit || expression {
                     return false;
                 }
                 continue;
@@ -286,7 +300,7 @@ impl Tokens {
             explicit = true;
             let cut = written.partition_point(|(_, token)| token.start < site.start);
             let (before, arg) = written.split_at(cut);
-            if !temporary && !matches!(arg, [(K::Ident | K::RawIdent, _)]) {
+            if !expression && !matches!(arg, [(K::Ident | K::RawIdent, _)]) {
                 return false;
             }
             if arg.first().map(|t| t.1.start) != Some(site.start)

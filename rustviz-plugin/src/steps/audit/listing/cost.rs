@@ -350,6 +350,16 @@ pub(super) fn inspect(
     let expected = match (&r.written, &r.lowered) {
         (Err(e), _) => match e.reason {
             Reason::MissingSource => Decision::Unchecked,
+            // The source visitor checks both tokens at this site.
+            Reason::SelectionLimit(measured) => {
+                let limit = history::Selection::MAX_BYTES;
+                ensure!(measured > limit, "field name within limit");
+                Decision::TooLarge {
+                    dimension: "field",
+                    measured,
+                    limit,
+                }
+            }
             Reason::TypeLimit(measured, limit) => {
                 types(tcx, file, r, measured, limit, locate)?;
                 Decision::TooLarge {

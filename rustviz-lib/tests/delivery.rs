@@ -861,6 +861,21 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 7),
         ),
         (
+            "field_prints",
+            include_str!("../../rustviz-plugin/steps/60/field_prints.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "field_inputs",
+            include_str!("../../rustviz-plugin/steps/60/field_inputs.rs"),
+            (6, 0, 1),
+        ),
+        (
+            "field_limits",
+            include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
+            (4, 0, 11),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),

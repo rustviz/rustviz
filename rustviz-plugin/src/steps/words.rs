@@ -256,7 +256,9 @@ pub enum Change {
     Activation(Option<String>),
     Read,
     Update,
-    SharedBorrow,
+    /// A field can prevent another use of a reference to the
+    /// whole. Name it on the conflicting access only.
+    SharedBorrow(Option<String>),
     Reservation,
 }
 
@@ -506,6 +508,9 @@ pub enum Claim {
         owner: String,
     },
     CallBorrow {
+        /// The qualified subject of this address. A surviving loan
+        /// after printing still has the whole owner as its subject.
+        field: Option<String>,
         access: Borrowing,
         readers: Option<Readers>,
         /// The base of this loan closes before the call.
@@ -715,10 +720,13 @@ impl Line {
                         "was borrowed mutably"
                     }
                     Change::Read => "was read",
-                    Change::SharedBorrow => "was borrowed immutably",
+                    Change::SharedBorrow(_) => "was borrowed immutably",
                     Change::Update => "was updated",
                 };
-                let subject = subject(owner, *through);
+                let subject = match cause {
+                    Change::SharedBorrow(Some(field)) => format!("{owner}.{field}"),
+                    _ => subject(owner, *through),
+                };
                 let mut sentence = format!("{subject} {change}");
                 if let Change::Activation(Some(call)) = cause {
                     sentence.push_str(&format!(" once {call}’s arguments were ready,"));
@@ -869,6 +877,7 @@ impl Claim {
                 format!("{name} {}.", access.action(owner))
             }
             CallBorrow {
+                field,
                 readers,
                 closes,
                 weakened,
@@ -905,7 +914,7 @@ impl Claim {
                     }
                     return text;
                 }
-                let mut text = format!("{call} {} until it returns.", access.action(owner));
+                let mut text = format!("{call} {} until it returns.", access.action(field.as_deref().unwrap_or(owner)));
                 if let Some(place) = still {
                     text.push_str(&format!(" After that, {} is still borrowed.", place.label(owner)));
                 }
@@ -1029,8 +1038,24 @@ pub fn number(n: usize) -> String {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum FieldLimit {
+    Pattern,
+    Number,
+    Update,
+    Reference,
+    Nested,
+    Through,
+    Temporary,
+    Store,
+    Borrow,
+    Use,
+    BeforeCall,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Notice {
     Outside,
+    Field(FieldLimit),
     If,
     Match,
     BlockAssignment,
@@ -1056,6 +1081,21 @@ impl Notice {
             Self::If => "each has an `if`",
             Self::Match if one => "it has a `match`",
             Self::Match => "each has a `match`",
+            Self::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
+            Self::Field(FieldLimit::Number) => "a field is named by number",
+            Self::Field(FieldLimit::Update) => "an update takes fields from another value",
+            Self::Field(FieldLimit::Reference) => "a struct has a reference field",
+            Self::Field(FieldLimit::Nested) => "an access goes through two fields",
+            Self::Field(FieldLimit::Through) => "a field access needs a dereference",
+            Self::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
+            Self::Field(FieldLimit::Store) => "an assignment writes a field",
+            Self::Field(FieldLimit::Borrow) => "there’s an explicit borrow of a field",
+            Self::Field(FieldLimit::Use) => {
+                "a field is used outside a direct print or format argument"
+            }
+            Self::Field(FieldLimit::BeforeCall) => {
+                "a field argument comes before a call in the same print or format"
+            }
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::MutableBlock => "a block gives a mutable reference",
             Self::Impl if one => "it’s inside an `impl`",
@@ -1162,6 +1202,7 @@ mod tests {
         );
         assert_eq!(
             CallBorrow {
+                field: None,
                 readers: None,
                 closes: false,
                 weakened: false,

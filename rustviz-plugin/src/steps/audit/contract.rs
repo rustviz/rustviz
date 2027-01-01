@@ -255,12 +255,12 @@ pub(super) fn format_sites(
     let trailing = args
         .iter()
         .rev()
-        .take_while(|x| matches!(x, Variable(_)))
+        .take_while(|x| matches!(x, Address { .. }))
         .count();
     args.iter().enumerate().map(move |(i, input)| {
         let site = match input {
-            Variable(_) if i >= args.len() - trailing => end,
-            Variable(p) => p.token,
+            Address { .. } if i >= args.len() - trailing => end,
+            Address { source, .. } => source.token,
             Scalar(x) => x.site,
         };
         (input, site)
@@ -459,6 +459,30 @@ impl Contract {
             To::Named(self.name(dest).into())
         };
         let who = self.name(from).to_owned();
+        let field = match &e.action {
+            Action::Borrow {
+                field: Some(s),
+                access,
+                ..
+            } => {
+                let Call(i) = dest else {
+                    bail!("field address outside a call")
+                };
+                ensure!(
+                    access.direct_shared()
+                        && matches!(
+                            h.events[i].action,
+                            Action::Call {
+                                format: Some(_),
+                                ..
+                            }
+                        ),
+                    "field address outside formatting"
+                );
+                Some(s)
+            }
+            _ => None,
+        };
         let indirect = match to {
             Destination::Binding(write, place, drop) => {
                 if matches!(e.action, Action::Load { direct: None, .. })
@@ -552,6 +576,7 @@ impl Contract {
                             "argument loan outlives or misses its call"
                         );
                         Claim::CallBorrow {
+                            field: field.map(|s| format!("{}.{}", who, s.spelling)),
                             readers: None,
                             closes,
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
@@ -609,6 +634,7 @@ impl Contract {
             }
         };
         let word = Sentence::event(id, claim, origin)
+            .to(field.map(|s| s.token))
             .to(token)
             .to(source.and_then(|p| p.1))
             .to(indirect.and_then(|p| p.1));

@@ -39,6 +39,189 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
     }
 }
 
+// A format address is generated but its operand is written. Collect
+// all selections in the body, including when both histories say zero.
+// Do not confuse a compiler tuple field or a construction label with
+// a source operation. Nested items and expressions in types have
+// their own body owners.
+#[derive(Default)]
+struct Selections<'tcx> {
+    uses: Vec<&'tcx hir::Expr<'tcx>>,
+    operands: std::collections::HashMap<hir::HirId, (Span, usize)>,
+}
+
+impl<'tcx> Visitor<'tcx> for Selections<'tcx> {
+    fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if matches!(e.kind, E::Field(..)) && !e.span.from_expansion() {
+            self.uses.push(e);
+        }
+        // Only a direct argument has its own slot in the generated
+        // tuple. Recover that slot independently of both accounts.
+        if let E::Tup(items) = e.kind {
+            if e.span.from_expansion()
+                && matches!(
+                    e.span.ctxt().outer_expn_data().kind,
+                    ExpnKind::Desugaring(rustc_span::DesugaringKind::FormatLiteral {
+                        source: true
+                    })
+                )
+            {
+                for (index, item) in items.iter().enumerate() {
+                    if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, input) = item.kind
+                    {
+                        if item.span.ctxt() == e.span.ctxt() && matches!(input.kind, E::Field(..)) {
+                            self.operands
+                                .insert(input.hir_id, (e.span.source_callsite(), index));
+                        }
+                    }
+                }
+            }
+        }
+        intravisit::walk_expr(self, e);
+    }
+    fn visit_ty(&mut self, _: &'tcx hir::Ty<'tcx, hir::AmbigArg>) {}
+    fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
+}
+
+fn selections(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    record: &Record,
+    events: &[crate::steps::history::Event],
+    locate: &impl Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let mut observed = Selections::default();
+    observed.visit_body(tcx.hir_body_owned_by(record.def));
+    let mut fields = BTreeMap::new();
+    let mut inputs = BTreeMap::new();
+    for (issue, event) in events.iter().enumerate() {
+        if let Action::Call {
+            path,
+            format: Some(_),
+            args,
+            ..
+        } = &event.action
+        {
+            for (index, arg) in args.iter().enumerate() {
+                if let history::Input::From(id) = arg {
+                    ensure!(
+                        inputs.insert(*id, (*path, index)).is_none(),
+                        "repeated format operand"
+                    );
+                }
+            }
+        }
+        if let Action::Borrow {
+            source,
+            field: Some(field),
+            access,
+            ..
+        } = &event.action
+        {
+            ensure!(
+                access.direct_shared()
+                    && fields
+                        .insert(field.token.start, (issue, source, field))
+                        .is_none(),
+                "duplicate or non-shared field address"
+            );
+        }
+    }
+    ensure!(
+        fields.len() == observed.uses.len(),
+        "wrong count of field selections"
+    );
+    if fields.is_empty() {
+        return Ok(());
+    }
+    let f = record
+        .written
+        .as_ref()
+        .ok()
+        .context("selection outside a drawing")?;
+    let types = tcx.typeck(record.def);
+    for e in observed.uses {
+        let E::Field(base, ident) = e.kind else {
+            unreachable!()
+        };
+        let at = locate(ident.span).context("missing selector")?;
+        let (issue, source, field) = fields
+            .remove(&at.start)
+            .context("missing field selection")?;
+        let (span, index) = observed
+            .operands
+            .get(&e.hir_id)
+            .context("field outside a direct format argument")?;
+        let inv = locate(*span).context("missing invocation")?;
+        ensure!(
+            matches!(
+                inputs.get(&issue), Some((path, pos))
+                    if pos == index && inv.start == path.start
+                        && path.end <= source.token.start && at.end <= inv.end
+            ),
+            "wrong format position for field"
+        );
+        let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
+            bail!("no field base")
+        };
+        let hir::def::Res::Local(id) = path.res else {
+            bail!("field of a non-local")
+        };
+        let hir::Node::Pat(hir::Pat {
+            kind: hir::PatKind::Binding(_, _, binding, _),
+            ..
+        }) = tcx.hir_node(id)
+        else {
+            bail!("missing owner's binding")
+        };
+        let ty::Adt(def, args) = *types.expr_ty(base).kind() else {
+            bail!("indirect field")
+        };
+        ensure!(
+            def.is_struct()
+                && def.did().is_local()
+                && types.expr_adjustments(base).is_empty()
+                && types.expr_adjustments(e).is_empty(),
+            "adjusted or non-struct field"
+        );
+        // Look up by the resolved symbol first. Two Strings of the
+        // same type still cannot pay for one another.
+        let (index, declaration) = def
+            .non_enum_variant()
+            .fields
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.name == ident.name)
+            .context("undeclared field")?;
+        let selected = declaration.ty(tcx, args);
+        let binding_token = f
+            .bindings
+            .get(source.slot)
+            .context("unknown field owner")?
+            .token;
+        ensure!(
+            locate(binding.span) == Some(binding_token)
+                && locate(base.span) == Some(source.token)
+                && source.token.end < at.start
+                && at == field.token
+                && source.token.end - source.token.start + 1 + at.end - at.start
+                    <= history::Selection::MAX_BYTES
+                && fragment(file, at) == Some(field.spelling.as_str())
+                && index == field.index
+                && types.field_index(e.hir_id).index() == index
+                && field.definition == declaration.did.index.as_u32()
+                && types.expr_ty(e) == selected
+                && crate::steps::lowered::classify(tcx, file, selected, e.span)
+                    .ok()
+                    .as_ref()
+                    == Some(&field.ty),
+            "wrong field identity, spelling or type"
+        );
+    }
+    ensure!(fields.is_empty(), "unspent field address");
+    Ok(())
+}
+
 pub(super) fn inspect(
     tcx: TyCtxt<'_>,
     file: &File,
@@ -51,6 +234,7 @@ pub(super) fn inspect(
     let proof = proof
         .single()
         .context("input check needs a straight history")?;
+    selections(tcx, file, record, &proof.observed.events, &locate)?;
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();

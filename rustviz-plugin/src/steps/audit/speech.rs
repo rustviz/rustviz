@@ -4,8 +4,8 @@
 use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
-    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden, Line,
-    Pointee, Product, ReadFor, Referent, Restriction, Supply, To, WriteFrom,
+    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, FieldLimit, Ground,
+    Hidden, Line, Pointee, Product, ReadFor, Referent, Restriction, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -582,6 +582,11 @@ impl Reader<'_> {
                 hidden,
             } => {
                 self.subject(owner, *through)?;
+                if let Change::SharedBorrow(Some(field)) = cause {
+                    ensure!(!through, "projected conflict through a pointer");
+                    self.take(".")?;
+                    self.take(field)?;
+                }
                 self.take(match cause {
                     Change::Move => " moved",
                     Change::Assignment => " was reassigned",
@@ -589,7 +594,7 @@ impl Reader<'_> {
                     Change::Borrow | Change::Activation(_) | Change::Reservation => {
                         " was borrowed mutably"
                     }
-                    Change::SharedBorrow => " was borrowed immutably",
+                    Change::SharedBorrow(_) => " was borrowed immutably",
                     Change::Read => " was read",
                     Change::Update => " was updated",
                 })?;
@@ -781,6 +786,7 @@ impl Reader<'_> {
                 }
             }
             CallBorrow {
+                field,
                 readers,
                 closes,
                 call,
@@ -790,6 +796,17 @@ impl Reader<'_> {
                 still,
                 weakened,
             } => {
+                if field.is_some() {
+                    ensure!(
+                        access.direct_shared()
+                            && *joined
+                            && !closes
+                            && !weakened
+                            && readers.is_none()
+                            && !matches!(still, Some(BorrowedPlace::Referent)),
+                        "unproved field duration or subject"
+                    );
+                }
                 if readers.is_some() {
                     ensure!(
                         access.kind == BorrowKind::Reserved
@@ -841,7 +858,7 @@ impl Reader<'_> {
                     }
                 } else {
                     self.take(" ")?;
-                    self.borrowing(owner, *access)?;
+                    self.borrowing(field.as_deref().unwrap_or(owner), *access)?;
                     self.take(" until it returns")?;
                     if let Some(place) = still {
                         self.take(". After that, ")?;
@@ -948,6 +965,21 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Match => "it has a `match`",
         Notice::MutableBlock => "a block gives a mutable reference",
         Notice::BlockAssignment => "an assignment has a block on the right",
+        Notice::Field(FieldLimit::Pattern) => "a pattern names a struct or a variant",
+        Notice::Field(FieldLimit::Number) => "a field is named by number",
+        Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
+        Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
+        Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
+        Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
+        Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
+        Notice::Field(FieldLimit::Store) => "an assignment writes a field",
+        Notice::Field(FieldLimit::Borrow) => "there’s an explicit borrow of a field",
+        Notice::Field(FieldLimit::Use) => {
+            "a field is used outside a direct print or format argument"
+        }
+        Notice::Field(FieldLimit::BeforeCall) => {
+            "a field argument comes before a call in the same print or format"
+        }
         Notice::Repeated => "this file is used more than once",
         Notice::Substitution => "some characters in this file can’t be shown exactly",
         Notice::DropHint => {

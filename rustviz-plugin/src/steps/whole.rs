@@ -13,7 +13,7 @@ use std::{
     rc::Rc,
 };
 
-const GRAPH: usize = 4096;
+pub(super) const GRAPH: usize = 4096;
 const NAME: usize = 512;
 
 // A Symbol has no raw prefix. Recover it at the definition, keeping

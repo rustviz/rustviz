@@ -356,3 +356,92 @@ fn a_format_address_before_a_block_cannot_wait_for_the_closing_row() {
         None,
     );
 }
+
+// Same type, owner, invocation, row and end. Neither address can
+// pay for the other, even when the accounts and the page agree.
+#[test]
+fn a_field_selection_needs_its_own_operand_and_definition() {
+    use crate::steps::written;
+    for (change, reason) in [
+        (0, "wrong count of field selections"),
+        (1, "wrong field identity, spelling or type"),
+        (2, "wrong field identity, spelling or type"),
+        (3, "wrong format position for field"),
+    ] {
+        with_compiler("60/field_prints", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let r = records.iter_mut().find(|r| r.name == "point").unwrap();
+            let f = r.written.as_mut().ok().unwrap();
+            let written::Action::Evaluate(x) = &mut f.body.statements[0].action else {
+                panic!()
+            };
+            let written::Form::Format { args, .. } = &mut x.form else {
+                panic!()
+            };
+            let corrupt = |field: &mut Option<history::Selection>| match change {
+                0 => *field = None,
+                1 => field.as_mut().unwrap().index = 1,
+                2 => field.as_mut().unwrap().spelling = "y".into(),
+                _ => (),
+            };
+            let written::FormatInput::Address { field, .. } = &mut args[0] else {
+                panic!()
+            };
+            corrupt(field);
+            let a = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let b = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed;
+            for h in [a, b] {
+                let history::Action::Borrow { field, .. } = &mut h.events[1].action else {
+                    panic!()
+                };
+                corrupt(field);
+                if change == 3 {
+                    let history::Action::Call { args, .. } = &mut h.events[4].action else {
+                        panic!()
+                    };
+                    args.swap(0, 1);
+                }
+            }
+            let p = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{err:#}");
+        });
+    }
+}
+
+#[test]
+fn the_whole_loan_does_not_make_a_sibling_the_conflicting_field() {
+    use crate::steps::words::Line;
+    wrong_words(
+        "60/field_prints",
+        "expires",
+        |c| {
+            let member = c.columns[1]
+                .intervals
+                .iter_mut()
+                .find_map(|g| match &mut g.word.claim {
+                    Claim::AtBreak(
+                        Line::Invalid {
+                            cause: crate::steps::words::Change::SharedBorrow(Some(name)),
+                            ..
+                        },
+                        _,
+                    ) => Some(name),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(member, "name");
+            *member = "age".into();
+        },
+        "user.age was borrowed immutably on L38",
+        "sentence contradicts the answer",
+    );
+}

@@ -22,6 +22,7 @@ fn arrow(mark: Node<'_, '_>) -> &'static str {
     let event = mark.attribute("data-rv-event").unwrap();
     match (event, width, dash) {
         ("borrow", "4", Some("5 3")) => "borrow_mut",
+        ("borrow", "2", Some("5 3")) if mark.children().any(|n| n.has_tag_name("text")) => "field",
         ("borrow", "2", Some("5 3")) => "borrow",
         ("end_borrow", "4", Some("5 3")) => "end_borrow_mut",
         ("end_borrow", "2", Some("5 3")) => "end_borrow",
@@ -234,7 +235,17 @@ fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     let r = coord(circle, "r");
     let [left, top, width, height] = view_box(sample);
     assert!(from > to);
-    assert_eq!(y * 2, top * 2 + height);
+    let field = sample.attribute("data-sample") == Some("field");
+    if field {
+        let label = mark.last_element_child().unwrap();
+        assert!(outgoing && label.has_tag_name("text"));
+        assert_eq!(label.text(), Some("p.x"));
+        assert_eq!(coord(label, "y") + 7, y);
+        assert!(coord(label, "x") >= left + 21 && coord(label, "x") + 21 <= left + width);
+        assert!(top + 20 <= y && y + 6 <= top + height);
+    } else {
+        assert_eq!(y * 2, top * 2 + height);
+    }
     let limits = if outgoing {
         assert_eq!(from + r, x);
         (to, x + r)
@@ -245,7 +256,9 @@ fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     assert_eq!(limits, (left + 1, left + width - 1));
     let arrow = ink(svg, mark);
     let dot = ink(svg, endpoint);
-    if outgoing {
+    // A reflected field name would read backwards. Keep this sample
+    // as drawn, with its dot on the right.
+    if outgoing && !field {
         let offset = left * 2 + width;
         format!(r#"<g transform="translate({offset} 0) scale(-1 1)">{arrow}{dot}</g>"#)
     } else {
@@ -450,6 +463,7 @@ fn each_kind_has_its_own_visible_explanation() {
             "Thin dashed arrow from a dot",
             "Thick dashed arrow back to a dot",
             "Thin dashed arrow back to a dot",
+            "The field p.x above an arrow",
             "Dot with a triangle",
             "Star at a dot",
             "Star at a dot with a triangle",
@@ -479,8 +493,9 @@ fn each_kind_has_its_own_visible_explanation() {
         ("move", "A value moves, for example a String."),
         ("copy", "A value that can be copied, such as a number, is passed on."),
         ("borrow_mut", "A mutable borrow starts here, or is reserved for a call. The arrow leads away from what was borrowed."),
-        ("borrow", "A variable, or what it points to, is borrowed immutably. The arrow leads away from it."),
+        ("borrow", "A variable, a field or what a reference points to is borrowed immutably. The arrow leads away from it."),
         ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
+        ("field", "A field name by a mark tells you which part of the variable it refers to."),
         ("drop", "A value is dropped, for example a String."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),

@@ -88,7 +88,14 @@ impl Basis<'_> {
                     source,
                     receipt,
                     access,
+                    ref field,
                 } => {
+                    ensure!(
+                        field.is_none()
+                            || (access == history::Access::SHARED
+                                && !f.bindings[source.slot].ty.is_reference()),
+                        "wrong field access"
+                    );
                     let owner = source.slot;
                     require(owner, receipt)?;
                     let parent = if access.through {

@@ -171,6 +171,7 @@ impl Basis<'_> {
                                 source,
                                 receipt,
                                 access,
+                                ..
                             } => {
                                 let kind = forwarded
                                     .get(&k)

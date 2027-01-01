@@ -144,20 +144,8 @@ impl Interval {
                 // target of the conflicting operation (including
                 // storage deaths, updates and call activations).
                 line: _,
-                through: _,
+                through,
             } => {
-                let lost = matches!(
-                    (cause, a.invalid),
-                    (Why::Move, Some(Loss::Move(_)))
-                        | (Why::Assignment, Some(Loss::Replace(_)))
-                        | (Why::End, Some(Loss::Close(_)))
-                        | (Why::Update, Some(Loss::Update(_)))
-                        | (Why::Read, Some(Loss::Read(_)))
-                        | (Why::SharedBorrow, Some(Loss::SharedBorrow(_)))
-                        | (Why::Reservation, Some(Loss::Reservation(_)))
-                        | (Why::Borrow, Some(Loss::Borrow(_)))
-                        | (Why::Activation(_), Some(Loss::Activation(_)))
-                );
                 let State::Full(receipt) = a.state else {
                     bail!("missing pointer")
                 };
@@ -167,7 +155,37 @@ impl Interval {
                     .get(&receipt)
                     .context("missing invalid reference")?;
                 let issue = reference.obstacle().context("missing cause of loss")?;
-                let subject = &f.bindings[h.shared.loans[&issue].owner];
+                let root = h.shared.loans[&issue].owner;
+                let subject = &f.bindings[root];
+                let lost = match (cause, a.invalid) {
+                    // A mutable loan of p can be stopped by an address
+                    // of p.x. Keep the root of the original loan. Check
+                    // the selector of the first conflicting access.
+                    (Why::SharedBorrow(member), Some(Loss::SharedBorrow(k))) => {
+                        let Action::Borrow {
+                            source,
+                            access,
+                            field,
+                            ..
+                        } = &h.events[k].action
+                        else {
+                            bail!("missing conflicting address")
+                        };
+                        source.slot == root
+                            && access.through == *through
+                            && access.kind == BorrowKind::Shared
+                            && member.as_deref() == field.as_ref().map(|s| s.spelling.as_str())
+                    }
+                    (Why::Move, Some(Loss::Move(_)))
+                    | (Why::Assignment, Some(Loss::Replace(_)))
+                    | (Why::End, Some(Loss::Close(_)))
+                    | (Why::Update, Some(Loss::Update(_)))
+                    | (Why::Read, Some(Loss::Read(_)))
+                    | (Why::Reservation, Some(Loss::Reservation(_)))
+                    | (Why::Borrow, Some(Loss::Borrow(_)))
+                    | (Why::Activation(_), Some(Loss::Activation(_))) => true,
+                    _ => false,
+                };
                 name == label
                     && owner == &subject.label
                     && selected(hidden)

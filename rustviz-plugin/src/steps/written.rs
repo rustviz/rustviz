@@ -8,8 +8,8 @@ mod vector;
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Shape};
-use super::words::Ground;
+use super::history::{Access, BorrowKind, Constant, Field, Selection, Shape};
+use super::words::{FieldLimit, Ground};
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
     self as hir,
@@ -173,7 +173,12 @@ pub(super) struct Forwarding {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum FormatInput {
-    Variable(Place),
+    Address {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
     Scalar(Box<Expr>),
 }
 
@@ -271,6 +276,34 @@ fn kind<'tcx>(
         },
         _ => Err((Type, span)),
     }
+}
+
+// Give a boundary reason only at a declaration where the type
+// can be recovered independently from that binding.
+fn binding_kind<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    owner: LocalDefId,
+    t: Ty<'tcx>,
+    at: Span,
+) -> Check<Kind> {
+    kind(tcx, file, owner, t, at).map_err(|err| {
+        if matches!(err.0, Type) && !at.from_expansion() {
+            if let ty::Adt(d, args) = *t.kind() {
+                if d.is_struct()
+                    && d.did().is_local()
+                    && d.non_enum_variant()
+                        .fields
+                        .iter()
+                        .take(super::whole::GRAPH)
+                        .any(|f| f.ty(tcx, args).is_ref())
+                {
+                    return (FieldUse(FieldLimit::Reference), at);
+                }
+            }
+        }
+        err
+    })
 }
 
 fn source(tcx: TyCtxt<'_>, id: hir::HirId, span: Span) -> Check<()> {
@@ -492,6 +525,7 @@ fn signature(
         return Err((FunctionItem, span));
     };
     source(tcx, item.hir_id(), span)?;
+    let own = root.is_some();
     if let Some(bangs) = root {
         syntax(tcx, item.span, bangs)?;
     }
@@ -526,8 +560,18 @@ fn signature(
     if signature.inputs().len() != sig.decl.inputs.len() {
         return Err((Header, sig.span));
     }
-    for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        if kind(tcx, file, d, t, sig.span)?.is_reference() {
+    for (i, (&t, syntax)) in signature.inputs().iter().zip(sig.decl.inputs).enumerate() {
+        let input = if own {
+            let param = tcx
+                .hir_body_owned_by(d)
+                .params
+                .get(i)
+                .ok_or((Header, sig.span))?;
+            binding_kind(tcx, file, d, t, param.pat.span)?
+        } else {
+            kind(tcx, file, d, t, sig.span)?
+        };
+        if input.is_reference() {
             reference_type(syntax)?;
         }
     }
@@ -595,6 +639,9 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn bind(&mut self, p: &hir::Pat<'tcx>, declared: Span, scope: Site) -> Check<Slot> {
         source(self.cx, p.hir_id, p.span)?;
         let P::Binding(hir::BindingMode(hir::ByRef::No, mode), id, ident, None) = p.kind else {
+            if matches!(p.kind, P::Struct(..)) {
+                return Err((FieldUse(FieldLimit::Pattern), p.span));
+            }
             return Err((Pattern, p.span));
         };
         let slot = self.bindings.len();
@@ -610,7 +657,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             label: ident.to_string(),
             spelling: ident.to_string(),
             token: self.file.written(ident.span)?,
-            ty: kind(
+            ty: binding_kind(
                 self.cx,
                 self.file,
                 self.types.hir_owner.def_id,
@@ -669,6 +716,45 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(base)
     }
 
+    fn field_limit(&self, e: &hir::Expr<'tcx>) -> (super::Reason, Span) {
+        let E::Field(base, name) = e.kind else {
+            return (Projection, e.span);
+        };
+        if e.span.from_expansion() {
+            return (Expansion, e.span);
+        }
+        let why = if name.name.as_str().starts_with(|c: char| c.is_ascii_digit()) {
+            FieldLimit::Number
+        } else if matches!(base.kind, E::Field(..)) {
+            FieldLimit::Nested
+        } else if matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
+            || self
+                .types
+                .expr_adjustments(base)
+                .iter()
+                .any(|a| matches!(a.kind, ty::adjustment::Adjust::Deref(_)))
+        {
+            FieldLimit::Through
+        } else if matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..)) {
+            FieldLimit::Temporary
+        } else {
+            match self.cx.parent_hir_node(e.hir_id) {
+                hir::Node::Expr(parent) => match parent.kind {
+                    E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
+                        FieldLimit::Store
+                    }
+                    E::AddrOf(hir::BorrowKind::Ref, ..) if !parent.span.from_expansion() => {
+                        FieldLimit::Borrow
+                    }
+                    E::AddrOf(..) if parent.span.from_expansion() => return (Projection, e.span),
+                    _ => FieldLimit::Use,
+                },
+                _ => FieldLimit::Use,
+            }
+        };
+        (FieldUse(why), e.span)
+    }
+
     fn destination(&mut self, e: &hir::Expr<'tcx>) -> Check<Target> {
         if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
             self.plain(e)?;
@@ -687,6 +773,9 @@ impl<'tcx> Reader<'_, 'tcx> {
     }
 
     fn local(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
+        if matches!(e.kind, E::Field(..)) {
+            return Err(self.field_limit(e));
+        }
         let E::Path(hir::QPath::Resolved(_, path)) = e.kind else {
             return Err((Projection, e.span));
         };
@@ -1171,6 +1260,12 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
+        if matches!(e.kind, E::Field(..)) {
+            return Err(self.field_limit(e));
+        }
+        if matches!(e.kind, E::Struct(_, _, hir::StructTailExpr::Base(_))) {
+            return Err((FieldUse(FieldLimit::Update), e.span));
+        }
         if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
             return self.reference(e, ty, usage);
         }

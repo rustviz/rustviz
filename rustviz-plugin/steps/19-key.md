@@ -117,7 +117,10 @@ Project each occurrence as follows.
   A function sign identifies a call, including the call made
   by a formatting macro. Several signs can have the same call.
 * For a dashed arrow find the borrowed place. It can be x or
-  `*r`. On issue the arrow leaves its column. Thin means shared.
+  `*r`. In [a print of a field](60-print-fields.md) the name
+  beside the arrow narrows the subject to that field. Its dot
+  still belongs to the column of the owner. On issue the arrow
+  leaves its column. Thin means shared.
   Thick means a mutable borrow. For a two-phase borrow this
   includes the reservation. The width alone gives no date of
   activation. On lines 33–36 of [activation](19/activation.rs)
@@ -159,6 +162,8 @@ of [activation](19/activation.rs). Each sample includes the dot at
 the borrowed end on that track, checked against the same fact and
 links. Reflect both outgoing samples horizontally. Reflection
 preserves width, dashes and whether the arrow points at the dot.
+The additional sample in [point](60/field_prints.rs) keeps its
+original orientation so the name above the arrow reads `p.x`.
 
 The implication above uses the meanings of those words as a
 premise. A comparison of strings cannot establish that premise

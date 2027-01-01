@@ -347,8 +347,38 @@ impl<'tcx> Walk<'_, 'tcx> {
         let Rvalue::Ref(r, actual, place) = &a.1 else {
             return Err(bad(i, "reserve kind"));
         };
-        let access = crate::steps::lowered::access(*actual, *place, b.source_info(loc).span)
-            .map_err(|_| bad(i, "borrowed place"))?;
+        // The only projected owner here is a named format operand.
+        // Do not teach the ordinary Ref reader to ignore projections.
+        let (access, selected) = match place.projection.as_ref() {
+            [mir::PlaceElem::Field(field, _)]
+                if *actual == mir::BorrowKind::Shared
+                    && matches!(
+                        self.formats.steps.get(&loc),
+                        Some((_, crate::steps::formatting::instructions::Role::Address(_)))
+                    ) =>
+            {
+                let ty::Adt(def, _) = *b.local_decls[place.local].ty.kind() else {
+                    return Err(bad(i, "field owner"));
+                };
+                if !def.is_struct() || !def.did().is_local() {
+                    return Err(bad(i, "field definition"));
+                }
+                let declared = def
+                    .non_enum_variant()
+                    .fields
+                    .get(*field)
+                    .ok_or(bad(i, "field position"))?;
+                (
+                    Access::SHARED,
+                    Some((declared.did.index.as_u32(), field.index())),
+                )
+            }
+            _ => (
+                crate::steps::lowered::access(*actual, *place, b.source_info(loc).span)
+                    .map_err(|_| bad(i, "borrowed place"))?,
+                None,
+            ),
+        };
         let point = self
             .facts
             .location_table
@@ -384,6 +414,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             .events(i)
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
         let Some(k) = public.next() else {
+            if selected.is_some() {
+                return Err(bad(i, "private field issue"));
+            }
             if self.formats.private.contains_key(&place.local)
                 || self.formats.scalars.contains_key(&place.local)
             {
@@ -427,6 +460,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             source,
             receipt,
             access: seen,
+            ref field,
         } = h.events[k].action
         else {
             unreachable!()
@@ -434,6 +468,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         if public.next().is_some()
             || Some(source.slot) != self.outline.named(place.local)
             || seen != access
+            || field.as_ref().map(|f| (f.definition, f.index)) != selected
         {
             return Err(bad(i, "wrong owner"));
         }
@@ -1157,6 +1192,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .location_map()
                             .get_index(index)
                             .ok_or(bad(lo, "loan at gap"))?;
+                        if matches!(
+                            loan.borrowed_place().projection.as_ref(),
+                            [mir::PlaceElem::Field(..)]
+                        ) {
+                            return Err(bad(lo, "field loan at statement break"));
+                        }
                         if loan.borrowed_place().projection.is_empty() {
                             a.assign = false;
                         }

@@ -12,6 +12,11 @@ In [can_hold](c5_09_can_hold.rs) the two rectangles are borrowed by
 the method. In [the vector example](c8_06_vec_push_string.rs)
 `len` borrows the vector. Each print call borrows the method's result.
 
+In [the first User example](c5_01_struct_field_read.rs), the four
+arrows name four fields of one variable. In
+[build_user](c5_03_build_user_shorthand.rs), follow the two Strings
+into the struct and find the same fields on the print in `main`.
+
 The historical table assessed wider features, including references and
 control flow. Its expected wording and records of incorrect text belonged
 to that implementation. The examples remain as inputs. A notice is

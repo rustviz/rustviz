@@ -4,6 +4,7 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod field_prints;
 mod grouping;
 mod inside;
 mod key;

@@ -2,6 +2,7 @@
 //! Every producer must feed the operand just read, in evaluation
 //! order. No fixed local or basic block number has a meaning.
 use super::{Format, Sink};
+use crate::steps::history::Selection;
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
 use crate::steps::{lowered, words::Ground, Check, File, Kind, Reason::*, Site};
 use rustc_hir::def_id::DefId;
@@ -26,6 +27,7 @@ pub(crate) enum Role {
 pub(crate) struct Address {
     pub source: Local,
     pub token: Site,
+    pub field: Option<Selection>,
     pub local: Local,
     /// An intervening call can contain a statement break. This
     /// loan must already be visible while its arguments run.
@@ -336,27 +338,53 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         for (i, (val, ty)) in fields.iter().zip(parts.iter()).enumerate().rev() {
             let local = moved(val)?;
             let loc = *self.before.last()?;
-            let source = self.address(local)?.as_local()?;
+            let place = self.address(local)?;
             let position = self.before.len();
+            let source = place.local;
+            let named = self.body.local_decls[source].is_user_variable()
+                || (1..=self.body.arg_count).contains(&source.index());
+            let operand = self.file.original_site(self.body.source_info(loc).span)?;
+            let (token, field, target) = match place.projection.as_ref() {
+                [] => (operand, None, self.ty(source)),
+                [P::Field(i, projected)] if named && !before_call => {
+                    let ty::Adt(def, args) = *self.ty(source).kind() else {
+                        return None;
+                    };
+                    if !def.did().is_local() || !def.is_struct() || projected.is_ref() {
+                        return None;
+                    }
+                    let declared = def.non_enum_variant().fields.get(*i)?;
+                    let actual = declared.ty(self.tcx, args);
+                    if !self.same(actual, *projected) {
+                        return None;
+                    }
+                    let (root, token) = self.tokens.selection(operand)?;
+                    let field = Selection {
+                        definition: declared.did.index.as_u32(),
+                        index: i.index(),
+                        token,
+                        spelling: self.file.original_text(token)?.into(),
+                        ty: lowered::classify(self.tcx, self.file, actual, self.inv.span).ok()?,
+                    };
+                    (root, Some(field), actual)
+                }
+                _ => return None,
+            };
             lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
-            if !self.same(ty, self.ty(local))
-                || !self.same(pointee(self.ty(local))?, self.ty(source))
-            {
+            if !self.same(ty, self.ty(local)) || !self.same(pointee(self.ty(local))?, target) {
                 return None;
             }
-            let token = self.file.original_site(self.body.source_info(loc).span)?;
             inputs.push((
                 position,
                 Address {
                     local,
                     source,
                     token,
+                    field,
                     before_call,
                 },
             ));
-            if self.body.local_decls[source].is_user_variable()
-                || (1..=self.body.arg_count).contains(&source.index())
-            {
+            if named {
                 continue;
             }
 
@@ -512,11 +540,20 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         }
         let (inputs, pack, format) = self.package(moved(packed)?)?;
         let (to, result) = self.delivery(output.dest, deliver)?;
-        if !self.tokens.accepts(
-            inputs
-                .iter()
-                .map(|(_, a)| (a.token, self.scalars.contains_key(&a.source))),
-        ) {
+        if !self
+            .tokens
+            .accepts(inputs.iter().map(|(_, a)| match &a.field {
+                None => (a.token, self.scalars.contains_key(&a.source)),
+                Some(f) => (
+                    Site {
+                        end: f.token.end,
+                        last: f.token.last,
+                        ..a.token
+                    },
+                    true,
+                ),
+            }))
+        {
             return None;
         }
         let (issues, addresses) = inputs.into_iter().unzip();

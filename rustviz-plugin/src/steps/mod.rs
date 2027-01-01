@@ -60,8 +60,10 @@ pub(super) enum Reason {
     Attribute,
     Type,
     TypeLimit(usize, usize),
+    SelectionLimit(usize),
     Name,
     Pattern,
+    FieldUse(words::FieldLimit),
     Block,
     UnsupportedStatement,
     Expression,
@@ -138,6 +140,7 @@ impl Record {
     fn outside_notice(&self) -> words::Notice {
         use words::Notice;
         match self.written.as_ref().err().map(|e| e.reason) {
+            Some(Reason::FieldUse(why)) => Notice::Field(why),
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
@@ -180,6 +183,13 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> Decision {
     const PER_ROW: usize = 16;
     let written = match source {
+        Err((Reason::SelectionLimit(measured), _)) => {
+            return Decision::TooLarge {
+                dimension: "field",
+                measured: *measured,
+                limit: history::Selection::MAX_BYTES,
+            }
+        }
         Err((Reason::TypeLimit(measured, limit), _)) => {
             return Decision::TooLarge {
                 dimension: "type",

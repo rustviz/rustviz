@@ -507,6 +507,7 @@ pub enum Decision {
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 pub enum Notice {
     Outside,
+    Field(FieldLimit),
     If,
     Match,
     BlockAssignment,
@@ -521,6 +522,22 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+}
+
+/// Written use of a field outside the fragment that can be drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+pub enum FieldLimit {
+    Pattern,
+    Number,
+    Update,
+    Reference,
+    Nested,
+    Through,
+    Temporary,
+    Store,
+    Borrow,
+    Use,
+    BeforeCall,
 }
 
 /// A rendered RustViz visualization: the code panel, the timeline

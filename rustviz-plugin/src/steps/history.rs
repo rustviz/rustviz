@@ -98,6 +98,25 @@ pub(super) enum Constructor {
     Variant { index: usize, name: String },
 }
 
+/// A projection out of one particular struct. The two occurrences
+/// in `p.x, p.x` share a field definition but have distinct tokens.
+/// Keep the spelling from this use, including a possible `r#`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Selection {
+    pub definition: u32,
+    pub index: usize,
+    pub token: Site,
+    pub spelling: String,
+    pub ty: Kind,
+}
+
+impl Selection {
+    /// Combined source bytes of the two identifiers and the dot.
+    /// As with a type name, never expand an unbounded name at
+    /// every break where it can explain a loss.
+    pub const MAX_BYTES: usize = 512;
+}
+
 /// A record can supply its positions in any order. A shorthand
 /// still has two roles, even if both identify the same token.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -198,6 +217,8 @@ pub(super) enum Action {
     },
     Borrow {
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
