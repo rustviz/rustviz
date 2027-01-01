@@ -177,6 +177,13 @@ fn main() {} // rustviz: hide
 fn reads() {} // rustviz: hide
 #[cfg_attr(any(), test)]
 fn stays() {} // rustviz: hide
+// An empty doc list disappears from the compiler attribute table.
+#[doc()]
+fn explain() {} // rustviz: hide
+// An inner attribute appears only after the function heading.
+fn shelve() { // rustviz: hide
+    #![allow(dead_code)]
+}
 /// A book with a title.
 fn book() {} // rustviz: hide
 fn author() {} // rustviz: hide
