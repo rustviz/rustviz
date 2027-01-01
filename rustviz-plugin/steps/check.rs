@@ -52,6 +52,27 @@ fn output(mode: &str, example: &str, source: &Path) -> Value {
 }
 
 fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Value {
+    output_as(mode, example, source, flags, EDITION)
+}
+
+fn output_as(mode: &str, example: &str, source: &Path, flags: &[&str], edition: &str) -> Value {
+    let output = driver(mode, source, flags, edition, None);
+    let err = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{example} {err}");
+    let text = String::from_utf8(output.stdout).unwrap();
+    if std::env::var_os("SHOW_LESSON").is_some() {
+        println!("{text}");
+    }
+    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{example} {e}: {text} {err}"))
+}
+
+fn driver(
+    mode: &str,
+    source: &Path,
+    flags: &[&str],
+    edition: &str,
+    page_bytes: Option<usize>,
+) -> std::process::Output {
     let name = format!(
         "lesson_{}_{}",
         mode,
@@ -62,10 +83,10 @@ fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Valu
     use std::sync::atomic::{AtomicUsize, Ordering};
     static INVOCATION: AtomicUsize = AtomicUsize::new(0);
     let unique = INVOCATION.fetch_add(1, Ordering::Relaxed);
-    let output = Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
+    Command::new(env!("CARGO_BIN_EXE_rv-plugin-driver"))
         .arg(format!("-Cextra-filename=-{}-{unique}", std::process::id()))
         .args([
-            EDITION,
+            edition,
             "--crate-type=lib",
             "--emit=metadata",
             "--crate-name",
@@ -84,17 +105,11 @@ fn output_with(mode: &str, example: &str, source: &Path, flags: &[&str]) -> Valu
         .env("CARGO_PKG_NAME", &name)
         .env(
             "PLUGIN_ARGS",
-            json!({"write_to_cwd":false,"file":null,"lesson":mode}).to_string(),
+            json!({"write_to_cwd":false,"file":null,"lesson":mode,"page_bytes":page_bytes})
+                .to_string(),
         )
         .output()
-        .unwrap();
-    let err = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "{example} {err}");
-    let text = String::from_utf8(output.stdout).unwrap();
-    if std::env::var_os("SHOW_LESSON").is_some() {
-        println!("{text}");
-    }
-    serde_json::from_str(&text).unwrap_or_else(|e| panic!("{example} {e}: {text} {err}"))
+        .unwrap()
 }
 
 fn ledger(records: &[Value]) -> Vec<(&str, &str)> {
@@ -146,9 +161,11 @@ fn take(x: String) {}
 }
 
 #[test]
-fn only_a_function_can_receive_a_skip_and_an_impl_can_hide_its_methods() {
-    let rows = membership(
-        "owners",
+fn only_the_function_can_receive_a_skip_and_the_impl_stays() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("owners.rs");
+    std::fs::write(
+        &file,
         r#"
 fn s(x: i32) { x; } const D: i32 = { let a = 1; a }; // rustviz: skip
 struct T;
@@ -157,14 +174,20 @@ impl T { // rustviz: hide
 }
 fn shown() {}
 "#,
-    );
+    )
+    .unwrap();
+    let page = output("page", "owners", &file);
+    let rows = page["inventory"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     assert_eq!(rows[0]["name"], "s");
-    for (i, line, hidden) in [(0, 2, false), (1, 4, true)] {
-        assert_eq!(rows[i]["decision"], "Author");
-        assert_eq!(rows[i]["line"], line);
-        assert_eq!(rows[i]["hidden"], hidden);
-    }
+    assert_eq!(rows[0]["decision"], "Author");
+    assert_eq!(rows[0]["line"], 2);
+    assert_eq!(rows[0]["hidden"], false);
+    assert_eq!(rows[1]["decision"], "Outside");
+    assert!(page["code_panel"].as_str().unwrap().contains("hidden"));
+    let warnings = page["author_warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0][0], 4);
     assert_eq!(rows[2]["decision"], "Inside");
 }
 
@@ -290,6 +313,18 @@ fn cargo_answers_once_for_the_selected_file_even_on_a_repeat() {
     let none = run("src/orphan.rs");
     assert!(!none.status.success() && none.stdout.is_empty());
     assert!(String::from_utf8_lossy(&none.stderr).contains("unavailable"));
+    // The library has no priority over a second reading of
+    // those same bytes in a binary target.
+    let main = root.join("src/main.rs");
+    fs::write(&main, "mod shapes; fn main() {}").unwrap();
+    let both = run("src/shapes.rs");
+    assert!(!both.status.success() && both.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&both.stderr).contains("multiple targets"));
+    fs::write(&main, "#[path=\"lib.rs\"] mod lib_root; fn main() {}").unwrap();
+    let default = run("");
+    assert!(!default.status.success() && default.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&default.stderr).contains("multiple targets"));
+    fs::write(&main, "mod other; fn main() {}").unwrap();
     // Both binaries own this module. Never pick the one that happens
     // to finish first. A binary with errors must also block all output.
     fs::create_dir(root.join("src/bin")).unwrap();
@@ -368,33 +403,37 @@ fn erasure_on_one_side_cannot_authorize_a_function() {
 }
 
 #[test]
-fn an_author_choice_stays_with_its_owner() {
-    let rows = trace("membership", "1/authors");
+fn a_function_request_covers_every_start_on_its_line_and_their_nested_functions() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/1/authors.rs");
+    let page = output("page", "1/authors", &file);
+    let rows = page["inventory"].as_array().unwrap();
     assert_eq!(
-        ledger(&rows),
+        ledger(rows),
         [
-            ("first", "Inside"),
+            ("first", "Author"),
             ("second", "Author"),
-            ("private", "Author"),
-            ("intact", "Inside"),
+            ("private", "Inside"),
+            ("intact", "Author"),
             ("helper", "Author"),
             ("outer", "Author"),
             ("outer::nested", "Author"),
             ("end", "Inside"),
-            ("remark", "Author"),
-            ("expression", "Author"),
+            ("remark", "Inside"),
+            ("expression", "Inside"),
             ("one_line", "Author")
         ],
         "{rows:?}"
     );
-    for i in [1, 2, 4] {
+    for i in [0, 1, 3, 4, 5, 6, 10] {
         assert_eq!(rows[i]["hidden"], false);
     }
-    for i in [5, 6] {
-        assert_eq!(rows[i]["hidden"], true);
+    assert_eq!(rows[4]["line"], 9);
+    assert_eq!(rows[6]["line"], 11);
+    let readings = trace("membership", "1/authors");
+    for (i, r) in readings.iter().enumerate() {
+        assert_eq!(r["decision"], if i == 5 { "Outside" } else { "Inside" });
     }
-    assert_eq!(rows[2]["line"], 6);
-    assert!(rows[2]["written"]["Ok"].is_object());
+    assert!(readings[2]["written"]["Ok"].is_object());
 }
 
 #[test]
@@ -1483,13 +1522,18 @@ fn check_edit(
     edit: &str,
     denials: &[(&str, u64, u64)],
 ) {
+    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+    assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
+    let mut lines: Vec<_> = src.lines().collect();
+    lines.insert(row as usize - 1, edit);
+    check_compiler(&lines.join("\n"), denials);
+}
+
+fn compiler_errors(src: &str) -> Vec<Value> {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("edit.rs");
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
-    let mut lines: Vec<_> = src.lines().collect();
-    lines.insert(row as usize - 1, edit);
-    std::fs::write(&file, lines.join("\n")).unwrap();
+    std::fs::write(&file, src).unwrap();
     let out = Command::new(&rustc)
         .args([
             EDITION,
@@ -1503,35 +1547,42 @@ fn check_edit(
         .output()
         .unwrap();
     let diagnostics = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
-    assert_eq!(out.status.success(), permitted, "{diagnostics}");
-    if !denials.is_empty() {
-        assert_eq!(out.status.code(), Some(1));
-        let mut required = denials.to_vec();
-        for line in diagnostics.lines() {
-            let d: Value = serde_json::from_str(line).unwrap();
-            if d["level"] != "error" || d["spans"] == json!([]) {
-                continue;
-            }
-            let spans = d["spans"].as_array().unwrap();
-            let matching = required
-                .iter()
-                .position(|&(code, primary, other)| {
-                    d["code"]["code"] == code
-                        && spans
-                            .iter()
-                            .any(|s| s["is_primary"] == true && s["line_start"] == primary)
-                        && spans
-                            .iter()
-                            .any(|s| s["is_primary"] == false && s["line_start"] == other)
-                })
-                .unwrap_or_else(|| {
-                    panic!("unexpected diagnostic on L{row} for {edit}: {diagnostics}")
-                });
-            required.swap_remove(matching);
-        }
-        assert!(required.is_empty(), "missing {required:?} in {diagnostics}");
+    let errors: Vec<Value> = diagnostics
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .filter(|d| d["level"] == "error" && d["spans"] != json!([]))
+        .collect();
+    assert_eq!(
+        out.status.code(),
+        Some(i32::from(!errors.is_empty())),
+        "{src}\n{diagnostics}"
+    );
+    errors
+}
+
+fn check_compiler(src: &str, denials: &[(&str, u64, u64)]) {
+    let mut required = denials.to_vec();
+    let errors = compiler_errors(src);
+    for d in &errors {
+        let spans = d["spans"].as_array().unwrap();
+        let matching = required
+            .iter()
+            .position(|&(code, primary, other)| {
+                d["code"]["code"] == code
+                    && spans
+                        .iter()
+                        .any(|s| s["is_primary"] == true && s["line_start"] == primary)
+                    && spans
+                        .iter()
+                        .any(|s| s["is_primary"] == false && s["line_start"] == other)
+            })
+            .unwrap_or_else(|| panic!("unexpected diagnostic in {src}\n{d}"));
+        required.swap_remove(matching);
     }
+    assert!(
+        required.is_empty(),
+        "missing {required:?} in {src}\n{errors:?}"
+    );
 }
 
 #[test]
@@ -1621,6 +1672,22 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(tail["shared"]["ends"][0]["after"], 2);
     assert_eq!(gap(tail, 10)[0]["exclusive"], true);
+    let grouped = &calls[8]["values"]["Ok"];
+    let dates: Vec<_> = ops(grouped)
+        .into_iter()
+        .filter(|(op, _)| matches!(*op, "Complete" | "Call"))
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            ("Complete", 40),
+            ("Call", 40),
+            ("Complete", 43),
+            ("Call", 43),
+            ("Complete", 46),
+            ("Call", 48),
+        ]
+    );
     let methods = checked("11/methods");
     assert_eq!(
         ledger(&methods),
@@ -2028,3 +2095,179 @@ mod construction;
 mod exclusive;
 mod vectors;
 mod wholes;
+
+#[test]
+fn can_infer_a_type_but_cannot_hide_a_constant_or_bound() {
+    let rows = membership(
+        "inferred_kinds",
+        r#"
+trait Get { type T; }
+impl Get for [u8;3] { type T=i32; }
+struct Size<const N:usize>;
+impl Get for Size<3> { type T=i32; }
+trait M {}
+impl Get for dyn M + Send { type T=i32; }
+fn before(){ let p:Option<_>=Some(1); }
+fn array(){ let x:<[u8; _] as Get>::T=1; }
+fn const_arg(){ let x:<Size<_> as Get>::T=1; }
+fn bounds(){ let x:<dyn M + Send as Get>::T=1; }
+fn after(){ let t:_=5; }
+"#,
+    );
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("before", "Inside"),
+            ("array", "Outside"),
+            ("const_arg", "Outside"),
+            ("bounds", "Outside"),
+            ("after", "Inside")
+        ]
+    );
+    for r in &rows[1..4] {
+        assert_eq!(r["written"]["Err"]["reason"], "Type", "{r}");
+    }
+}
+
+#[test]
+fn only_actual_braces_justify_a_block_notice() {
+    let rows = membership(
+        "assignment_blocks",
+        r#"
+fn wild(mut u:()){ u=(_=5); }
+fn tuple(mut u:(), mut x: i32){ u=((x,_)=(3,4)); }
+fn unit(mut u:()){ u={ () }; }
+fn compound(mut n:i32){ n+={1}; }
+"#,
+    );
+    for (row, why) in rows.iter().zip([
+        "Expression",
+        "Expression",
+        "BlockAssignment",
+        "BlockAssignment",
+    ]) {
+        assert_eq!(row["written"]["Err"]["reason"], why, "{row}");
+    }
+    assert_eq!(rows.len(), 4);
+}
+
+#[test]
+fn no_separate_body_belongs_to_a_derive() {
+    let rows = membership(
+        "derive",
+        r#"
+        #[derive(Clone,Copy,Debug,Eq,PartialEq)]
+        struct X(u8);
+        impl X { fn f(self){} }
+        fn actual(x: X) { let y=x; }
+    "#,
+    );
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0]["decision"], "Outside");
+    assert_eq!(rows[1]["name"], "actual");
+    assert_eq!(rows[1]["decision"], "Inside");
+}
+
+#[test]
+fn an_xml_substitution_withholds_every_drawing_in_the_file() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = dir.path().join("source.rs");
+    std::fs::write(
+        &src,
+        concat!(
+            "fn before() {}\n",
+            "fn byte()->(u8,){ (b'\0',) }\n",
+            "fn vertical(){ let\u{b}x=1; }\n",
+            "fn escaped()->(u8,){ (b'\\0',) }\n",
+            "fn symbol()->char{ '␀' }\n",
+            "fn after(){}\n",
+            "pub\u{c}fn in_heading() {}\n",
+            "fn in_comment() { /*\u{ffff}*/ }\n",
+        ),
+    )
+    .unwrap();
+    let page = output("page", "substitutions", &src);
+    let rows = page["inventory"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    for r in rows {
+        assert_eq!(r["notice"], "Substitution", "{r}");
+        assert_eq!(r["drawn"], false);
+    }
+    assert!(!page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("data-rv-kind"));
+}
+
+#[test]
+fn a_literal_outside_the_function_can_change_a_copy_to_a_move() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = dir.path().join("prices.rs");
+    let program = r#"
+        macro_rules! price { ("␀") => { String }; ($key:literal) => { i32 } }
+        type Price = price!("?");
+        fn keep() {
+            let mut fee: Option<Price> = None;
+            let copy = fee;
+        }
+    "#;
+    // The character is outside keep. The reason mustn't blame keep.
+    let notice = "Not drawn, because some characters in this file can’t be shown exactly: `keep`.";
+    for (control, picture) in [("\0", "␀"), ("\u{1}", "␁"), ("\u{7}", "␇")] {
+        let text = program.replace('␀', picture);
+        std::fs::write(&src, text.replace('?', control)).unwrap();
+        let page = output("page", "literal", &src);
+        assert_eq!(page["inventory"][0]["notice"], "Substitution");
+        assert_eq!(page["notes"], json!([notice]));
+        assert_eq!(page["inventory"][0]["drawn"], false);
+        assert!(page["code_panel"].as_str().unwrap().contains(picture));
+        for (literal, action) in [(picture, "moves"), ("\\0", "is copied")] {
+            std::fs::write(&src, text.replace('?', literal)).unwrap();
+            let exact = output("page", "exact", &src);
+            let hover = format!("fee {action} into copy.");
+            assert!(
+                exact["timeline_panel"].as_str().unwrap().contains(&hover),
+                "{hover}"
+            );
+        }
+    }
+}
+
+#[test]
+fn compatibility_hints_only_stop_the_body_that_needs_them() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let src = dir.path().join("editions.rs");
+    for lint in ["tail_expr_drop_order", "rust_2024_compatibility"] {
+        std::fs::write(
+            &src,
+            format!(
+                "#![warn({lint})]\n{}",
+                r#"
+            fn see(x: &i32) {}
+            fn tail(x: i32) { see(&x) }
+            fn semi(x: i32) { see(&x); }
+            fn outside() -> usize { String::new().len() }
+            fn after() -> i32 { 1 }
+            fn nested() { let _f = || { let x = 5; see(&x) }; }
+        "#
+            ),
+        )
+        .unwrap();
+        for edition in ["--edition=2021", EDITION] {
+            let p = output_as("page", "editions", &src, &[], edition);
+            let rows = p["inventory"].as_array().unwrap();
+            assert_eq!(rows.len(), 6);
+            for &k in &[0, 2, 4] {
+                assert_eq!(rows[k]["drawn"], true, "{edition}: {rows:?}");
+            }
+            if edition == EDITION {
+                assert_eq!(rows[1]["drawn"], true);
+                assert_eq!(rows[3]["notice"], "Outside");
+            } else {
+                assert_eq!(rows[1]["notice"], "DropHint", "{rows:?}");
+                assert_eq!(rows[3]["notice"], "DropHint", "{rows:?}");
+                assert_eq!(rows[5]["notice"], "DropHint", "{rows:?}");
+            }
+        }
+    }
+}

@@ -5,6 +5,7 @@ mod lane;
 
 use super::*;
 use captions::Sentence;
+pub(in crate::steps::audit) use family::{forks, Fork};
 use family::{Family, Gap, Visit};
 use lane::{Lines, Stop};
 
@@ -49,7 +50,10 @@ impl Mark<'_> {
             c.columns.len()
         } else {
             let s = self.index('v', owner)?;
-            ensure!(s < c.columns.len(), "unknown column");
+            ensure!(
+                s < c.columns.len() && !c.omitted.contains(&s),
+                "unknown column"
+            );
             self.subject(grid, owner, c, Subject::Slot(s))?;
             s
         };
@@ -59,7 +63,7 @@ impl Mark<'_> {
     fn arm(&mut self, grid: &Grid, family: &Family<'_>, ways: Ways) -> Result<()> {
         let (key, word) = family.arms.get(&ways).context("missing arm")?;
         self.tag.expect("data-rv-choice", key.to_string())?;
-        self.dates(grid, word.sites[0].first, word.sites[0].last)?;
+        self.dates(word.sites[0].first, word.sites[0].last)?;
         self.caption()?.verify(grid, [word])
     }
 
@@ -105,7 +109,7 @@ impl Mark<'_> {
             grid.use_track(fork.syntax.test.last, y)?;
         }
         if let Some(y) = b {
-            grid.use_track(fork.syntax.extent.last, y)?;
+            grid.use_track(fork.syntax.join, y)?;
         }
         Ok((
             k,
@@ -184,9 +188,9 @@ impl<'a> Ink<'a> {
             .context("unaccompanied replacement")?;
         let due = family.dots.remove(&(s, fact)).context("extra dot")?;
         ensure!(ways == due.ways, "wrong paths on dot");
-        let (row, words) = due.words(&family.visits, f, grid, s, fact)?;
+        let (row, words) = due.words(&family.visits, f, s, fact)?;
         m.caption()?.verify(grid, &words)?;
-        m.dates(grid, row, row)?;
+        m.dates(row, row)?;
         let destruction = if due.destroyed == 0 {
             None
         } else {
@@ -255,7 +259,7 @@ impl<'a> Ink<'a> {
                 .context("stem without two suppliers")?;
             ensure!(ways == 3, "common stem on only one arm");
             mark.subject(grid, m.owner, &family.visits[0].c, Subject::Call(pair.call))?;
-            mark.dates(grid, pair.row, pair.row)?;
+            mark.dates(pair.row, pair.row)?;
             mark.caption()?.verify(grid, [&pair.stem])?;
             mark.tag.finish()?;
             let [hit, shaft, ring] = children(mark.el)?;
@@ -417,7 +421,7 @@ impl<'a> Ink<'a> {
             } else {
                 0
             };
-            let bottom = fork.syntax.extent.last;
+            let bottom = fork.syntax.join;
             let top = fork.syntax.test.last;
             ensure!(
                 b - 36 * extra >= a.map_or(grid.first(top), |y| y + 36 * extra) + 36,
@@ -456,6 +460,9 @@ impl<'a> Ink<'a> {
             "extra fork"
         );
         for (s, (lo, hi)) in ranges.into_iter().enumerate() {
+            if family.visits[0].c.omitted.contains(&s) {
+                continue;
+            }
             let room = if s == neutral {
                 52
             } else {
@@ -540,7 +547,7 @@ fn select<'a>(list: &[(Ways, Mark<'a>)], bit: Ways) -> Vec<Mark<'a>> {
 pub(super) fn read(
     file: &File,
     grid: &mut Grid,
-    m: &Member<'_>,
+    m: &mut Member<'_>,
     el: Element<'_>,
     width: Px,
 ) -> Result<Bounds> {
@@ -554,19 +561,14 @@ pub(super) fn read(
         left: width,
         right: 0,
     };
-    if let Some(name) = m.instance {
-        let x = heading(
-            nodes.next().context("missing instance")?,
-            baseline,
-            name,
-            Title::Instance,
-        )?;
-        area.include(x, x + 16 * name.width() as Px + 16);
-    }
     let mut serial = 0;
     let mut centers = vec![];
     let common = &family.visits[0].c;
     for (s, c) in common.columns.iter().enumerate() {
+        if common.omitted.contains(&s) {
+            centers.push(0);
+            continue;
+        }
         let mut mark = Mark::read(
             nodes.next().context("missing header")?,
             m.owner,
@@ -574,7 +576,7 @@ pub(super) fn read(
         )?;
         mark.subject(grid, m.owner, common, Subject::Slot(s))?;
         ensure!(mark.kind == "header", "wrong column title");
-        mark.dates(grid, m.top, m.top)?;
+        mark.dates(m.top, m.top)?;
         mark.caption()?.verify(grid, &c.title)?;
         mark.tag.finish()?;
         let [label] = children(mark.el)?;
@@ -590,7 +592,7 @@ pub(super) fn read(
     for el in nodes {
         let mark = Mark::read(el, m.owner, &mut serial)?;
         let z = match mark.kind {
-            "connector" | "rail" | "line" => 0,
+            "connector" | "rail" | "line" | "scope" => 0,
             "leg" | "fork" => 1,
             "arrow" | "stem" => 2,
             "dot" => 3,
@@ -619,6 +621,9 @@ pub(super) fn read(
     let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
     for (i, v) in family.visits.iter().enumerate() {
         for r in v.history.shared.references.values() {
+            if v.c.omitted.contains(&r.slot) {
+                continue;
+            }
             if let Some(reason) = r.lost {
                 let y = v.geo.invalid(v.history, r.origin, reason)?;
                 *losses.entry((r.slot, y)).or_default() |= 1 << i;

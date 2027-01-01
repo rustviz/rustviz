@@ -57,7 +57,7 @@ pub(in crate::steps::audit) fn results(
             );
             let kind = f.bindings[target.slot].ty.clone();
             ensure!(
-                kind == *result && !kind.is_reference() && kind != Kind::UNIT,
+                kind == *result && !reference(&kind) && kind != Kind::UNIT,
                 "wrong result place"
             );
             let keyword = match root.fork.arms[0].label {
@@ -162,6 +162,8 @@ impl ResultPlace {
             label,
             title: vec![title],
             intervals: vec![],
+            scope: None,
+            unsettled: vec![],
             shadows: vec![],
             changes: vec![],
             full: Access::Waiting,
@@ -215,7 +217,7 @@ impl ResultPlace {
             "missing or interrupted result"
         );
         let row = h.events[i].row;
-        let moves = self.kind.moves();
+        let moves = takes(&self.kind);
         let claim = Claim::Install {
             name: c.columns[target.slot].label.clone(),
             keyword: self.keyword,
@@ -271,7 +273,7 @@ fn supply<'h>(
     };
     let leaf = e.arm_value.context("which arm supplied this value?")?;
     ensure!(
-        !result.is_reference()
+        !reference(result)
             && result != &Kind::UNIT
             && choice.start < leaf.start
             && leaf.end <= choice.end,

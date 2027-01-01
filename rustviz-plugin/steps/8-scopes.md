@@ -102,7 +102,7 @@ Even with no drop it separates two function signs. On equal cuts the
 position. The two one-line calls in `operands` exercise both boundaries.
 
 A full hidden slot has round dots. Missing and moved ones retain short
-dashes. Their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)
+dashes. At insertion intervals their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)
 also checks the first name and the two names after “here” directly
 against the declarations, even if the vocabulary changes.
 For each new declaration,
@@ -114,8 +114,9 @@ then-current winner. Containing declarations begin only after their
 initializers. The [independent check](../src/steps/audit/marks.rs)
 takes the union of all later active declarations of that spelling.
 The union covers exactly the same breaks. Intersect this mask with
-the dot states and gap endpoints to check every stroke. Only a hover
-offers an insertion. The [edit test](../../rustviz-lib/tests/common/page.rs)
+the dot states and gap endpoints to check every stroke. An unfaded
+stroke with a hover gives an insertion answer. A [scope hover](4-page.md) on a
+faded stroke can explain where the binding begins. The [edit test](../../rustviz-lib/tests/common/page.rs)
 requires every hidden link to end at a selected declaration and probes
 that declaration with its original source token.
 

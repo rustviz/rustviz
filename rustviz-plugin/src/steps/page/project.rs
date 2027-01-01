@@ -1,0 +1,325 @@
+//! Apply `skip` after composition, before placement. A sign, even
+//! one shared by several sentences, goes or stays as a whole. Dots
+//! closing different names at one brace need not go together.
+use super::{model::*, *};
+use crate::steps::words::{Claim, Delivery};
+use std::collections::BTreeSet;
+
+// Disjoint sets for columns, event occurrences and one fixed point
+// for all obligations that have to stay. The artist can work directly
+// from the ports, text links and dates of its finished composition.
+pub(super) struct Request {
+    requested: Vec<Slot>,
+    calls: BTreeMap<usize, usize>,
+    parent: Vec<usize>,
+    weight: Vec<usize>,
+    fixed: usize,
+    events: usize,
+    tokens: BTreeMap<usize, usize>,
+}
+
+impl Request {
+    fn root(&mut self, mut a: usize) -> usize {
+        while self.parent[a] != a {
+            self.parent[a] = self.parent[self.parent[a]];
+            a = self.parent[a];
+        }
+        a
+    }
+
+    fn join(&mut self, a: usize, b: usize) {
+        let (mut x, mut y) = (self.root(a), self.root(b));
+        if x == y {
+            return;
+        }
+        if self.weight[x] < self.weight[y] {
+            std::mem::swap(&mut x, &mut y);
+        }
+        self.parent[y] = x;
+        self.weight[x] += self.weight[y];
+    }
+
+    fn port(&self, p: Port) -> usize {
+        match p {
+            Port::Column(s) => s,
+            Port::Function(i) | Port::Build(i, _) => self.events + i,
+            // Literal is the origin of a return to the caller.
+            Port::Caller | Port::Literal => self.fixed,
+        }
+    }
+
+    fn fact(&self, h: &History, f: Fact) -> usize {
+        use Fact::*;
+        match f {
+            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
+            Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
+                self.events + i
+            }
+            Release(n) => self.events + h.shared.ends[n].issue,
+            ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
+            At(_) | DirectAt(_) | ReleaseAt(..) | OneEnd(..) | Prior(_) | Way(..) => {
+                unreachable!("project from complete visits before common marks are folded")
+            }
+        }
+    }
+
+    fn word(&mut self, h: &History, at: usize, w: &Word) {
+        self.join(at, self.fact(h, w.fact));
+        for piece in &w.pieces {
+            // A link to a calculation can enclose several names.
+            let mentions: Vec<_> = self
+                .tokens
+                .range(piece.start..piece.end)
+                .map(|(_, &p)| p)
+                .collect();
+            for p in mentions {
+                self.join(at, p);
+            }
+        }
+    }
+
+    // Slots already have their final identity. Give each event
+    // its own address and identify calls across visits by their
+    // *written occurrence*, even when their first input varies.
+    pub(super) fn observe(&mut self, h: &History, b: &Body) {
+        self.events = self.parent.len();
+        self.parent
+            .extend(self.events..self.events + h.events.len());
+        self.weight.resize(self.parent.len(), 1);
+        self.tokens.clear();
+        for (&id, (_, path)) in &b.calls {
+            let call = self.events + id;
+            if let Some(other) = self.calls.insert(path.start, call) {
+                self.join(call, other);
+            }
+        }
+        for &(site, port) in &b.tokens {
+            self.tokens.insert(site.start, self.port(port));
+        }
+        // A captured argument has an address inside a string, even
+        // though it has no separate colour in the code panel.
+        for (&id, loan) in &h.shared.loans {
+            if let history::Action::Borrow { source, .. } = h.events[id].action {
+                self.tokens.insert(source.token.start, source.slot);
+            }
+            self.join(self.events + id, loan.owner);
+        }
+        for turn in &h.turns {
+            let test = turn.fork.test;
+            for p in self
+                .tokens
+                .range(test.start..test.end)
+                .map(|(_, &p)| p)
+                .collect::<Vec<_>>()
+            {
+                self.join(p, self.fixed);
+            }
+        }
+        for (i, e) in h.events.iter().enumerate() {
+            if e.arm_value.is_some() {
+                self.join(self.events + i, self.fixed);
+            }
+            if let history::Action::Call { args, .. } = &e.action {
+                if args.iter().any(|arg|matches!(arg,history::Input::From(k) if matches!(h.events[*k].action,history::Action::Save{..}))){
+                    self.join(self.events+i,self.fixed);
+                }
+            }
+        }
+        for r in h.shared.references.values() {
+            match r.origin {
+                history::Origin::Issue(i) => self.join(r.slot, self.events + i),
+                history::Origin::Parameter(s) => self.join(r.slot, s),
+                history::Origin::Literal => {}
+            }
+        }
+        for (&operand, arg) in &h.shared.arguments {
+            self.join(self.events + operand, self.events + arg.call);
+            self.join(self.events + arg.call, self.events + arg.issue);
+            if let Some(i) = arg.through {
+                self.join(self.events + arg.call, self.events + i);
+            }
+        }
+        for (s, col) in b.columns.iter().enumerate() {
+            if let Some(loss) = col.invalid {
+                self.join(s, self.fact(h, loss));
+            }
+            for w in col
+                .heading
+                .iter()
+                .chain(col.scope.iter().map(|(_, w)| w))
+                .chain(b.intervals[s].iter().map(|i| &i.word))
+            {
+                self.word(h, s, w);
+            }
+        }
+        for moment in &b.moments {
+            for d in &moment.dots {
+                for w in &d.words {
+                    self.word(h, d.slot, w);
+                }
+                for id in d.drop.into_iter().chain(d.install) {
+                    self.join(d.slot, self.events + id);
+                }
+            }
+            if let Some(a) = &moment.arrow {
+                let at = self.port(a.from);
+                self.join(at, self.port(a.to));
+                for &s in &a.returns {
+                    self.join(at, s);
+                }
+                self.word(h, at, &a.word);
+            }
+            for sign in &moment.signs {
+                let at = self.port(sign.port);
+                for w in &sign.words {
+                    self.word(h, at, w);
+                    // A result *on a function sign* goes straight to
+                    // another call. A delivery to a variable has its
+                    // result sentence on the arrow and receipt instead.
+                    if matches!(
+                        w.claim,
+                        Claim::UnusedResult(..)
+                            | Claim::Result(..)
+                            | Claim::Finish {
+                                to: Delivery::Unused | Delivery::Call(_),
+                                ..
+                            }
+                    ) {
+                        self.join(at, self.fixed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Request {
+    pub(super) fn new(file: &File, f: &Function, b: &Body) -> Option<Self> {
+        let requested: Vec<_> = f
+            .bindings
+            .iter()
+            .enumerate()
+            .skip(f.parameters)
+            .filter(|(_, v)| file.author.skip.contains(&v.declared.first))
+            .map(|(s, _)| s)
+            .collect();
+        if requested.is_empty() {
+            return None;
+        }
+        let fixed = b.columns.len();
+        let mut g = Self {
+            requested,
+            calls: BTreeMap::new(),
+            parent: (0..=fixed).collect(),
+            weight: vec![1; fixed + 1],
+            fixed,
+            events: 0,
+            tokens: BTreeMap::new(),
+        };
+        let mut names = BTreeMap::new();
+        let mut declarations = BTreeMap::new();
+        for (s, var) in f.bindings.iter().enumerate() {
+            // The numbers of homonyms are themselves information, even
+            // when no insertion interval shows a change of spelling.
+            if let Some(other) = names.insert(&var.name, s) {
+                g.join(s, other);
+            }
+            if let Some(other) = declarations.insert(var.declared.start, s) {
+                g.join(s, other);
+            }
+        }
+        for s in 0..fixed {
+            if g.requested.binary_search(&s).is_err() {
+                g.join(s, fixed);
+            }
+        }
+        Some(g)
+    }
+
+    // Control marks and shared returns are independent obligations.
+    // A column carrying a fork is already incident to these marks,
+    // even if the request would remove every change on that column.
+    fn controls(&mut self, trail: &branch::Trail) {
+        for stage in &trail.stages {
+            match stage {
+                branch::Stage::Split { slots, arms, .. } => {
+                    for &slot in slots {
+                        self.join(slot, self.fixed);
+                    }
+                    for arm in arms {
+                        self.controls(arm);
+                    }
+                }
+                branch::Stage::Return { tips, .. } => {
+                    for (_, tip) in tips.iter() {
+                        for d in &tip.dots {
+                            self.join(d.slot, self.fixed);
+                        }
+                    }
+                }
+                branch::Stage::Point(_) => {}
+            }
+        }
+    }
+
+    pub(super) fn apply(mut self, b: &mut Body) {
+        if let Some(forest) = &b.branches {
+            self.controls(&forest.root);
+        }
+        let mut omit = BTreeSet::new();
+        for s in std::mem::take(&mut self.requested) {
+            omit.insert(self.root(s));
+        }
+        omit.remove(&self.root(self.fixed));
+        if omit.is_empty() {
+            return;
+        }
+        let gone: Vec<_> = (0..self.parent.len())
+            .map(|n| omit.contains(&self.root(n)))
+            .collect();
+        let folded = b.branches.is_some();
+        let keep = |port: Port| {
+            !gone[match port {
+                Port::Function(byte) if folded => self.calls[&byte],
+                _ => self.port(port),
+            }]
+        };
+        for (s, intervals) in b.intervals.iter_mut().enumerate() {
+            if gone[s] {
+                intervals.clear();
+                b.omitted.insert(s);
+            }
+        }
+        b.tokens.retain(|&(_, port)| keep(port));
+        b.calls.retain(|&id, _| keep(Port::Function(id)));
+        let restrict = |m: &mut Moment| {
+            m.dots.retain(|d| !gone[d.slot]);
+            m.signs.retain(|s| keep(s.port));
+            if m.arrow.as_ref().is_some_and(|a| !keep(a.from)) {
+                m.arrow = None;
+            }
+            m.arrow.is_some() || !m.signs.is_empty() || !m.dots.is_empty()
+        };
+        b.moments.retain_mut(restrict);
+        if let Some(forest) = &mut b.branches {
+            forest.lost.retain(|_, slots| {
+                slots.retain(|&s| !gone[s]);
+                !slots.is_empty()
+            });
+            restrict_points(&mut forest.root, &restrict);
+        }
+    }
+}
+
+fn restrict_points(trail: &mut branch::Trail, keep: &impl Fn(&mut Moment) -> bool) {
+    trail.stages.retain_mut(|stage| match stage {
+        branch::Stage::Point(m) => keep(m),
+        branch::Stage::Split { arms, .. } => {
+            for arm in arms {
+                restrict_points(arm, keep);
+            }
+            true
+        }
+        branch::Stage::Return { .. } => true,
+    });
+}

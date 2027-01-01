@@ -50,7 +50,7 @@ pub(in crate::steps::audit) fn subjects(
             ensure!(
                 i + 1 == t.start
                     && matches!(result, Kind::Value(Ground::Whole(_)))
-                    && h.events[i].row == fork.test.last
+                    && h.events[i].row == end_row(file, fork.test, path.start)?
                     && fork.test.start <= path.start
                     && path.end <= fork.test.end,
                 "wrong temporary in test"
@@ -60,7 +60,7 @@ pub(in crate::steps::audit) fn subjects(
                 choice,
                 split: pattern.is_some(),
                 path,
-                call: spelling(file.snippet(path)),
+                call: spelling(fragment(file, path).context("tested callee")?),
                 kind: result.clone(),
                 control: grid.control(file, choice.start, fork.test.start, keyword)?,
                 pattern,
@@ -74,7 +74,7 @@ pub(in crate::steps::audit) fn subjects(
     }
     let mut next = first;
     for t in expected.values_mut() {
-        if t.kind.needs_drop() {
+        if drops(&t.kind) {
             t.slot = Some(next);
             next += 1;
         }
@@ -109,6 +109,8 @@ impl Tested {
             kind: self.kind.clone(),
             label,
             title: vec![title],
+            scope: None,
+            unsettled: vec![],
             intervals: vec![],
             shadows: vec![],
             changes: vec![],
@@ -141,7 +143,7 @@ impl Tested {
         .to(Some(self.pattern.unwrap_or(self.control)));
         let Some(slot) = self.slot else {
             ensure!(
-                !self.kind.needs_drop()
+                !drops(&self.kind)
                     && c.free
                         .insert(
                             i,
@@ -188,7 +190,7 @@ impl Tested {
                 .find(|s| {
                     s.start == self.choice.start
                         && self.choice.end < s.end
-                        && file.snippet(**s).starts_with('(')
+                        && fragment(file, **s).is_some_and(|s| s.starts_with('('))
                 })
                 .copied()
                 .unwrap_or(self.choice);
@@ -201,7 +203,11 @@ impl Tested {
                 && event.row == boundary.last,
             "wrong temporary end"
         );
-        let last = match file.snippet(boundary).as_bytes().last() {
+        let last = match fragment(file, boundary)
+            .context("temporary end")?
+            .as_bytes()
+            .last()
+        {
             Some(b'}') => "}",
             Some(b';') if !self.split => ";",
             Some(b')') if !self.split => ")",

@@ -9,7 +9,6 @@ struct Row {
     start: usize,
     content: usize,
     end: usize,
-    visible: usize,
     first: Px,
     last: Px,
     // Absolute byte position and UTF-16 column after a wide token.
@@ -32,6 +31,8 @@ pub(super) struct Grid {
     rows: Vec<Row>,
     // Full visible tokens recovered from the code SVG and file.
     controls: BTreeMap<usize, Site>,
+    // Token starts indexing the full, checked source panel.
+    words: BTreeMap<usize, usize>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
@@ -41,15 +42,56 @@ impl Grid {
         let mut tokens = self.controls.range(start..end);
         let (_, &site) = tokens.next().context("missing control token")?;
         ensure!(
-            site.end <= end && tokens.next().is_none() && file.snippet(site) == word,
+            site.end <= end && tokens.next().is_none() && fragment(file, site) == Some(word),
             "expected one complete {word} token"
         );
         Ok(site)
     }
 
-    pub fn visible(&self, row: usize) -> usize {
-        self.rows[row - 1].visible
+    pub fn new(file: &File) -> Self {
+        let rows = file
+            .text
+            .split('\n')
+            .enumerate()
+            .map(|(i, raw)| {
+                let start = file.lines[i];
+                let end = file
+                    .author
+                    .ends
+                    .get(&(i + 1))
+                    .copied()
+                    .unwrap_or(start + raw.len());
+                Row {
+                    start,
+                    end,
+                    content: end,
+                    first: 0,
+                    last: 0,
+                    offsets: vec![],
+                    tracks: BTreeSet::new(),
+                }
+            })
+            .collect();
+        // Contracts can need a keyword before the list of names
+        // still requiring colour is known. Index complete lexical
+        // tokens first. The panel must reproduce each of them.
+        let mut controls = BTreeMap::new();
+        let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
+        for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
+            let end = at + t.len as usize;
+            if t.kind == K::Ident && matches!(&file.text[at..end], "if" | "match" | "else") {
+                controls.insert(at, file.range(at, end).expect("whole token"));
+            }
+            at = end;
+        }
+        Self {
+            rows,
+            controls,
+            words: BTreeMap::new(),
+            call_colors: BTreeMap::new(),
+        }
     }
+
     pub fn first(&self, row: usize) -> Px {
         self.rows[row - 1].first
     }
@@ -57,10 +99,18 @@ impl Grid {
         self.rows[row - 1].last
     }
 
+    pub fn words(&self, body: Site) -> impl Iterator<Item = usize> + '_ {
+        self.words.range(body.start..body.end).map(|(_, &row)| row)
+    }
+
+    pub fn row(&self, y: Px) -> usize {
+        self.rows.partition_point(|r| r.last < y) + 1
+    }
+
     pub fn use_track(&mut self, row: usize, y: Px) -> Result<()> {
         let r = &mut self.rows[row - 1];
         ensure!(
-            r.visible > 0 && (r.first..=r.last).contains(&y) && (y - r.first) % 36 == 0,
+            (r.first..=r.last).contains(&y) && (y - r.first) % 36 == 0,
             "off track at {y} on row {row}"
         );
         r.tracks.insert(y);
@@ -68,11 +118,11 @@ impl Grid {
     }
 
     pub fn complete(&self) -> Result<()> {
-        for r in self.rows.iter().filter(|r| r.visible != 0) {
+        for (i, r) in self.rows.iter().enumerate() {
             ensure!(
                 r.last - r.first == 36 * (r.tracks.len().max(1) as Px - 1),
                 "unused track on row {}",
-                r.visible
+                i + 1
             );
         }
         Ok(())
@@ -80,12 +130,11 @@ impl Grid {
 
     pub fn ranges(&self, s: Site) -> Result<Vec<[usize; 3]>> {
         let mut parts = vec![];
-        for row in &self.rows[s.first - 1..s.last] {
+        for (i, row) in self.rows[s.first - 1..s.last].iter().enumerate() {
             let start = s.start.max(row.content);
             let end = s.end.min(row.end);
             if start < end {
-                ensure!(row.visible > 0, "link into a hidden row");
-                parts.push([row.visible, row.units(start), row.units(end)]);
+                parts.push([s.first + i, row.units(start), row.units(end)]);
             }
         }
         ensure!(!parts.is_empty(), "empty link");
@@ -93,16 +142,14 @@ impl Grid {
     }
 }
 
-fn visible_text(raw: &str) -> String {
-    raw.chars()
-        .map(|c| match c {
-            '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
-            c if c < ' ' && !matches!(c, '\t' | '\r' | '\n') => {
-                char::from_u32(c as u32 + 0x2400).unwrap()
-            }
-            c => c,
-        })
-        .collect()
+pub(super) fn visible_text(raw: &str) -> impl Iterator<Item = char> + '_ {
+    raw.chars().map(|c| match c {
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        c if c < ' ' && !matches!(c, '\t' | '\r' | '\n') => {
+            char::from_u32(c as u32 + 0x2400).unwrap()
+        }
+        c => c,
+    })
 }
 
 type Spans<'a> = BTreeMap<(usize, usize), Element<'a>>;
@@ -144,7 +191,10 @@ fn read_line<'a>(
         s.push_str(body);
         column += body.encode_utf16().count();
     }
-    ensure!(s == visible_text(raw), "source changed on line {n}");
+    ensure!(
+        s.chars().eq(visible_text(raw)),
+        "source changed on line {n}"
+    );
     Ok((y - 5, tracks))
 }
 
@@ -160,6 +210,9 @@ impl Links {
         let mut links = Self::default();
         for m in bodies {
             let mut add = |at: usize, subject: Subject| {
+                if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
+                    return;
+                }
                 let list = links.by_start.entry(at).or_default();
                 if m.visits.len() == 1 || list.last() != Some(&(m.owner, subject)) {
                     list.push((m.owner, subject));
@@ -171,7 +224,7 @@ impl Links {
             // Establish independently which operands are *inside*
             // the literal. Keep their exact underline ranges, but do
             // not expect an identifier span in a string token.
-            for h in &m.visits {
+            for (h, c) in m.visits.iter().zip(&m.contracts) {
                 let mut captures = BTreeSet::new();
                 for e in &h.events {
                     let history::Action::Call {
@@ -214,14 +267,17 @@ impl Links {
                         Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
                             add(source.token.start, Subject::Slot(source.slot))
                         }
-                        Call { path, .. } => {
+                        Call { path, .. } if c.calls.contains_key(&id) => {
                             let id = if m.visits.len() == 1 { id } else { path.start };
                             grid.call_colors
                                 .entry(path.start)
                                 .or_insert(Subject::Call(id).color());
                             let mut at = path.start;
                             let mut count = 0;
-                            for token in tokenize(file.snippet(path), FrontmatterAllowed::No) {
+                            for token in tokenize(
+                                fragment(file, path).context("call name")?,
+                                FrontmatterAllowed::No,
+                            ) {
                                 if matches!(token.kind, K::Ident | K::RawIdent) {
                                     add(at, Subject::Call(id));
                                     count += 1;
@@ -244,6 +300,11 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
     for token in tokenize(&file.text[offset..], FrontmatterAllowed::Yes) {
         let end = offset + token.len as usize;
         let raw = &file.text[offset..end];
+        if offset == grid.rows[row].end && matches!(token.kind, K::LineComment { doc_style: None })
+        {
+            offset = end;
+            continue;
+        }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
             K::Ident | K::RawIdent if subjects.is_some() => {
@@ -262,15 +323,13 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
             subjects.is_none() || matches!(class, "var" | "fn"),
             "link on a non-name"
         );
-        if class == "kw" && matches!(raw, "if" | "else" | "match") && grid.rows[row].visible != 0 {
-            grid.controls.insert(
-                offset,
-                Site {
-                    start: offset,
-                    end,
-                    first: row + 1,
-                    last: row + 1,
-                },
+        if matches!(token.kind, K::Ident | K::RawIdent | K::Literal { .. }) && raw != "else" {
+            grid.words.insert(offset, row + 1);
+        }
+        if let Some(s) = grid.controls.get(&offset) {
+            ensure!(
+                class == "kw" && s.end == end && s.first == row + 1,
+                "wrong control token"
             );
         }
         for (part, piece) in raw.split('\n').enumerate() {
@@ -283,15 +342,18 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
                 at.content = at.content.min(offset);
             }
             let needs_span = !class.is_empty() || !piece.is_ascii();
-            if !piece.is_empty() && needs_span && at.visible != 0 {
+            if !piece.is_empty() && needs_span {
                 let node = spans
-                    .remove(&(at.visible, at.units(offset)))
+                    .remove(&(row + 1, at.units(offset)))
                     .context("missing span")?;
                 let mut tag = Tag::open(node, "tspan")?;
                 if !class.is_empty() {
                     tag.expect("class", class)?;
                 }
-                ensure!(text(node)? == visible_text(piece), "span boundaries");
+                ensure!(
+                    text(node)?.chars().eq(visible_text(piece)),
+                    "span boundaries"
+                );
                 if let Some(names) = &subjects {
                     let keys = names
                         .iter()
@@ -324,8 +386,9 @@ pub(super) fn inspect(
     file: &File,
     doc: &Document<'_>,
     bodies: &[Member<'_>],
+    grid: &mut Grid,
     height: Px,
-) -> Result<Grid> {
+) -> Result<()> {
     let (width, mut roots) = xml::panel(doc, "code", height)?;
     let group = roots.next().context("missing code")?;
     ensure!(roots.next().is_none(), "extra source layer");
@@ -335,90 +398,72 @@ pub(super) fn inspect(
     let mut elements = group.children();
     let headers: BTreeSet<_> = bodies
         .iter()
-        .filter(|m| m.has_columns())
+        .filter(|m| m.contracts[0].omitted.len() < m.contracts[0].columns.len())
         .map(|m| m.top)
         .collect();
     let ends: BTreeSet<_> = bodies
         .iter()
         .flat_map(|m| &m.visits)
         .flat_map(|h| &h.turns)
-        .flat_map(|t| [t.fork.test.last, t.fork.extent.last])
+        .flat_map(|t| [t.fork.test.last, t.fork.join])
         .collect();
     let mut spans = Spans::new();
-    let mut rows: Vec<Row> = vec![];
-    let digits = (file.lines.len() - file.hidden.len()).to_string().len();
+    let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;
-    let mut visible = 0;
-    let mut previous: Option<usize> = None;
-    for (i, raw) in file.text.split('\n').enumerate() {
-        let start = file.lines[i];
-        let mut row = Row {
-            start,
-            content: start + raw.len(),
-            end: start + raw.len(),
-            visible: 0,
-            first: 0,
-            last: 0,
-            offsets: vec![],
-            tracks: BTreeSet::new(),
-        };
-        if !file.hidden.contains(&(i + 1)) {
-            visible += 1;
-            row.visible = visible;
-            let line = elements.next().context("missing code line")?;
-            let (center, tracks) = read_line(line, visible, digits, &mut spans, raw)?;
-            // Every advertised track must be occupied (see complete).
+    let mut previous: Option<&Row> = None;
+    for (i, row) in grid.rows.iter_mut().enumerate() {
+        let start = row.start;
+        let raw = &file.text[start..row.end];
+        let line = elements.next().context("missing code line")?;
+        let (center, tracks) = read_line(line, i + 1, digits, &mut spans, raw)?;
+        // Every advertised track must be occupied (see complete).
+        ensure!(
+            (1..=height / 36 + 1).contains(&tracks),
+            "invalid track count"
+        );
+        let half = (tracks - 1) * 18;
+        row.first = center - half;
+        row.last = center + half;
+        let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
+        if let Some(above) = previous {
+            let mid = (above.first + above.last) / 2;
+            // Both extremes must be nearer to their own text.
             ensure!(
-                (1..=height / 36 + 1).contains(&tracks),
-                "invalid track count"
+                mid + center >= 2 * above.last + 18 && mid + center <= 2 * row.first - 18,
+                "ambiguous source row"
             );
-            let half = (tracks - 1) * 18;
-            row.first = center - half;
-            row.last = center + half;
-            let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
-            if let Some(p) = previous {
-                let above = &rows[p];
-                let mid = (above.first + above.last) / 2;
-                // Both extremes must be nearer to their own text.
-                ensure!(
-                    mid + center >= 2 * above.last + 18 && mid + center <= 2 * row.first - 18,
-                    "ambiguous source row"
-                );
-                let room = row.first - above.last;
-                let pitch = if ends.contains(&(p + 1)) || ends.contains(&(i + 1)) {
-                    54
-                } else {
-                    36
-                };
-                ensure!(room >= pitch + header, "overlapping rows");
-                ensure!(
-                    room == pitch + header
-                        || mid + center == 2 * above.last + 18
-                        || mid + center == 2 * row.first - 18,
-                    "unused space between rows"
-                );
+            let room = row.first - above.last;
+            let pitch = if ends.contains(&i) || ends.contains(&(i + 1)) {
+                54
             } else {
-                ensure!(row.first == 28 + header, "first baseline");
-            }
-            previous = Some(i);
-            expected_width = expected_width.max(
-                32 + 9
-                    * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
+                36
+            };
+            ensure!(room >= pitch + header, "overlapping rows");
+            ensure!(
+                room == pitch + header
+                    || mid + center == 2 * above.last + 18
+                    || mid + center == 2 * row.first - 18,
+                "unused space between rows"
             );
-            if !raw.is_ascii() {
-                let mut units = 0;
-                for (byte, c) in raw.char_indices() {
-                    units += c.len_utf16();
-                    if !c.is_ascii() {
-                        row.offsets.push((start + byte + c.len_utf8(), units));
-                    }
+        } else {
+            ensure!(row.first == 28 + header, "first baseline");
+        }
+        expected_width = expected_width.max(
+            32 + 9 * (digits + 3 + raw.width() + 4 * raw.bytes().filter(|&b| b == b'\t').count()),
+        );
+        if !raw.is_ascii() {
+            let mut units = 0;
+            for (byte, c) in raw.char_indices() {
+                units += c.len_utf16();
+                if !c.is_ascii() {
+                    row.offsets.push((start + byte + c.len_utf8(), units));
                 }
             }
         }
-        rows.push(row);
+        previous = Some(row);
     }
     if let Some(p) = previous {
-        ensure!(rows[p].last == height - 30, "last baseline");
+        ensure!(p.last == height - 30, "last baseline");
     } else {
         ensure!(height == 50, "empty page height");
     }
@@ -426,12 +471,6 @@ pub(super) fn inspect(
         elements.next().is_none() && expected_width as Px == width,
         "extra row or wrong width"
     );
-    let mut grid = Grid {
-        rows,
-        controls: BTreeMap::new(),
-        call_colors: BTreeMap::new(),
-    };
-    let links = Links::gather(file, bodies, &mut grid)?;
-    tokens(file, &mut grid, links, spans)?;
-    Ok(grid)
+    let links = Links::gather(file, bodies, grid)?;
+    tokens(file, grid, links, spans)
 }

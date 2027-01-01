@@ -1,0 +1,91 @@
+//! What did rustc get from the source token itself? A constant in
+//! MIR can also be the result of a block or a store. In those cases
+//! the question about delivery of the result survives.
+use super::*;
+use history::{Constant, Literal};
+
+#[derive(PartialEq, Eq)]
+enum Atom {
+    Unit,
+    Scalar(Site),
+}
+
+type Token = (K, usize, usize);
+
+fn ungroup(mut tokens: &[Token]) -> &[Token] {
+    while let [(K::OpenParen, ..), inside @ .., (K::CloseParen, ..)] = tokens {
+        tokens = inside;
+    }
+    tokens
+}
+
+// This is a recognizer on an already type-checked expression of the
+// admitted grammar. Read every significant token. Parentheses may
+// enclose the expression or just the operand of a unary minus.
+fn atom(file: &File, s: Site) -> Option<Atom> {
+    let mut tokens = Vec::new();
+    let mut end = s.start;
+    for token in tokenize(fragment(file, s)?, FrontmatterAllowed::No) {
+        let start = end;
+        end += token.len as usize;
+        match token.kind {
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => {}
+            K::OpenParen | K::CloseParen | K::Minus | K::Literal { .. } | K::Ident => {
+                tokens.push((token.kind, start, end))
+            }
+            _ => return None,
+        }
+    }
+    let core = ungroup(&tokens);
+    if core.is_empty() {
+        return (!tokens.is_empty()).then_some(Atom::Unit);
+    }
+    let scalar = match core {
+        [(K::Minus, ..), rest @ ..] => ungroup(rest),
+        t => t,
+    };
+    match scalar {
+        [(K::Literal { .. }, ..)] => {}
+        [(K::Ident, start, end)] if matches!(&file.text[*start..*end], "true" | "false") => {}
+        _ => return None,
+    }
+    Some(Atom::Scalar(file.range(core.first()?.1, core.last()?.2)?))
+}
+
+pub(super) fn result(file: &File, operand: Site) -> Result<Site> {
+    let Some(Atom::Scalar(link)) = atom(file, operand) else {
+        bail!("return operand is not a literal")
+    };
+    Ok(link)
+}
+
+pub(super) fn direct(file: &File, field: Site, constant: &Constant) -> Result<bool> {
+    let written = atom(file, field);
+    let immediate = atom(file, constant.site);
+    match constant.value {
+        Literal::ImplicitUnit => {
+            ensure!(
+                written.is_none() && immediate.is_none(),
+                "unit after an effect"
+            );
+            return Ok(false);
+        }
+        Literal::Unit => ensure!(immediate == Some(Atom::Unit), "no written unit"),
+        Literal::Scalar { .. } => ensure!(
+            matches!(immediate, Some(Atom::Scalar(_))),
+            "no written scalar"
+        ),
+    }
+    if written.is_none() {
+        ensure!(
+            field.start < constant.site.start && constant.site.end < field.end,
+            "missing enclosing block"
+        );
+        return Ok(false);
+    }
+    ensure!(
+        written == immediate && field == constant.site,
+        "incomplete field literal"
+    );
+    Ok(true)
+}

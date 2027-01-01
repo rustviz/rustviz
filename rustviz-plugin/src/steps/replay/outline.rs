@@ -9,6 +9,7 @@ use crate::steps::{
     history::{Arm, Fork, Label},
     lowered,
     paths::Choice,
+    words::Ground,
     written::{Place, Slot},
     Kind,
 };
@@ -121,11 +122,55 @@ pub(super) fn site(file: &File, span: Span) -> Check<Site> {
     if span.from_expansion() {
         return Err(Error::Source);
     }
-    file.site(span).ok_or(Error::Source)
+    file.original_site(span).ok_or(Error::Source)
 }
 
 pub(super) fn token(file: &File, span: Span, path: bool) -> Check<Site> {
     file.token(span, path).map_err(|_| Error::Source)
+}
+
+// A free call's HIR span can include grouping. Begin after
+// the entire callee expression, including any grouping around it.
+// Read one argument list in the compiler's original source.
+fn free_call_end(file: &File, call: Span, callee: Span) -> Check<usize> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let suffix = call.with_lo(callee.hi());
+    let text = file
+        .original_text(site(file, suffix)?)
+        .ok_or(Error::Source)?;
+    let mut depth = 0usize;
+    let mut at = suffix.lo();
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        at = at + BytePos(t.len);
+        match t.kind {
+            K::OpenParen => depth += 1,
+            K::CloseParen if depth == 1 => return Ok(site(file, suffix.with_hi(at))?.last),
+            K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
+            _ if depth == 0 => return Err(Error::Source),
+            K::CloseParen => depth -= 1,
+            _ => (),
+        }
+    }
+    Err(Error::Source)
+}
+
+// A conditional and a match both end with a brace. Strip
+// grouping at the *right*, using the compiler's original bytes.
+// Neither comments nor strings can end a block.
+fn choice_end(file: &File, span: Span) -> Check<usize> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let source = file.original_text(site(file, span)?).ok_or(Error::Source)?;
+    let mut at = span.lo();
+    let mut last = None;
+    for token in tokenize(source, FrontmatterAllowed::No) {
+        at = at + BytePos(token.len);
+        match token.kind {
+            K::CloseBrace => last = Some(at),
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } | K::CloseParen => (),
+            _ => last = None,
+        }
+    }
+    Ok(site(file, span.with_hi(last.ok_or(Error::Source)?))?.last)
 }
 
 #[derive(Default)]
@@ -347,6 +392,7 @@ impl<'tcx> Route<'tcx> {
                 c,
                 Fork {
                     extent: site(file, e.span)?,
+                    join: choice_end(file, e.span)?,
                     test,
                     arms,
                 },
@@ -555,7 +601,7 @@ impl Outline {
                 let (anchor, finish) = match s.kind {
                     S::Let(l) => {
                         let local = site(file, l.span)?;
-                        if !declaration(file.snippet(local)) {
+                        if !declaration(file.original_text(local).ok_or(Error::Source)?) {
                             return Err(Error::Source);
                         }
                         (local, End::Complete)
@@ -577,7 +623,10 @@ impl Outline {
                         if !e.span.from_expansion()
                             && types.expr_ty(e).is_unit()
                             && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(..))
-                            && !file.snippet(next).starts_with('(') =>
+                            && !file
+                                .original_text(next)
+                                .ok_or(Error::Source)?
+                                .starts_with('(') =>
                     {
                         anchor
                     }
@@ -617,9 +666,10 @@ impl Outline {
                     intervals.push(Between { start, row, next });
                 }
                 (start, row) = (next.end, next.last);
-                // Date the outward unit delivery at this close. Only
-                // calls consult this table, separately from their return.
-                if types.expr_ty(e).is_unit() && scope != outer {
+                // A statement can intercept an inner block's unit
+                // tail. This is a property of the result and its
+                // enclosure, independent of how it was written.
+                if scope != outer && types.expr_ty(e).is_unit() {
                     unit_tails.insert(e.hir_id, scope.last);
                 }
             }
@@ -656,8 +706,8 @@ impl Outline {
         let mut ids = HashMap::new();
         for (index, (token, name, local)) in roots.into_iter().enumerate() {
             let d = &b.local_decls[local];
-            let kind =
-                lowered::classify(tcx, d.ty, d.source_info.span).map_err(|_| Error::Binding)?;
+            let kind = lowered::classify(tcx, file, d.ty, d.source_info.span)
+                .map_err(|_| Error::Binding)?;
             let (pat, declared, scope, init) =
                 declarations.remove(&token.start).ok_or(Error::Binding)?;
             let hir::PatKind::Binding(_, id, ident, None) = pat.kind else {
@@ -677,7 +727,7 @@ impl Outline {
                 stores.push(Store {
                     place: Place { slot: index, token },
                     forward: None,
-                    receipt: receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
+                    receipt: receipt(file, &route, rhs, kind == Kind::Value(Ground::Unit), None)?,
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
@@ -887,7 +937,7 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args) = match e.kind {
+            let (callee, args, finish) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -895,8 +945,10 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args),
-                E::MethodCall(s, _, args, _) => (s.ident.span, args),
+                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?),
+                // Rustc retains a separate span from the name of the
+                // method through the closing ')' of its arguments.
+                E::MethodCall(s, _, args, inputs) => (s.ident.span, args, site(file, inputs)?.last),
                 _ => return Err(Error::Operand),
             };
             let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
@@ -923,7 +975,12 @@ impl Outline {
                 }
             }
             let outer = site(file, e.span)?;
-            let (point, finish) = (outer.end, outer.last);
+            // The enum becomes available at the last argument
+            // delimiter. The switch has its own, later, date.
+            if types.expr_ty(e).is_adt() && route.tests.iter().any(|(_, f)| f.test == outer) {
+                wait = wait.max(finish);
+            }
+            let point = outer.end;
             if calls
                 .insert(
                     path.start,
@@ -1060,7 +1117,7 @@ fn stages(
             if slots[dst.index()].is_none() {
                 continue;
             }
-            let Some(at) = file.site(s.source_info.span) else {
+            let Some(at) = file.original_site(s.source_info.span) else {
                 continue;
             };
             let Some(a) = sites.get(&(dst, at.start, at.end)) else {

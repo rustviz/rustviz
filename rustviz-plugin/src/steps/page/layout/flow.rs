@@ -88,6 +88,9 @@ impl Links {
                     .collect::<BTreeMap<_, _>>()
             })
             .collect::<Vec<_>>();
+        // A question belongs to its own arm. The independent
+        // line beside it may be settled too, as beside `} else {`.
+        let mut doubts = BTreeMap::new();
         for e in self.edges {
             let Edge {
                 x,
@@ -99,9 +102,44 @@ impl Links {
             let brush = pen.brush;
             let a = pen.when.y(rows) + pen.shoulder;
             let b = end.y(rows) - shoulder;
+            let visible = branches
+                .changing
+                .get(slot)
+                .filter(|_| brush != Brush::Waiting);
+            let calendar = visible.map(|shifts| {
+                doubts.entry((slot, pen.ways)).or_insert_with(|| {
+                    let mut spans: Vec<_> = shifts
+                        .iter()
+                        .filter(|(_, w)| **w & pen.ways != 0)
+                        .map(|(&p, _)| p)
+                        .collect();
+                    spans.extend(
+                        branches
+                            .code
+                            .iter()
+                            .filter(|(_, w)| w & pen.ways == 0)
+                            .map(|&(row, _)| (row - 1, row)),
+                    );
+                    Connections::new(rows, spans)
+                })
+            });
+            let scope = fig
+                .body
+                .columns
+                .get(slot)
+                .and_then(|c| c.scope.as_ref())
+                .map_or(0, |(decl, _)| rows[decl.last].first);
+            let above = (pen.when.row < end.row).then_some(rows[pen.when.row].last);
             let mut cursor = a;
-            let mut draw = |to: usize, ways: Ways, gap: Option<Interval>| {
-                if to > cursor {
+            let mut draw = |until: usize, ways: Ways, mut gap: Option<Interval>| {
+                while cursor < until {
+                    let (to, purpose) = if let Some(g) = gap.take() {
+                        (until, Purpose::Answer(g))
+                    } else if let Some(c) = calendar.as_ref() {
+                        c.next(cursor, until, scope, above)
+                    } else {
+                        (until, Purpose::Settled)
+                    };
                     fig.lines.push(Stroke {
                         x,
                         slot,
@@ -109,7 +147,7 @@ impl Links {
                         brush,
                         start: cursor,
                         end: to,
-                        gap,
+                        purpose,
                     });
                     cursor = to;
                 }
@@ -328,7 +366,7 @@ impl Drawing<'_> {
     fn split(&mut self, fork: history::Fork, slots: Vec<Slot>, arms: Vec<Trail>, ways: Ways) {
         let row = fork.test.last;
         self.rows[row].fork = true;
-        self.rows[fork.extent.last].fork = true;
+        self.rows[fork.join].fork = true;
         // A column first supplied in the arms has no upper ring.
         // Do not reserve an empty track for an invisible split.
         let top = slots
@@ -427,9 +465,9 @@ impl Drawing<'_> {
             }
         }
         for _ in 0..extra {
-            self.allocate(fork.extent.last, Track::default());
+            self.allocate(fork.join, Track::default());
         }
-        let bottom = self.allocate(fork.extent.last, Track::default());
+        let bottom = self.allocate(fork.join, Track::default());
         for (original, mut j, _, ends) in columns {
             j.shoulder = shoulder;
             let s = j.slot;
@@ -476,8 +514,8 @@ fn space(trail: &Trail, pad: &mut [Room]) {
 
 pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, usize) {
     let no_variable = body.columns.len();
-    let mut right = left + body.instance.as_ref().map_or(0, |s| 16 * s.width() + 16);
-    rows[body.top].header |= no_variable > 0 || body.instance.is_some();
+    let mut right = left;
+    rows[body.top].header |= no_variable > body.omitted.len();
     let branches = body.branches.as_mut().unwrap();
     let mut pad = vec![Room::MIN; no_variable + 1];
     space(&branches.root, &mut pad);
@@ -486,6 +524,10 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     let pitch: Vec<_> = pad.iter().map(|r| LANE.max(r.side + 8) + r.extra).collect();
     let mut x = vec![];
     for (s, room) in pad.iter().enumerate() {
+        if body.omitted.contains(&s) {
+            x.push(0);
+            continue;
+        }
         let Some(&count) = branches.root.widths.get(&s) else {
             debug_assert_eq!(s, no_variable);
             break;
@@ -515,7 +557,6 @@ pub(super) fn arrange(mut body: Body, rows: &mut [Row], left: usize) -> (Plan, u
     (
         Plan {
             body,
-            left,
             x,
             rows: d.bands,
             links: Some(d.links),

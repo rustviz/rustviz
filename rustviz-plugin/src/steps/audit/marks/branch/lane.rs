@@ -118,6 +118,113 @@ impl Ring {
     }
 }
 
+enum Role<'a> {
+    Answer(&'a Gap),
+    Scope(Site, &'a Sentence),
+    Link(bool),
+}
+
+// Read each row below a stop, until the next stop. The question
+// is about exactly these visits, including all earlier arrivals.
+struct Rows<'a, 'h> {
+    grid: &'a Grid,
+    family: &'a Family<'h>,
+    code: BTreeMap<usize, BTreeSet<Ways>>,
+}
+
+impl<'a, 'h> Rows<'a, 'h> {
+    fn new(grid: &'a Grid, family: &'a Family<'h>) -> Self {
+        let mut code = BTreeMap::<_, BTreeSet<_>>::new();
+        for fork in family.forks.values() {
+            for (arm, &mask) in fork.syntax.arms.iter().zip(&fork.choices) {
+                let mut collect = |site| {
+                    for row in grid.words(site) {
+                        code.entry(row).or_default().insert(mask);
+                    }
+                };
+                if let history::Label::Case { pattern, .. } = arm.label {
+                    collect(pattern);
+                }
+                if let Some(body) = arm.body {
+                    collect(body);
+                }
+            }
+        }
+        Self { grid, family, code }
+    }
+
+    fn settled(&self, s: Slot, ways: Ways, row: usize) -> bool {
+        if self
+            .code
+            .get(&row)
+            .is_some_and(|arms| arms.iter().any(|w| ways & w == 0))
+        {
+            return false;
+        }
+        self.family
+            .visits
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| ways & (1 << i) != 0)
+            .all(|(_, v)| {
+                v.c.columns[s]
+                    .unsettled
+                    .iter()
+                    .all(|&(mark, change)| row <= mark || row > change)
+            })
+    }
+
+    // A knee can come 16 pixels past the last track of a row.
+    // The reserved margin guarantees that looking back 16 from
+    // any start recovers its own row. The lower knee is already
+    // nearer its own row and strictly below the previous stack.
+    fn links(
+        &self,
+        e: Edge,
+        ways: Ways,
+        state: Access,
+        mut a: Px,
+        b: Px,
+        add: &mut impl FnMut(Px, Px, Ways, Role<'a>) -> Result<()>,
+    ) -> Result<()> {
+        if a == b {
+            return Ok(());
+        }
+        if matches!(state, Access::Waiting | Access::Control) {
+            return add(a, b, ways, Role::Link(true));
+        }
+        let col = &self.family.visits[0].c.columns[e.slot];
+        if let Some((site, word)) = &col.scope {
+            let limit = self.grid.first(site.last).min(b);
+            if a < limit {
+                add(a, limit, ways, Role::Scope(*site, word))?;
+                a = limit;
+            }
+        }
+        if a == b {
+            return Ok(());
+        }
+        let above = self.grid.row(e.a - 16);
+        let below = self.grid.row(e.b);
+        let mut known = None;
+        let mut start = a;
+        for row in (above + 1).max(self.grid.row(a + 1))..=below {
+            let clear = self.settled(e.slot, ways, row);
+            if let Some(prior) = known.replace(clear) {
+                if prior != clear {
+                    add(start, a, ways, Role::Link(prior))?;
+                    start = a;
+                }
+            }
+            if row == below || self.grid.last(row) >= b {
+                break;
+            }
+            a = self.grid.last(row);
+        }
+        add(start, b, ways, Role::Link(known.unwrap_or(false)))
+    }
+}
+
 impl Lines {
     pub fn follow(&mut self, bit: Ways, v: &mut Visit<'_>, centers: &[Px]) -> Result<()> {
         for (s, stops) in v.stops.iter_mut().enumerate() {
@@ -293,6 +400,7 @@ impl Lines {
                 u,
                 v,
                 p.access.context("empty slope")?,
+                false,
             )?;
         }
         Ok(())
@@ -333,6 +441,7 @@ impl Lines {
             let e = self.gap(grid, s, g)?;
             parts.entry(e).or_default().push(g);
         }
+        let rows = Rows::new(grid, family);
         let mut pieces = BTreeMap::new();
         for (e, p) in self.straight {
             for (_, positions) in signs.range(e.a..=e.b) {
@@ -342,11 +451,11 @@ impl Lines {
                 );
             }
             let state = p.access.context("empty stroke")?;
-            let mut add = |a: Px, b: Px, ways: Ways, gap: Option<&'a Gap>| -> Result<()> {
+            let mut add = |a: Px, b: Px, ways: Ways, role| -> Result<()> {
                 ensure!(
                     a < b
                         && pieces
-                            .insert(Edge { a, b, ..e }, (ways, state, gap))
+                            .insert(Edge { a, b, ..e }, (ways, state, role))
                             .is_none(),
                     "overlaid lines"
                 );
@@ -357,47 +466,53 @@ impl Lines {
                 let start = e.a.max(grid.last(g.first - 1));
                 let end = e.b.min(grid.first(g.last));
                 ensure!(start >= a, "overlapping gap");
-                if a < start {
-                    add(a, start, p.ways, None)?;
-                }
-                add(start, end, g.ways, Some(g))?;
+                rows.links(e, p.ways, state, a, start, &mut add)?;
+                add(start, end, g.ways, Role::Answer(g))?;
                 a = end;
             }
-            if a < e.b {
-                add(a, e.b, p.ways, None)?;
-            }
+            rows.links(e, p.ways, state, a, e.b, &mut add)?;
         }
         ensure!(parts.is_empty(), "uncovered edits");
         for (slot, ways, mut m) in strokes {
             let first = m.el.first_child().context("missing line")?;
             let [(u, a), (_, b)] = endpoints(first)?;
-            let x = u + if m.kind == "connector"
-                && matches!(
-                    m.el.attribute("data-rv-state"),
-                    Some("partial_privilege" | "full_privilege_uninit")
-                ) {
-                2
-            } else {
-                0
-            };
-            let (support, state, gap) =
+            let x = u
+                + if m.kind == "connector" && first.attribute("stroke-width") == Some("1.6") {
+                    2
+                } else {
+                    0
+                };
+            let (support, state, role) =
                 pieces.remove(&Edge { slot, x, a, b }).with_context(|| {
                     format!("unexpected line on column {slot} at {x} from {a} to {b}")
                 })?;
             ensure!(ways == support, "line on other paths");
-            if let Some(g) = gap {
-                ensure!(m.kind == "line", "missing edit hover");
-                m.dates(grid, g.first - 1, g.last)?;
-                m.caption()?.verify(grid, [&g.word(grid, f, slot)?])?;
-            } else if family.arms.contains_key(&ways) {
-                ensure!(m.kind == "rail", "missing leg hover");
-                m.arm(grid, family, ways)?;
-            } else {
-                ensure!(m.kind == "connector", "hover outside break");
-                m.tag.expect("pointer-events", "none")?;
-            }
+            let full = match role {
+                Role::Answer(g) => {
+                    ensure!(m.kind == "line", "missing edit hover");
+                    m.dates(g.first - 1, g.last)?;
+                    m.caption()?.verify(grid, [&g.word(f, slot)?])?;
+                    true
+                }
+                Role::Scope(decl, word) => {
+                    ensure!(m.kind == "scope", "missing declaration");
+                    m.dates(decl.first, decl.last)?;
+                    m.caption()?.verify(grid, [word])?;
+                    false
+                }
+                Role::Link(full) => {
+                    if family.arms.contains_key(&ways) {
+                        ensure!(m.kind == "rail", "missing leg hover");
+                        m.arm(grid, family, ways)?;
+                    } else {
+                        ensure!(m.kind == "connector", "hover outside break");
+                        m.tag.expect("pointer-events", "none")?;
+                    }
+                    full
+                }
+            };
             let hit = (m.kind != "connector").then_some([(x, a), (x, b)]);
-            segment(m.el, m.tag, hit, (x, a), (x, b), state)?;
+            segment(m.el, m.tag, hit, (x, a), (x, b), state, full)?;
         }
         ensure!(pieces.is_empty(), "missing strokes");
         Ok(())

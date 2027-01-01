@@ -4,6 +4,10 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod choices;
+mod grouping;
+mod inside;
+
 fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("steps")
@@ -87,11 +91,15 @@ fn an_unkept_result_has_a_column_and_an_onward_move_has_a_sign() {
         .unwrap()
         .attribute("data-rv-drop")
         .is_none());
-    let long = marks(&timeline, "connector")
-        .find(|e| e.attribute("data-rv-label") == Some("x"))
+    let long = marks(&timeline, "scope")
+        .find(|&e| at(e, "10", "x"))
         .unwrap();
-    assert_eq!(long.attribute("data-rv-state"), Some("full_privilege"));
-    assert!(!long.has_attribute("data-rv-details"));
+    assert_eq!(long.attribute("data-rv-line-end"), Some("12"));
+    assert_eq!(
+        long.attribute("data-tooltip-text"),
+        Some("x comes into scope after the ; on L12.")
+    );
+    assert_eq!(faded(long), ["5"]);
 }
 
 #[test]
@@ -165,20 +173,20 @@ fn two_unit_writes_have_distinct_evidence_and_utf16_ranges_ignore_the_gutter() {
 }
 
 #[test]
-fn omitted_rows_shift_dates_and_one_notice_groups_just_the_affected_names() {
+fn omitted_drawings_keep_all_rows_and_all_original_dates() {
     let page = draw("4/neighbors");
     assert_eq!(
         page["notes"],
         json!(["Not drawn, because too much happens on one line: `busy`."])
     );
     let code = page["code_panel"].as_str().unwrap();
-    assert!(!code.contains("hidden"));
+    assert!(code.contains("hidden"));
     assert!(code.contains("quiet") && code.contains("flow"));
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert!(marks(&timeline, "header").any(|n| n.attribute("data-rv-label") == Some("v")));
-    assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("11")));
+    assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("14")));
     assert!(marks(&timeline, "line")
-        .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L10, so you can’t use s.")));
+        .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L13, so you can’t use s.")));
 }
 
 #[test]
@@ -214,99 +222,81 @@ fn a_qualified_path_is_visible_in_both_hovers() {
 }
 
 #[test]
-fn two_readings_of_one_module_have_separate_columns_and_shared_source_tokens() {
+fn every_use_of_the_selected_file_counts_against_a_single_edit() {
     use std::{fs, process::Command};
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let root = dir.path();
-    fs::create_dir(root.join("src")).unwrap();
+    fs::create_dir_all(root.join("src/other")).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[package]\nname='twice'\nversion='0.1.0'\nedition='2024'\n[workspace]\n",
     )
     .unwrap();
-    fs::write(root.join("src/lib.rs"), include_str!("5/modules.rs")).unwrap();
     fs::write(root.join("src/shared.rs"), include_str!("5/shared.rs")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
-        .current_dir(root)
-        .env("CARGO_NET_OFFLINE", "true")
-        .env("CARGO_TARGET_DIR", root.join("target"))
-        .args(["rv-plugin", "--lesson", "page", "--file", "src/shared.rs"])
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let page: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert!(page.get("notes").is_none());
-    assert_eq!(
-        page["inventory"]
-            .as_array()
-            .unwrap()
+    fs::hard_link(root.join("src/shared.rs"), root.join("src/linked.rs")).unwrap();
+    let first = r#"#[path="shared.rs"] pub mod m;"#;
+    let a = "a::m::relay";
+    let b = "b::m::relay";
+    for (spelling, expected) in [
+        (first, &[a, b][..]),
+        (r#"#[path="other/../shared.rs"] pub mod m;"#, &[a, b]),
+        (r#"#[path="linked.rs"] pub mod m;"#, &[a, b]),
+        // At a shared byte the tie-breaker is definition index.
+        // Here expansion creates a's functions after b's.
+        (r#"pub mod m { include!("./shared.rs"); }"#, &[b, a]),
+        (
+            r#"const BYTES:&[u8] = include_bytes!("./shared.rs");"#,
+            &[b],
+        ),
+    ] {
+        let src = include_str!("5/modules.rs").replacen(first, spelling, 1);
+        fs::write(root.join("src/lib.rs"), src).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
+            .current_dir(root)
+            .env("CARGO_NET_OFFLINE", "true")
+            .env("CARGO_TARGET_DIR", root.join("target"))
+            .args(["rv-plugin", "--lesson", "page", "--file", "src/shared.rs"])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{spelling}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let page: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let inventory = page["inventory"].as_array().unwrap();
+        assert_eq!(inventory.len(), expected.len() * 3);
+        let order = |r: &Value| {
+            (
+                r["heading"]["start"].as_u64().unwrap(),
+                r["owner"].as_u64().unwrap(),
+            )
+        };
+        assert!(inventory.windows(2).all(|w| order(&w[0]) < order(&w[1])));
+        assert!(
+            inventory.iter().all(|r| r["drawn"] == false),
+            "{spelling}: {inventory:?}"
+        );
+        let relays = inventory
             .iter()
-            .filter(|r| r["decision"] == "Author")
-            .count(),
-        4
-    );
-    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
-    let source = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
-    assert_eq!(
-        timeline
+            .filter(|r| r["name"].as_str().unwrap().ends_with("::relay"))
+            .map(|r| {
+                assert_eq!(r["notice"], "Repeated");
+                r["name"].as_str().unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(relays, expected, "{spelling}");
+        assert!(page["notes"][0]
+            .as_str()
+            .unwrap()
+            .contains("this file is used more than once"));
+        let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let source = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+        assert!(marks(&timeline, "header").next().is_none());
+        assert!(!source
             .descendants()
-            .filter(|e| e.attribute("class") == Some("instance"))
-            .map(|e| e.text().unwrap())
-            .collect::<Vec<_>>(),
-        ["a::m::relay", "b::m::relay"]
-    );
-    let xs = marks(&timeline, "header")
-        .map(|h| {
-            h.first_element_child()
-                .unwrap()
-                .attribute("x")
-                .unwrap()
-                .parse::<usize>()
-                .unwrap()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(xs.len(), 6);
-    assert!(xs.windows(2).all(|p| p[0] < p[1]));
-    let mut calls = BTreeSet::new();
-    for el in marks(&timeline, "fn") {
-        calls.insert(el.attribute("data-hash").unwrap());
+            .any(|e| matches!(e.attribute("class"), Some("fn" | "var"))));
     }
-    assert_eq!(calls.len(), 2);
-    let mut seen = 0;
-    for el in source.descendants() {
-        match el.attribute("class") {
-            Some("fn") => {
-                assert_eq!(
-                    el.attribute("hash")
-                        .unwrap()
-                        .split_whitespace()
-                        .collect::<BTreeSet<_>>(),
-                    calls
-                );
-                seen += 1;
-            }
-            Some("var") => assert_eq!(
-                el.attribute("data-hash")
-                    .unwrap()
-                    .split_whitespace()
-                    .count(),
-                2
-            ),
-            _ => {}
-        }
-    }
-    assert_eq!(seen, 2);
-    assert_eq!(
-        marks(&timeline, "dot")
-            .filter(|n| n.has_attribute("data-rv-destruction"))
-            .count(),
-        1
-    );
-    assert!(!page["code_panel"].as_str().unwrap().contains("hidden"));
 }
 
 #[test]
@@ -358,8 +348,31 @@ fn all_review_files_have_both_panels_and_a_complete_inventory() {
         let rows = super::trace("membership", file);
         assert_eq!(entries.len(), rows.len());
         for (e, r) in entries.iter().zip(rows) {
-            for key in ["name", "owner", "heading", "decision"] {
+            for key in ["name", "owner", "heading"] {
                 assert_eq!(e[key], r[key]);
+            }
+            // Membership is always measured on the whole file.
+            let expected = match (file, r["name"].as_str().unwrap()) {
+                ("1/authors", "first" | "second") => Some((3, false)),
+                ("1/authors", "intact" | "helper") => Some((9, false)),
+                ("1/authors", "outer" | "outer::nested") => Some((11, false)),
+                ("1/authors", "one_line") => Some((24, false)),
+                _ => None,
+            };
+            if let Some((line, hide)) = expected {
+                assert_eq!(e["decision"], "Author");
+                assert_eq!(e["line"], line);
+                assert_eq!(e["hidden"], hide);
+                assert_eq!(
+                    r["decision"],
+                    if r["name"] == "outer" {
+                        "Outside"
+                    } else {
+                        "Inside"
+                    }
+                );
+            } else {
+                assert_eq!(e["decision"], r["decision"]);
             }
         }
     }
@@ -418,8 +431,10 @@ fn following_an_arrow_chain_follows_one_value() {
                     .map(|p| p.split_once(',').unwrap().1.parse().unwrap())
                     .collect();
                 n.attribute("data-rv-var") == key
-                    && n.attribute("data-rv-state") == Some("full_privilege_uninit")
                     && ends == ys
+                    && faded(n) == ["1.6", "1.6"]
+                    && n.children()
+                        .all(|path| path.attribute("stroke-dasharray") == Some("4 3"))
             }),
             "missing moved interval for {name} on {line}"
         );
@@ -1109,11 +1124,26 @@ fn center(dot: Node<'_, '_>) -> usize {
         .unwrap()
 }
 
-fn read_only_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
+fn faded(mark: Node<'_, '_>) -> Vec<String> {
+    assert_eq!(mark.attribute("opacity"), Some("0.32"));
+    assert!(!mark.has_attribute("data-rv-state"));
+    strokes(mark)
+}
+
+fn strokes(mark: Node<'_, '_>) -> Vec<String> {
+    mark.children()
+        .filter(|p| p.attribute("class") != Some("hit"))
+        .map(|p| p.attribute("stroke-width").unwrap().to_owned())
+        .collect()
+}
+
+fn double_join_between(doc: &Document<'_>, name: &str, from: usize, to: usize) {
     assert!(from < to);
     assert!(marks(doc, "connector").any(|c| {
         c.attribute("data-rv-label") == Some(name)
-            && c.attribute("data-rv-state") == Some("partial_privilege")
+            && c.has_attribute("opacity")
+            && faded(c) == ["1.6", "1.6"]
+            && c.children().all(|p| !p.has_attribute("stroke-dasharray"))
             && c.first_element_child()
                 .unwrap()
                 .attribute("points")
@@ -1140,7 +1170,7 @@ fn two_addresses_share_a_return_but_keep_both_issues() {
         details(dots[1])["items"][0]["fact"],
         json!({"Direct":[2,1]})
     );
-    read_only_between(&doc, "x", center(dots[0]), center(dots[1]));
+    double_join_between(&doc, "x", center(dots[0]), center(dots[1]));
     let next = marks(&doc, "line").find(|&n| at(n, "29", "x")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("full_privilege"));
 }
@@ -1173,7 +1203,7 @@ fn copies(mut x: i32, y: i32) {
         assert_eq!(x.len() + y.len(), 4);
         assert!(details(x[0])["items"][0]["fact"]["Direct"].is_array());
         let last_input = center(*y.last().unwrap());
-        read_only_between(&doc, "x", center(x[0]), last_input);
+        double_join_between(&doc, "x", center(x[0]), last_input);
         assert!(last_input < center(*x.last().unwrap()));
     }
     for row in ["6", "7"] {
@@ -1618,12 +1648,12 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
         .collect::<Vec<_>>();
     dots.sort_by_key(|(y, _)| *y);
     assert_eq!(dots.len(), 3);
-    read_only_between(&doc, "values", dots[0].0, dots[1].0);
-    read_only_between(&doc, "values", dots[1].0, dots[2].0);
+    double_join_between(&doc, "values", dots[0].0, dots[1].0);
+    double_join_between(&doc, "values", dots[1].0, dots[2].0);
     assert_eq!(dots[2].1["items"][0]["fact"], json!({"Release":1}));
     assert_eq!(
         dots[2].1["items"][0]["text"],
-        "The borrow of values becomes exclusive for the call and ends when push returns."
+        "push borrows values mutably for the call. That borrow ends when push returns."
     );
     let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
     assert_eq!(
@@ -1642,7 +1672,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     );
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
-        "s was borrowed exclusively on L21, so you can’t use old."
+        "s was borrowed mutably on L21, so you can’t use old."
     );
     assert_eq!(
         details(line("25", "s"))["items"][0]["text"],
@@ -2043,11 +2073,13 @@ fn the_inner_read_leaves_the_reservation_live_on_the_same_leg() {
         n.attribute("data-rv-label") == Some("v")
             && n.attribute("data-rv-var") == Some(owner)
             && n.attribute("data-rv-ways") == Some("1")
-            && n.attribute("data-rv-state") == Some("partial_privilege")
+            && n.children().count() == 3
     });
     for pair in dots.windows(2) {
         let (a, b) = (center(pair[0]), center(pair[1]));
         let rail = rails.next().unwrap();
+        assert_eq!(rail.attribute("opacity"), Some("0.32"));
+        assert!(!rail.has_attribute("data-rv-state"));
         assert_eq!(rail.attribute("data-tooltip-text"), Some("The if block."));
         let points = |x: usize| format!("{x},{a} {x},{b}");
         assert!(rail.children().map(|n| n.attribute("points").unwrap()).eq([
@@ -2099,7 +2131,7 @@ fn two_borrows_of_one_owner_after_the_join_still_have_two_sites() {
         .collect::<Vec<_>>();
     dots.sort_unstable();
     assert_eq!(dots.len(), 2);
-    read_only_between(&doc, "x", dots[0], dots[1]);
+    double_join_between(&doc, "x", dots[0], dots[1]);
 }
 
 #[test]
@@ -3156,4 +3188,784 @@ fn bare_forks_belong_to_choices_without_a_join_and_the_paths_between_them() {
             }
         }
     }
+}
+
+#[test]
+fn the_wire_limit_applies_to_whole_checked_pages() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("wire.rs");
+    let body = |n| {
+        (0..n)
+            .map(|i| format!("let π_{i} = {i};\n"))
+            .collect::<String>()
+    };
+    let write = |a, b| {
+        std::fs::write(&path,
+        format!("fn left(x: String) {{}}\nfn bigger() {{\n{}}}\nfn big() {{\n{}}}\nfn right(y: i32) {{}}", body(a), body(b))).unwrap()
+    };
+    let send = |limit| super::driver("page", &path, &[], super::EDITION, Some(limit));
+    let receive = |limit, decisions: [&str; 4]| {
+        let reply = send(limit);
+        assert!(
+            reply.status.success(),
+            "{}",
+            String::from_utf8_lossy(&reply.stderr)
+        );
+        assert_eq!(reply.stdout.last(), Some(&b'\n'));
+        assert!(reply.stdout.len() <= limit);
+        let page: Value = serde_json::from_slice(&reply.stdout).unwrap();
+        let items = page["inventory"].as_array().unwrap();
+        assert_eq!(items.len(), decisions.len());
+        for (r, dimension) in items.iter().zip(decisions) {
+            if dimension.is_empty() {
+                assert_eq!(r["drawn"], true);
+            } else {
+                assert_eq!(r["dimension"], dimension);
+                assert_eq!(r["drawn"], false);
+                assert_eq!(r["notice"], "PageLimit");
+                assert!(r["measured"].as_u64().unwrap() > r["limit"].as_u64().unwrap());
+                if dimension == "page" {
+                    assert_eq!(r["limit"], limit);
+                }
+            }
+        }
+        reply.stdout
+    };
+    write(32, 24);
+    let all = receive(4 * 1024 * 1024, [""; 4]);
+    assert_eq!(receive(all.len(), [""; 4]), all);
+    let one = receive(all.len() - 1, ["", "page", "", ""]);
+    receive(one.len() - 1, ["", "page", "page", ""]);
+    let none = send(1);
+    assert!(!none.status.success() && none.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&none.stderr).contains("fit this example on one page"));
+    write(190, 3);
+    receive(4 * 1024 * 1024, ["", "marks", "", ""]);
+}
+
+#[test]
+fn a_type_path_can_be_ambiguous_even_when_only_one_type_is_used() {
+    let page = draw("15/type_names");
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let text = timeline
+        .descendants()
+        .filter_map(|node| node.attribute("data-tooltip-text"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for label in [
+        "a: m::X (L8), which can be moved.",
+        "b: m::X (L4), which can be moved.",
+        "pair: (m::X (L8), Option<m::X (L4)>), which can be moved.",
+        "borrow: &(m::X (L8), Option<m::X (L4)>), which can be copied.",
+        "x: m::X (L8), which can be moved.",
+        "y: &m::X (L4), which can be copied.",
+        "first: n::E (L26, C44), which can be moved.",
+        "second: n::E (L26, C18), which can be moved.",
+    ] {
+        assert!(text.contains(label), "missing {label}\n{text}");
+    }
+}
+
+#[test]
+fn a_scalar_uses_the_written_sign_and_only_a_bare_field_can_be_silent() {
+    let p = draw("15/immediates");
+    assert!(p.get("notes").is_none(), "{}", p["notes"]);
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, start, end) in [(4, 6, 25), (8, 14, 18)] {
+        let arrow = marks(&doc, "arrow")
+            .find(|&n| at(n, &line.to_string(), "literal"))
+            .unwrap();
+        assert_eq!(details(arrow)["pieces"], json!([[[line, start, end]]]));
+    }
+    let mut paid = BTreeSet::new();
+    for n in doc
+        .descendants()
+        .filter(|n| n.has_attribute("data-rv-details"))
+    {
+        for item in details(n)["items"].as_array().unwrap() {
+            if let Some(pos) = item["fact"]["Element"][1].as_u64() {
+                paid.insert(pos);
+            }
+        }
+    }
+    assert_eq!(paid, BTreeSet::from([4, 5, 6, 7]));
+    let link = marks(&doc, "arrow")
+        .find(|n| {
+            n.attribute("data-tooltip-text")
+                == Some("println! has returned, so this immutable borrow of s ends here.")
+        })
+        .unwrap();
+    assert_eq!(
+        details(link)["pieces"],
+        json!([
+            [[21, 4, 12]],
+            [[19, 13, 14]],
+            [[21, 15, 16]],
+            [[21, 19, 20]]
+        ])
+    );
+    assert!(marks(&doc, "temporary")
+        .any(|n| n.attribute("data-rv-label") == Some("the temporary Vec<u8>")));
+    assert!(marks(&doc, "temporary")
+        .any(|n| n.attribute("data-rv-label") == Some("the temporary String₂")));
+}
+
+#[test]
+fn admitted_invocations_have_an_exact_path_and_input_list() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("invocations.rs");
+    std::fs::write(
+        &path,
+        r##"#![allow(unused)]
+use std::eprintln as log;
+use std::vec as start;
+fn both(a: i32, b: usize, r#type: String) {
+    let numbers: Vec<i32> = start /* spare */ ! [ /* empty */ ];
+    log /* here */ ! ("{a} {} {name:?}", b, name = r#type,);
+    println!();
+    eprintln! {}
+    let s = std::format!(r#"{a}{b}"#);
+    println!("{{{s}}}");
+}
+fn continued(x: i32) {
+    print!("a\\n{x}");
+}"##,
+    )
+    .unwrap();
+    let p = output("page", "invocations", &path);
+    assert!(p.get("notes").is_none(), "{}", p["notes"]);
+    let panel = p["timeline_panel"].as_str().unwrap();
+    assert!(panel.contains("an empty Vec&lt;i32&gt;"));
+    assert!(panel.contains("log! borrows a"));
+    assert!(panel.contains("std::format! moves a String into s"));
+}
+
+#[test]
+fn a_type_limit_can_be_checked_at_a_signature_or_an_erased_binding() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("capacity.rs");
+    let code=format!("#![allow(unused)]\ntype Big=({});\ntype Wide=({});\nfn take(x:Big){{}}\nfn local(){{ let x: Big; }}\nfn many(z:Wide){{}}\nfn next(y: i32){{}}",
+        "i32,".repeat(106),"u8,".repeat(4096));
+    std::fs::write(&path, code).unwrap();
+    let p = output("page", "capacity", &path);
+    let entries = p["inventory"].as_array().unwrap();
+    for (item, limit) in entries.iter().zip([512, 512, 4096]) {
+        assert_eq!(item["dimension"], "type", "{item}");
+        assert_eq!(item["limit"], limit);
+        assert_eq!(item["notice"], "TooLong");
+    }
+    assert_eq!(entries[3]["drawn"], true);
+}
+
+#[test]
+fn directives_keep_the_source_and_print_advice_only_for_authors() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/15/excerpts.rs");
+    let out = super::driver("page", &path, &[], "--edition=2024", None);
+    let log = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{log}");
+    let p: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let notes: &Vec<Value> = p["author_warnings"].as_array().unwrap();
+    let expected = [13usize, 17, 21, 46, 48];
+    assert_eq!(
+        notes
+            .iter()
+            .map(|note| note[0].as_u64().unwrap() as usize)
+            .collect::<Vec<_>>(),
+        expected,
+        "{log}"
+    );
+    assert_eq!(
+        log.lines().filter(|s| s.starts_with("rustviz: ")).count(),
+        expected.len(),
+        "{log}"
+    );
+    for row in expected {
+        assert!(log.contains(&format!("excerpts.rs:{row}: ")), "{log}");
+    }
+    let code = p["code_panel"].as_str().unwrap();
+    let doc = Document::parse(code).unwrap();
+    let lines = doc
+        .descendants()
+        .filter(|e| e.has_tag_name("text"))
+        .map(|line| {
+            line.first_element_child()
+                .unwrap()
+                .next_siblings()
+                .skip(1)
+                .flat_map(|e| e.descendants())
+                .filter(|e| e.is_text())
+                .map(|e| e.text().unwrap())
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    let visible = include_str!("15/excerpts.rs")
+        .split('\n')
+        .enumerate()
+        .map(|(i, line)| {
+            if expected.contains(&(i + 1)) || matches!(i + 1, 8 | 31 | 36 | 39 | 41) {
+                line.rsplit_once("//").unwrap().0
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(lines, visible);
+    let records = p["inventory"].as_array().unwrap();
+    for (name, line) in [
+        ("take", 8),
+        ("take::nested", 8),
+        ("shadow::make", 31),
+        ("beside", 36),
+        ("stays_too", 39),
+        ("prefix", 41),
+        ("prefix::child", 41),
+    ] {
+        let entry = records.iter().find(|e| e["name"] == name).unwrap();
+        assert_eq!(entry["decision"], "Author");
+        assert_eq!(entry["line"], line);
+        assert_eq!(entry["hidden"], false);
+        assert!(entry["notice"].is_null());
+    }
+    assert_eq!(
+        records.iter().filter(|e| e["decision"] == "Author").count(),
+        7
+    );
+    let art = p["timeline_panel"].as_str().unwrap();
+    assert!(art.contains("t is copied into u."), "{:?}", p["notes"]);
+    assert!(art.contains("ferry moves a String into take."));
+    assert!(!art.contains("rustviz:"));
+    let checked = super::trace("checked", "15/excerpts");
+    let child = checked
+        .iter()
+        .find(|e| e["name"] == "prefix::child")
+        .unwrap();
+    assert_eq!(child["decision"], "Inside");
+    assert!(child["proof"]["Ok"].is_object());
+}
+
+#[test]
+fn both_spellings_request_the_same_projection() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("directives.rs");
+    for (name, input) in [
+        ("functions", include_str!("1/authors.rs")),
+        ("requests", include_str!("15/excerpts.rs")),
+        ("groups", include_str!("15/groups.rs")),
+        ("names", include_str!("15/notice_names.rs")),
+    ] {
+        let read = |s: String| {
+            std::fs::write(&file, s).unwrap();
+            output("page", name, &file)
+        };
+        // Change the requests and leave the quoted and block-comment
+        // examples in excerpts.rs byte for byte as they were.
+        let skipped = input
+            .replace("hide\n", "skip\n")
+            .replace("hide implementation", "skip implementation");
+        let alias = skipped
+            .replace("skip\n", "hide\n")
+            .replace("skip implementation", "hide implementation");
+        assert_ne!(skipped, alias);
+        assert!(read(skipped) == read(alias), "{name}");
+    }
+}
+
+#[test]
+fn same_path_notices_distinguish_visible_declarations_even_with_one_refusal() {
+    let page = draw("15/notice_names");
+    let notes = page["notes"].as_array().unwrap();
+    let find = |why: &str| {
+        notes
+            .iter()
+            .filter_map(Value::as_str)
+            .find(|s| s.contains(why))
+            .unwrap()
+    };
+    let a = find("patterns that bind a name");
+    let b = find("block on the right");
+    for dated in [
+        "f::g (L5)",
+        "same::g (L9, C6)",
+        "either::g (L13)",
+        "masked::g (L17)",
+    ] {
+        assert!(a.contains(dated) && !b.contains(dated), "{notes:?}");
+    }
+    for dated in ["f::g (L6)", "same::g (L9, C41)"] {
+        assert!(b.contains(dated) && !a.contains(dated), "{notes:?}");
+    }
+    assert!(!a.contains("(L12)") && !a.contains("(L16)"));
+    let art = page["timeline_panel"].as_str().unwrap();
+    assert!(art.contains("x: i32, which can be copied."));
+}
+
+#[test]
+fn skip_is_closed_under_every_mark_link_and_name() {
+    let p = draw("15/groups");
+    let inventory = p["inventory"].as_array().unwrap();
+    assert!(
+        inventory.iter().all(|f| f["drawn"] == true),
+        "{:?}",
+        p["notes"]
+    );
+    let warnings = p["author_warnings"].as_array().unwrap();
+    let rows: Vec<_> = warnings
+        .iter()
+        .map(|w| {
+            assert!(w[1].as_str().unwrap().contains("needed elsewhere"));
+            w[0].as_u64().unwrap()
+        })
+        .collect();
+    assert_eq!(rows, [14, 19, 23, 24, 33, 38, 39, 51, 61, 66, 77]);
+    let code = Document::parse(p["code_panel"].as_str().unwrap()).unwrap();
+    for row in [8, 9, 28, 44, 45, 46, 47, 56, 71, 72, 82] {
+        let line = marks(&code, "code_line")
+            .find(|e| e.attribute("data-rv-line").unwrap() == row.to_string())
+            .unwrap();
+        assert!(
+            line.descendants().all(|e| !e.has_attribute("data-hash")),
+            "name still coloured at {row}"
+        );
+    }
+    let timeline = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let group = |name| {
+        let who = inventory.iter().find(|f| f["name"] == name).unwrap()["owner"].to_string();
+        timeline
+            .descendants()
+            .find(|e| e.attribute("data-rv-owner") == Some(&who))
+            .unwrap()
+    };
+    for (name, labels) in [
+        ("independent", "x y"),
+        ("joint", "x t"),
+        ("forward", "t"),
+        ("chain", "s a b"),
+        ("order", "x"),
+        ("names", "x₁ x₂"),
+        ("captured", "s r q"),
+        ("together", ""),
+        ("pair", "x t"),
+        ("disjoint", "k"),
+        ("preserved", "p"),
+        ("arithmetic", "n"),
+        ("diamonds", "s"),
+        ("alone", "a"),
+        ("free", "x w"),
+    ] {
+        let actual = group(name)
+            .children()
+            .filter(|n| n.attribute("data-rv-kind") == Some("header"))
+            .map(|n| n.attribute("data-rv-label").unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(actual.join(" "), labels, "{name}");
+    }
+    assert!(!group("together").has_children());
+    assert!(group("preserved")
+        .children()
+        .any(|n| n.attribute("data-rv-kind") == Some("temporary")));
+    assert!(group("joint")
+        .children()
+        .any(|n| n.attribute("data-tooltip-text")
+            == Some("t moves into relay. relay moves a String into take.")));
+    assert!(group("diamonds")
+        .children()
+        .any(|n| n.attribute("data-rv-label") == Some("◇2")));
+    // The removed write still separates the direct argument and end.
+    assert_eq!(
+        marks(&timeline, "dot")
+            .filter(|&n| at(n, "29", "x"))
+            .count(),
+        2
+    );
+    let checked = super::trace("checked", "15/groups");
+    assert!(checked.iter().all(|r| r["proof"]["Ok"].is_object()));
+    let read = checked.iter().find(|f| f["name"] == "independent").unwrap();
+    assert_eq!(
+        read["written"]["Ok"]["bindings"].as_array().unwrap().len(),
+        4
+    );
+}
+
+#[test]
+fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
+    let page = draw("15/lines");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let scopes: Vec<_> = marks(&doc, "scope").collect();
+    let dates: Vec<_> = scopes
+        .iter()
+        .map(|s| {
+            let label = s.attribute("data-rv-label").unwrap();
+            let last = s.attribute("data-rv-line-end").unwrap();
+            assert_eq!(
+                s.attribute("data-tooltip-text").unwrap(),
+                format!("{label} comes into scope after the ; on L{last}.")
+            );
+            assert!(s.first_element_child().unwrap().has_attribute("class"));
+            assert_eq!(details(*s)["items"][0]["pieces"], json!([1, 2]));
+            (label, last)
+        })
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            ("price", "6"),
+            ("price₂", "14"),
+            ("total", "29"),
+            ("amount", "36")
+        ]
+    );
+    assert_eq!(
+        details(scopes[0])["pieces"],
+        json!([[[4, 8, 13]], [[6, 5, 6]]])
+    );
+    assert_eq!(
+        details(scopes[1])["pieces"],
+        json!([[[12, 8, 13]], [[14, 5, 6]]])
+    );
+    let start = marks(&doc, "dot").find(|&s| at(s, "5", "price")).unwrap();
+    let next = marks(&doc, "line").find(|&s| at(s, "6", "price")).unwrap();
+    assert_eq!(next.attribute("data-rv-state"), Some("partial_privilege"));
+    // Only the scope lines and the join between two assignments on
+    // line 18 are faded. A comment or an initializer in progress
+    // changes nothing for the other names.
+    let joins = |faded: bool| {
+        marks(&doc, "connector")
+            .filter(|m| m.has_attribute("opacity") == faded)
+            .map(|m| {
+                let state = m.attribute("data-rv-state").unwrap_or_default();
+                (m.attribute("data-rv-label").unwrap(), state)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(joins(true), [("amount", "")]);
+    assert_eq!(
+        joins(false),
+        [
+            ("price₁", "partial_privilege"),
+            ("amount", "full_privilege"),
+            ("label₂", "partial_privilege"),
+            ("book", "full_privilege_uninit"),
+            ("label₁", "hidden"),
+            ("title", "partial_privilege"),
+            ("amount", "partial_privilege"),
+        ]
+    );
+    let mut shapes = BTreeSet::new();
+    for m in marks(&doc, "connector").chain(scopes.iter().copied()) {
+        let widths = strokes(m);
+        let dash = m
+            .children()
+            .find(|n| n.attribute("class") != Some("hit"))
+            .unwrap()
+            .attribute("stroke-dasharray");
+        shapes.insert((widths, dash));
+    }
+    assert_eq!(
+        shapes,
+        BTreeSet::from([
+            (vec!["5".into()], None),
+            (vec!["4".into()], Some("0 7")),
+            (vec!["1.6".into(), "1.6".into()], None),
+            (vec!["1.6".into(), "1.6".into()], Some("4 3")),
+        ])
+    );
+    // No insertion inside the comment. The line still joins up at
+    // exactly the same height, but the scope sentence stops here.
+    assert_eq!(ends(scopes[0]), (center(start), ends(next).0));
+    let last = ends(scopes[3]);
+    assert!(marks(&doc, "connector")
+        .any(|m| m.attribute("data-rv-label") == Some("amount") && ends(m).0 == last.1));
+}
+
+fn last_tracks(code: &Document<'_>) -> Vec<usize> {
+    std::iter::once(0)
+        .chain(
+            code.descendants()
+                .filter(|n| n.attribute("data-rv-kind") == Some("code_line"))
+                .map(|n| {
+                    let read = |key| n.attribute(key).unwrap().parse::<usize>().unwrap();
+                    read("y") - 5 + 18 * (read("data-rv-tracks") - 1)
+                }),
+        )
+        .collect()
+}
+
+fn ends(mark: Node<'_, '_>) -> (usize, usize) {
+    let path = mark.children().find(|p| !p.has_attribute("class"));
+    let points = path.unwrap().attribute("points").unwrap();
+    let y = |p: &str| p.split_once(',').unwrap().1.parse::<usize>().unwrap();
+    let (a, b) = points.split_once(' ').unwrap();
+    (y(a), y(b))
+}
+
+// Row, column, shared and mutable borrows of that variable, faded ink.
+type Join<'a> = (usize, &'a str, (bool, bool), bool);
+
+fn read_joins<'a>(doc: &'a Document<'a>, lasts: &[usize]) -> Vec<Join<'a>> {
+    read_strokes(marks(doc, "connector").chain(marks(doc, "scope")), lasts)
+}
+
+fn read_strokes<'a>(lines: impl Iterator<Item = Node<'a, 'a>>, lasts: &[usize]) -> Vec<Join<'a>> {
+    let mut joins = vec![];
+    for mark in lines {
+        let (a, b) = ends(mark);
+        let paths: Vec<_> = mark
+            .children()
+            .filter(|p| !p.has_attribute("class"))
+            .collect();
+        let shape = match (paths.len(), paths[0].attribute("stroke-dasharray")) {
+            (1, None) => (true, true),
+            (2, None) => (true, false),
+            (2, Some("4 3")) => (false, false),
+            other => panic!("{other:?}"),
+        };
+        let faded = mark.has_attribute("opacity");
+        assert_ne!(faded, mark.has_attribute("data-rv-state"));
+        let name = mark.attribute("data-rv-label").unwrap();
+        for row in 1..lasts.len() {
+            if a <= lasts[row - 1] && lasts[row - 1] < b {
+                joins.push((row, name, shape, faded));
+            }
+        }
+    }
+    joins.sort_unstable();
+    joins
+}
+
+#[test]
+fn a_borrow_for_a_call_ends_before_any_grouping_around_the_call() {
+    let page = draw("11/returns");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let joins = read_joins(&doc, &last_tracks(&code));
+    let src = include_str!("11/returns.rs");
+    for (row, writable) in [(39, false), (40, false), (41, true), (44, true), (47, true)] {
+        assert!(
+            joins.contains(&(row, "book", (true, writable), false)),
+            "{row}: {joins:?}"
+        );
+    }
+    for edit in ["&book", "&mut book"] {
+        // In a later argument the first call is still waiting.
+        let next = src.replace("title, //", &format!("{{ let _ = {edit}; title }}, //"));
+        super::check_compiler(
+            &next,
+            if edit == "&book" {
+                &[]
+            } else {
+                &[("E0502", 39, 38)]
+            },
+        );
+        // Immediately before each outer ')' it has already returned.
+        for row in [41, 44, 47] {
+            let mut lines: Vec<_> = src.lines().map(str::to_owned).collect();
+            lines[row - 1].insert_str(0, &format!(", {{ let _ = {edit}; }}"));
+            super::check_compiler(&lines.join("\n"), &[]);
+        }
+    }
+}
+
+#[test]
+fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
+    let page = draw("15/joins");
+    let src = include_str!("15/joins.rs");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let code = Document::parse(page["code_panel"].as_str().unwrap()).unwrap();
+    let lasts = last_tracks(&code);
+    let joins = read_joins(&doc, &lasts);
+    let pale: Vec<_> = joins
+        .iter()
+        .filter(|j| j.3)
+        .map(|&(row, name, ..)| (row, name))
+        .collect();
+    assert_eq!(
+        pale,
+        [
+            // An assignment is over at its semicolon.
+            (36, "fresh"),
+            (40, "r"),
+            // The macro has its dots on the last row.
+            (49, "price"),
+            (50, "price"),
+            // The name isn't in scope yet.
+            (58, "order"),
+            // The borrow checker skips this place.
+            (65, "day"),
+            (65, "name"),
+            // The loan ends with the initializer.
+            (71, "name"),
+            (71, "view"),
+            // No name.
+            (77, "the temporary String"),
+            (78, "the temporary String"),
+            (79, "the temporary String"),
+            // Not in scope yet, even inside its own string.
+            (84, "text"),
+            (85, "text"),
+            // No body yet.
+            (91, "day"),
+            (92, "day"),
+            // An assignment after a move.
+            (142, "name"),
+            // No body yet.
+            (148, "name"),
+            (149, "day"),
+            (149, "name"),
+            // The move and the store share a dot.
+            (163, "name"),
+            // The loan ends with the assignment.
+            (171, "name"),
+            (171, "view"),
+            // These end too, but name isn't mut and stays readable.
+            (178, "first"),
+            (182, "view"),
+        ]
+    );
+    // The call has returned at the dot, so the last piece of its row
+    // shows the state after it.
+    assert!(marks(&doc, "connector").any(|m| {
+        let (a, b) = ends(m);
+        m.attribute("data-rv-label") == Some("book")
+            && m.attribute("data-rv-state") == Some("full_privilege")
+            && lasts[24] < a
+            && b == lasts[25]
+    }));
+    // Two loans end at that return. Between their dots the row isn't
+    // over, so nothing there is offered as an answer.
+    let between: Vec<_> = marks(&doc, "connector")
+        .filter(|&m| {
+            let (a, b) = ends(m);
+            m.attribute("data-rv-label") == Some("book") && lasts[101] < a && b <= lasts[102]
+        })
+        .collect();
+    assert_eq!(faded(between[0]), ["1.6", "1.6"]);
+    // The borrow of price ends in the column of day, with the last
+    // argument. The line is double down to that height.
+    let input = marks(&doc, "dot").filter(|&m| at(m, "157", "day")).last();
+    let price = marks(&doc, "dot").find(|&m| at(m, "157", "price"));
+    double_join_between(
+        &doc,
+        "price",
+        center(price.unwrap()),
+        center(input.unwrap()),
+    );
+    // Nothing else cuts the line of a call.
+    assert_eq!(
+        marks(&doc, "connector")
+            .filter(|&m| {
+                let (a, b) = ends(m);
+                m.attribute("data-rv-label") == Some("day") && lasts[19] <= a && b <= lasts[25]
+            })
+            .count(),
+        3
+    );
+
+    // Put a use on either side of the break above the row. After a
+    // return it can only be a statement. Otherwise pair it with the
+    // operand above, or put it into a block before the next one. A
+    // macro borrows its operands. A lone brace isn't an operand.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let accepts = |row: usize, way: usize, using: &str| {
+        let mut lines: Vec<_> = src.lines().map(str::to_owned).collect();
+        let head = src.lines().take(row - 1).filter(|l| {
+            let text = l.trim_start();
+            l.len() == text.len() + 4 && text.starts_with(char::is_alphabetic)
+        });
+        let printing = head.last().is_some_and(|l| l.contains("println!("));
+        let code = |i: &usize| {
+            let text = lines[*i].trim();
+            !(text.starts_with("//") || text.starts_with("/*") || text.ends_with("*/"))
+        };
+        let next = if way == 0 {
+            (0..row - 1).rev().find(code)
+        } else {
+            (row - 1..lines.len()).find(code)
+        };
+        let line = &mut lines[next.unwrap()];
+        let text = line.trim_start();
+        if text == "{" {
+            return false;
+        }
+        let start = [": ", " = ", "+ ", "- "]
+            .iter()
+            .find_map(|s| Some(line.find(s)? + s.len()))
+            .unwrap_or(line.len() - text.len());
+        let end = line.trim_end_matches([',', ';']).len();
+        let (indent, rest) = line.split_at(start.min(end));
+        let (operand, tail) = rest.split_at(end - indent.len());
+        *line = match (way, printing) {
+            (0, false) if line.ends_with(';') => format!("{line} let _ = {using};"),
+            (0, false) => format!("{indent}({operand}, {{ let _ = {using}; }}).0{tail}"),
+            (0, true) => format!("{indent}*(&{operand}, {{ let _ = {using}; }}).0{tail}"),
+            (_, false) => format!("{indent}{{ let _ = {using}; {operand} }}{tail}"),
+            (_, true) => format!("{indent}*{{ let _ = {using}; &{operand} }}{tail}"),
+        };
+        let place = format!(
+            "{row}_{way}_{}",
+            using.replace(|c: char| !c.is_alphanumeric(), "_")
+        );
+        let file = dir.path().join(format!("edit{place}.rs"));
+        std::fs::write(&file, lines.join("\n")).unwrap();
+        let out = std::process::Command::new(&rustc)
+            .args([
+                super::EDITION,
+                "--crate-type=lib",
+                "--emit=metadata",
+                "--out-dir",
+            ])
+            .arg(dir.path())
+            .arg(&file)
+            .output()
+            .unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            using == "()"
+                || out.status.success()
+                || ["E0381", "E0382", "E0425", "E0502", "E0596"]
+                    .iter()
+                    .any(|code| err.contains(&format!("error[{code}]"))),
+            "{using} on L{row}: {err}"
+        );
+        out.status.success()
+    };
+    let rows: BTreeSet<_> = joins.iter().map(|j| j.0).collect();
+    let rows = Vec::from_iter(rows);
+    let untried = std::sync::Mutex::new(BTreeSet::new());
+    let (accepts, joins, tried) = (&accepts, &joins, &untried);
+    std::thread::scope(|threads| {
+        for rows in rows.chunks(rows.len().div_ceil(8)) {
+            threads.spawn(move || {
+                for &row in rows {
+                    let above = src.lines().take(row - 1).flat_map(str::chars);
+                    let in_text = above.filter(|&c| c == '"').count() % 2 == 1;
+                    let ways = [0, 1]
+                        .into_iter()
+                        .filter(|&way| !in_text && accepts(row, way, "()"));
+                    let ways = Vec::from_iter(ways);
+                    if ways.is_empty() {
+                        tried.lock().unwrap().insert(row);
+                    }
+                    for &(_, name, shape, faded) in joins.iter().filter(|j| j.0 == row) {
+                        if name.starts_with("the ") {
+                            continue;
+                        }
+                        for &way in &ways {
+                            let answer = (
+                                accepts(row, way, &format!("&{name}")),
+                                accepts(row, way, &format!("&mut {name}")),
+                            );
+                            assert_eq!(answer != shape, faded, "{name} on L{row}: {answer:?}");
+                        }
+                    }
+                }
+            });
+        }
+    });
+    // The text of a macro, a semicolon after a call, rows inside a
+    // string, those in signatures and a call after an equals sign.
+    assert_eq!(
+        untried.into_inner().unwrap(),
+        BTreeSet::from([47, 79, 84, 85, 91, 92, 113, 118, 148, 149])
+    );
 }

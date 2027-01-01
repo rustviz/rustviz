@@ -143,9 +143,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                     {
                         return Err(Error::Choices);
                     }
-                    // The result supplies this discriminant at the
-                    // subject, including a multiline argument list.
-                    self.events[id].row = fork.test.last;
+                    // The call itself completed at the end of its
+                    // argument list. Dispatch waits for all grouping.
                     Input::From(id)
                 }
             } else {
@@ -835,8 +834,7 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
         "22/messages",
         "24/redirect",
     ] {
-        with_compiler(source, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(source, move |tcx, file| {
             let mut caught = BTreeSet::new();
             for def in tcx.hir_body_owners() {
                 let name = tcx.def_path_str(def);

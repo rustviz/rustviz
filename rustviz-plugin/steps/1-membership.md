@@ -18,9 +18,9 @@ A function here is a safe synchronous free function with a Rust ABI, no generics
 
 ## Three claims
 
-**Every function body compiled by rustc with a heading in the selected file gets one decision.** [The driver](../src/steps/mod.rs) enumerates function and associated-function body owners before classification. It locates a heading by its source call site and sorts by offset and definition index, retaining both even when two headings share a row. An inactive `cfg` item has no body here. An expansion can create a body, for instance in a derive.
+**Every compiled function body with a heading in the selected file gets one decision, excluding generated derive members.** [The driver](../src/steps/mod.rs) enumerates function and associated-function body owners before classification. It locates a heading by its source call site and sorts by offset and definition index, retaining both even when two headings share a row. An inactive `cfg` item has no body here. A generated derive method has no written body to explain. Other expansions may create bodies outside the lesson. A repeated input or an XML character substitution anywhere in the file prevents publication of its drawings. See [S](source-and-arrival.md).
 
-[Author directives](../src/steps/file.rs) use actual comment tokens. A skip selects the last function heading or function-owned local declaration on the row, falling back to the innermost covering function. This silently removes the entire owner, even for a local. A row shared with other code stays visible. In [authors](1/authors.rs), first survives a skip on second, and the hidden outer function takes its nested function with it.
+[Author directives](15-excerpts.md) use comment tokens. Compute the membership and compiler evidence on the entire program. Only the page applies an omission. A `skip` on a function removes its drawing, one on a `let` requests omission of a closed group of columns. See the [additional checks and page limits](15-checks.md).
 
 **For every Inside record, written bindings and named MIR roots correspond one to one.** First the driver requires a definition created outside any expansion. The resolver records the expansion that created it even if a macro discards half the item and returns the rest with every span intact. This rule also excludes an identity macro around the whole item.
 

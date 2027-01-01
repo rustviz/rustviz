@@ -56,6 +56,60 @@ pub(super) struct At<T> {
     pub item: T,
 }
 
+pub(super) enum Purpose {
+    Answer(Interval),
+    Scope,
+    Settled,
+    Unsettled,
+}
+
+// Between changes the next row can start before the action
+// marked above it. Take the union of those intervals, including
+// rows belonging to another alternative on a parallel leg.
+struct Connections(Vec<(usize, usize)>);
+impl Connections {
+    fn new(rows: &[Row], mut spans: Vec<(usize, usize)>) -> Self {
+        spans.sort_unstable();
+        let mut joined: Vec<(usize, usize)> = vec![];
+        for (mark, change) in spans {
+            let (a, b) = (rows[mark].last, rows[change.min(rows.len() - 1)].last);
+            match joined.last_mut() {
+                _ if b <= a => (),
+                Some((_, end)) if a <= *end => *end = b.max(*end),
+                _ => joined.push((a, b)),
+            }
+        }
+        Self(joined)
+    }
+
+    // The piece below a mark belongs to the next row. Between
+    // two marks on one row, or before the last input of a joint
+    // return, there is no such row.
+    fn next(
+        &self,
+        start: usize,
+        end: usize,
+        scope: usize,
+        above: Option<usize>,
+    ) -> (usize, Purpose) {
+        if start < scope {
+            return (end.min(scope), Purpose::Scope);
+        }
+        let Some(last) = above else {
+            return (end, Purpose::Unsettled);
+        };
+        let at = start.max(last);
+        let next = self.0.partition_point(|&(_, b)| b <= at);
+        match self.0.get(next) {
+            Some(&(from, to)) if from <= at => (end.min(to), Purpose::Unsettled),
+            next => (
+                next.map_or(end, |&(from, _)| end.min(from)),
+                Purpose::Settled,
+            ),
+        }
+    }
+}
+
 pub(super) struct Stroke {
     pub x: usize,
     pub ways: Ways,
@@ -63,7 +117,7 @@ pub(super) struct Stroke {
     pub start: usize,
     pub end: usize,
     pub brush: Brush,
-    pub gap: Option<Interval>,
+    pub purpose: Purpose,
 }
 
 pub(super) struct Route {
@@ -81,7 +135,6 @@ pub(super) struct Stem {
 
 pub(super) struct Figure {
     pub body: Body,
-    pub left: usize,
     pub x: Vec<usize>,
     pub header: usize,
     pub dots: Vec<At<Dot>>,
@@ -101,7 +154,6 @@ pub(super) struct Scene {
 
 struct Plan {
     body: Body,
-    left: usize,
     x: Vec<usize>,
     rows: BTreeMap<usize, Vec<Track>>,
     links: Option<flow::Links>,
@@ -324,21 +376,22 @@ impl Plan {
             return flow::arrange(body, rows, left);
         }
         let mut right = left;
-        if let Some(name) = &body.instance {
-            right += 16 * name.width() + 16;
-        }
         let mut x = vec![];
         let mut space = vec![Room::MIN; body.columns.len()];
         for m in &body.moments {
             Room::include(&mut space, m);
         }
-        for (col, room) in body.columns.iter().zip(space) {
+        for (slot, (col, room)) in body.columns.iter().zip(space).enumerate() {
+            if body.omitted.contains(&slot) {
+                x.push(0);
+                continue;
+            }
             let half = room.half(col);
             x.push(right + half);
             right += 2 * half + room.extra;
         }
         let end = right;
-        rows[body.top].header |= !x.is_empty() || body.instance.is_some();
+        rows[body.top].header |= right > left;
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
@@ -368,7 +421,6 @@ impl Plan {
         (
             Self {
                 body,
-                left,
                 x,
                 rows: bands,
                 links: None,
@@ -381,7 +433,6 @@ impl Plan {
         let mut fig = Figure {
             header: rows[self.body.top].first.saturating_sub(PITCH),
             body: self.body,
-            left: self.left,
             x: self.x,
             dots: vec![],
             arrows: vec![],
@@ -432,8 +483,11 @@ impl Plan {
 
 impl Figure {
     // Independently for each column, merge the sorted dots with the
-    // disjoint insertion intervals. Only those intervals have hovers.
-    // A connector starts in the state immediately below its last dot.
+    // disjoint insertion intervals. The line has full ink there and
+    // above any other row where the changes drawn so far are just
+    // those that have happened. A receipt may
+    // precede the end of its let, in which case stop the scope
+    // explanation at the first track of the last row.
     fn connect(&mut self, rows: &[Row]) {
         let mut next: Vec<_> = std::mem::take(&mut self.body.intervals)
             .into_iter()
@@ -465,6 +519,12 @@ impl Figure {
                 changes.into_iter().peekable()
             })
             .collect();
+        let doubts: Vec<_> = self
+            .body
+            .columns
+            .iter_mut()
+            .map(|col| Connections::new(rows, std::mem::take(&mut col.unsettled)))
+            .collect();
         let mut dates = BTreeMap::new();
         for dot in &self.dots {
             for fact in dot.item.dates() {
@@ -480,10 +540,10 @@ impl Figure {
             }
         }
         let mut hidden = vec![false; self.x.len()];
-        let mut cursor = vec![None; self.x.len()];
+        let mut cursor: Vec<Option<(usize, usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
-            if let Some((mut start, brush)) = cursor[slot] {
+            if let Some((mut start, above, brush)) = cursor[slot] {
                 let wait = returns[slot]
                     .range((Excluded(start), Excluded(dot.y)))
                     .next()
@@ -492,6 +552,10 @@ impl Figure {
                     .invalid
                     .map(|fact| dates[&fact])
                     .unwrap_or(usize::MAX);
+                let scope_end = self.body.columns[slot]
+                    .scope
+                    .as_ref()
+                    .map_or(0, |(decl, _)| rows[decl.last].first);
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
@@ -499,24 +563,30 @@ impl Figure {
                             hidden[slot] = hide;
                         }
                         let mut bottom = points.peek().map_or(end, |&(at, _)| at.min(end));
+                        let waiting = wait.filter(|&y| start < y && brush == Brush::Full);
                         let paint = if invalid <= start {
                             Brush::Missing
                         } else {
                             bottom = bottom.min(invalid);
                             if hidden[slot] && brush != Brush::Missing {
                                 Brush::Hidden
-                            } else if let Some(y) =
-                                wait.filter(|&y| start < y && brush == Brush::Full)
-                            {
+                            } else if let Some(y) = waiting {
                                 bottom = bottom.min(y);
                                 Brush::Double
                             } else {
                                 brush
                             }
                         };
-                        if let Some(g) = &gap {
+                        let purpose = if let Some(g) = gap.take() {
                             debug_assert_eq!((g.brush, end), (paint, bottom));
-                        }
+                            Purpose::Answer(g)
+                        } else {
+                            let sample =
+                                (above != dot.row && waiting.is_none()).then_some(rows[above].last);
+                            let (to, purpose) = doubts[slot].next(start, bottom, scope_end, sample);
+                            bottom = to;
+                            purpose
+                        };
                         self.lines.push(Stroke {
                             x: self.x[slot],
                             ways: 0,
@@ -524,7 +594,7 @@ impl Figure {
                             start,
                             end: bottom,
                             brush: paint,
-                            gap: gap.take(),
+                            purpose,
                         });
                         start = bottom;
                     }
@@ -541,15 +611,15 @@ impl Figure {
                 }
                 stroke(dot.y, None);
             }
-            cursor[slot] = dot.item.after.map(|b| (dot.y, b));
+            cursor[slot] = dot.item.after.map(|b| (dot.y, dot.row, b));
         }
         debug_assert!(next.iter_mut().all(|g| g.peek().is_none()));
     }
 }
 
-pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
+pub(super) fn place(file: &File, bodies: Vec<Body>) -> Scene {
     let mut width = 128;
-    let mut rows: Vec<_> = (0..lines.0.len()).map(|_| Row::default()).collect();
+    let mut rows: Vec<_> = (0..=file.lines.len()).map(|_| Row::default()).collect();
     let mut plans = Vec::new();
     // Start rows are ordered. Put each body beyond all earlier
     // ranges that still cover that row. Right edges on this stack
@@ -569,10 +639,7 @@ pub(super) fn place(lines: &Lines, bodies: Vec<Body>) -> Scene {
         plans.push(plan);
     }
     let mut previous: Option<(usize, usize, bool)> = None;
-    for (line, row) in rows.iter_mut().enumerate().skip(1) {
-        if lines.number(line) == 0 {
-            continue;
-        }
+    for row in rows.iter_mut().skip(1) {
         // Centre the text among its marks. The gap between the nearest
         // tracks must exceed the difference in half-heights or a mark
         // can lie closer to the neighbouring line. Reserve half a pitch

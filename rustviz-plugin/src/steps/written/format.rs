@@ -206,6 +206,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let ty = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(e),
             e.span,
@@ -231,6 +232,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let definition = self.cx.def_path_str(inv.definition);
         Ok(Expr {
             site,
+            ungrouped: site,
             ty,
             form: Form::Format {
                 path: tokens.path,

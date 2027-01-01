@@ -15,6 +15,11 @@ pub(super) type Ways = u64;
 
 pub(super) struct Branches {
     pub root: Trail,
+    // A change can wait on one visit and already be settled on
+    // another. Each pair of dates keeps its own set of visits.
+    pub changing: Vec<BTreeMap<(usize, usize), Ways>>,
+    // First rows of names or literals in a particular alternative.
+    pub code: BTreeSet<(usize, Ways)>,
     pub gaps: BTreeMap<usize, Ways>,
     pub drops: BTreeMap<(Slot, Fact), Ways>,
     pub legs: BTreeMap<Ways, Word>,
@@ -255,12 +260,8 @@ impl States {
         }
     }
 
-    fn dates(&self, lines: &Lines) -> Vec<usize> {
-        let mut dates: Vec<_> = self
-            .losses
-            .values()
-            .map(|s| lines.number(s.first))
-            .collect();
+    fn dates(&self) -> Vec<usize> {
+        let mut dates: Vec<_> = self.losses.values().map(|s| s.first).collect();
         dates.dedup();
         dates
     }
@@ -270,7 +271,7 @@ impl States {
         word
     }
 
-    fn answer(&self, lines: &Lines, s: Slot, f: &Function, intervals: &mut [Interval]) {
+    fn answer(&self, s: Slot, f: &Function, intervals: &mut [Interval]) {
         // Crossing a choice can change the end of an open loan,
         // or leave an old reference unusable on just some arrivals.
         // In the latter case it is still initialized on every one.
@@ -318,7 +319,7 @@ impl States {
                     claim: Claim::MaybeBorrowed {
                         owner: owner.clone(),
                         holder: holders[0].clone(),
-                        moved: self.dates(lines).first().copied(),
+                        moved: self.dates().first().copied(),
                         mutable: f.bindings[s].mutable,
                     },
                 };
@@ -362,16 +363,10 @@ impl States {
                             pieces.push(site);
                         }
                     }
-                    // A written &mut and the activation of a reserved
-                    // borrow have distinct evidence but the same verb.
-                    let verb = match *cause {
-                        Change::Activation => Change::Borrow,
-                        other => other,
-                    };
-                    if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| *k == verb) {
+                    if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| k == cause) {
                         dates.push(*line);
                     } else {
-                        losses.push((verb, vec![*line]));
+                        losses.push((*cause, vec![*line]));
                     }
                 } else {
                     available = true;
@@ -402,7 +397,7 @@ impl States {
         let claim = if !self.losses.is_empty() {
             Claim::Unavailable {
                 name,
-                lines: self.dates(lines),
+                lines: self.dates(),
                 mutable: b.mutable,
                 possible: self.full,
                 empty: self.empty,
@@ -630,6 +625,7 @@ impl Plan {
 #[derive(Default)]
 struct Fold {
     plan: Plan,
+    code: BTreeSet<(usize, Ways)>,
     // Paths on which the column has held a value at least once.
     supplied: BTreeMap<Slot, Ways>,
     gaps: BTreeMap<(Slot, usize), (Vec<Interval>, States)>,
@@ -673,6 +669,31 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
 }
 
 impl Fold {
+    // Punctuation alone leaves a settled connection alone, as
+    // does a closing brace followed only by "else" and a brace.
+    fn body_rows(&mut self, file: &File, arm: &history::Arm, ways: Ways) {
+        use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+        let pattern = match arm.label {
+            Label::Case { pattern, .. } => Some(pattern),
+            _ => None,
+        };
+        for site in pattern.into_iter().chain(arm.body) {
+            let mut row = site.first;
+            let mut at = site.start;
+            for token in tokenize(file.snippet(site), FrontmatterAllowed::No) {
+                let end = at + token.len as usize;
+                let word = &file.text[at..end];
+                if matches!(token.kind, K::Ident | K::RawIdent | K::Literal { .. })
+                    && word != "else"
+                {
+                    self.code.insert((row, ways));
+                }
+                row += word.matches('\n').count();
+                at = end;
+            }
+        }
+    }
+
     fn intervals(&mut self, h: &History, bit: Ways, columns: Vec<Vec<Interval>>) {
         for (slot, intervals) in columns.into_iter().enumerate() {
             for i in intervals {
@@ -736,7 +757,7 @@ impl Fold {
         Some(Stage::Return { stem, tips })
     }
 
-    fn common(&mut self, visits: &mut [&mut Visit<'_>], lines: &Lines, ways: Ways) -> Moment {
+    fn common(&mut self, visits: &mut [&mut Visit<'_>], ways: Ways) -> Moment {
         let mut points = visits
             .iter_mut()
             .map(|v| {
@@ -819,10 +840,10 @@ impl Fold {
                 } else if states.losses.is_empty() {
                     Exit::Plain
                 } else if !states.empty && !states.full && states.losses.len() == 1 {
-                    Exit::Moved(states.dates(lines)[0])
+                    Exit::Moved(states.dates()[0])
                 } else {
                     Exit::Departed {
-                        lines: states.dates(lines),
+                        lines: states.dates(),
                         possible: states.full || states.empty,
                     }
                 };
@@ -835,13 +856,7 @@ impl Fold {
         first
     }
 
-    fn trail(
-        &mut self,
-        visits: &mut [&mut Visit<'_>],
-        f: &Function,
-        lines: &Lines,
-        file: &File,
-    ) -> Trail {
+    fn trail(&mut self, visits: &mut [&mut Visit<'_>], f: &Function, file: &File) -> Trail {
         let ways = visits.iter().fold(0, |n, v| n | v.bit);
         let mut out = Trail {
             ways,
@@ -863,7 +878,7 @@ impl Fold {
                         out.stages.push(ret);
                         continue;
                     }
-                    let m = self.common(visits, lines, ways);
+                    let m = self.common(visits, ways);
                     for d in &m.dots {
                         out.widths.entry(d.slot).or_insert(1);
                         for w in &d.words {
@@ -912,7 +927,8 @@ impl Fold {
                     let mut arms = vec![];
                     let mut split = BTreeSet::new();
                     for (i, group) in branches.iter_mut().enumerate() {
-                        let arm = self.trail(group, f, lines, file);
+                        let arm = self.trail(group, f, file);
+                        self.body_rows(file, &fork.arms[i], arm.ways);
                         let (claim, token) = entrance(file, &fork, i);
                         self.legs.insert(
                             arm.ways,
@@ -955,13 +971,13 @@ impl Fold {
 
 pub(super) fn describe(
     file: &File,
-    lines: &Lines,
     owner: u32,
     heading: Site,
     f: &Function,
     paths: &Paths<History>,
 ) -> Body {
-    let mut common = None;
+    let mut common: Option<Body> = None;
+    let mut request = None;
     let mut tokens = BTreeMap::new();
     let mut calls = BTreeMap::new();
     let mut fold = Fold {
@@ -969,10 +985,22 @@ pub(super) fn describe(
         ..Fold::default()
     };
     let mut visits = vec![];
+    let mut changing = vec![BTreeMap::new(); f.bindings.len()];
     for (i, path) in paths.iter().enumerate() {
         let bit = 1 << i;
         let h = &path.value;
-        let mut b = describe::body(file, lines, owner, heading, f, h, &fold.plan);
+        let mut b = describe::body(file, owner, heading, f, h, &fold.plan);
+        if common.is_none() {
+            request = project::Request::new(file, f, &b);
+        }
+        if let Some(q) = &mut request {
+            q.observe(h, &b);
+        }
+        for (calendar, col) in changing.iter_mut().zip(&b.columns) {
+            for &dates in &col.unsettled {
+                *calendar.entry(dates).or_insert(0) |= bit;
+            }
+        }
         for (site, p) in b.tokens.drain(..) {
             tokens.insert((site.start, site.end), (site, port(h, p)));
         }
@@ -994,22 +1022,27 @@ pub(super) fn describe(
         common.get_or_insert(b);
     }
     let mut b = common.unwrap();
-    let mut root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, lines, file);
+    let mut root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, file);
     root.control(&fold.plan, b.columns.len(), false);
     debug_assert!(visits.iter().all(|v| v.steps.is_empty()));
     b.tokens = tokens.into_values().collect();
     b.calls = calls;
     b.intervals.resize_with(b.columns.len(), Vec::new);
     for ((slot, _), (mut intervals, states)) in fold.gaps {
-        states.answer(lines, slot, f, &mut intervals);
+        states.answer(slot, f, &mut intervals);
         b.intervals[slot].push(intervals.swap_remove(0));
     }
     b.branches = Some(Branches {
         root,
+        changing,
+        code: fold.code,
         drops: fold.drops,
         gaps: fold.gap_paths,
         legs: fold.legs,
         lost: fold.lost,
     });
+    if let Some(request) = request {
+        request.apply(&mut b);
+    }
     b
 }

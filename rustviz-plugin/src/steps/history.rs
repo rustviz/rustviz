@@ -29,6 +29,9 @@ pub(super) struct History {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Fork {
     pub extent: Site,
+    /// Last row of the choice itself. An assignment from its
+    /// result can wait for enclosing parentheses after this row.
+    pub join: usize,
     pub test: Site,
     pub arms: Vec<Arm>,
 }

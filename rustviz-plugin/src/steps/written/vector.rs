@@ -20,6 +20,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let ty = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty(e),
             inv.span,
@@ -29,6 +30,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         *self.transfers.entry(site.last).or_default() += 1;
         Ok(Expr {
             site,
+            ungrouped: site,
             ty,
             form: Form::Build {
                 shape: Shape {

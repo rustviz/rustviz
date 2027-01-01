@@ -375,8 +375,8 @@ pub(super) fn read<'tcx>(
                         Step::Compute {
                             source: if g.checked_pair { point } else { last_point },
                             operator: g.operator,
-                            kind: lowered::classify(tcx, g.input, at)?,
-                            result: lowered::classify(tcx, g.result, at)?,
+                            kind: lowered::scalar(tcx, g.input).ok_or(invalid)?,
+                            result: lowered::scalar(tcx, g.result).ok_or(invalid)?,
                         },
                     );
                     d.path = &d.path[g.len..];

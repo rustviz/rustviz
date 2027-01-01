@@ -139,7 +139,10 @@ issuing indices per carrier. Propagate issuing indices through the
 strongly connected components of the full outlives graph. Require set
 equality at each carrier and no local loan reaching a universal
 region. The product of issue count and component count is limited
-to 1,200,000 before this propagation. Separately, reconstruct
+to 1,200,000 before this propagation. The [size reader](../src/steps/audit/listing/cost.rs)
+reconstructs this dimension from the compiler's borrow table and
+graph along with the other limits of [publication](15-checks.md).
+Separately, reconstruct
 definitions and all actual uses, including inspections, scratch and
 [formatting](12-formatting.md). At each instruction the union of
 the sequences for live carriers and the private formatting demands
@@ -214,6 +217,16 @@ A later shared loan of that very installation starts a fresh search.
 This is a counterfactual use of a pointer still in storage. It
 does not require its original loan to have survived the conflict.
 
+The written walk predicts the obstruction from these cases.
+[Replay](29-conflicts.md) fixes a borrow index from the actual
+supplier and asks which instruction first invalidates it, using
+rustc's input relation even beyond the current last use. At a
+reservation against a shared borrow it must find a later activation
+in that relation. It can then pass the reservation and continue
+at the next point. The explanation has to fit the first remaining
+point. Thus forgetting a kind of use in both walks cannot let
+replay silently choose a later one.
+
 ## D1 · Why do the readers agree?
 
 Induct on evaluation including the operand prefix of each call.
@@ -231,6 +244,13 @@ before result delivery. Both belong to the same compiler edge. This
 allows a unit tail to deliver at its closing brace while the loan
 ended at the call. The initialization argument supplies unchanged
 slot receipts across completion.
+
+In [these unit tails](16/unit_tails.rs) the type and the enclosing
+block determine the wait. In `argument` the borrow ends on line 13
+when `push` completes. The block supplies the unit to `done` on
+line 14. A method and a free call have the same rule. In `result`
+the semicolon discards the unit within the block. Its implicit
+unit is likewise delivered when the block ends.
 
 For silent calculation inputs the source counts completed mutating
 calls as changes of the direct owner. Replay instead walks back from
@@ -256,13 +276,19 @@ from the start. The private reservation of `*a` has no column or
 second public arrow. It changes no permission of a named place.
 The earlier [immutable grouping rule](11-calls.md) still applies.
 
-At breaks a double line still permits shared access. Short dashes
-on a borrowed owner exclude a read. Name the holder and the last
-end among the distinct live issues. Keep all the contributing
+On an [answered interval](delivery-proof.md) a double line permits
+shared access. Short dashes on a borrowed owner exclude a read.
+Consider the three dots for values on line 4 of
+[reservations](16/reservations.rs). The two double joins between
+them are faded. Neither is an insertion answer. Name the holder
+and the last end among the distinct live issues. Keep all the contributing
 argument links even when naming one call once. A hidden declaration
-keeps its own identity. The end date concerns the stated reason,
-not a promise of a later permission. A pointer's heading and hover
-separate the binding from its referent. A first loss refers to the
+keeps its own identity. An end date concerns that particular reason.
+A restriction from a different loan can survive. A pointer's heading
+has no program point. It can say that an immutable binding cannot
+be reassigned and explain what `mut` in `&mut` means. Only the
+answer at a specific gap grants a read or write there. A first loss
+refers to the
 immediate address or the activating call, together with its original
 issue. A call that only borrows an owner has no installation or
 destruction mark on it.
@@ -279,7 +305,41 @@ dashes on a call shaft. A separated end gets a fresh track when it
 would collide. Counting only a return date, or only an arrow style,
 would lose the connection to a particular loan.
 
+The [excerpt rule](15-excerpts.md) includes this whole set of
+incidences. A reborrow through a parameter touches its column, which
+must remain. A direct mutable argument touches both the owner and
+the call. If an earlier holder has lost permission, its reason names
+this issue or activation, joining its column to the same group.
+These incidences persist even when a later action removes every
+gap naming that holder. Contract and drawing retain the original
+order of issues, activations and ends.
+
 [Tests](exclusive.rs) probe the edits with rustc on the unchanged
 suffix. Separate tests remove a private issue, shift the reborrow
 edge, alter both result inventories or change the delivered dashes
 and dates. These are finite challenges to the argument.
+
+### Before a call has finished
+
+Extend the [argument about settled lines](delivery-proof.md).
+Consider the whole binding, even when it holds a reference. An
+immediate mutable address removes both kinds of access at its
+operand. A reservation removes only exclusive access there. Each
+input is evaluated before the next. No admissible access or
+insertion comes between activation at the call terminator and
+return on the single normal path. The end of the reservation and
+the loss of any older shared reference across activation can
+therefore have one date. It is the closing parenthesis of the
+[argument list](11-calls.md), even inside grouping. The delivery
+of a unit result can have a later date.
+
+In [reserved](16/last_input.rs) try `&old` and `&mut pages`
+while supplying the number, then again just inside the outer `)`.
+First only `&old` works. Then only `&mut pages` works. In
+`immediate` even `&book` fails while supplying the number.
+In `through` the reservation is on `*r`. It permits `&r` but
+blocks `&mut r`. In `at_brace` the borrow and the activation
+are already past above line 36, before the unit reaches `delivered`.
+The old exception for a loan ending at inspection or a write
+still concerns shared loans here. All new mutable addresses
+supply a call.

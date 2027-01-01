@@ -332,7 +332,7 @@ outside the lesson.
 include passing `&mut s` and calling `s.push_str("!")`. In
 [reservations](rustviz-plugin/steps/16/reservations.rs), look for
 the read of a vector between reserving it for `push` and writing
-through that borrow.
+through that borrow. A thick dashed arrow shows a mutable borrow.
 
 The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.
@@ -421,13 +421,22 @@ way through that dot. Point to a leg to follow it across the columns.
 Tap to keep the choice, tap again to release it or press Escape to clear.
 A hollow triangle gets a ring if all the selected ways reach the dot
 and drop there. The permissions below the join stay the same.
+A line on an arm answers for a new statement in that arm.
+Beside the other arm’s code the connection goes pale. At
+[the closing brace](rustviz-plugin/steps/35/ink_on_arms.rs)
+follow the side of the block where you want to add a statement.
+For a call and a choice ending on different lines, see
+[which parenthesis closes what](rustviz-plugin/steps/35-with-16.md).
 In [messages](rustviz-plugin/steps/22/messages.rs), follow the result
 of `start` into a variable borrowed by `exclaim` in the caller.
 
 Functions using projections, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
-file can still be drawn. A `// rustviz: skip` on a binding or a function
-silently omits that function's whole timeline.
+file can still be drawn. A `// rustviz: skip` on a function leaves out its
+drawing. On a `let` it requests omission of that variable. All
+variables needed for a surviving explanation stay. `// rustviz: hide`
+means the same thing as `// rustviz: skip`. Both keep all the code.
+See the [author rules](rustviz-plugin/steps/15-excerpts.md).
 
 See the [full list of known
 limitations](https://github.com/rustviz/rustviz/issues?q=is%3Aissue+is%3Aopen+label%3Alimitation)
@@ -441,9 +450,9 @@ with the snippet.
 
 ## Security
 
-The playground compiles untrusted Rust source. Snippets are compiled as a
-dependency-free library crate, so they can't run code at compile time
-without a rustc bug, but rustc is a large attack surface: every request runs
+The playground compiles untrusted Rust source. It checks a fresh
+dependency-free package, as a program for an entry point and otherwise
+as a library. It never runs the submitted program. Every request runs
 in a per-request sandbox (Cloud Run's `sandbox do` in production, a locked-
 down container locally). The full threat model and operator
 checklist are in [`playground/SECURITY.md`](playground/SECURITY.md). Report findings to

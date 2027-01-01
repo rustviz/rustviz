@@ -1121,9 +1121,8 @@ impl<'tcx> Walk<'_, 'tcx> {
 
 #[test]
 fn each_loan_needs_its_own_compiler_evidence() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("10/copies", |tcx, file| {
         for name in ["separate", "layers"] {
             let def = tcx
                 .hir_body_owners()
@@ -1138,7 +1137,7 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 prove(&m, &input, &mut h)
             };
             attempt(|_| {}).unwrap();
-            let edits: [fn(&mut PoloniusInput); 5] = [
+            let changes: [fn(&mut PoloniusInput); 5] = [
                 |raw| {
                     raw.loan_issued_at.pop().unwrap();
                 },
@@ -1147,10 +1146,10 @@ fn each_loan_needs_its_own_compiler_evidence() {
                 |raw| raw.var_defined_at.clear(),
                 |raw| raw.subset_base.clear(),
             ];
-            for (i, change) in edits.into_iter().enumerate() {
+            for (i, change) in changes.into_iter().enumerate() {
                 assert!(
                     matches!(attempt(change), Err(Error::Loan { .. })),
-                    "{name} edit {i}"
+                    "{name}, altered fact {i}"
                 );
             }
         }
@@ -1159,9 +1158,8 @@ fn each_loan_needs_its_own_compiler_evidence() {
 
 #[test]
 fn one_carrier_cannot_stand_in_for_both_call_operands() {
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
-    with_compiler("11/holders", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("11/holders", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "repeated")

@@ -1,0 +1,286 @@
+//! A producer and its consumer can agree on a truncated source
+//! expression. Recover written inputs by their HIR occurrences,
+//! including the fields for which no separate mark is needed.
+use super::*;
+use crate::steps::history::{Action, Constructor, Field};
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    ExprKind as E,
+};
+use rustc_middle::ty;
+
+#[derive(Default)]
+struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
+
+impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
+    fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        if e.span.from_expansion() {
+            // The invocation can end a loan. Its generated calls
+            // have separate compiler witnesses.
+            self.0.push(e);
+            return;
+        }
+        if matches!(
+            e.kind,
+            E::If(..)
+                | E::Match(..)
+                | E::Struct(..)
+                | E::Call(..)
+                | E::MethodCall(..)
+                | E::Tup(..)
+                | E::Path(..)
+                | E::Binary(..)
+                | E::AssignOp(..)
+                | E::Unary(hir::UnOp::Neg, _)
+        ) {
+            self.0.push(e);
+        }
+        intravisit::walk_expr(self, e);
+    }
+}
+
+pub(super) fn inspect(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    record: &Record,
+    locate: impl Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let Some(Ok(proof)) = &record.proof else {
+        return Ok(());
+    };
+    let types = tcx.typeck(record.def);
+    let mut syntax = Expressions::default();
+    syntax.visit_body(tcx.hir_body_owned_by(record.def));
+    for path in proof.iter() {
+        let h = &path.value.observed;
+        ensure!(
+            path.via.len() == h.turns.len()
+                && path.via.iter().zip(&h.turns).all(|(key, t)| {
+                    key.test == t.fork.test && key.arity == t.fork.arms.len() && key.arm == t.arm
+                }),
+            "different control word"
+        );
+        visit(file, types, &syntax, h, &locate)?;
+    }
+    Ok(())
+}
+
+// A choice may have a closing parenthesis on a later line than
+// its closing brace. Check the complete occurrence before checking
+// any dates within it. An implicit else has no body at all.
+fn choice<'tcx>(
+    e: &hir::Expr<'tcx>,
+    types: &ty::TypeckResults<'tcx>,
+    t: &history::Turn,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<Option<Site>> {
+    let fork = &t.fork;
+    ensure!(t.arm < fork.arms.len(), "unknown alternative");
+    let body = |index: usize, written: &hir::Expr<'_>| -> Result<()> {
+        let range = locate(written.span).context("missing arm body")?;
+        ensure!(fork.arms[index].body == Some(range), "incomplete arm body");
+        Ok(())
+    };
+    let (test, selected) = match e.kind {
+        E::If(condition, yes, no) => {
+            ensure!(fork.arms.len() == 2, "wrong if arity");
+            body(0, yes)?;
+            if let Some(other) = no {
+                body(1, other)?;
+            } else {
+                ensure!(fork.arms[1].body.is_none(), "no implicit skip");
+            }
+            let input = if let E::Let(l) = condition.kind {
+                l.init
+            } else {
+                condition
+            };
+            (input, if t.arm == 0 { Some(yes) } else { no })
+        }
+        E::Match(subject, arms, hir::MatchSource::Normal) => {
+            ensure!(fork.arms.len() == arms.len(), "wrong match arity");
+            for (i, arm) in arms.iter().enumerate() {
+                body(i, arm.body)?;
+            }
+            (subject, Some(arms[t.arm].body))
+        }
+        _ => bail!("no written choice"),
+    };
+    ensure!(locate(test.span) == Some(fork.test), "incomplete test");
+    if types.expr_ty(e).is_unit() {
+        return Ok(None);
+    }
+    // Only the innermost choice on a tail chain owns a receipt.
+    // A call taking a chosen argument ends such a chain. Its
+    // argument and its own result must each have a supplier.
+    let mut source = selected.context("no result on a skip")?;
+    while let E::Block(block, _) = source.kind {
+        source = block.expr.context("no tail in result position")?;
+    }
+    if matches!(source.kind, E::If(..) | E::Match(..)) {
+        Ok(None)
+    } else {
+        Ok(Some(
+            locate(source.span).context("missing result expression")?,
+        ))
+    }
+}
+
+fn visit<'tcx>(
+    file: &File,
+    types: &ty::TypeckResults<'tcx>,
+    syntax: &Expressions<'tcx>,
+    h: &History,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let mut choices = BTreeMap::new();
+    for t in &h.turns {
+        ensure!(
+            choices.insert(t.fork.extent.start, t).is_none(),
+            "two visits to a test"
+        );
+    }
+    let mut suppliers = BTreeMap::new();
+    let mut wanted = BTreeMap::new();
+    let mut returns = BTreeMap::new();
+    for event in &h.events {
+        if let Some(s) = event.arm_value {
+            ensure!(
+                suppliers.insert(s.start, s).is_none(),
+                "two receipts for one arm value"
+            );
+        }
+        let span = match &event.action {
+            Action::Build { shape, site, .. } if shape.constructor != Constructor::EmptyVector => {
+                *site
+            }
+            Action::Compute { site, .. } => *site,
+            Action::Complete { call } => {
+                let call = h.events.get(*call).context("missing call")?;
+                let Action::Call { path, .. } = call.action else {
+                    bail!("completion without a call")
+                };
+                ensure!(
+                    returns.insert(path.start, (path, event.row)).is_none(),
+                    "two returns from one call"
+                );
+                continue;
+            }
+            _ => continue,
+        };
+        ensure!(
+            wanted
+                .insert((span.start, span.end), (span, &event.action))
+                .is_none(),
+            "two producers at one expression"
+        );
+    }
+    if wanted.is_empty() && returns.is_empty() && choices.is_empty() && suppliers.is_empty() {
+        return Ok(());
+    }
+    for &e in &syntax.0 {
+        let Some(at) = locate(e.span.source_callsite()) else {
+            continue;
+        };
+        // Find the name in the callee, independently of the grouping
+        // recorded for this expression and its list of arguments.
+        let callee = match e.kind {
+            _ if e.span.from_expansion() => Some(at),
+            E::Call(f, _) => locate(f.span),
+            E::MethodCall(s, ..) => locate(s.ident.span),
+            _ => None,
+        };
+        if let Some(head) = callee {
+            if let Some((_, &(path, row))) = returns.range(head.start..head.end).next() {
+                ensure!(
+                    path.end <= head.end && end_row(file, at, path.start)? == row,
+                    "wrong call completion"
+                );
+                returns.remove(&path.start);
+            }
+        }
+        if e.span.from_expansion() {
+            continue;
+        }
+        if matches!(e.kind, E::If(..) | E::Match(..)) {
+            if let Some(t) = choices.remove(&at.start) {
+                ensure!(at == t.fork.extent, "incomplete choice");
+                if let Some(s) = choice(e, types, t, locate)? {
+                    ensure!(
+                        suppliers.remove(&s.start) == Some(s),
+                        "incomplete arm value"
+                    );
+                }
+            }
+        }
+        let Some((claimed, action)) = wanted.remove(&(at.start, at.end)) else {
+            continue;
+        };
+        ensure!(at == claimed, "expression rows");
+        let Action::Build { fields, .. } = action else {
+            ensure!(
+                matches!(
+                    e.kind,
+                    E::Binary(..) | E::AssignOp(..) | E::Unary(hir::UnOp::Neg, _)
+                ),
+                "calculation without an operator"
+            );
+            continue;
+        };
+        let input = |arg: &hir::Expr<'_>, field: &Field| -> Result<()> {
+            ensure!(
+                locate(arg.span.source_callsite()) == Some(field.expression),
+                "incomplete field expression"
+            );
+            Ok(())
+        };
+        match e.kind {
+            E::Struct(q, written, hir::StructTailExpr::None) => {
+                let ty::Adt(def, _) = *types.expr_ty(e).kind() else {
+                    bail!("not a record")
+                };
+                let variant = def.variant_of_res(types.qpath_res(q, e.hir_id));
+                ensure!(
+                    fields.len() == variant.fields.len() && written.len() == fields.len(),
+                    "wrong field count"
+                );
+                for (arg, item) in written.iter().zip(fields) {
+                    let given = &item.field;
+                    let position = types.field_index(arg.hir_id);
+                    let declared = variant.fields.get(position).context("unknown field")?;
+                    // The compiler resolves the name in NFC. The mark
+                    // retains the spelling at the use, including r#.
+                    let label = locate(arg.ident.span).context("field outside source")?;
+                    let word = fragment(file, label).context("missing field spelling")?;
+                    ensure!(
+                        declared.name == arg.ident.name
+                            && given.index == position.index()
+                            && given.label == Some(label)
+                            && given.name.as_deref() == Some(word),
+                        "wrong field name or position"
+                    );
+                    input(arg.expr, given)?;
+                }
+            }
+            E::Tup(args) | E::Call(_, args) => {
+                ensure!(args.len() == fields.len(), "wrong positional count");
+                for (i, (arg, item)) in args.iter().zip(fields).enumerate() {
+                    let field = &item.field;
+                    ensure!(
+                        field.index == i && field.label.is_none() && field.name.is_none(),
+                        "wrong positional field"
+                    );
+                    input(arg, field)?;
+                }
+            }
+            E::Path(_) if fields.is_empty() => (),
+            _ => bail!("missing constructor"),
+        }
+    }
+    ensure!(choices.is_empty(), "missing choice");
+    ensure!(suppliers.is_empty(), "extra arm value");
+    ensure!(returns.is_empty(), "missing returning call");
+    ensure!(wanted.is_empty(), "missing full expression");
+    Ok(())
+}

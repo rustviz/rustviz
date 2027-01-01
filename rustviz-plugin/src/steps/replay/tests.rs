@@ -127,8 +127,7 @@ fn the_whole_history_is_compared_including_negative_answers() {
 #[test]
 fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
     use crate::steps::{values, written};
-    crate::steps::compiler_test::with_compiler("3/replace", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("3/replace", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "fresh")
@@ -172,8 +171,7 @@ fn a_real_check_needs_the_proposal_and_the_elaborated_drop_order() {
 
 #[test]
 fn the_instructions_alone_find_the_intervening_write() {
-    crate::steps::compiler_test::with_compiler("9/contributions", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("9/contributions", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "earlier")
@@ -190,8 +188,7 @@ fn the_instructions_alone_find_the_intervening_write() {
 
 #[test]
 fn the_instructions_follow_silent_reads_through_scalar_calls() {
-    crate::steps::compiler_test::with_compiler("9/checks/waiting", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("9/checks/waiting", |tcx, file| {
         // Enter x, read x, add, optionally call id, write 5, call g.
         // Stopping at id in e would miss the write in g's second argument.
         for (name, stop) in [("c", 4), ("e", 5)] {
@@ -215,8 +212,7 @@ fn the_instructions_follow_silent_reads_through_scalar_calls() {
 #[test]
 fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("10/copies", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("10/copies", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "separate")
@@ -255,8 +251,7 @@ fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
 #[test]
 fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("12/borrowed", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("12/borrowed", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "copies")
@@ -292,8 +287,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
 #[test]
 fn first_conflict_is_the_destruction_even_when_the_write_is_on_the_same_line() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("13/shelves", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("13/shelves", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "refill")
@@ -346,8 +340,7 @@ fn operands<'a, 'tcx>(body: &'a mut Body<'tcx>) -> &'a mut [Operand<'tcx>] {
 #[test]
 fn a_field_keeps_its_saved_operand() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("14/fields", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("14/fields", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "refill")
@@ -393,8 +386,7 @@ fn a_field_keeps_its_saved_operand() {
 #[test]
 fn even_an_immediate_has_an_origin_a_value_and_a_date() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("14/ingredients", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("14/ingredients", |tcx, file| {
         for name in ["calculate", "divide"] {
             let def = tcx
                 .hir_body_owners()
@@ -445,8 +437,7 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
 #[test]
 fn the_instruction_reader_receives_neither_the_access_nor_the_private_chain() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("16/reservations", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("16/reservations", |tcx, file| {
         for name in ["immediate", "through"] {
             let def = tcx
                 .hir_body_owners()
@@ -509,8 +500,7 @@ fn the_instruction_reader_receives_neither_the_access_nor_the_private_chain() {
 
 #[test]
 fn the_consumer_cannot_reach_past_an_opaque_write() {
-    crate::steps::compiler_test::with_compiler("16/contents", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("16/contents", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "before")
@@ -527,8 +517,7 @@ fn the_consumer_cannot_reach_past_an_opaque_write() {
 #[test]
 fn a_macro_statement_cannot_end_at_the_invocation() {
     use crate::steps::{values, written};
-    crate::steps::compiler_test::with_compiler("15/boundaries", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    crate::steps::compiler_test::with_compiler("15/boundaries", |tcx, file| {
         // In one() the semicolon changes no insertion or event.
         // In first() a truncation would add a spurious insertion.
         for name in ["one", "first"] {
@@ -557,8 +546,7 @@ fn a_macro_statement_cannot_end_at_the_invocation() {
 #[test]
 fn neither_a_proposed_arm_nor_a_predecessor_privilege_guides_the_replay() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("21/successive", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("21/successive", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "again")
@@ -620,8 +608,7 @@ fn neither_a_proposed_arm_nor_a_predecessor_privilege_guides_the_replay() {
 #[test]
 fn each_pattern_and_each_tag_read_are_recovered_from_instructions() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("22/order_of_arms", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("22/order_of_arms", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "choose")
@@ -660,8 +647,7 @@ fn each_pattern_and_each_tag_read_are_recovered_from_instructions() {
 #[test]
 fn two_results_on_the_same_line_have_distinct_suppliers() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("23/which_number", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("23/which_number", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "constant")
@@ -697,8 +683,7 @@ fn two_results_on_the_same_line_have_distinct_suppliers() {
 #[test]
 fn the_tested_literal_controls_which_edge_is_the_candidate() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("24/if_bits", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("24/if_bits", |tcx, file| {
         for (name, expected) in [("same_line", 0), ("literal", 1)] {
             let def = tcx
                 .hir_body_owners()
@@ -726,8 +711,7 @@ fn the_tested_literal_controls_which_edge_is_the_candidate() {
 #[test]
 fn only_the_actual_waiting_operand_can_hold_the_owner() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("25/wait_in_arm", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("25/wait_in_arm", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "waiting")
@@ -770,8 +754,7 @@ fn only_the_actual_waiting_operand_can_hold_the_owner() {
 #[test]
 fn an_entrance_has_a_demand_on_another_visit_and_no_final_read_here() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("26/on_skip", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("26/on_skip", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "lesson")
@@ -838,8 +821,7 @@ fn the_end_can_be_on_either_side_of_a_candidate() {
             &[("where_to", 0, true), ("where_to", 1, true)][..],
         ),
     ] {
-        with_compiler(file, |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(file, |tcx, file| {
             for &(name, leg, candidate) in names {
                 let def = tcx
                     .hir_body_owners()
@@ -887,8 +869,7 @@ fn the_end_can_be_on_either_side_of_a_candidate() {
 #[test]
 fn an_address_can_have_two_departing_names_on_one_way() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("27/pair_of_names", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("27/pair_of_names", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "one")
@@ -914,8 +895,7 @@ fn an_address_can_have_two_departing_names_on_one_way() {
 #[test]
 fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("28/either_owner", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("28/either_owner", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "either")
@@ -955,8 +935,7 @@ fn a_join_needs_both_ancestors_and_the_right_one_on_each_way() {
 #[test]
 fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("28/at_match", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("28/at_match", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "annotated")
@@ -998,8 +977,7 @@ fn a_common_coercion_preserves_the_supplier_and_the_actual_join() {
 #[test]
 fn a_common_assignment_must_consume_the_value_saved_in_its_own_arm() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("29/close_a_local", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("29/close_a_local", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "close")
@@ -1055,8 +1033,7 @@ fn a_common_assignment_must_consume_the_value_saved_in_its_own_arm() {
 #[test]
 fn a_pair_with_equal_literals_still_consumes_two_distinct_choices() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("30/one_row_arguments", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("30/one_row_arguments", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "equal")
@@ -1091,8 +1068,7 @@ fn a_pair_with_equal_literals_still_consumes_two_distinct_choices() {
 #[test]
 fn the_compiler_reader_checks_the_move_and_the_position_of_each_argument() {
     use crate::steps::compiler_test::with_compiler;
-    with_compiler("30/one_row_arguments", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("30/one_row_arguments", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "equal")
@@ -1144,8 +1120,7 @@ fn the_compiler_reader_checks_the_move_and_the_position_of_each_argument() {
 #[test]
 fn the_common_chain_still_needs_its_last_move_and_its_named_destination() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("31/common_address", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("31/common_address", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "give")
@@ -1205,8 +1180,7 @@ fn the_scrutinee_and_its_own_end_are_identified_by_the_compiler() {
         ("32/one_ending", "second"),
         ("32/two_temporaries", "within"),
     ] {
-        with_compiler(page, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler(page, move |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)
@@ -1262,8 +1236,7 @@ fn the_scrutinee_and_its_own_end_are_identified_by_the_compiler() {
 #[test]
 fn the_instruction_supplies_the_actual_mention_even_without_a_value() {
     use crate::steps::{compiler_test::with_compiler, values, written};
-    with_compiler("33/already_gone", |tcx| {
-        let file = File::select(tcx, None).unwrap();
+    with_compiler("33/already_gone", |tcx, file| {
         let def = tcx
             .hir_body_owners()
             .find(|&d| tcx.def_path_str(d) == "sometimes")

@@ -77,7 +77,7 @@ pub(super) fn pair(body: &Scope, slots: &[Binding]) -> bool {
     if inputs.len() != HOLDER
         || r.ty != Kind::Shared(Ground::String)
         || r.mutable
-        || body.ends_in_return()
+        || body.return_end().is_some()
     {
         return false;
     }

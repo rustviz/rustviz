@@ -1,5 +1,6 @@
 //! Compile a single selected source and publish a verified page.
 #![feature(rustc_private)]
+#![cfg_attr(windows, feature(windows_by_handle))]
 // Stable iteration order is part of the output contract (#211).
 #![deny(clippy::disallowed_methods, clippy::iter_over_hash_type)]
 extern crate rustc_abi;
@@ -9,6 +10,7 @@ extern crate rustc_driver;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_lexer;
+extern crate rustc_lint;
 extern crate rustc_middle;
 extern crate rustc_mir_dataflow;
 extern crate rustc_mir_transform;
@@ -17,7 +19,6 @@ extern crate rustc_span;
 
 use clap::Parser;
 use rustc_plugin::{CrateFilter, RustcPlugin, RustcPluginArgs, Utf8Path};
-use rustc_utils::mir::borrowck_facts;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, env};
 
@@ -41,6 +42,15 @@ pub struct RVPluginArgs {
     #[arg(long, value_enum, conflicts_with = "write_to_cwd")]
     #[serde(default)]
     lesson: Option<steps::Trace>,
+    /// Select the target of a standalone example. Cargo projects
+    /// continue to use their actual library and binary targets.
+    #[arg(long, hide = true, conflicts_with = "file")]
+    #[serde(default)]
+    snippet: bool,
+    /// Maximum length of one complete reply, including the final LF.
+    #[arg(long, hide = true, conflicts_with = "write_to_cwd")]
+    #[serde(default)]
+    page_bytes: Option<usize>,
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stage: Option<std::path::PathBuf>,
@@ -78,24 +88,72 @@ impl RustcPlugin for RVPlugin<'_> {
         mut compiler_args: Vec<String>,
         args: Self::Args,
     ) -> rustc_interface::interface::Result<()> {
-        compiler_args.extend(
-            "-Z identify-regions -Z mir-opt-level=0 -Z track-diagnostics=yes -Z maximal-hir-to-mir-coverage --allow warnings".split_whitespace().map(str::to_owned)
-        );
-        rustc_driver::run_compiler(&compiler_args, &mut RVCallbacks { args });
+        compiler_args
+            .extend(["-Zmir-opt-level=0", "-Zmaximal-hir-to-mir-coverage"].map(str::to_owned));
+        let mut callbacks = RVCallbacks {
+            args,
+            library: false,
+            reads: Default::default(),
+        };
+        rustc_driver::run_compiler(&compiler_args, &mut callbacks);
+        if callbacks.library {
+            rustc_driver::run_compiler(&compiler_args, &mut callbacks);
+        }
         Ok(())
     }
 }
 
 struct RVCallbacks {
     args: RVPluginArgs,
+    library: bool,
+    reads: steps::inputs::Reads,
 }
 
 impl rustc_driver::Callbacks for RVCallbacks {
     fn config(&mut self, config: &mut rustc_interface::Config) {
-        config.override_queries = Some(borrowck_facts::override_queries);
+        if self.args.snippet {
+            use rustc_session::config::CrateType;
+            // The generated package has one metadata-only target.
+            // Resolution only looks up main for an executable.
+            config.opts.crate_types = vec![if self.library {
+                CrateType::Rlib
+            } else {
+                CrateType::Executable
+            }];
+            config.opts.incremental = None;
+        }
+        self.reads = steps::inputs::Reads::observe(config);
+        config.override_queries = Some(steps::facts::override_queries);
         if self.args.stage.is_some() {
             steps::selection::track(config);
         }
+    }
+
+    fn after_expansion<'tcx>(
+        &mut self,
+        _compiler: &rustc_interface::interface::Compiler,
+        tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    ) -> rustc_driver::Compilation {
+        // Decide once, before checking any entry signature. Use
+        // rustc's root value namespace after cfg, imports and macros.
+        // An ill-typed main must fail as a program. Only the absence
+        // of an entry selects a fresh library compilation.
+        if self.args.snippet
+            && !self.library
+            && tcx
+                .resolutions(())
+                .main_def
+                .and_then(|d| d.opt_fn_def_id())
+                .is_none()
+            && !rustc_hir::find_attr!(tcx, crate, NoMain)
+            && !tcx
+                .hir_free_items()
+                .any(|item| rustc_hir::find_attr!(tcx.hir_attrs(item.hir_id()), RustcMain))
+        {
+            self.library = true;
+            return rustc_driver::Compilation::Stop;
+        }
+        rustc_driver::Compilation::Continue
     }
 
     fn after_analysis<'tcx>(
@@ -104,7 +162,7 @@ impl rustc_driver::Callbacks for RVCallbacks {
         tcx: rustc_middle::ty::TyCtxt<'tcx>,
     ) -> rustc_driver::Compilation {
         let trace = self.args.lesson.unwrap_or(steps::Trace::Page);
-        match catch_plugin_panic(|| steps::emit(tcx, &self.args, trace)) {
+        match catch_plugin_panic(|| steps::emit(tcx, &self.args, trace, &self.reads)) {
             Ok(()) => rustc_driver::Compilation::Continue,
             Err(msg) => {
                 tcx.dcx().err(msg);

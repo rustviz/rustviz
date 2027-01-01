@@ -11,6 +11,7 @@ pub(super) enum Fact {
     /// The same call can have two alternative ends at one brace.
     TestEnd(usize, Option<usize>),
     Fixed(Slot),
+    Scope(Slot),
     Event(Id),
     /// A branching page identifies the marked occurrence in each
     /// participating visit, never a receipt taken from another visit.
@@ -61,8 +62,12 @@ impl Word {
 pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
+    pub scope: Option<(Site, Word)>,
     pub invalid: Option<Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
+    // Rows after the first and up to the last of each pair lie
+    // between a change's mark and the change itself.
+    pub unsettled: Vec<(usize, usize)>,
 }
 
 impl Column {
@@ -206,10 +211,11 @@ pub(super) struct Interval {
 
 pub(super) struct Body {
     pub owner: u32,
-    pub instance: Option<String>,
     pub top: usize,
     pub bottom: usize,
     pub columns: Vec<Column>,
+    // The remaining columns retain their original slot numbers.
+    pub omitted: std::collections::BTreeSet<Slot>,
     pub calls: BTreeMap<Id, (String, Site)>,
     pub tokens: Vec<(Site, Port)>,
     pub moments: Vec<Moment>,

@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 mod code;
 
-pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String) {
+pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
     let css = crate::steps::style::stylesheet();
     // A shared token has one colour in the source. Keep every
     // occurrence's identity, including distinct event numbers when
@@ -19,11 +19,14 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
                 .push((fig.body.owner, p));
         }
     }
-    let (source, first) = code::panel(file, lines, scene, &css, &links);
+    let (source, first) = code::panel(file, scene, &css, &links);
     let mut panel = open("timeline", scene.width, scene.height, &css);
-    let index = Index::new(file, lines, first);
+    let index = Index::new(file, first);
+    let mut bytes = Vec::new();
     for fig in &scene.figures {
+        let start = panel.len();
         write!(panel, r#"<g data-rv-owner="{}">"#, fig.body.owner).unwrap();
+        let content = panel.len();
         let mut a = Artist {
             links: &links,
             out: &mut panel,
@@ -32,10 +35,14 @@ pub(super) fn draw(file: &File, lines: &Lines, scene: &Scene) -> (String, String
             serial: 0,
         };
         a.paint();
+        let nonempty = panel.len() > content;
         panel.push_str("</g>");
+        if nonempty {
+            bytes.push((panel.len() - start, fig.body.owner));
+        }
     }
     panel.push_str("</svg>");
-    (source, panel)
+    (source, panel, bytes)
 }
 
 fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
@@ -44,11 +51,9 @@ fn open(kind: &str, width: usize, height: usize, css: &str) -> String {
     )
 }
 
-// XML 1.0 cannot contain a literal NUL, for example in a Rust
-// comment. Keep one visible code point at every such position.
 fn xml(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
+    for c in raw.chars().map(crate::steps::file::xml_char) {
         match c {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -58,8 +63,6 @@ fn xml(raw: &str) -> String {
             '\t' => out.push_str("&#9;"),
             '\n' => out.push_str("&#10;"),
             '\r' => out.push_str("&#13;"),
-            '\0'..='\u{1f}' => out.push(char::from_u32(0x2400 + u32::from(c)).unwrap()),
-            '\u{fffe}' | '\u{ffff}' => out.push('\u{fffd}'),
             _ => out.push(c),
         }
     }
@@ -89,13 +92,12 @@ fn ink(p: Port) -> usize {
 // the difference once, including non-BMP characters on long rows.
 struct Index<'a> {
     file: &'a File,
-    lines: &'a Lines,
     first: Vec<usize>,
     extra: Vec<(usize, usize)>,
 }
 
 impl<'a> Index<'a> {
-    fn new(file: &'a File, lines: &'a Lines, first: Vec<usize>) -> Self {
+    fn new(file: &'a File, first: Vec<usize>) -> Self {
         let mut extra = vec![(0, 0)];
         let mut n = 0;
         for (start, c) in file.text.char_indices() {
@@ -104,12 +106,7 @@ impl<'a> Index<'a> {
                 extra.push((start + c.len_utf8(), n));
             }
         }
-        Self {
-            file,
-            lines,
-            first,
-            extra,
-        }
+        Self { file, first, extra }
     }
 
     fn offset(&self, at: usize) -> usize {
@@ -126,14 +123,13 @@ impl<'a> Index<'a> {
                 .get(line)
                 .map_or(self.file.text.len(), |n| n - 1);
             let lo = site.start.max(self.first[line - 1]);
-            let hi = site.end.min(end);
+            let hi = site
+                .end
+                .min(end)
+                .min(*self.file.author.ends.get(&line).unwrap_or(&end));
             if lo < hi {
                 let base = self.offset(start);
-                ranges.push([
-                    self.lines.number(line),
-                    self.offset(lo) - base,
-                    self.offset(hi) - base,
-                ]);
+                ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);
             }
         }
         ranges
@@ -210,8 +206,6 @@ impl Artist<'_> {
             .join(" "));
         let json = xml(&serde_json::to_string(&details).unwrap());
         let owner = self.fig.body.owner;
-        let first = self.index.lines.number(first);
-        let last = self.index.lines.number(last);
         let id = self.serial;
         self.serial += 1;
         let extra = if kind == "fn" { " fn-trigger" } else { "" };
@@ -252,17 +246,10 @@ impl Artist<'_> {
 
     fn paint(&mut self) {
         let fig = self.fig;
-        if let Some(name) = &fig.body.instance {
-            write!(
-                self.out,
-                r#"<text class="instance" x="{}" y="{}">{}</text>"#,
-                fig.left,
-                fig.header + 5,
-                xml(name)
-            )
-            .unwrap();
-        }
         for (slot, column) in fig.body.columns.iter().enumerate() {
+            if fig.body.omitted.contains(&slot) {
+                continue;
+            }
             let x = fig.x[slot];
             let y = fig.header + 5;
             let name = xml(&column.label);
@@ -336,11 +323,25 @@ impl Artist<'_> {
             let mid = x.midpoint(l.x);
             if let Some((a, before)) = upper {
                 let knee = (l.x, a + j.shoulder);
-                self.segment("", before, (x, a), knee, Some([(mid, a + offset), knee]));
+                self.segment(
+                    "",
+                    before,
+                    false,
+                    (x, a),
+                    knee,
+                    Some([(mid, a + offset), knee]),
+                );
             }
             if let Some(after) = l.after {
                 let knee = (l.x, b - j.shoulder);
-                self.segment("", after, knee, (x, b), Some([knee, (mid, b - offset)]));
+                self.segment(
+                    "",
+                    after,
+                    false,
+                    knee,
+                    (x, b),
+                    Some([knee, (mid, b - offset)]),
+                );
             }
             self.out.push_str("</g>");
         }
@@ -358,29 +359,39 @@ impl Artist<'_> {
 
     fn stroke(&mut self, s: &Stroke) {
         let who = self.lane(s.slot);
-        let (attrs, hit) = if let Some(g) = &s.gap {
-            let attrs = self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
-            (attrs + &masks(s.ways), true)
-        } else if self
-            .fig
-            .body
-            .branches
-            .as_ref()
-            .is_some_and(|b| b.legs.contains_key(&s.ways))
-        {
-            (self.leg("rail", s.ways), true)
-        } else {
-            (
+        let (attrs, hit) = match &s.purpose {
+            Purpose::Answer(g) => {
+                let attrs =
+                    self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word));
+                (attrs + &masks(s.ways), true)
+            }
+            Purpose::Scope => {
+                let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
+                let attrs =
+                    self.attributes("scope", site.first, site.last, std::slice::from_ref(word));
+                (attrs + &masks(s.ways), true)
+            }
+            _ if self
+                .fig
+                .body
+                .branches
+                .as_ref()
+                .is_some_and(|b| b.legs.contains_key(&s.ways)) =>
+            {
+                (self.leg("rail", s.ways), true)
+            }
+            _ => (
                 format!(
                     r#"data-rv-kind="connector" pointer-events="none"{}"#,
                     masks(s.ways)
                 ),
                 false,
-            )
+            ),
         };
         self.segment(
             &format!("{attrs} {who} "),
             s.brush,
+            matches!(s.purpose, Purpose::Answer(_) | Purpose::Settled),
             (s.x, s.start),
             (s.x, s.end),
             hit.then_some([(s.x, s.start), (s.x, s.end)]),
@@ -391,6 +402,7 @@ impl Artist<'_> {
         &mut self,
         attrs: &str,
         brush: Brush,
+        full: bool,
         (x, a): (usize, usize),
         (y, b): (usize, usize),
         hit: Option<[(usize, usize); 2]>,
@@ -408,9 +420,14 @@ impl Artist<'_> {
         } else {
             "var(--ink)"
         };
+        let ink = if full || matches!(brush, Brush::Control | Brush::Waiting) {
+            format!(r#"data-rv-state="{state}""#)
+        } else {
+            r#"opacity="0.32""#.into()
+        };
         write!(
             self.out,
-            r#"<g {attrs}data-rv-state="{state}" stroke="{stroke}" fill="none">"#
+            r#"<g {attrs}{ink} stroke="{stroke}" fill="none">"#
         )
         .unwrap();
         if let Some([(u, c), (v, d)]) = hit {

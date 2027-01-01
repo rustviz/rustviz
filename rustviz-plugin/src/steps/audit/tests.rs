@@ -10,8 +10,7 @@ fn first(s: &mut String, old: &str, new: &str) {
 
 #[test]
 fn only_a_checked_pair_can_be_published() {
-    with_compiler("5/receipts", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("5/receipts", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
@@ -23,14 +22,17 @@ fn only_a_checked_pair_can_be_published() {
             .iter()
             .any(|v| v.name == "nested" && !v.drawn));
         assert_eq!(good.notes.len(), 1);
-        publish(&file, &records, good).unwrap();
+        publish(tcx, &file, &records, good).unwrap();
 
         let reject = |label: &str, m: &mut dyn FnMut(&mut Page<'_>)| {
             let mut p = draft();
             m(&mut p);
             Document::parse(&p.timeline_panel).unwrap();
             Document::parse(&p.code_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "published {label}");
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "published {label}"
+            );
         };
         reject("height", &mut |p| p.height += 36);
         reject("extra track", &mut |p| {
@@ -160,14 +162,13 @@ fn only_a_checked_pair_can_be_published() {
             .unwrap();
         assert!(!v.drawn && v.notice == Some(Notice::Unchecked));
         assert_eq!(fallback.notes.len(), 2);
-        publish(&file, &records, fallback).unwrap();
+        publish(tcx, &file, &records, fallback).unwrap();
     });
 }
 
 #[test]
 fn a_second_receipt_cannot_hide_on_the_first_dot() {
-    with_compiler("4/tokens", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("4/tokens", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
@@ -208,7 +209,7 @@ fn a_second_receipt_cannot_hide_on_the_first_dot() {
             &format!("data-tooltip-text=\"{msg} {msg}\""),
         );
         Document::parse(&p.timeline_panel).unwrap();
-        let error = publish(&file, &records, p).unwrap_err();
+        let error = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{error:#}").contains("write on an occupied dot"),
             "{error:#}"
@@ -218,8 +219,7 @@ fn a_second_receipt_cannot_hide_on_the_first_dot() {
 
 #[test]
 fn a_forwarding_sentence_dates_the_result() {
-    with_compiler("5/forward", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("5/forward", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);
@@ -245,7 +245,7 @@ fn a_forwarding_sentence_dates_the_result() {
             sign.replace_range(start..end, &(y - 36).to_string());
         }
         page.timeline_panel.replace_range(range, &sign);
-        let error = publish(&file, &records, page).unwrap_err();
+        let error = publish(tcx, &file, &records, page).unwrap_err();
         assert!(
             format!("{error:#}").contains("effects out of order"),
             "{error:#}"
@@ -255,8 +255,7 @@ fn a_forwarding_sentence_dates_the_result() {
 
 #[test]
 fn numbering_by_activation_is_wrong_even_if_every_label_agrees() {
-    with_compiler("8/names", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("8/names", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let f = records
@@ -270,7 +269,7 @@ fn numbering_by_activation_is_wrong_even_if_every_label_agrees() {
         f.bindings[1].label = "x₃".into();
         f.bindings[2].label = "x₂".into();
         let p = page::render(&file, &records);
-        let error = publish(&file, &records, p).unwrap_err();
+        let error = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{error:#}").contains("wrong declaration number"),
             "{error:#}"
@@ -280,12 +279,11 @@ fn numbering_by_activation_is_wrong_even_if_every_label_agrees() {
 
 #[test]
 fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
-    with_compiler("8/names", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("8/names", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for (old, new) in [
             ("x₁ still has", "x₂ still has"),
             ("here x means x₃.", "here y means x₃."),
@@ -294,7 +292,7 @@ fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
             let mut p = draft();
             assert!(p.timeline_panel.contains(old));
             p.timeline_panel = p.timeline_panel.replace(old, new);
-            let error = publish(&file, &records, p).unwrap_err();
+            let error = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
                 format!("{error:#}").contains("wrong hidden declaration"),
                 "{error:#}"
@@ -313,15 +311,14 @@ fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
             assert!(p.timeline_panel.contains(old), "absent {old}");
             p.timeline_panel = p.timeline_panel.replace(old, new);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "published {new}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "published {new}");
         }
     });
 }
 
 #[test]
 fn an_omission_requires_a_distinct_operand() {
-    with_compiler("9/contributions", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("9/contributions", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let h = records
@@ -360,7 +357,7 @@ fn an_omission_requires_a_distinct_operand() {
         };
         args[1] = history::Input::From(2);
         let p = page::render(&file, &records);
-        let error = publish(&file, &records, p).unwrap_err();
+        let error = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
             format!("{error:#}").contains("operator used an operand twice"),
             "{error:#}"
@@ -370,14 +367,13 @@ fn an_omission_requires_a_distinct_operand() {
 
 #[test]
 fn a_continued_underline_must_skip_indentation() {
-    with_compiler("9/arithmetic", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("9/arithmetic", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
         first(&mut p.timeline_panel, "[21,8,10]", "[21,0,10]");
         Document::parse(&p.timeline_panel).unwrap();
-        assert!(publish(&file, &records, p).is_err());
+        assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
 
@@ -386,12 +382,11 @@ fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
     // Change only the source-side proposal *after* replay has succeeded.
     // The serialized page is now internally consistent with the wrong
     // history. A checker using that same history would publish it.
-    with_compiler("10/copies", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("10/copies", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = page::render(&file, &records);
-        publish(&file, &records, draft).unwrap();
+        publish(tcx, &file, &records, draft).unwrap();
         let change = |records: &mut [Record], edit: fn(&mut History)| {
             let target = records.iter_mut().find(|r| r.name == "separate").unwrap();
             let h = target.values.as_mut().unwrap().as_mut().unwrap();
@@ -403,15 +398,14 @@ fn the_checked_loan_reaches_the_page_even_if_the_drawing_input_changes() {
             h.gaps[2].slots[0].demands.remove(0);
         });
         let page = page::render(&file, &records);
-        let err = publish(&file, &records, page).unwrap_err();
+        let err = publish(tcx, &file, &records, page).unwrap_err();
         assert!(format!("{err:#}").contains("Gap(2, 0)"), "{err:#}");
     });
 }
 
 #[test]
 fn every_return_arrow_owes_an_issue_and_a_last_reader() {
-    with_compiler("10/copies", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("10/copies", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         for (old, new) in [
@@ -427,7 +421,7 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             assert!(p.timeline_panel.contains(old), "no {old}");
             p.timeline_panel = p.timeline_panel.replace(old, new);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "accepted {new}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "accepted {new}");
         }
         let h = records
             .iter_mut()
@@ -443,17 +437,16 @@ fn every_return_arrow_owes_an_issue_and_a_last_reader() {
             slot: 1,
             receipt: 2,
         };
-        assert!(publish(&file, &records, page::render(&file, &records)).is_err());
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });
 }
 
 #[test]
 fn two_copies_in_one_call_need_both_argument_links() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        publish(&file, &records, page::render(&file, &records)).unwrap();
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         for (old, new) in [
             ("pair has returned", "one has returned"),
             ("&quot;Direct&quot;:[1,0]", "&quot;Event&quot;:1"),
@@ -465,7 +458,7 @@ fn two_copies_in_one_call_need_both_argument_links() {
             let mut p = page::render(&file, &records);
             first(&mut p.timeline_panel, old, new);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "accepted {new}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "accepted {new}");
         }
         // Keep the name, date and access identical. Hide just one
         // saved operand from the drawing after a successful replay.
@@ -481,20 +474,18 @@ fn two_copies_in_one_call_need_both_argument_links() {
             .single_mut();
         h.gaps[2].slots[0].demands.pop().unwrap();
         let p = page::render(&file, &records);
-        let err = publish(&file, &records, p).unwrap_err();
+        let err = publish(tcx, &file, &records, p).unwrap_err();
         assert!(format!("{err:#}").contains("link count"), "{err:#}");
     });
 }
 
 #[test]
 fn a_joint_return_cannot_restore_access_between_two_arguments() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut page = page::render(&file, &records);
-        // Replace both the state and the actual ink with a
-        // well-formed writable stroke between the two dots.
+        // Change only the shape, keeping the fade between the dots.
         let (range, replacement) = {
             let xml = &page.timeline_panel;
             let doc = Document::parse(xml).unwrap();
@@ -523,21 +514,19 @@ fn a_joint_return_cannot_restore_access_between_two_arguments() {
                 .unwrap();
             let start = &xml[part.range().start..part.first_element_child().unwrap().range().start];
             let replacement =
-                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#)
-                    .replace("partial_privilege", "full_privilege");
+                format!(r#"{start}<polyline stroke-width="5" points="{x},{a} {x},{b}"/></g>"#);
             (part.range(), replacement)
         };
         page.timeline_panel.replace_range(range, &replacement);
         Document::parse(&page.timeline_panel).unwrap();
-        let err = publish(&file, &records, page).unwrap_err();
+        let err = publish(tcx, &file, &records, page).unwrap_err();
         assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
     });
 }
 
 #[test]
 fn simultaneous_ends_keep_their_own_issues() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let h = records
@@ -557,14 +546,13 @@ fn simultaneous_ends_keep_their_own_issues() {
         // arguments still determine the order of the links.
         ends.swap(0, 1);
         let altered = page::render(&file, &records);
-        assert!(publish(&file, &records, altered).is_err());
+        assert!(publish(tcx, &file, &records, altered).is_err());
     });
 }
 
 #[test]
 fn a_simultaneous_end_is_different_from_a_later_one() {
-    with_compiler("11/holders", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("11/holders", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         for (old, new) in [
@@ -579,7 +567,7 @@ fn a_simultaneous_end_is_different_from_a_later_one() {
             assert!(draft.timeline_panel.contains(old));
             draft.timeline_panel = draft.timeline_panel.replace(old, new);
             Document::parse(&draft.timeline_panel).unwrap();
-            assert!(publish(&file, &records, draft).is_err());
+            assert!(publish(tcx, &file, &records, draft).is_err());
         }
         let h = records
             .iter_mut()
@@ -598,17 +586,16 @@ fn a_simultaneous_end_is_different_from_a_later_one() {
             .unwrap();
         h.closes.remove(i);
         let joined = page::render(&file, &records);
-        assert!(publish(&file, &records, joined).is_err());
+        assert!(publish(tcx, &file, &records, joined).is_err());
     })
 }
 
 #[test]
 fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
-    with_compiler("12/borrowed", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("12/borrowed", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        publish(&file, &records, page::render(&file, &records)).unwrap();
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         for (old, new) in [
             ("[6,15,16]", "[6,19,20]"),
             ("[6,19,20]", "[6,17,22]"),
@@ -621,7 +608,10 @@ fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
             let mut drawing = page::render(&file, &records);
             first(&mut drawing.timeline_panel, old, new);
             Document::parse(&drawing.timeline_panel).unwrap();
-            assert!(publish(&file, &records, drawing).is_err(), "accepted {new}");
+            assert!(
+                publish(tcx, &file, &records, drawing).is_err(),
+                "accepted {new}"
+            );
         }
         // Lose one path behind the first capture. A second operand
         // still keeps the same loan and the same return arrow.
@@ -636,20 +626,19 @@ fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
             .unwrap()
             .single_mut();
         h.shared.arguments.get_mut(&7).unwrap().through = None;
-        assert!(publish(&file, &records, page::render(&file, &records)).is_err());
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });
 }
 
 #[test]
 fn losing_a_value_and_dropping_one_have_distinct_evidence() {
-    with_compiler("13/shelves", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("13/shelves", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let good = draft();
         assert!(good.inventory.iter().all(|v| v.drawn));
-        publish(&file, &records, good).unwrap();
+        publish(tcx, &file, &records, good).unwrap();
         for (old, new) in [
             ("Its value isn’t kept.", "Its value is dropped here."),
             (
@@ -664,21 +653,20 @@ fn losing_a_value_and_dropping_one_have_distinct_evidence() {
             assert!(p.timeline_panel.contains(old), "absent target {old}");
             p.timeline_panel = p.timeline_panel.replace(old, new);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "published {new}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "published {new}");
         }
     });
 }
 
 #[test]
 fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
-    with_compiler("14/variants", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("14/variants", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let good = draft();
         assert!(good.inventory.iter().all(|v| v.drawn));
-        publish(&file, &records, good).unwrap();
+        publish(tcx, &file, &records, good).unwrap();
         for (old, new) in [
             ("Message (Label)", "Message (Order)"),
             ("Message (Order)", "Message (Label)"),
@@ -693,7 +681,7 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
             assert!(p.timeline_panel.contains(old), "absent target {old}");
             p.timeline_panel = p.timeline_panel.replace(old, new);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "published {new}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "published {new}");
         }
         for edit in ["number", "missing", "repeat", "label", "position"] {
             let mut p = draft();
@@ -729,19 +717,21 @@ fn a_number_must_match_both_ends_the_field_and_the_resolved_variant() {
             };
             xml.replace_range(region, &replacement);
             Document::parse(xml).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "published {edit}");
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "published {edit}"
+            );
         }
     });
 }
 
 #[test]
 fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
-    with_compiler("14/replace_whole", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("14/replace_whole", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for (row, edit) in ["7", "12"]
             .into_iter()
             .flat_map(|row| ["destruction", "caption", "build", "link"].map(|kind| (row, kind)))
@@ -766,7 +756,7 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
             if edit == "destruction" {
                 xml.replace_range(drop.range_value(), &build.to_string());
                 Document::parse(xml).unwrap();
-                assert!(publish(&file, &records, p).is_err());
+                assert!(publish(tcx, &file, &records, p).is_err());
                 continue;
             }
             match edit {
@@ -797,19 +787,18 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
                 xml.replace_range(range, &new)
             }
             Document::parse(xml).unwrap();
-            assert!(publish(&file, &records, p).is_err());
+            assert!(publish(tcx, &file, &records, p).is_err());
         }
     });
 }
 
 #[test]
 fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
-    with_compiler("14/ingredients", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("14/ingredients", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         // In `((), n = 1, ...)` the assignment owes a unit result
         // even though the literal in position zero does not.
         for edit in ["exchange", "omit", "repeat"] {
@@ -834,21 +823,23 @@ fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
             assert_ne!(&xml[r.clone()], extra);
             xml.replace_range(r, &extra);
             Document::parse(xml).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "published {edit}");
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "published {edit}"
+            );
         }
     });
 }
 
 #[test]
 fn empty_is_owed_only_for_the_checked_list() {
-    with_compiler("15/empty_vectors", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("15/empty_vectors", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let good = draft();
         assert_eq!(good.inventory.iter().filter(|r| r.drawn).count(), 6);
-        publish(&file, &records, good).unwrap();
+        publish(tcx, &file, &records, good).unwrap();
         let mut changed = draft();
         let panel = &mut changed.timeline_panel;
         assert!(panel.contains("an empty Vec"));
@@ -856,25 +847,24 @@ fn empty_is_owed_only_for_the_checked_list() {
         // consistent with one another while changing their claim.
         *panel = panel.replace("an empty Vec", "a full Vec");
         Document::parse(panel).unwrap();
-        assert!(publish(&file, &records, changed).is_err());
+        assert!(publish(tcx, &file, &records, changed).is_err());
     });
 }
 
 #[test]
 fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
-    with_compiler("16/reservations", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("16/reservations", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let page = draft();
         assert_eq!(page.inventory.iter().filter(|b| b.drawn).count(), 7);
-        publish(&file, &records, page).unwrap();
+        publish(tcx, &file, &records, page).unwrap();
         for (find, replace) in [
             ("format! borrows view immutably", "format! moves view"),
             (
-                "words was borrowed exclusively on L49",
-                "words was borrowed exclusively on L47",
+                "words was borrowed mutably on L49",
+                "words was borrowed mutably on L47",
             ),
             (
                 r#"stroke-width="4" stroke-dasharray="5 3""#,
@@ -886,14 +876,14 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
             ),
             ("reserves a mutable borrow", "takes an immutable borrow"),
             (
-                "becomes exclusive for the call",
-                "is exclusive from the beginning",
+                "mutably for the call. That borrow ends",
+                "mutably from the start. That borrow ends",
             ),
             (
-                "s was borrowed exclusively on L21",
-                "s was borrowed exclusively on L18",
+                "s was borrowed mutably on L21",
+                "s was borrowed mutably on L18",
             ),
-            ("You can replace r.", "You can move r."),
+            ("You can reassign r", "You can move r"),
             ("read or write through r", "only read through r"),
             ("so you can’t use s here.", "so you can use s here."),
         ] {
@@ -901,7 +891,7 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
             assert!(p.timeline_panel.contains(find), "{find}");
             p.timeline_panel = p.timeline_panel.replace(find, replace);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{replace}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{replace}");
         }
     });
 }
@@ -909,11 +899,10 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
 #[test]
 fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
     use crate::steps::{history::Action, words::Ground};
-    with_compiler("16/change", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("16/change", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        publish(&file, &records, page::render(&file, &records)).unwrap();
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         // Model a result rule that admitted a reference-returning
         // change(&mut s) but forgot its discard on *both* walks.
         for ty in [Kind::Mutable(Ground::String), Kind::Shared(Ground::String)] {
@@ -942,7 +931,7 @@ fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
             }
             let p = page::render(&file, &records);
             assert!(p.inventory.iter().any(|r| r.name == "greeting" && r.drawn));
-            let error = publish(&file, &records, p).unwrap_err();
+            let error = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
                 format!("{error:#}").contains("result without a consumer"),
                 "{error:#}"
@@ -953,8 +942,7 @@ fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
 
 #[test]
 fn even_matching_notes_and_inventory_need_the_actual_reason() {
-    with_compiler("15/notices", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("15/notices", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
@@ -968,25 +956,27 @@ fn even_matching_notes_and_inventory_need_the_actual_reason() {
         e.notice = Some(Notice::If);
         p.notes[0] = Notice::Outside.say(&["repeat".into()]);
         p.notes.insert(1, Notice::If.say(&["pattern".into()]));
-        assert!(publish(&file, &records, p).is_err());
+        assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
 
 #[test]
 fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
-    with_compiler("21/successive", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("21/successive", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         let reject = |label: &str, change: &dyn Fn(&mut String)| {
             let mut page = draft();
             let original = page.timeline_panel.clone();
             change(&mut page.timeline_panel);
             assert_ne!(original, page.timeline_panel, "absent target {label}");
             Document::parse(&page.timeline_panel).unwrap();
-            assert!(publish(&file, &records, page).is_err(), "published {label}");
+            assert!(
+                publish(tcx, &file, &records, page).is_err(),
+                "published {label}"
+            );
         };
         for (a, b) in [
             (r#"data-rv-drop-ways="f7""#, r#"data-rv-drop-ways="fb""#),
@@ -1071,17 +1061,16 @@ fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
 
 #[test]
 fn the_same_three_arms_must_be_read_in_order_in_both_columns() {
-    with_compiler("22/order_of_arms", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("22/order_of_arms", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         let mut changed = draft();
         let text = &mut changed.timeline_panel;
         assert!(text.contains("Arm 2."));
         *text = text.replace("Arm 2.", "Arm 3.");
-        assert!(publish(&file, &records, changed).is_err());
+        assert!(publish(tcx, &file, &records, changed).is_err());
 
         // Keep all the shapes and the union of masks. Exchange just
         // the two effects in one column. It would now be possible to
@@ -1109,18 +1098,17 @@ fn the_same_three_arms_must_be_read_in_order_in_both_columns() {
             text.replace_range(at, value);
         }
         Document::parse(text).unwrap();
-        assert!(publish(&file, &records, changed).is_err());
+        assert!(publish(tcx, &file, &records, changed).is_err());
     });
 }
 
 #[test]
 fn signs_on_disjoint_ways_cannot_cover_one_another() {
-    with_compiler("21/parallel_calls", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("21/parallel_calls", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         let mut p = draft();
         let text = &mut p.timeline_panel;
         let doc = Document::parse(text).unwrap();
@@ -1140,14 +1128,13 @@ fn signs_on_disjoint_ways_cannot_cover_one_another() {
         assert_ne!(&text[signs[1].clone()], position);
         text.replace_range(signs[1].clone(), &position);
         Document::parse(text).unwrap();
-        assert!(publish(&file, &records, p).is_err());
+        assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
 
 #[test]
 fn the_unwritten_way_points_at_the_whole_keyword() {
-    with_compiler("21/perhaps", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("21/perhaps", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
@@ -1155,18 +1142,17 @@ fn the_unwritten_way_points_at_the_whole_keyword() {
         // column. The code panel itself still prints both letters.
         assert!(p.timeline_panel.contains("[[[5,4,6]]]"));
         p.timeline_panel = p.timeline_panel.replace("[[[5,4,6]]]", "[[[5,4,5]]]");
-        assert!(publish(&file, &records, p).is_err());
+        assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
 
 #[test]
 fn the_receiver_starts_inside_the_arms() {
-    with_compiler("23/choose_one", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("23/choose_one", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for kind in ["fork", "leg"] {
             let mut p = draft();
             let text = &mut p.timeline_panel;
@@ -1188,7 +1174,7 @@ fn the_receiver_starts_inside_the_arms() {
             text.insert_str(start, &extra);
             Document::parse(text).unwrap();
             assert!(
-                publish(&file, &records, p).is_err(),
+                publish(tcx, &file, &records, p).is_err(),
                 "{kind} before the first installation"
             );
         }
@@ -1197,25 +1183,23 @@ fn the_receiver_starts_inside_the_arms() {
 
 #[test]
 fn a_let_leg_cannot_use_the_subject_as_its_pattern() {
-    with_compiler("24/is_none", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("24/is_none", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
         assert!(p.timeline_panel.contains("[[[5,11,15]]]"));
         p.timeline_panel = p.timeline_panel.replace("[[[5,11,15]]]", "[[[5,18,19]]]");
-        assert!(publish(&file, &records, p).is_err());
+        assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
 
 #[test]
 fn a_target_must_not_claim_its_siblings_ink() {
     for source in ["24/reach", "22/eight", "23/smaller_choice"] {
-        with_compiler(source, |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
+        with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
-            publish(&file, &records, page::render(&file, &records)).unwrap();
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             for upper in [true, false] {
                 let mut p = page::render(&file, &records);
                 let d = Document::parse(&p.timeline_panel).unwrap();
@@ -1249,7 +1233,7 @@ fn a_target_must_not_claim_its_siblings_ink() {
                     format!("{a} {center}")
                 };
                 p.timeline_panel.replace_range(span.range_value(), &change);
-                assert!(publish(&file, &records, p).is_err());
+                assert!(publish(tcx, &file, &records, p).is_err());
             }
         });
     }
@@ -1257,18 +1241,17 @@ fn a_target_must_not_claim_its_siblings_ink() {
 
 #[test]
 fn every_issue_on_a_leg_has_its_own_return() {
-    with_compiler("25/reserved_in_arm", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("25/reserved_in_arm", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for (before, after) in [
             ("&quot;ReleaseAt&quot;:", "&quot;DirectAt&quot;:"),
             ("&quot;DirectAt&quot;:", "&quot;At&quot;:"),
             (
-                "becomes exclusive for the call",
-                "is exclusive while waiting",
+                "mutably for the call. That borrow ends",
+                "mutably while waiting. That borrow ends",
             ),
         ] {
             let mut p = draft();
@@ -1276,7 +1259,7 @@ fn every_issue_on_a_leg_has_its_own_return() {
             assert!(text.contains(before));
             *text = text.replace(before, after);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{before}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
         }
         let mut p = draft();
         let text = &mut p.timeline_panel;
@@ -1291,18 +1274,17 @@ fn every_issue_on_a_leg_has_its_own_return() {
         let mark = at.range();
         text.replace_range(mark, "");
         Document::parse(text).unwrap();
-        assert!(publish(&file, &records, p).is_err());
+        assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
 
 #[test]
 fn the_entrance_is_an_obligation_even_on_a_skip() {
-    with_compiler("26/on_skip", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("26/on_skip", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for (a, b) in [
             ("ends on L5 or L6", "ends on L6"),
             ("On this way r isn’t used any more", "r was read here"),
@@ -1316,7 +1298,7 @@ fn the_entrance_is_an_obligation_even_on_a_skip() {
             assert!(text.contains(a), "{a}");
             *text = text.replace(a, b);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{a}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{a}");
         }
         for change in 0..3 {
             let mut p = draft();
@@ -1338,26 +1320,25 @@ fn the_entrance_is_an_obligation_even_on_a_skip() {
             assert_ne!(text[at.clone()], replacement);
             text.replace_range(at, &replacement);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, p).is_err());
+            assert!(publish(tcx, &file, &records, p).is_err());
         }
     });
 }
 
 #[test]
 fn a_change_on_only_one_leg_can_rule_out_using_a_reference() {
-    with_compiler("26/changed", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("26/changed", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for replacement in ["moved", "was borrowed mutably", "may have moved"] {
             let mut p = draft();
             let text = &mut p.timeline_panel;
             let before = "may have been borrowed mutably";
             assert!(text.contains(before));
             *text = text.replace(before, replacement);
-            assert!(publish(&file, &records, p).is_err(), "{replacement}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{replacement}");
         }
     });
 }
@@ -1378,29 +1359,27 @@ fn both_names_and_remaining_borrows_are_visible() {
             "may have moved",
         ),
     ] {
-        with_compiler(source, |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
+        with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
             let mut draft = page::render(&file, &records);
-            publish(&file, &records, page::render(&file, &records)).unwrap();
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let text = &mut draft.timeline_panel;
             assert!(text.contains(from), "{source}");
             *text = text.replace(from, to);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, draft).is_err(), "{source}");
+            assert!(publish(tcx, &file, &records, draft).is_err(), "{source}");
         });
     }
 }
 
 #[test]
 fn one_common_return_requires_both_tips_and_their_exact_support() {
-    with_compiler("28/either_owner", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("28/either_owner", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for change in 0..11 {
             let mut p = draft();
             let text = &mut p.timeline_panel;
@@ -1461,7 +1440,7 @@ fn one_common_return_requires_both_tips_and_their_exact_support() {
             assert_ne!(ink, replacement, "{change}");
             text.replace_range(before, &replacement);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{change}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{change}");
         }
     });
 }
@@ -1479,31 +1458,32 @@ fn the_two_origins_and_any_missing_value_have_to_be_read_back() {
         ),
         ("28/opposite_arms", "b may have moved", "b moved"),
     ] {
-        with_compiler(source, |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
+        with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
-            publish(&file, &records, page::render(&file, &records)).unwrap();
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let mut p = page::render(&file, &records);
             let text = &mut p.timeline_panel;
             assert!(text.contains(before), "{source} {before}");
             *text = text.replace(before, after);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{source} {after}");
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "{source} {after}"
+            );
         });
     }
 }
 
 #[test]
 fn a_saved_value_needs_its_own_column_arms_and_assignment() {
-    with_compiler("29/replace_a_value", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("29/replace_a_value", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let p = draft();
         assert!(p.inventory[0].drawn);
-        publish(&file, &records, p).unwrap();
+        publish(tcx, &file, &records, p).unwrap();
         for (a, b) in [
             (">if result</text>", ">s</text>"),
             (
@@ -1524,7 +1504,7 @@ fn a_saved_value_needs_its_own_column_arms_and_assignment() {
             let mut p = draft();
             first(&mut p.timeline_panel, a, b);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{a}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{a}");
         }
         for kind in ["leg", "dot", "arrow", "fork"] {
             let mut p = draft();
@@ -1537,21 +1517,20 @@ fn a_saved_value_needs_its_own_column_arms_and_assignment() {
                 })
                 .unwrap();
             p.timeline_panel.replace_range(mark.range(), "");
-            assert!(publish(&file, &records, p).is_err(), "{kind}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{kind}");
         }
     });
 }
 
 #[test]
 fn the_grey_part_of_a_named_column_is_not_a_right_on_the_name() {
-    with_compiler("29/first_receipt", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("29/first_receipt", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let p = draft();
         assert!(p.inventory.iter().all(|r| r.drawn));
-        publish(&file, &records, p).unwrap();
+        publish(tcx, &file, &records, p).unwrap();
         for (kind, attribute, from, to) in [
             ("dot", "fill", "var(--rv-arrow)", "var(--ink)"),
             ("leg", "stroke", "var(--rv-arrow)", "var(--ink)"),
@@ -1579,7 +1558,10 @@ fn the_grey_part_of_a_named_column_is_not_a_right_on_the_name() {
             );
             p.timeline_panel.replace_range(range, &part);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{kind} {attribute}");
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "{kind} {attribute}"
+            );
         }
     });
 }
@@ -1623,29 +1605,27 @@ fn dates_need_the_right_extent_and_one_cause_per_verb() {
             "while q and r borrow v",
         ),
     ] {
-        with_compiler(example, |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
+        with_compiler(example, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
             let draft = || page::render(&file, &records);
-            publish(&file, &records, draft()).unwrap();
+            publish(tcx, &file, &records, draft()).unwrap();
             let mut p = draft();
             assert!(p.timeline_panel.contains(from), "{example} {from}");
             p.timeline_panel = p.timeline_panel.replace(from, to);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{example} {to}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{example} {to}");
         });
     }
 }
 
 #[test]
 fn the_holder_cannot_stand_in_for_its_supplier_at_a_break() {
-    with_compiler("29/where_q_came_from", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("29/where_q_came_from", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for token in ["[[3,13,14]]", "[[3,8,9]]", "[[4,12,13]]"] {
             let mut p = draft();
             let doc = Document::parse(&p.timeline_panel).unwrap();
@@ -1662,7 +1642,7 @@ fn the_holder_cannot_stand_in_for_its_supplier_at_a_break() {
             first(&mut changed, token, "[[4,8,9]]");
             p.timeline_panel.replace_range(range, &changed);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "{token}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "{token}");
         }
     });
 }
@@ -1683,18 +1663,20 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("30/which_calls", 5, Reason::IfWithReference),
         ("29/after_the_block", 2, Reason::SecondReference),
     ] {
-        with_compiler(source, |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
+        with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
-            publish(&file, &records, page::render(&file, &records)).unwrap();
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let refusal = records[row].written.as_mut().err().unwrap();
             assert_ne!(refusal.reason, changed);
             refusal.reason = changed;
             // The inventory and sentence now agree with the new
             // category, but the source of that body cannot justify it.
             let p = page::render(&file, &records);
-            assert!(publish(&file, &records, p).is_err(), "{source} {changed:?}");
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "{source} {changed:?}"
+            );
         });
     }
 }
@@ -1705,11 +1687,10 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
         ("29/flip", "connector", "3", true),
         ("29/ticket_back", "rail", "2", false),
     ] {
-        with_compiler(source, |tcx| {
-            let mut file = File::select(tcx, None).unwrap();
+        with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);
             evidence(tcx, &file, &mut records, Trace::Page);
-            publish(&file, &records, page::render(&file, &records)).unwrap();
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let mut p = page::render(&file, &records);
             let doc = Document::parse(&p.timeline_panel).unwrap();
             let full = "partial_privilege";
@@ -1740,7 +1721,7 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
             };
             p.timeline_panel.replace_range(range, &other);
             Document::parse(&p.timeline_panel).unwrap();
-            let err = publish(&file, &records, p).unwrap_err();
+            let err = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
                 format!("{err:#}").contains("wrong data-rv-state"),
                 "{err:#}"
@@ -1751,12 +1732,11 @@ fn a_reference_stroke_can_be_wrong_even_with_no_question_on_it() {
 
 #[test]
 fn the_order_on_a_replacing_dot_is_checked_even_when_every_link_is_present() {
-    with_compiler("29/a_column_for_the_result", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("29/a_column_for_the_result", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for row in ["12", "19"] {
             let mut p = draft();
             let xml = &mut p.timeline_panel;
@@ -1787,19 +1767,18 @@ fn the_order_on_a_replacing_dot_is_checked_even_when_every_link_is_present() {
                 xml.replace_range(part, &replacement);
             }
             Document::parse(xml).unwrap();
-            assert!(publish(&file, &records, p).is_err());
+            assert!(publish(tcx, &file, &records, p).is_err());
         }
     });
 }
 
 #[test]
 fn an_empty_name_on_entry_needs_an_inner_write_to_explain_a_separate_column() {
-    with_compiler("29/starts_empty", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("29/starts_empty", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(&file, &records, draft()).unwrap();
+        publish(tcx, &file, &records, draft()).unwrap();
         for (a, b) in [
             ("can have a value here", "can still have a value here"),
             ("[[5,8,9]]", "[[8,8,9]]"),
@@ -1820,21 +1799,20 @@ fn an_empty_name_on_entry_needs_an_inner_write_to_explain_a_separate_column() {
             let altered = part.replace(a, b);
             p.timeline_panel.replace_range(range, &altered);
             Document::parse(&p.timeline_panel).unwrap();
-            assert!(publish(&file, &records, p).is_err());
+            assert!(publish(tcx, &file, &records, p).is_err());
         }
     });
 }
 
 #[test]
 fn equal_values_on_one_row_cannot_pay_for_each_others_transfers() {
-    with_compiler("30/one_row_arguments", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("30/one_row_arguments", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let p = draft();
         assert!(p.inventory.iter().all(|r| r.drawn));
-        publish(&file, &records, p).unwrap();
+        publish(tcx, &file, &records, p).unwrap();
         for row in ["5", "9"] {
             for change in 0..5 {
                 let mut p = draft();
@@ -1871,7 +1849,7 @@ fn equal_values_on_one_row_cannot_pay_for_each_others_transfers() {
                 text.replace_range(old, &other);
                 Document::parse(text).unwrap();
                 assert!(
-                    publish(&file, &records, p).is_err(),
+                    publish(tcx, &file, &records, p).is_err(),
                     "{row} change {change}"
                 );
             }
@@ -1881,14 +1859,13 @@ fn equal_values_on_one_row_cannot_pay_for_each_others_transfers() {
 
 #[test]
 fn a_temporary_dropped_twice_on_paper_needs_two_different_ways() {
-    with_compiler("32/two_endings", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("32/two_endings", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let p = draft();
         assert!(p.inventory.iter().all(|r| r.drawn));
-        publish(&file, &records, p).unwrap();
+        publish(tcx, &file, &records, p).unwrap();
         for change in 0..11 {
             let mut p = draft();
             let text = &mut p.timeline_panel;
@@ -1935,21 +1912,20 @@ fn a_temporary_dropped_twice_on_paper_needs_two_different_ways() {
             assert_ne!(&text[range.clone()], addition);
             text.replace_range(range, &addition);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, p).is_err(), "change {change}");
+            assert!(publish(tcx, &file, &records, p).is_err(), "change {change}");
         }
     })
 }
 
 #[test]
 fn the_mention_cannot_disappear_or_become_a_read_on_either_way() {
-    with_compiler("33/already_gone", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("33/already_gone", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let p = draft();
         assert!(p.inventory.iter().all(|r| r.drawn));
-        publish(&file, &records, p).unwrap();
+        publish(tcx, &file, &records, p).unwrap();
         for which in 0..3 {
             for change in 0..3 {
                 let mut page = draft();
@@ -1990,7 +1966,7 @@ fn the_mention_cannot_disappear_or_become_a_read_on_either_way() {
                 assert_ne!(alt, text[range.clone()]);
                 text.replace_range(range, &alt);
                 Document::parse(text).unwrap();
-                assert!(publish(&file, &records, page).is_err());
+                assert!(publish(tcx, &file, &records, page).is_err());
             }
         }
     })
@@ -1998,14 +1974,13 @@ fn the_mention_cannot_disappear_or_become_a_read_on_either_way() {
 
 #[test]
 fn a_first_dot_and_a_join_fix_the_leg_even_without_an_upper_ring() {
-    with_compiler("34/join_twice", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    with_compiler("34/join_twice", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
         let p = draft();
         assert!(p.inventory.iter().all(|r| r.drawn));
-        publish(&file, &records, p).unwrap();
+        publish(tcx, &file, &records, p).unwrap();
         for change in 0..8 {
             let mut page = draft();
             let text = &mut page.timeline_panel;
@@ -2070,7 +2045,490 @@ fn a_first_dot_and_a_join_fix_the_leg_even_without_an_upper_ring() {
             assert_ne!(&text[span.clone()], extra);
             text.replace_range(span, &extra);
             Document::parse(text).unwrap();
-            assert!(publish(&file, &records, page).is_err(), "change {change}");
+            assert!(
+                publish(tcx, &file, &records, page).is_err(),
+                "change {change}"
+            );
         }
     })
+}
+
+#[test]
+fn a_common_answer_about_a_definition_needs_an_independent_check() {
+    with_compiler("15/type_names", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let title = file
+            .names
+            .values_mut()
+            .flatten()
+            .find(|n| n.text == "m::X (L4)")
+            .unwrap();
+        title.text = "m::X (L8)".into();
+        // The page and both histories still agree with one another.
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}
+
+#[test]
+fn a_returned_constant_keeps_its_compiler_operand() {
+    with_compiler("15/immediates", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let offset = file.text.find("12").unwrap();
+        let short = file.range(offset, offset + 2).unwrap();
+        let signed = records.iter_mut().find(|r| r.name == "signed").unwrap();
+        signed
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .literal = Some(short);
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}
+
+#[test]
+fn a_refusal_needs_the_source_interval_and_the_original_cost() {
+    use crate::steps::Reason;
+    with_compiler("15/notices", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records.iter_mut().find(|r| r.name == "pattern").unwrap();
+        r.written.as_mut().err().unwrap().reason = Reason::If;
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+    with_compiler("4/neighbors", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let busy = records
+            .iter()
+            .position(|r| matches!(r.decision, Decision::Crowded { .. }))
+            .unwrap();
+        let decision = records[busy].decision;
+        if let Decision::Crowded { transfers, .. } = &mut records[busy].decision {
+            *transfers += 1;
+        }
+        records[busy]
+            .written
+            .as_mut()
+            .ok()
+            .unwrap()
+            .busiest
+            .as_mut()
+            .unwrap()
+            .1 += 1;
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+        records[busy]
+            .written
+            .as_mut()
+            .ok()
+            .unwrap()
+            .busiest
+            .as_mut()
+            .unwrap()
+            .1 -= 1;
+        records[busy].decision = decision;
+        let good = records
+            .iter_mut()
+            .find(|r| r.decision == Decision::Inside)
+            .unwrap();
+        good.lowered.as_mut().ok().unwrap().size.occurrences = 1_200_001;
+        good.decision = Decision::TooLarge {
+            dimension: "uses",
+            measured: 1_200_001usize.saturating_mul(1_200_001),
+            limit: 1_200_000,
+        };
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}
+
+#[test]
+fn a_common_change_to_both_projection_and_page_is_still_wrong() {
+    with_compiler("15/excerpts", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let verify = |file: &File| publish(tcx, file, &records, page::render(file, &records));
+        verify(&file).unwrap();
+        let mut shortened = page::render(&file, &records);
+        let row = Document::parse(&shortened.code_panel)
+            .unwrap()
+            .descendants()
+            .find(|node| node.attribute("data-rv-line") == Some("17"))
+            .unwrap()
+            .range();
+        shortened.code_panel.replace_range(row, "");
+        assert!(publish(tcx, &file, &records, shortened).is_err());
+        let item = records.iter().find(|e| e.name == "stays").unwrap().owner;
+        file.author.owners.insert(
+            item,
+            Decision::Author {
+                line: 35,
+                hidden: false,
+            },
+        );
+        assert!(verify(&file)
+            .unwrap_err()
+            .to_string()
+            .contains("author inventory"));
+        file.author.owners.remove(&item);
+        file.author.ends.remove(&46);
+        assert!(verify(&file).unwrap_err().to_string().contains("directive"));
+    });
+}
+
+#[test]
+fn names_alone_cannot_check_a_refusal_when_two_declarations_share_a_path() {
+    with_compiler("15/notice_names", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        let exact = page
+            .notes
+            .iter_mut()
+            .find(|n| n.contains("f::g (L5)"))
+            .unwrap();
+        first(exact, "f::g (L5)", "f::g (L6)");
+        assert!(publish(tcx, &file, &records, page)
+            .unwrap_err()
+            .to_string()
+            .contains("omission notice"));
+    });
+}
+
+#[test]
+fn a_projection_must_be_exact_even_with_complete_consistent_panels() {
+    with_compiler("15/groups", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let exact = page::render(&file, &records);
+        publish(tcx, &file, &records, exact).unwrap();
+        // Change only the artist's instructions. The links, headers
+        // and geometry of each new pair agree with each other.
+        assert!(file.author.skip.remove(&8));
+        let extra = page::render(&file, &records);
+        file.author.skip.insert(8);
+        assert!(extra.timeline_panel.contains("old: String,"));
+        assert!(publish(tcx, &file, &records, extra).is_err());
+        file.author.skip.insert(34);
+        let missing = page::render(&file, &records);
+        file.author.skip.remove(&34);
+        assert!(!missing.timeline_panel.contains("x₁: i32,"));
+        assert!(publish(tcx, &file, &records, missing).is_err());
+    });
+}
+
+#[test]
+fn the_field_and_the_entire_input_have_independent_source_witnesses() {
+    for name in ["pair", "calculate"] {
+        with_compiler("15/field_words", move |tcx, mut file| {
+            use history::Action;
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|entry| entry.drawn));
+            for field in ["_a", "a", "r#type", "_type", "cafe\u{301}"] {
+                assert!(
+                    good.timeline_panel.contains(&format!("(field {field}")),
+                    "{field}"
+                );
+            }
+            publish(tcx, &file, &records, good).unwrap();
+            let record = records.iter_mut().find(|r| r.name == name).unwrap();
+            let values = record
+                .values
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            let proof = record
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut();
+            // Let both walks and the writer agree on the altered input.
+            for h in [values, &mut proof.observed] {
+                for event in &mut h.events {
+                    match &mut event.action {
+                        Action::Build { fields, .. } if name == "pair" => {
+                            assert_eq!(fields[1].field.name.as_deref(), Some("_a"));
+                            fields[1].field.name = Some("a".into());
+                        }
+                        Action::Build { fields, .. } => fields[0].field.expression.start += 2,
+                        Action::Compute { site, .. } => site.start += 2,
+                        _ => (),
+                    }
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(
+                format!("{err:#}").contains(&format!("inputs for {name}")),
+                "{err:#}"
+            );
+        });
+    }
+}
+
+#[test]
+fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
+    // Both examples have each kind of line. The second one has the
+    // joins that must stay faded beside those that must not.
+    for name in ["15/lines", "15/joins"] {
+        ink(name);
+    }
+}
+
+fn ink(name: &'static str) {
+    with_compiler(name, move |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|e| e.drawn));
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let mut kinds = BTreeSet::new();
+        for el in doc.descendants() {
+            let Some(kind @ ("line" | "scope" | "connector")) = el.attribute("data-rv-kind") else {
+                continue;
+            };
+            let faded = el.has_attribute("opacity");
+            kinds.insert((kind, faded));
+            // The failure must be on the stroke itself. The separate
+            // group size check would catch some changes as well.
+            let reject = |replacement: String| {
+                assert_ne!(replacement, xml[el.range()]);
+                let mut page = draft();
+                page.timeline_panel.replace_range(el.range(), &replacement);
+                Document::parse(&page.timeline_panel).unwrap();
+                let err = publish(tcx, &file, &records, page).unwrap_err();
+                assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
+            };
+            let group = &xml[el.range()];
+            let fade = r#" opacity="0.32""#;
+            if !faded {
+                reject(group.replacen("<g", &format!("<g{fade}"), 1));
+            } else {
+                reject(group.replace(fade, ""));
+                reject(group.replace(fade, r#" opacity="0.99""#));
+                reject(group.replacen("<g", r#"<g data-rv-state="partial_privilege""#, 1));
+            }
+            if kind == "scope" {
+                reject(group.replace("after the ;", "before the ;"));
+                reject(group.replace("on L", "on L9"));
+                if el.attribute("data-rv-label") == Some("price₂") {
+                    reject(group.replace("price₂ comes", "price₁ comes"));
+                }
+            }
+        }
+        assert_eq!(
+            kinds,
+            BTreeSet::from([
+                ("connector", false),
+                ("connector", true),
+                ("line", false),
+                ("scope", true)
+            ])
+        );
+        publish(tcx, &file, &records, good).unwrap();
+    });
+}
+
+#[test]
+fn matching_histories_cannot_date_a_change_by_an_outer_parenthesis() {
+    use crate::steps::written::Enclosure;
+    // Move the entire group of actions, including delivery. Neither
+    // agreement between histories nor order within a group can help.
+    for (example, name, row, reason) in [
+        ("11/returns", "grouped", 40, "wrong call completion"),
+        ("15/parentheses", "pack", 34, "wrong completion"),
+        ("15/parentheses", "leaving", 13, "wrong end of return"),
+    ] {
+        with_compiler(example, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|r| r.drawn));
+            publish(tcx, &file, &records, good).unwrap();
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            if name == "leaving" {
+                let body = &mut r.written.as_mut().ok().unwrap().body;
+                let Some(Enclosure::Terminal { end, .. }) = &mut body.enclosure else {
+                    panic!("expected an explicit return")
+                };
+                assert_eq!(*end, row);
+                *end += 1;
+            } else {
+                let values = r.values.as_mut().unwrap().as_mut().unwrap();
+                let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+                for h in [values.single_mut(), &mut proof.single_mut().observed] {
+                    let mut found = false;
+                    for e in &mut h.events {
+                        if e.row == row {
+                            e.row += 1;
+                            found = true;
+                        }
+                    }
+                    assert!(found);
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{name}: {err:#}");
+        });
+    }
+}
+
+#[test]
+fn grouping_before_and_after_an_arm_needs_three_independent_witnesses() {
+    use history::{Action, Input};
+    // Give both producers the same altered date. Draw a fresh pair
+    // of panels, even in cases where the changed date has no ink.
+    for (example, name, reason) in [
+        ("35/call_and_test", "grouped", "wrong call completion"),
+        ("35/join_and_store", "operand", "wrong split or join date"),
+        ("35/old_address", "after", "result outside assignment"),
+        ("35/grouped_number", "number", "incomplete arm value"),
+        ("35/grouped_number", "other", "wrong arm value date"),
+    ] {
+        with_compiler(example, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let good = page::render(&file, &records);
+            assert!(good.inventory.iter().all(|e| e.drawn));
+            publish(tcx, &file, &records, good).unwrap();
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            let values = r.values.as_mut().unwrap().as_mut().unwrap();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+            for (a, b) in values.values_mut().zip(proof.values_mut()) {
+                for h in [a, &mut b.observed] {
+                    let t = &mut h.turns[0];
+                    match name {
+                        "grouped" => {
+                            let Input::From(call) = t.input else {
+                                unreachable!()
+                            };
+                            assert!(matches!(h.events[call - 1].action, Action::Complete { .. }));
+                            h.events[call - 1].row = t.fork.test.last;
+                        }
+                        "operand" => {
+                            assert!(t.fork.join < t.fork.extent.last);
+                            t.fork.join = t.fork.extent.last;
+                        }
+                        "after" => {
+                            let s = h
+                                .events
+                                .iter()
+                                .position(|e| matches!(e.action, Action::Save { .. }))
+                                .unwrap();
+                            let e = &mut h.events[s + 1];
+                            assert!(
+                                matches!(e.action,Action::Write{input:Input::From(k),..}if k==s)
+                            );
+                            e.row = t.fork.join;
+                        }
+                        "number" if t.arm == 1 => {
+                            let e = h.events.iter_mut().find(|e| e.arm_value.is_some()).unwrap();
+                            let two = file.text.find("\n                2\n").unwrap() + 17;
+                            e.arm_value = Some(file.range(two, two + 1).unwrap());
+                        }
+                        "other" if t.arm == 0 => {
+                            let e = h.events.iter_mut().find(|e| e.arm_value.is_some()).unwrap();
+                            assert!(matches!(
+                                e.action,
+                                Action::Return {
+                                    input: Input::Constant
+                                }
+                            ));
+                            e.row = e.arm_value.unwrap().last;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let page = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, page).unwrap_err();
+            assert!(format!("{err:#}").contains(reason), "{name}: {err:#}");
+        });
+    }
+}
+
+#[test]
+fn ink_on_both_legs_has_to_follow_the_visits() {
+    for example in [
+        "35/ink_on_arms",
+        "35/join_and_store",
+        "35/waiting_for_let",
+        "35/keeping_the_test",
+    ] {
+        with_compiler(example, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let draft = || page::render(&file, &records);
+            let page = draft();
+            let xml = &page.timeline_panel;
+            let doc = Document::parse(xml).unwrap();
+            let mut tried = BTreeSet::new();
+            for mark in doc.descendants() {
+                let Some(kind @ ("scope" | "leg" | "rail" | "fork")) =
+                    mark.attribute("data-rv-kind")
+                else {
+                    continue;
+                };
+                let target = if kind == "leg" {
+                    mark.first_element_child().unwrap()
+                } else {
+                    mark
+                };
+                let faint = target.has_attribute("opacity");
+                let name = mark.attribute("data-rv-label");
+                let grey = name.is_none_or(|s| s.ends_with(" result"));
+                if !tried.insert((kind, grey, faint)) {
+                    continue;
+                }
+                let original = &xml[target.range()];
+                let mut changed = if faint {
+                    original.replacen(r#" opacity="0.32""#, "", 1)
+                } else {
+                    original.replacen("<g", r#"<g opacity="0.32""#, 1)
+                };
+                if let Some(state) = target.attribute("data-rv-state") {
+                    changed = changed.replacen(&format!(" data-rv-state=\"{state}\""), "", 1);
+                } else if kind == "rail" && faint {
+                    changed = changed.replacen("<g", r#"<g data-rv-state="full_privilege""#, 1);
+                }
+                assert_ne!(original, changed);
+                let mut p = draft();
+                p.timeline_panel.replace_range(target.range(), &changed);
+                Document::parse(&p.timeline_panel).unwrap();
+                assert!(
+                    publish(tcx, &file, &records, p).is_err(),
+                    "{example} {kind}"
+                );
+            }
+            assert!(tried.contains(&("fork", example == "35/keeping_the_test", false)));
+            if example == "35/ink_on_arms" {
+                assert!(tried.contains(&("rail", false, false)));
+                assert!(tried.contains(&("rail", false, true)));
+            }
+            if example == "35/join_and_store" {
+                assert!(tried.contains(&("leg", true, false)));
+                assert!(tried.contains(&("leg", false, true)));
+            }
+            if example == "35/waiting_for_let" {
+                assert!(tried.contains(&("scope", false, true)));
+            }
+            publish(tcx, &file, &records, page).unwrap();
+        });
+    }
 }

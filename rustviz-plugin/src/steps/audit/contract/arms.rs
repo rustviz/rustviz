@@ -85,6 +85,36 @@ pub fn arm_label(
     let a = fork.arms.get(i).context("no such arm")?;
     let span = fork.extent;
     let key = fork.test.start;
+    if i == 0 {
+        // Follow the complete subject to its separator, including
+        // any grouping after the last operand. Then find the end of
+        // the choice independently, starting from its keyword.
+        use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+        let (head, limit, want) = match a.label {
+            Label::Case { pattern, .. } => ("match", pattern.start, Some(K::OpenBrace)),
+            _ => ("if", a.body.context("missing then block")?.start, None),
+        };
+        let word = grid.control(file, span.start, key, head)?;
+        let after = file
+            .text
+            .get(fork.test.end..limit)
+            .context("overlapping arm")?;
+        let separator = tokenize(after, FrontmatterAllowed::No)
+            .map(|t| t.kind)
+            .find(|k| {
+                !matches!(
+                    k,
+                    K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
+                )
+            });
+        ensure!(
+            file.range(fork.test.start, fork.test.end) == Some(fork.test)
+                && file.range(span.start, span.end) == Some(span)
+                && separator == want
+                && end_row(file, span, word.start)? == fork.join,
+            "wrong split or join date"
+        );
+    }
     let (claim, site) = match (a.label, a.body) {
         (Label::Case { pattern, selector }, Some(s)) => {
             let left = if i == 0 {
@@ -102,14 +132,17 @@ pub fn arm_label(
                     && span.start < pattern.start
                     && pattern.end < fork.test.start
                     && fork.test.end <= s.start
-                    && file.snippet(s).starts_with('{'),
+                    && fragment(file, s).is_some_and(|z| z.starts_with('{')),
                 "bad if let pattern"
             );
             pattern_link(file, span.start, fork.test.start, pattern, selector, false)?;
             (Claim::Then, pattern)
         }
         (Label::Then, Some(s)) => {
-            ensure!(file.snippet(s).starts_with('{'), "no then block");
+            ensure!(
+                fragment(file, s).is_some_and(|z| z.starts_with('{')),
+                "no then block"
+            );
             (
                 Claim::Then,
                 Site {

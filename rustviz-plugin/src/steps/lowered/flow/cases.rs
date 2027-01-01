@@ -332,8 +332,7 @@ mod tests {
 
     #[test]
     fn even_an_imaginary_detour_has_to_be_paid_for() {
-        with_compiler("22/order_of_arms", |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler("22/order_of_arms", |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == "choose")

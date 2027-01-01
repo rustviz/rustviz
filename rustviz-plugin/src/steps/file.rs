@@ -1,23 +1,27 @@
 //! Addresses always refer to the same normalized file rustc compiled.
 //! Row numbers start at one. Byte ranges are half-open UTF-8 offsets.
-use super::*;
-use rustc_hir::{
-    def_id::CRATE_DEF_ID,
-    intravisit::{self, Visitor},
-};
+use super::{inputs::Identity, *};
+use rustc_hir::def_id::CRATE_DEF_ID;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-use rustc_span::{BytePos, FileName};
-use std::collections::{BTreeMap, BTreeSet};
+use rustc_span::{BytePos, FileName, RelativeBytePos, SourceFile};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 pub(super) struct File {
-    start: BytePos,
+    starts: Vec<BytePos>,
+    // The instruction reader uses rustc's own byte and row index.
+    original: Arc<SourceFile>,
+    pub inputs: Vec<Identity>,
+    pub identity: Option<Identity>,
     pub path: Option<std::path::PathBuf>,
     pub text: String,
     pub lines: Vec<usize>,
-    pub hidden: BTreeSet<usize>,
+    pub author: author::Plan,
+    pub names: BTreeMap<u32, Option<whole::Title>>,
     // Last non-trivia token end before each written closing brace.
     before_close: BTreeMap<usize, usize>,
-    markers: BTreeMap<usize, Marker>,
+    // Opening parenthesis to (end of pair, end of contents).
+    parentheses: BTreeMap<usize, (usize, usize)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -28,21 +32,36 @@ pub(super) struct Site {
     pub end: usize,
 }
 
+// XML 1.0 forbids some code points. The listing puts one
+// visible character in their place. Such a listing cannot be
+// the source of an ownership explanation.
+pub(super) fn xml_char(c: char) -> char {
+    match c {
+        '\t' | '\n' | '\r' => c,
+        '\0'..='\u{1f}' => char::from_u32(0x2400 + u32::from(c)).unwrap(),
+        '\u{fffe}' | '\u{ffff}' => '\u{fffd}',
+        _ => c,
+    }
+}
+
 impl File {
-    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>) -> Option<Self> {
+    pub fn select(tcx: TyCtxt<'_>, wanted: Option<&str>, inputs: Vec<Identity>) -> Option<Self> {
         let map = tcx.sess.source_map();
         let file = match wanted {
             None => map.lookup_source_file(tcx.def_span(CRATE_DEF_ID).lo()),
             Some(path) => {
-                let path = std::fs::canonicalize(path).ok()?;
+                let path = Identity::of(path.as_ref()).ok()?;
                 map.files()
                     .iter()
                     .find(|f| {
+                        if f.is_imported() || f.src.is_none() {
+                            return false;
+                        }
                         let FileName::Real(real) = &f.name else {
                             return false;
                         };
                         real.local_path()
-                            .and_then(|p| std::fs::canonicalize(p).ok())
+                            .and_then(|p| Identity::of(p).ok())
                             .as_ref()
                             == Some(&path)
                     })?
@@ -52,17 +71,51 @@ impl File {
         let text = file.src.as_deref()?.clone();
         let mut lines = vec![0];
         lines.extend(text.match_indices('\n').map(|(i, _)| i + 1));
+        let path = match &file.name {
+            FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
+            _ => None,
+        };
+        // Two module paths can allocate different SourceFiles for
+        // the same bytes. Normalize every matching range. Refuse a
+        // selection whose contents changed between those readings.
+        let mut starts = vec![file.start_pos];
+        let identity = path.as_deref().map(Identity::of).transpose().ok()?;
+        if let Some(selected) = &identity {
+            if !inputs.contains(selected) {
+                return None;
+            }
+            for other in map.files().iter() {
+                if other.start_pos == file.start_pos || other.is_imported() {
+                    continue;
+                }
+                if let FileName::Real(real) = &other.name {
+                    if real
+                        .local_path()
+                        .and_then(|p| Identity::of(p).ok())
+                        .as_ref()
+                        == Some(selected)
+                    {
+                        if other.src.as_deref() != Some(&text) {
+                            return None;
+                        }
+                        starts.push(other.start_pos);
+                    }
+                }
+            }
+        }
+        starts.sort_unstable();
         let mut selected = Self {
-            start: file.start_pos,
-            path: match &file.name {
-                FileName::Real(real) => real.local_path().map(|p| p.to_owned()),
-                _ => None,
-            },
+            starts,
+            original: file,
+            path,
+            inputs,
+            identity,
             text,
             lines,
-            hidden: BTreeSet::new(),
+            author: Default::default(),
+            names: BTreeMap::new(),
             before_close: BTreeMap::new(),
-            markers: BTreeMap::new(),
+            parentheses: BTreeMap::new(),
         };
         selected.index();
         Some(selected)
@@ -73,22 +126,66 @@ impl File {
     fn index(&mut self) {
         let mut offset = rustc_lexer::strip_shebang(&self.text).unwrap_or(0);
         let mut last = offset;
+        let mut opens = Vec::new();
         for token in tokenize(&self.text[offset..], FrontmatterAllowed::Yes) {
             let end = offset + token.len as usize;
-            if token.kind == K::CloseBrace {
-                self.before_close.insert(offset, last);
-            }
             match token.kind {
-                K::LineComment { doc_style: None } => {
-                    if let Some(kind) = marker(&self.text[offset..end]) {
-                        self.markers.insert(self.line(offset), kind);
+                K::CloseBrace => {
+                    self.before_close.insert(offset, last);
+                }
+                K::OpenParen => opens.push(offset),
+                K::CloseParen => {
+                    if let Some(open) = opens.pop() {
+                        self.parentheses.insert(open, (end, last));
                     }
                 }
+                _ => (),
+            }
+            match token.kind {
                 K::Whitespace | K::BlockComment { .. } | K::LineComment { .. } => (),
                 _ => last = end,
             }
             offset = end;
         }
+    }
+
+    // An expression owns its arguments, field list or tuple delimiters.
+    // Peel only pairs enclosing the entire expression. A tuple, including
+    // (), keeps its innermost enclosing pair. The lexical extent elsewhere
+    // still includes all the grouping, e.g. for a statement or field.
+    pub fn ungrouped(&self, e: &rustc_hir::Expr<'_>) -> Check<Site> {
+        let site = self.written(e.span)?;
+        let tuple = matches!(e.kind, rustc_hir::ExprKind::Tup(_));
+        let missing = (Reason::MissingSource, e.span);
+        let mut pair = None;
+        let mut at = site.start;
+        let mut end = site.end;
+        for t in tokenize(self.snippet(site), FrontmatterAllowed::No) {
+            if at >= end {
+                break;
+            }
+            let start = at;
+            at += t.len as usize;
+            if matches!(
+                t.kind,
+                K::Whitespace | K::BlockComment { .. } | K::LineComment { .. }
+            ) {
+                continue;
+            }
+            let here = self.range(start, end).ok_or(missing)?;
+            if let Some(&(close, last)) = self.parentheses.get(&start) {
+                if close == end {
+                    pair = Some(here);
+                    end = last;
+                    continue;
+                }
+            }
+            if !tuple {
+                return Ok(here);
+            }
+            break;
+        }
+        pair.filter(|_| tuple).ok_or(missing)
     }
 
     fn line(&self, byte: usize) -> usize {
@@ -99,9 +196,22 @@ impl File {
         if span.is_dummy() {
             return None;
         }
-        let start = span.lo().0.checked_sub(self.start.0)? as usize;
-        let end = span.hi().0.checked_sub(self.start.0)? as usize;
+        let n = self.starts.partition_point(|&b| b <= span.lo());
+        let base = self.starts.get(n.checked_sub(1)?)?.0;
+        let start = span.lo().0.checked_sub(base)? as usize;
+        let end = span.hi().0.checked_sub(base)? as usize;
         self.range(start, end)
+    }
+
+    pub fn reused(&self) -> bool {
+        self.starts.len() > 1
+            || self.identity.as_ref().is_some_and(|selected| {
+                self.inputs
+                    .iter()
+                    .filter(|id| *id == selected)
+                    .nth(1)
+                    .is_some()
+            })
     }
 
     pub fn range(&self, start: usize, end: usize) -> Option<Site> {
@@ -131,11 +241,41 @@ impl File {
         })
     }
 
+    // The replay only runs on a single occurrence. Use the
+    // compiler's original source and line table, independently of
+    // the editable ranges and slices of the source proposal.
+    pub fn original_site(&self, span: Span) -> Option<Site> {
+        let source = &self.original;
+        if span.is_dummy() || !source.contains(span.lo()) || !source.contains(span.hi()) {
+            return None;
+        }
+        let first = source.relative_position(span.lo());
+        let end = source.relative_position(span.hi());
+        let last = RelativeBytePos(end.0.saturating_sub(1).max(first.0));
+        let site = Site {
+            start: first.0 as usize,
+            end: end.0 as usize,
+            first: source.lookup_line(first)? + 1,
+            last: source.lookup_line(last)? + 1,
+        };
+        self.original_text(site)?;
+        Some(site)
+    }
+
+    pub fn original_text(&self, site: Site) -> Option<&str> {
+        self.original.src.as_ref()?.get(site.start..site.end)
+    }
+
     // Read the actual MIR operand. Its enclosing parentheses have been
     // kept in the span. For an identifier or a literal we need just the
     // first meaningful token. For a callee retain the whole path.
     pub fn token(&self, span: Span, path: bool) -> Check<Site> {
-        let text = self.snippet(self.written(span)?);
+        if span.from_expansion() {
+            return Err((Reason::Expansion, span));
+        }
+        let missing = (Reason::MissingSource, span);
+        let exact = |s| self.original_site(s).ok_or(missing);
+        let text = self.original_text(exact(span)?).ok_or(missing)?;
         let mut at = span.lo();
         let mut range: Option<Span> = None;
         for t in tokenize(text, FrontmatterAllowed::No) {
@@ -151,15 +291,15 @@ impl File {
             ) {
                 continue;
             }
-            if t.kind == K::Ident && self.snippet(self.written(here)?) == "mut" {
+            if t.kind == K::Ident && self.original_text(exact(here)?) == Some("mut") {
                 continue;
             }
             if !path {
-                return self.written(here);
+                return exact(here);
             }
             range = Some(range.map_or(here, |s| s.to(here)));
         }
-        self.written(range.ok_or((Reason::MissingSource, span))?)
+        exact(range.ok_or(missing)?)
     }
 
     // Parentheses belong to an expression span. Locate the keyword
@@ -249,200 +389,9 @@ impl Statements<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct Omission {
-    pub line: usize,
-    pub hidden: bool,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Marker {
-    Skip,
-    Hide,
-}
-
-fn marker(text: &str) -> Option<Marker> {
-    let body = text
-        .strip_prefix("//")?
-        .trim_start()
-        .strip_prefix("rustviz")?
-        .trim_start()
-        .strip_prefix(':')?;
-    match body.split_whitespace().next()? {
-        "skip" => Some(Marker::Skip),
-        "hide" => Some(Marker::Hide),
-        _ => None,
-    }
-}
-
-// A row with two declarations belongs to its last eligible one.
-// The body visitor deliberately stops at a nested body. That body
-// gets its own visit, with its actual enclosing type-check root.
-struct Declarations<'a> {
-    file: &'a File,
-    markers: BTreeMap<usize, Marker>,
-    last: BTreeMap<usize, (Site, u32)>,
-    owner: u32,
-}
-
-impl Declarations<'_> {
-    fn add(&mut self, span: Span, heading: bool) {
-        let Ok(site) = self.file.written(span) else {
-            return;
-        };
-        let line = site.first;
-        let Some(&kind) = self.markers.get(&line) else {
-            return;
-        };
-        if (heading || kind == Marker::Skip)
-            && self
-                .last
-                .get(&line)
-                .is_none_or(|(old, _)| old.start < site.start)
-        {
-            self.last.insert(line, (site, self.owner));
-        }
-    }
-}
-
-impl<'v> Visitor<'v> for Declarations<'_> {
-    fn visit_local(&mut self, local: &'v rustc_hir::LetStmt<'v>) {
-        self.add(local.span, false);
-        intravisit::walk_local(self, local);
-    }
-}
-
-impl File {
-    pub fn omissions(
-        &mut self,
-        tcx: TyCtxt<'_>,
-        owners: &[(LocalDefId, Site)],
-    ) -> BTreeMap<u32, Omission> {
-        let markers = self.markers.clone();
-        let mut out = BTreeMap::new();
-        if markers.is_empty() {
-            return out;
-        }
-        let mut decl = Declarations {
-            file: self,
-            markers,
-            last: BTreeMap::new(),
-            owner: 0,
-        };
-        let mut items = BTreeMap::new();
-        for d in tcx.hir_body_owners() {
-            let owner = tcx.typeck_root_def_id_local(d);
-            // A local in a constant cannot silence a function.
-            if !matches!(tcx.def_kind(owner), DefKind::Fn | DefKind::AssocFn) {
-                continue;
-            }
-            decl.owner = owner.local_def_index.as_u32();
-            let body = tcx.hir_body_owned_by(d);
-            if let Some(sig) = tcx.hir_node_by_def_id(d).fn_sig() {
-                decl.add(sig.span, true);
-                let span = tcx
-                    .hir_span(tcx.local_def_id_to_hir_id(d))
-                    .to(body.value.span);
-                if let Ok(site) = self.written(span) {
-                    items.insert(decl.owner, site);
-                }
-            }
-            decl.visit_body(body);
-        }
-        // A skip anywhere else in a body still silences the owner.
-        // For a shared row prefer a declaration as above, otherwise
-        // the innermost (rightmost) function covering the comment row.
-        let mut covered = BTreeMap::new();
-        for (&owner, &site) in &items {
-            for (&row, &marker) in decl.markers.range(site.first..=site.last) {
-                if marker == Marker::Skip && !decl.last.contains_key(&row) {
-                    let winner = covered.entry(row).or_insert((site.start, owner));
-                    *winner = (*winner).max((site.start, owner));
-                }
-            }
-        }
-        for (row, (_, owner)) in covered {
-            decl.last.insert(row, (items[&owner], owner));
-        }
-        let mut hidden = Vec::new();
-        for (&line, &(_, owner)) in &decl.last {
-            out.entry(owner).or_insert(Omission {
-                line,
-                hidden: false,
-            });
-            if decl.markers[&line] == Marker::Hide {
-                if let Some(&site) = items.get(&owner) {
-                    hidden.push((line, site));
-                }
-            }
-        }
-        // Hiding an entire impl also hides the functions it contains.
-        // A directive on a module is local to the module heading.
-        for id in tcx.hir_free_items() {
-            let item = tcx.hir_item(id);
-            if matches!(
-                item.kind,
-                rustc_hir::ItemKind::Fn { .. } | rustc_hir::ItemKind::Mod(..)
-            ) {
-                continue;
-            }
-            let Ok(site) = self.written(item.span) else {
-                continue;
-            };
-            if decl.markers.get(&site.first) == Some(&Marker::Hide)
-                && !decl.last.contains_key(&site.first)
-            {
-                hidden.push((site.first, site));
-            }
-        }
-        let mut omitted = BTreeSet::new();
-        for (line, site) in hidden {
-            let before = &self.text[self.lines[site.first - 1]..site.start];
-            let after =
-                &self.text[site.end..*self.lines.get(site.last).unwrap_or(&self.text.len())];
-            let trivia = |s: &str| {
-                tokenize(s, FrontmatterAllowed::No).all(|t| {
-                    matches!(
-                        t.kind,
-                        K::Whitespace | K::LineComment { .. } | K::BlockComment { .. }
-                    )
-                })
-            };
-            // Preserve shared rows. Suppress the owner, but leave
-            // the neighboring code in the eventual source panel.
-            let hidden = trivia(before) && trivia(after);
-            if hidden {
-                omitted.extend(site.first..=site.last);
-            }
-            for &(id, span) in owners {
-                if site.start <= span.start && span.end <= site.end {
-                    out.insert(id.local_def_index.as_u32(), Omission { line, hidden });
-                }
-            }
-        }
-        // #[path] can load the same item several times. A directive
-        // refers to the written declaration, hence to all its instances.
-        let selected: BTreeMap<_, _> = out
-            .iter()
-            .filter_map(|(id, why)| {
-                let s = items.get(id)?;
-                Some(((s.start, s.end), *why))
-            })
-            .collect();
-        for (owner, s) in items {
-            if let Some(&why) = selected.get(&(s.start, s.end)) {
-                out.insert(owner, why);
-            }
-        }
-        self.hidden = omitted;
-        out
-    }
-}
-
 #[test]
 fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
-    compiler_test::with_compiler("12/formatting", |tcx| {
-        let mut file = File::select(tcx, None).unwrap();
+    compiler_test::with_compiler("12/formatting", |tcx, mut file| {
         // The cursor now includes the newline and indentation up to
         // each brace. For the unit tail this loses a valid insertion.
         // For the String result no line changes. Both extents are wrong.
@@ -472,8 +421,7 @@ fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
 fn each_statement_must_end_at_its_own_last_token() {
     use written::{Action, Form};
     for (source, name) in [("21/braces", "ready"), ("21/positions", "after")] {
-        compiler_test::with_compiler(source, move |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        compiler_test::with_compiler(source, move |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == name)

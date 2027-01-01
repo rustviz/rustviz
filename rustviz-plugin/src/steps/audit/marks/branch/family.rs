@@ -15,7 +15,7 @@ pub(super) struct Visit<'a> {
     pub stops: Vec<Vec<lane::Stop>>,
 }
 
-pub(super) struct Fork {
+pub(in crate::steps::audit) struct Fork {
     pub syntax: history::Fork,
     pub ways: Ways,
     pub choices: Vec<Ways>,
@@ -58,8 +58,8 @@ impl Losses {
         Ok(())
     }
 
-    fn dates(&self, grid: &Grid) -> Vec<usize> {
-        let lines: BTreeSet<_> = self.sites.values().map(|s| grid.visible(s.first)).collect();
+    fn dates(&self) -> Vec<usize> {
+        let lines: BTreeSet<_> = self.sites.values().map(|s| s.first).collect();
         lines.into_iter().collect()
     }
 
@@ -80,7 +80,6 @@ impl Dot {
         &self,
         visits: &[Visit<'_>],
         f: &Function,
-        grid: &Grid,
         s: Slot,
         fact: Fact,
     ) -> Result<(usize, Vec<Sentence>)> {
@@ -148,11 +147,7 @@ impl Dot {
         let words = if fact == Fact::End(s) {
             let b = f.bindings.get(s).context("ending an unnamed result")?;
             let empty = exits.empty | exits.moved;
-            let owed = if b.ty.needs_drop() {
-                self.ways & !empty
-            } else {
-                0
-            };
+            let owed = if drops(&b.ty) { self.ways & !empty } else { 0 };
             ensure!(owed == self.destroyed, "wrong destruction at scope end");
             let why = if owed != 0 {
                 if owed == self.ways {
@@ -165,10 +160,10 @@ impl Dot {
             } else if exits.moved == 0 {
                 Exit::Plain
             } else if exits.moved == self.ways && exits.sites.len() == 1 {
-                Exit::Moved(exits.dates(grid)[0])
+                Exit::Moved(exits.dates()[0])
             } else {
                 Exit::Departed {
-                    lines: exits.dates(grid),
+                    lines: exits.dates(),
                     possible: exits.moved != self.ways,
                 }
             };
@@ -178,7 +173,7 @@ impl Dot {
             let b = f.bindings.get(s).context("replacing an unnamed result")?;
             if let Claim::Install { name, moved, .. } = &word.claim {
                 ensure!(
-                    *moved && *name == b.label && b.ty.needs_drop(),
+                    *moved && *name == b.label && drops(&b.ty),
                     "wrong incoming replacement"
                 );
                 word.claim = Claim::AfterDrop(b.label.clone());
@@ -251,14 +246,10 @@ impl Gap {
                         "different invalidated references"
                     );
                     lost |= *bit;
-                    let group = match cause {
-                        Change::Borrow | Change::Activation => Change::Borrow,
-                        other => *other,
-                    };
-                    if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| *k == group) {
+                    if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
                         lines.insert(*line);
                     } else {
-                        causes.push((group, BTreeSet::from([*line])));
+                        causes.push((*cause, BTreeSet::from([*line])));
                     }
                     if !loss.sites.contains(&w.sites[3]) {
                         loss.sites.push(w.sites[3]);
@@ -332,7 +323,7 @@ impl Gap {
         Ok(first)
     }
 
-    pub fn word(&self, grid: &Grid, f: &Function, slot: Slot) -> Result<Sentence> {
+    pub fn word(&self, f: &Function, slot: Slot) -> Result<Sentence> {
         let b = &f.bindings[slot];
         let name = b.label.clone();
         if let Some(w) = &self.alternative {
@@ -352,7 +343,7 @@ impl Gap {
             (0, _) => Claim::MaybeEmpty(name),
             (m, e) => Claim::Unavailable {
                 name,
-                lines: loss.dates(grid),
+                lines: loss.dates(),
                 possible: (m | e) != self.ways,
                 empty: e != 0,
                 mutable: b.mutable,
@@ -463,135 +454,152 @@ pub(super) struct Family<'a> {
     pub paired: Option<fresh::Return>,
 }
 
+// Determine every incidence from the complete contracts. These
+// columns already owe a control mark, before considering an excerpt.
+pub(in crate::steps::audit) fn forks(
+    m: &Member<'_>,
+    places: &[ResultPlace],
+    tests: &[Tested],
+    first: Slot,
+) -> Result<BTreeMap<usize, Fork>> {
+    let mut forks = BTreeMap::new();
+    let f = m.f;
+    for (v, (&h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
+        let bit = 1 << v;
+        for t in &h.turns {
+            let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
+                syntax: t.fork.clone(),
+                ways: 0,
+                choices: vec![0; t.fork.arms.len()],
+                columns: BTreeSet::new(),
+                fresh: None,
+                spent: tests
+                    .iter()
+                    .find(|p| p.choice == t.fork.extent && p.split)
+                    .and_then(|p| p.slot),
+            });
+            ensure!(
+                fork.syntax == t.fork && fork.ways & bit == 0,
+                "repeated or inconsistent fork"
+            );
+            let mut fresh = None;
+            for (s, col) in c.columns.iter().enumerate() {
+                // A previously written name with a change in an
+                // arm either continues or receives its first value.
+                let inside = |i: &usize| (t.start..t.end).contains(i);
+                let region = t.fork.extent;
+                let during = |span: Site| region.start <= span.start && span.end <= region.end;
+                let expires = h.shared.references.values().any(|r| {
+                    r.slot == s
+                        && r.lost.is_some_and(|loss| match loss {
+                            history::Loss::Close(x) => during(f.bindings[x].scope),
+                            history::Loss::Move(i)
+                            | history::Loss::Borrow(i)
+                            | history::Loss::Activation(i)
+                            | history::Loss::Replace(i) => inside(&i),
+                        })
+                });
+                let touched = col.changes.iter().any(|d| {
+                    d.after.is_some()
+                        && match d.words[0].fact {
+                            Fact::Release(k) => match h.shared.ends[k].point {
+                                history::End::Entry { turn, .. } => {
+                                    during(h.turns[turn].fork.extent)
+                                }
+                                history::End::Use(u) => inside(&u.after),
+                            },
+                            _ => inside(&d.order),
+                        }
+                });
+                if s >= first {
+                    if fork.spent == Some(s) {
+                        ensure!(
+                            col.changes.len() == 2
+                                && col.changes[1].destruction.is_some_and(|i| inside(&i)),
+                            "missing end of tested value"
+                        );
+                        fork.columns.insert(s);
+                    }
+                } else if col.result() {
+                    let place = places
+                        .iter()
+                        .find(|r| r.slot == s)
+                        .context("missing result column")?;
+                    // Follow only choices actually supplying this place.
+                    // A complete inner assignment may be local to an arm.
+                    if touched
+                        && place.choice.start <= region.start
+                        && region.end <= place.choice.end
+                    {
+                        let supply = &col.changes[0];
+                        let e = &h.events[supply.order];
+                        let body = t.fork.arms[t.arm].body.context("result on skip")?;
+                        let leaf = e.arm_value.context("missing selected supply")?;
+                        ensure!(
+                            matches!(e.action,Action::Save{choice,..} if choice==place.choice)
+                                && body.start <= leaf.start
+                                && leaf.end <= body.end
+                                && fresh.replace(s).is_none(),
+                            "wrong waiting result"
+                        );
+                        fork.columns.insert(s);
+                    }
+                } else if f.bindings[s].token.start < t.fork.extent.start && (touched || expires) {
+                    fork.columns.insert(s);
+                    let first = &col.changes[0];
+                    if first.order >= t.start {
+                        let event = &h.events[first.order];
+                        let site = event.arm_value.context("missing initial supplier")?;
+                        let region = t.fork.arms[t.arm].body.context("initial value on a skip")?;
+                        ensure!(
+                            matches!(event.action, Action::Write { target, .. }
+                                if target.token == f.bindings[s].token)
+                                && region.start <= site.start
+                                && site.end <= region.end
+                                && first.destruction.is_none()
+                                && fresh.replace(s).is_none(),
+                            "wrong first receipt in arm"
+                        );
+                    }
+                }
+            }
+            ensure!(
+                fork.ways == 0 || fork.fresh == fresh,
+                "different result slots"
+            );
+            fork.fresh = fresh;
+            fork.ways |= bit;
+            fork.choices[t.arm] |= bit;
+        }
+    }
+    Ok(forks)
+}
+
 impl<'a> Family<'a> {
-    pub fn derive(file: &File, grid: &Grid, m: &Member<'a>, width: Px) -> Result<Self> {
-        let mut family = Self::default();
+    pub fn derive(file: &File, grid: &Grid, m: &mut Member<'a>, width: Px) -> Result<Self> {
+        let mut family = Self {
+            forks: std::mem::take(&mut m.forks),
+            ..Self::default()
+        };
         let f = m.f;
-        let places = results(file, grid, f, &m.visits)?;
-        let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
-        let tests = subjects(file, grid, m, first)?;
-        let neutral = first + tests.iter().filter(|t| t.slot.is_some()).count();
-        for (v, &h) in m.visits.iter().enumerate() {
+        let neutral = m.contracts[0].columns.len();
+        for (v, (&h, mut c)) in m
+            .visits
+            .iter()
+            .zip(std::mem::take(&mut m.contracts))
+            .enumerate()
+        {
             let bit = 1 << v;
             check_departures(h, &m.visits)?;
-            let mut c = Contract::derive(file, m, h, grid, &places, &tests)?;
             let geo = Geometry::new(width, h, &c)?;
             c.project(h)?;
             for k in c.printed.keys() {
                 *family.glyphs.entry(*k).or_default() |= bit;
             }
-            for t in &h.turns {
-                let fork = family
-                    .forks
-                    .entry(t.fork.test.start)
-                    .or_insert_with(|| Fork {
-                        syntax: t.fork.clone(),
-                        ways: 0,
-                        choices: vec![0; t.fork.arms.len()],
-                        columns: BTreeSet::new(),
-                        fresh: None,
-                        spent: tests
-                            .iter()
-                            .find(|p| p.choice == t.fork.extent && p.split)
-                            .and_then(|p| p.slot),
-                    });
-                ensure!(
-                    fork.syntax == t.fork && fork.ways & bit == 0,
-                    "repeated or inconsistent fork"
-                );
-                let mut fresh = None;
-                for (s, col) in c.columns.iter().enumerate() {
-                    // A previously written name with a change in an
-                    // arm either continues or receives its first value.
-                    let inside = |i: &usize| (t.start..t.end).contains(i);
-                    let region = t.fork.extent;
-                    let during = |span: Site| region.start <= span.start && span.end <= region.end;
-                    let expires = h.shared.references.values().any(|r| {
-                        r.slot == s
-                            && r.lost.is_some_and(|loss| match loss {
-                                history::Loss::Close(x) => during(f.bindings[x].scope),
-                                history::Loss::Move(i)
-                                | history::Loss::Borrow(i)
-                                | history::Loss::Activation(i)
-                                | history::Loss::Replace(i) => inside(&i),
-                            })
-                    });
-                    let touched = col.changes.iter().any(|d| {
-                        d.after.is_some()
-                            && match d.words[0].fact {
-                                Fact::Release(k) => match h.shared.ends[k].point {
-                                    history::End::Entry { turn, .. } => {
-                                        during(h.turns[turn].fork.extent)
-                                    }
-                                    history::End::Use(u) => inside(&u.after),
-                                },
-                                _ => inside(&d.order),
-                            }
-                    });
-                    if s >= first {
-                        if fork.spent == Some(s) {
-                            ensure!(
-                                col.changes.len() == 2
-                                    && col.changes[1].destruction.is_some_and(|i| inside(&i)),
-                                "missing end of tested value"
-                            );
-                            fork.columns.insert(s);
-                        }
-                    } else if col.result() {
-                        let place = places
-                            .iter()
-                            .find(|r| r.slot == s)
-                            .context("missing result column")?;
-                        // Follow only choices actually supplying this place.
-                        // A complete inner assignment may be local to an arm.
-                        if touched
-                            && place.choice.start <= region.start
-                            && region.end <= place.choice.end
-                        {
-                            let supply = &col.changes[0];
-                            let e = &h.events[supply.order];
-                            let body = t.fork.arms[t.arm].body.context("result on skip")?;
-                            let leaf = e.arm_value.context("missing selected supply")?;
-                            ensure!(
-                                matches!(e.action,Action::Save{choice,..} if choice==place.choice)
-                                    && body.start <= leaf.start
-                                    && leaf.end <= body.end
-                                    && fresh.replace(s).is_none(),
-                                "wrong waiting result"
-                            );
-                            fork.columns.insert(s);
-                        }
-                    } else if f.bindings[s].token.start < t.fork.extent.start
-                        && (touched || expires)
-                    {
-                        fork.columns.insert(s);
-                        let first = &col.changes[0];
-                        if first.order >= t.start {
-                            let event = &h.events[first.order];
-                            let site = event.arm_value.context("missing initial supplier")?;
-                            let region =
-                                t.fork.arms[t.arm].body.context("initial value on a skip")?;
-                            ensure!(
-                                matches!(event.action, Action::Write { target, .. }
-                                if target.token == f.bindings[s].token)
-                                    && region.start <= site.start
-                                    && site.end <= region.end
-                                    && first.destruction.is_none()
-                                    && fresh.replace(s).is_none(),
-                                "wrong first receipt in arm"
-                            );
-                        }
-                    }
-                }
-                ensure!(
-                    fork.ways == 0 || fork.fresh == fresh,
-                    "different result slots"
-                );
-                fork.fresh = fresh;
-                fork.ways |= bit;
-                fork.choices[t.arm] |= bit;
-            }
             for (s, col) in c.columns.iter().enumerate() {
+                if c.omitted.contains(&s) {
+                    continue;
+                }
                 for (i, d) in col.changes.iter().enumerate() {
                     let word = d.words.last().context("missing change word")?.printed();
                     let dot = family.dots.entry((s, word.fact)).or_default();
@@ -624,7 +632,7 @@ impl<'a> Family<'a> {
                         group.ways & bit == 0 && group.last == g.last && group.state == g.state,
                         "inconsistent edits"
                     );
-                    if f.bindings[s].ty.is_reference() || !cut.slots[index].demands.is_empty() {
+                    if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
                         group.reasons.push((bit, g.word.clone()));
                     }
                     group.ways |= bit;
@@ -668,7 +676,7 @@ impl<'a> Family<'a> {
                 );
             }
         }
-        family.paired = fresh::derive(f, grid, &mut family)?;
+        family.paired = fresh::derive(f, &mut family)?;
         Ok(family)
     }
 }

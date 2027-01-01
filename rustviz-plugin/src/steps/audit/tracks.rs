@@ -49,7 +49,7 @@ impl Bounds {
 
 pub(super) struct Geometry {
     pub bounds: Bounds,
-    pub columns: Vec<Px>,
+    pub columns: BTreeMap<Slot, Px>,
     pub rightmost_lane: Option<Px>,
     /// Measured stem ring and tip height for the selected issue.
     pub joint: Option<(Px, Px, Px)>,
@@ -78,12 +78,16 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
+    fn last_lane(&self) -> Option<Px> {
+        self.rightmost_lane
+            .or_else(|| self.columns.last_key_value().map(|(_, &x)| x))
+    }
     pub fn new(width: Px, h: &History, c: &Contract) -> Result<Self> {
         let mut literals = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
                 for (i, f) in fields.iter().enumerate() {
-                    if f.written_constant() {
+                    if c.direct_literals.contains(&(id, i)) {
                         continue;
                     }
                     if let history::Element::Constant { cut, .. } = f.element {
@@ -113,7 +117,7 @@ impl Geometry {
                 left: width,
                 right: 0,
             },
-            columns: vec![],
+            columns: BTreeMap::new(),
             rightmost_lane: None,
             order: BTreeMap::new(),
             count: h.events.len(),
@@ -133,7 +137,12 @@ impl Geometry {
             joint: None,
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
-            barriers: h.departures().map(|c| c.cut).collect(),
+            barriers: h
+                .closes
+                .iter()
+                .filter(|c| !c.slots.is_empty())
+                .map(|c| c.cut)
+                .collect(),
             closing: h
                 .closes
                 .iter()
@@ -341,10 +350,7 @@ impl Geometry {
         } else {
             if matches!(port, Subject::Build(..)) {
                 ensure!(
-                    self.rightmost_lane
-                        .as_ref()
-                        .or_else(|| self.columns.last())
-                        .is_none_or(|&c| c + 52 < x - half),
+                    self.last_lane().is_none_or(|c| c + 52 < x - half),
                     "floating construction among columns"
                 );
             }
@@ -473,10 +479,7 @@ impl Geometry {
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
                 ensure!(
-                    self.rightmost_lane
-                        .as_ref()
-                        .or_else(|| self.columns.last())
-                        .is_none_or(|&c| c + 52 < b - cut(t.to)),
+                    self.last_lane().is_none_or(|c| c + 52 < b - cut(t.to)),
                     "signs among columns"
                 );
                 ((a, y), b)
@@ -490,10 +493,7 @@ impl Geometry {
                 };
                 let b = a - arm(t.from, &t.word.claim);
                 ensure!(
-                    self.rightmost_lane
-                        .as_ref()
-                        .or_else(|| self.columns.last())
-                        .is_none_or(|&c| c + 52 < b),
+                    self.last_lane().is_none_or(|c| c + 52 < b),
                     "return among unrelated columns"
                 );
                 ((a, y), b)
@@ -614,19 +614,22 @@ impl Geometry {
             let joined = (phase == Phase::Event || ended_here) && self.joined.contains_key(&event);
             previous = Some((y, ended_here || joined));
         }
+        // The heading check visits retained slots in increasing
+        // order and proves that their positions strictly increase.
+        let positions: Vec<_> = self.columns.values().copied().collect();
         for (&y, xs) in &self.signs {
             let mut previous = None;
             for (&x, &half) in xs {
                 ensure!(previous.is_none_or(|p| x - half >= p), "overlapping signs");
-                let i = self.columns.partition_point(|&c| c < x - half - 6);
+                let i = positions.partition_point(|&c| c < x - half - 6);
                 ensure!(
-                    self.columns.get(i).is_none_or(|&c| c > x + half + 6),
+                    positions.get(i).is_none_or(|&c| c > x + half + 6),
                     "sign obscures a column on track {y}"
                 );
                 previous = Some(x + half);
             }
         }
-        for (call, consumer, row, (x, y)) in self.free {
+        for &(call, consumer, row, (x, y)) in &self.free {
             if let Some(&(u, v)) = consumer
                 .filter(|&dest| dest == call + 1 && !self.barriers.contains(&dest))
                 .and_then(|dest| self.results.get(&(dest, row)))
@@ -642,10 +645,7 @@ impl Geometry {
                 );
             } else {
                 ensure!(
-                    self.rightmost_lane
-                        .as_ref()
-                        .or_else(|| self.columns.last())
-                        .is_none_or(|c| x > *c + 52),
+                    self.last_lane().is_none_or(|c| x > c + 52),
                     "unpaired sign among columns"
                 );
             }

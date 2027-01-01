@@ -57,6 +57,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let site = self.file.written(e.span)?;
         let ty = kind(
             self.cx,
+            self.file,
             self.types.hir_owner.def_id,
             self.types.expr_ty_adjusted(e),
             e.span,
@@ -64,6 +65,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         self.charge(source.token);
         Ok(Expr {
             site,
+            ungrouped: self.file.ungrouped(e)?,
             ty,
             form: Form::Borrow {
                 source,

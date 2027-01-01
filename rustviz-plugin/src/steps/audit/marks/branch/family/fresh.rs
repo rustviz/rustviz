@@ -103,7 +103,7 @@ fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
     })
 }
 
-pub(super) fn derive(f: &Function, grid: &Grid, family: &mut Family<'_>) -> Result<Option<Return>> {
+pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Return>> {
     let mut suppliers = BTreeMap::<Slot, BTreeSet<usize>>::new();
     for visit in &family.visits {
         let h = visit.history;
@@ -148,7 +148,7 @@ pub(super) fn derive(f: &Function, grid: &Grid, family: &mut Family<'_>) -> Resu
     let arms = [first, second];
     for (&(s, _), g) in &mut family.gaps {
         if g.ways == 3 {
-            g.alternative = answer(grid, f, g, s, *r, &arms)?;
+            g.alternative = answer(f, g, s, *r, &arms)?;
         }
     }
     let [x, y] = arms;
@@ -172,14 +172,7 @@ pub(super) fn derive(f: &Function, grid: &Grid, family: &mut Family<'_>) -> Resu
     }))
 }
 
-fn answer(
-    grid: &Grid,
-    f: &Function,
-    g: &Gap,
-    s: Slot,
-    r: Slot,
-    arms: &[Tip; 2],
-) -> Result<Option<Sentence>> {
+fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Option<Sentence>> {
     let holder = &f.bindings[r];
     let var = &f.bindings[s];
     let key = Fact::Gap(g.first, s);
@@ -239,7 +232,7 @@ fn answer(
             s == t.owner
                 && owner == &var.label
                 && holders == std::slice::from_ref(&holder.label)
-                && until == &[grid.visible(t.row)]
+                && until == &[t.row]
                 && restriction.mutable.is_none()
                 && !restriction.through
                 && !restriction.replace
@@ -260,7 +253,7 @@ fn answer(
         );
         None
     } else {
-        let dates = g.loss.dates(grid);
+        let dates = g.loss.dates();
         ensure!(
             support | g.loss.moved == 3 && dates.len() == 1 && g.state == Access::None,
             "missing loss"

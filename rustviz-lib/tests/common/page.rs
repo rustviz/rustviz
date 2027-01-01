@@ -92,9 +92,65 @@ fn displayed(s: &str) -> String {
         .collect()
 }
 
-// RustViz can remove whole rows at author request. Track physical
-// offsets independently, so compiler edits never use the gutter as a
-// file coordinate. A gap within a drawn body is anchored at its heading.
+// Put a fresh identifier just before every possible directive in
+// a test copy. It becomes an identifier token precisely outside
+// strings, block comments and earlier line comments. Preserve
+// line numbers so the probe below can still edit the full file.
+fn directives(text: &str) -> BTreeMap<usize, usize> {
+    use proc_macro2::{TokenStream, TokenTree};
+    let mut result = BTreeMap::new();
+    if !text.contains("rustviz") {
+        return result;
+    }
+    let mut prefix = String::from("__rv_directive");
+    while text.contains(&prefix) {
+        prefix.push('_');
+    }
+    let mut tagged = String::new();
+    let mut tags = BTreeMap::new();
+    for (n, line) in text.split('\n').enumerate() {
+        let mut cursor = 0;
+        if n == 0 && line.starts_with("#!") && !line[2..].trim_start().starts_with('[') {
+            tagged.push('\n');
+            continue;
+        }
+        for (i, _) in line.match_indices("//") {
+            let Some((a, _)) = line[i + 2..].split_once(':') else {
+                continue;
+            };
+            if a.trim() != "rustviz" {
+                continue;
+            }
+            let name = format!("{prefix}{}", tags.len());
+            tags.insert(name.clone(), (n + 1, i));
+            tagged.push_str(&line[cursor..i]);
+            tagged.push_str(&format!(" {name} "));
+            cursor = i;
+        }
+        tagged.push_str(&line[cursor..]);
+        tagged.push('\n');
+    }
+    if !tags.is_empty() {
+        let mut pending = vec![tagged.parse::<TokenStream>().expect("tokenize fixture")];
+        while let Some(group) = pending.pop() {
+            for token in group {
+                match token {
+                    TokenTree::Group(g) => pending.push(g.stream()),
+                    TokenTree::Ident(id) => {
+                        if let Some(&(n, i)) = tags.get(&id.to_string()) {
+                            assert!(result.insert(n, i).is_none());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    result
+}
+
+// Check every row, including blank rows and functions without a
+// drawing. A compiler edit keeps the original directive comment.
 struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
@@ -107,8 +163,8 @@ impl<'a> Source<'a> {
         let mut physical = vec![0];
         physical.extend(text.match_indices('\n').map(|(i, _)| i + 1));
         let mut visible = vec![];
-        let mut original = text.split('\n').map(displayed);
-        let may_hide = text.contains("rustviz") && text.contains("hide");
+        let directives = directives(text);
+        let mut original = text.split('\n');
         let mut baselines = vec![];
         for row in code.descendants().filter(|n| n.has_tag_name("text")) {
             let i = visible.len() + 1;
@@ -128,17 +184,12 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            if may_hide {
-                assert!(
-                    original.any(|s| s == line),
-                    "invented visible row {i}: {line:?}"
-                );
-            } else {
-                assert_eq!(original.next().as_ref(), Some(&line), "source row {i}");
-            }
+            let raw = original.next().expect("extra source line");
+            let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
+            assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }
-        assert!(may_hide || original.next().is_none(), "truncated source");
+        assert!(original.next().is_none(), "truncated source");
         Self {
             text,
             physical,
@@ -173,6 +224,27 @@ impl<'a> Source<'a> {
             .take(to - from)
             .collect::<Vec<_>>();
         String::from_utf16(&units).unwrap()
+    }
+
+    fn title(&self, f: &Function, all: &[Function]) -> String {
+        let same = || all.iter().filter(|other| other.name == f.name);
+        let row = f.heading.first;
+        if same().nth(1).is_none() {
+            return f.name.clone();
+        }
+        if same()
+            .filter(|other| other.heading.first == f.heading.first)
+            .nth(1)
+            .is_none()
+        {
+            return format!("{} (L{row})", f.name);
+        }
+        let prefix = &self.text[self.physical[f.heading.first - 1]..f.heading.start];
+        format!(
+            "{} (L{row}, C{})",
+            f.name,
+            1 + prefix.encode_utf16().count()
+        )
     }
 
     fn heading(&self, f: &Function) {
@@ -230,10 +302,9 @@ fn caption(mark: Node<'_, '_>, source: &Source<'_>) -> Details {
 type Bytes = std::ops::Range<usize>;
 
 impl Source<'_> {
-    // The delivered links use visible rows and UTF-16. The compiler
-    // reports byte offsets in the physical, edited program.
-    fn bytes(&self, shift: usize, [n, a, b]: [usize; 3]) -> Bytes {
-        let start = self.physical[shift + n - 1];
+    // Convert UTF-16 columns on the page to byte spans for rustc.
+    fn bytes(&self, [n, a, b]: [usize; 3]) -> Bytes {
+        let start = self.physical[n - 1];
         let at = |unit| {
             let mut offset = start;
             let mut count = 0;
@@ -526,6 +597,56 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             assert_eq!(union, mask(mark, "data-rv-ways"));
             assert_eq!(paths.entry(site).or_insert_with(|| arms.clone()), &arms);
         }
+        // A rail answers which arm, never a use. Full strength
+        // there can still show a settled state. The history reader
+        // checks which intervening pieces are settled.
+        let joining = matches!(kind, "connector" | "rail");
+        let bare = joining && !mark.has_attribute("opacity");
+        if kind == "scope" || joining && !bare {
+            assert_eq!(mark.attribute("opacity"), Some("0.32"));
+        } else {
+            assert!(!mark.has_attribute("opacity"));
+        }
+        assert_eq!(mark.has_attribute("data-rv-state"), kind == "line" || bare);
+        if bare {
+            let path = mark
+                .children()
+                .find(|p| p.has_tag_name("polyline") && !p.has_attribute("class"))
+                .unwrap();
+            let end = path
+                .attribute("points")
+                .unwrap()
+                .rsplit(',')
+                .next()
+                .unwrap();
+            let y: usize = end.parse().unwrap();
+            let row = (0..source.baselines.len())
+                .min_by_key(|&i| y.abs_diff(source.baselines[i]))
+                .unwrap();
+            let unfinished = group.children().any(|m| {
+                m.attribute("data-rv-kind") == Some("scope")
+                    && m.attribute("data-rv-var") == Some(slot)
+                    && m.attribute("data-rv-line-end")
+                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+            });
+            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
+        }
+        if kind == "leg" {
+            for part in mark.children().filter(Node::is_element) {
+                if matches!(part.attribute("data-rv-state"), Some("control" | "result")) {
+                    assert!(!part.has_attribute("opacity"));
+                } else {
+                    assert!(!part.has_attribute("data-rv-state"));
+                    assert_eq!(part.attribute("opacity"), Some("0.32"));
+                }
+            }
+        }
+        if kind == "connector" {
+            assert_eq!(mark.attribute("pointer-events"), Some("none"));
+            assert!(mark
+                .children()
+                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
+        }
         if matches!(kind, "connector" | "temporary" | "fork") {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
@@ -611,6 +732,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 )));
             }
             "header" => {
+                assert_eq!((a, b), (f.heading.first, f.heading.first));
                 let [token] = details.pieces[0][..] else {
                     panic!("declaration on several rows")
                 };
@@ -742,6 +864,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .enumerate()
                     .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
             }
+            "scope" => {
+                let &(heading, label, token, ..) = headers.get(slot).unwrap();
+                assert!(heading <= a && a < b && a <= token[0] && token[0] <= b);
+                assert_eq!(label, name);
+                assert_eq!(details.pieces.len(), 2);
+                assert_eq!(details.pieces[0], [token]);
+                let [last] = details.pieces[1][..] else {
+                    panic!("expected a semicolon")
+                };
+                assert_eq!(last[0], b);
+                assert_eq!(source.token(last), ";");
+                assert_eq!(details.items.len(), 1);
+                assert_eq!(
+                    details.items[0].text,
+                    format!("{name} comes into scope after the ; on L{b}.")
+                );
+            }
             "line" => {
                 let &(heading, label, token, reference, pointer, fixed) =
                     headers.get(slot).expect("stroke with no binding");
@@ -757,7 +896,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 } else {
                     None
                 };
-                let shift = f.heading.first - heading;
                 let mut active = vec![];
                 let mut invalid = None;
                 let mut spent = None;
@@ -769,7 +907,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     let both = sentence.contains(" may have moved on L");
                     assert_eq!(details.pieces.len(), 4 + usize::from(both));
                     assert_eq!(issues[slot], details.pieces[3]);
-                    active.push(source.bytes(shift, issues[slot][0]));
+                    active.push(source.bytes(issues[slot][0]));
                     if both {
                         let [site] = details.pieces[4][..] else {
                             panic!("missing other leg")
@@ -779,17 +917,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             spelling.trim_start_matches("r#")
                         );
                         assert!(sentence.contains(&format!("L{},", site[0])));
-                        spent = Some(source.bytes(shift, site));
+                        spent = Some(source.bytes(site));
                     }
                 } else if sentence.contains(" is borrowed immutably by ")
                     || sentence.contains(" has reserved a mutable borrow of ")
                     || active_mut
                 {
                     assert!(details.pieces.len() >= 2);
-                    active = issues[slot]
-                        .iter()
-                        .map(|&p| source.bytes(shift, p))
-                        .collect();
+                    active = issues[slot].iter().map(|&p| source.bytes(p)).collect();
                     assert!(!active.is_empty());
                 } else if reference && sentence.contains(", so you can’t use ") {
                     let mut codes = BTreeSet::new();
@@ -801,11 +936,6 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         (
                             " was borrowed mutably on L",
                             " been borrowed mutably on L",
-                            "E0502",
-                        ),
-                        (
-                            " was borrowed exclusively on L",
-                            " been borrowed exclusively on L",
                             "E0502",
                         ),
                         (
@@ -828,11 +958,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     }
                     invalid = Some(Conflict {
                         codes,
-                        issued: source.bytes(shift, issue[0]),
-                        lost: lost
-                            .iter()
-                            .map(|piece| source.bytes(shift, piece[0]))
-                            .collect(),
+                        issued: source.bytes(issue[0]),
+                        lost: lost.iter().map(|piece| source.bytes(piece[0])).collect(),
                     });
                 } else if pointer && sentence.contains(" is a mutable reference to ") {
                     assert_eq!(details.pieces.len(), 1); // a parameter links to itself
@@ -911,15 +1038,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     spent,
                     invalid,
                 };
-                // The gap from visible rows a through b offers insertion
-                // before every row in (a,b]. Check every break it spans.
-                for visible in a..b {
-                    let row = f.heading.first + (visible - heading);
-                    let end = source.physical[row];
-                    assert_eq!(
-                        displayed(&source.text[source.physical[row - 1]..end - 1]),
-                        source.visible[visible - 1]
-                    );
+                // Check every break offered by the line.
+                for row in a..b {
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),
@@ -1038,7 +1158,8 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 r.drawn += 1;
                 None
             }
-            Decision::Author { .. } => {
+            Decision::Author { hidden, .. } => {
+                assert!(!hidden);
                 r.author += 1;
                 None
             }
@@ -1049,10 +1170,15 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 Some(Notice::Crowded)
             }
             Decision::TooLarge {
-                measured, limit, ..
+                ref dimension,
+                measured,
+                limit,
             } => {
                 assert!(measured > limit);
-                Some(Notice::TooLong)
+                Some(match dimension.as_str() {
+                    "page" | "marks" => Notice::PageLimit,
+                    _ => Notice::TooLong,
+                })
             }
             Decision::Outside => match f.notice {
                 Some(Notice::If) => {
@@ -1109,6 +1235,10 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[..f.heading.start].contains("impl"));
                     Some(Notice::Impl)
                 }
+                Some(Notice::Substitution) => {
+                    assert!(normalized.chars().any(|c|matches!(c,'\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}')));
+                    Some(Notice::Substitution)
+                }
                 _ => Some(Notice::Outside),
             },
             Decision::Unchecked => panic!("compiler and source disagree: {f:?}"),
@@ -1119,7 +1249,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             reasons
                 .entry(reason)
                 .or_default()
-                .push(format!("`{}`", f.name));
+                .push(format!("`{}`", source.title(f, rv.inventory())));
         }
     }
     assert!(groups.next().is_none(), "extra timeline");
@@ -1148,9 +1278,12 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
             Notice::Impl => "each is inside an `impl`",
+            Notice::Repeated | Notice::DropHint => panic!("single-file 2024 example"),
+            Notice::Substitution => "some characters in this file can’t be shown exactly",
             Notice::Crowded => "too much happens on one line",
             Notice::TooLong if names.len() == 1 => "it’s too long",
             Notice::TooLong => "they’re too long",
+            Notice::PageLimit => "the page would be too large",
             Notice::Unchecked => unreachable!(),
         };
         assert_eq!(

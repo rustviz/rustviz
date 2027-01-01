@@ -40,13 +40,18 @@ RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
 return. A body using field access, branches or other features beyond
 the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
-to leave a function out silently. `// rustviz: hide` on a function's
-heading also removes its source rows when no other code shares them.
+to leave out a function's drawing. On a `let`, the directive asks
+to omit its variables when every other drawing can still be read.
+`// rustviz: hide` means the same thing. The code and its line
+numbers stay. See the [rules for excerpts](steps/15-excerpts.md).
 
 Start with [membership](steps/1-membership.md), then [follow each value](steps/2-values.md),
 [compare the instructions](steps/3-instructions.md),
 [draw the transfers](steps/4-page.md) and
-[check the delivered panels](steps/5-delivery.md).
+[check the delivered panels](steps/5-delivery.md). The
+[comparison argument](steps/15-checks.md) lists what each reading
+establishes and what they share. [Source and arrival](steps/source-and-arrival.md)
+covers the commands, book and playground.
 
 ## Installing
 

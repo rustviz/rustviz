@@ -10,6 +10,9 @@ use crate::steps::{
 // Only decision patterns are subject to this restriction. A nested
 // binding counts even when the top pattern names a variant.
 fn no_binding(pat: &hir::Pat<'_>) -> Check<()> {
+    if pat.span.from_expansion() {
+        return Err((Expansion, pat.span));
+    }
     if pat.walk_short(|p| !matches!(p.kind, P::Binding(..))) {
         Ok(())
     } else {
@@ -23,7 +26,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn subject(
         &mut self,
         input: &hir::Expr<'tcx>,
-        reason: crate::steps::Reason,
+        bad: (crate::steps::Reason, Span),
     ) -> Check<(Box<Expr>, Option<usize>)> {
         let test = Box::new(self.expr(input, Use::Finish)?);
         let count = match *self.types.expr_ty(input).kind() {
@@ -39,7 +42,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             {
                 Some(d.variants().len())
             }
-            _ => return Err((reason, input.span)),
+            _ => return Err(bad),
         };
         Ok((test, count))
     }
@@ -48,10 +51,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         &self,
         input: &hir::Expr<'tcx>,
         pat: &hir::Pat<'tcx>,
-        reason: crate::steps::Reason,
+        bad: (crate::steps::Reason, Span),
     ) -> Check<(Site, Selector)> {
         source(self.cx, pat.hir_id, pat.span)?;
-        let bad = (reason, pat.span);
         let ty = self.types.expr_ty(input);
         if self.types.node_type(pat.hir_id) != ty {
             return Err(bad);
@@ -96,7 +98,8 @@ impl<'tcx> Reader<'_, 'tcx> {
     /// is admitted there. Even {x} could need a read of x.
     pub(super) fn matching(
         &mut self,
-        extent: Site,
+        at: Span,
+        ungrouped: Site,
         input: &hir::Expr<'tcx>,
         alternatives: &'tcx [hir::Arm<'tcx>],
     ) -> Check<Form> {
@@ -109,12 +112,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                 || !matches!(a.pat.kind, P::Wild)
                 || !self.types.expr_adjustments(input).is_empty()
             {
-                return Err((Match, a.span));
+                return Err((Match, at));
             }
             source(self.cx, a.pat.hir_id, a.pat.span)?;
             let pattern = self.file.token(a.pat.span, false)?;
             if !matches!(input.kind, E::Path(..)) {
-                return Err((Match, input.span));
+                return Err((Match, at));
             }
             let source = self.place(input)?;
             self.charge(source.token);
@@ -126,17 +129,17 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         if alternatives.is_empty() {
-            return Err((Match, input.span));
+            return Err((Match, at));
         }
-        let (test, count) = self.subject(input, Match)?;
+        let (test, count) = self.subject(input, (Match, at))?;
         let mut arms = Vec::new();
         let mut seen = BTreeSet::new();
         let mut rest = false;
         for a in alternatives {
             source(self.cx, a.hir_id, a.span)?;
-            let (pattern, selector) = self.pattern(input, a.pat, Match)?;
+            let (pattern, selector) = self.pattern(input, a.pat, (Match, at))?;
             if rest || a.guard.is_some() || (selector != Selector::Rest && !seen.insert(selector)) {
-                return Err((Match, a.pat.span));
+                return Err((Match, at));
             }
             rest = selector == Selector::Rest;
             arms.push(Alternative {
@@ -156,21 +159,22 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
             }
         } {
-            return Err((Match, input.span));
+            return Err((Match, at));
         }
-        self.choice(extent, test, arms)
+        self.choice(ungrouped, test, arms)
     }
 
-    fn choice(&mut self, extent: Site, test: Box<Expr>, arms: Vec<Alternative>) -> Check<Form> {
+    fn choice(&mut self, ungrouped: Site, test: Box<Expr>, arms: Vec<Alternative>) -> Check<Form> {
         self.branching = true;
         self.charge(test.site);
-        *self.transfers.entry(extent.last).or_default() += 1;
+        *self.transfers.entry(ungrouped.last).or_default() += 1;
         Ok(Form::Choose { test, arms })
     }
 
     pub(super) fn conditional(
         &mut self,
-        extent: Site,
+        at: Span,
+        ungrouped: Site,
         test: &hir::Expr<'tcx>,
         yes: &hir::Expr<'tcx>,
         no: Option<&hir::Expr<'tcx>>,
@@ -193,25 +197,25 @@ impl<'tcx> Reader<'_, 'tcx> {
         let contains_let = has_let(test)?;
         let (test, first) = if let E::Let(l) = test.kind {
             self.plain(test)?;
-            let (pattern, selector) = self.pattern(l.init, l.pat, If)?;
+            let (pattern, selector) = self.pattern(l.init, l.pat, (If, at))?;
             if l.ty.is_some() || selector == Selector::Rest {
-                return Err((If, l.pat.span));
+                return Err((If, at));
             }
-            let (input, count) = self.subject(l.init, If)?;
+            let (input, count) = self.subject(l.init, (If, at))?;
             if count == Some(1) {
-                return Err((If, l.pat.span));
+                return Err((If, at));
             }
             (input, Label::Let { pattern, selector })
         } else {
             if contains_let {
-                return Err((If, test.span));
+                return Err((If, at));
             }
             (Box::new(self.expr(test, Use::Finish)?), Label::Then)
         };
         let yes = self.expr(yes, Use::Finish)?;
         let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
         self.choice(
-            extent,
+            ungrouped,
             test,
             vec![
                 Alternative {
@@ -277,25 +281,25 @@ fn expression(
     e: &Expr,
     position: Position,
     bindings: &[Binding],
-) -> Result<Cost, crate::steps::Reason> {
+) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
         Form::Mention { body, .. } => {
             if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
-                return Err(Match);
+                return Err((Match, e.site));
             }
             expression(body, position, bindings)
         }
         Form::Choose { test, arms } => {
             let reason = match (&arms[0].label, position) {
-                (Label::Case { .. }, Position::Argument) => return Err(MatchArgument),
-                (_, Position::Argument) => return Err(IfArgument),
-                _ if e.ty.is_reference() => return Err(SecondReference),
+                (Label::Case { .. }, Position::Argument) => return Err((MatchArgument, e.site)),
+                (_, Position::Argument) => return Err((IfArgument, e.site)),
+                _ if e.ty.is_reference() => return Err((SecondReference, e.site)),
                 (Label::Case { .. }, _) => Match,
                 _ => If,
             };
             if position == Position::Operand || (e.ty == Kind::UNIT) != (position == Position::Unit)
             {
-                return Err(reason);
+                return Err((reason, e.site));
             }
             // No test temporary can outlive a surrounding delivery.
             // On this step the choice itself must be in unit position.
@@ -303,7 +307,7 @@ fn expression(
                 && matches!(test.form, Form::Call { .. })
                 && position != Position::Unit
             {
-                return Err(reason);
+                return Err((reason, e.site));
             }
             expression(test, Position::Operand, bindings)?;
             let mut cost = Cost::default();
@@ -311,7 +315,7 @@ fn expression(
                 let n = match &arm.body {
                     Some(b) if b.ty == e.ty => expression(b, position, bindings)?,
                     None if position == Position::Unit => Cost::ONE,
-                    _ => return Err(reason),
+                    _ => return Err((reason, e.site)),
                 };
                 cost.arm(n);
             }
@@ -322,7 +326,7 @@ fn expression(
         Form::Block(block) => {
             let cost = scope(block, position, bindings)?;
             if e.ty.is_reference() {
-                Err(Branch)
+                Err((Branch, e.site))
             } else {
                 Ok(cost)
             }
@@ -330,8 +334,8 @@ fn expression(
         Form::Borrow { .. } | Form::Read(_) | Form::Literal(_) if e.ty.is_reference() => {
             Ok(Cost::ONE)
         }
-        _ if e.ty.is_reference() => Err(Branch),
-        Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err(Branch),
+        _ if e.ty.is_reference() => Err((Branch, e.site)),
+        Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err((Branch, e.site)),
         Form::Call { args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.
@@ -340,10 +344,13 @@ fn expression(
             for arg in args {
                 let at = match &arg.form {
                     Form::Choose { arms, .. } if borrowed => {
-                        return Err(match arms[0].label {
-                            Label::Case { .. } => MatchWithReference,
-                            _ => IfWithReference,
-                        })
+                        return Err((
+                            match arms[0].label {
+                                Label::Case { .. } => MatchWithReference,
+                                _ => IfWithReference,
+                            },
+                            arg.site,
+                        ))
                     }
                     Form::Choose { .. }
                         if matches!(position, Position::Result | Position::Unit)
@@ -382,7 +389,7 @@ fn scope(
     b: &Scope,
     position: Position,
     bindings: &[Binding],
-) -> Result<Cost, crate::steps::Reason> {
+) -> Result<Cost, (crate::steps::Reason, Site)> {
     let mut cost = Cost::ONE;
     let mut delayed_reference = false;
     let within = |p| {
@@ -411,7 +418,7 @@ fn scope(
         cost.then(expression(e, position, bindings)?);
     }
     if delayed_reference {
-        Err(Branch)
+        Err((Branch, b.block))
     } else {
         Ok(cost)
     }
@@ -449,12 +456,17 @@ pub(super) fn check(
         return Err((SecondReference, span));
     }
     let position =
-        if body.ends_in_return() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
+        if body.return_end().is_some() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
             Position::Result
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position, bindings).map_err(|why| (why, at))?;
+    let Cost { ways, lanes } = scope(body, position, bindings).map_err(|(why, site)| {
+        // Keep the exact expression for the independent HIR
+        // witness of a construct-specific notice.
+        let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);
+        (why, at.with_lo(pos(site.start)).with_hi(pos(site.end)))
+    })?;
     for (dimension, measured, limit) in [("ways", ways, MAX_WAYS), ("lanes", lanes, MAX_LANES)] {
         if measured > limit {
             return Err((

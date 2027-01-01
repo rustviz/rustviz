@@ -34,11 +34,167 @@ The reader does not see the receipt flag. It matches a dot to a nonempty consecu
 
 **Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks, 36 units per step. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from each baseline and track count, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
 
-Given the observed dot centers, take the union of those centers, the boundaries of the hidden intervals and all required insertion boundaries. Each successive pair determines one nonempty segment and its state from the prior dot and current visibility. A segment is interactive exactly when it covers a required insertion interval. This is the same partition that the writer obtains by merging dot, visibility and gap lists.
+**Full ink shows an answer or a settled state.** Fix a surviving
+column. An answer belongs to that column and a sequence of physical
+breaks, as established in B. Read the last track above the first
+break and the first track below the last break. They bound a
+nonempty vertical interval. No event changes the column in its
+interior. Two such intervals can meet only at an endpoint.
+
+Form a set of cuts from the observed dot centers and all required
+interval endpoints. Include the changes of visibility, invalidations
+and joint loan ends that can change the shape on this column. For
+a declaration spanning rows, also cut at the first track of its final
+row if strictly between the first and last dots. Where neither an
+answer nor an unfinished `let` covers the line, cut wherever it
+stops or starts being settled, as defined below. Each two successive
+cuts bound one required segment. The writer merges ordered dates.
+The [reader](../src/steps/audit/marks.rs) takes the union, including
+dates recovered from other columns. It consumes one stroke per pair,
+checking every path against the preceding change and lexical mask.
+It also requires the following exhaustive alternatives.
+
+* At the start of an answer require its exact other end, shape,
+  state, hit path, dates and caption. No attenuation is allowed.
+  Discharge the answer once.
+* Where the state is settled require full ink and the access label.
+  There is no hit path, pointer event or caption.
+* Everywhere else require group opacity 0.32 and no access label.
+  A segment before the final row of this column's `let` must
+  carry a scope explanation with a hit path. All other joins lack
+  hit paths, pointer events and captions.
+
+A second stroke on the same interval, a missed interval, or an
+interval crossing another cut leaves an unmatched obligation or
+mark. The closed SVG grammar rules out another style, transform
+or child overriding the ink. This proves both directions without
+assuming that a reader can hover. It assumes the checked stylesheet,
+an unmodified host and a display that preserves opacity. The interval is read from the
+segment endpoints, with the prescribed widths, dashes and round
+caps. Event dots and crossing arrows are separate marks.
+
+**Full ink without an answer can't mislead.** The key only speaks
+of places where you can add a statement. That limit is part of this
+argument. The [compiler walk](../src/steps/replay/questions.rs)
+finds every such break between rows itself, including the one before
+`}` in a block without a value. Its list, with an answer for each name in
+scope, must equal the proposed one. The page reader then requires
+each of these answers. No statement fits between a final `n` and
+`}`, so there the key makes no promise. The exception is code after
+an explicit `return`. The borrow checker skips the code there and
+accepts even the use of a moved value. That stretch stays faded.
+
+In [value and leaving](15/parentheses.rs) the operand moves on
+the row of `name`. Before the close of the operand, try a pair
+`(name, { let _ = &name; }).0`. This fails with E0382 in either
+function. But before line 14 the operand in `leaving` has closed.
+In `(return (name), { let _ = &name; })` the second operand can
+never run. Waiting until the semicolon to fade would give an answer
+there. Use the end of the [return expression](2-values.md), keeping
+all grouping around its operand. Independently read the last statement.
+The only allowed explicit return begins with zero or more opening
+parentheses and the keyword. Remove the semicolon and take the
+keyword as the head of the expression.
+
+**Read the completion from the head.** The [page reader](../src/steps/audit/mod.rs)
+can now start at a known token. For an ordinary call use the path
+in the callee or the method identifier. For a macro use its invocation.
+For a construction use the constructor or the opening token of the
+tuple. Read up to the full extent, counting parenthesis depth from
+zero at this head. Ignore trivia and any `)` met at depth zero.
+Such a parenthesis closes an open **before** the head. For instance
+in `((read))(&book)` the two after `read` are ignored, and the one
+after `book` counts. Every parenthesis belonging to an operand or
+argument list matches an open at or after the head. No other token
+of a surrounding pair can follow the operation. Thus the final
+token left gives the required date. This works on the keyword
+above too. Require agreement even if changing the date would
+change no visible line. The [test](../src/steps/audit/tests.rs)
+moves a return from a call, an assembly and the end of a function
+in turn, with both histories agreeing and the page redrawn.
+
+Inside a statement you can still add an expression. So ask at every
+row, whatever is on it. A state is settled above a row if the changes
+drawn above that row are exactly those that have happened before its
+first token. A row that starts inside a comment or a string has the
+moment of the next token, since neither changes anything. The piece
+of a line below a dot belongs to the next row. No row starts between
+two dots of one column on one row, so that piece stays faded. So does
+the piece above the last input of a joint return when that input is
+in another column. In `repeated` on the [joins](15/joins.rs) page the
+borrow of `price` ends at the second dot of `day`.
+
+Reads, borrows, moves, constructions and returns of loans have their
+dots on the row where they happen. An operand that takes several rows
+is read, borrowed or moved on the row of its name. A waiting argument
+therefore already shows in the line. A [call](11-calls.md) finishes
+using its inputs at its own closing parenthesis, even if further
+parentheses enclose it or delivery of unit waits for a closing brace.
+In `waiting` the line of `book` is double from the row of `&book` to
+the return. An added `&book` is accepted at each row between and an
+added `&mut book` is refused.
+These are the exceptions, on both sides of the check. Each is a pair
+of rows, that of the dot and that of the change, and no row between
+them is settled.
+
+* An assignment has its dot beside its operand but happens at the
+  end of the statement. Beside the first `);` in `assigned`, `fresh`
+  has no value yet (E0381). If the variable was full before, the
+  state is the same on both sides, as for `price`. In `same` one dot
+  shows both the move out of `name` and the store, and between them
+  `name` is empty. A reference to the replaced value is lost at the
+  same moment, so `r` stays faded. An assignment used as an argument
+  can finish sooner. The line is then faded for longer than needed.
+* A formatting macro borrows a mutable name where it's written but
+  has its dot on the last row. Beside `);` in `printed`, `&mut price`
+  is refused (E0502). A name inside the text is only borrowed after
+  the other arguments, so that line can also be faded for longer.
+* A loan can end with the initializer that made it, as in `grouped`,
+  or with the assignment, as in `later`. A name without `mut` can be
+  read before and after that, so in `lent` its line stays full.
+* A parameter belongs to the body. Nothing above the row of the
+  body's `{` settles it.
+* A temporary has no name to use.
+
+These are all the kinds of change a column can have. An item, a
+closure or an inline constant in a body excludes the function, so no
+row lies where the names can't be used for that reason. The
+[page test](page.rs) tries a shared and a mutable use at every such
+row of this example, after the operand above and before the one
+below. Rustc agrees with each full line and contradicts each faded
+one. The test names the rows where nothing can be added.
+
+**An observation must preserve the original demands.** The
+[grouping test](page/grouping.rs) puts the probe before the next
+operand in a block or after a value as a second tuple element,
+projecting the first value for its consumer. For the cases tested,
+the saved value is ground or already needed by the original
+continuation. One case needs a different edit. In `renew` on the
+[holders](11/holders.rs) page the last `q;` copies a reference and
+discards it. Try `{ q; let _ = &mut x; }`. It works. Trying
+`(q, { let _ = &mut x; }).0` would now use the saved copy to assemble
+a tuple **after** the mutable borrow. Rustc rejects that change.
+A prediction for a break concerns the original program. It cannot
+be used to predict an edit that gives a reference another use.
+
+**A receipt can precede scope.** The source walk uses the enclosing
+statement. The [compiler walk](../src/steps/replay/outline.rs)
+recovers the local including its terminator, independently of the
+display date. Require equal byte bounds and the actual semicolon.
+For a simple `let` the binding's scope starts immediately after that
+terminator. The final row may already contain uses. The scope
+sentence names the numbered binding and links its declaration token
+and that exact semicolon. Its segment ends by the first track of
+the final row. The permitted gaps for the new name can begin only
+at or below the last track of that row. A previous binding can have
+its own answers in the initializer. The scope links add no edge to
+a different declaration in the [excerpt](15-excerpts.md) graph.
+See [lines](15/lines.rs) for same-row uses and a continuation
+inside a comment.
 
 ## Visible text and links
 
-Each unhidden physical row contributes exactly one numbered row. The reader compares the XML text to the compiler's normalized source, including the documented control-character substitutions. A shebang is visible text outside the Rust token stream. Inside an admitted body the binding and occurrence tokens are ordinary identifiers or raw identifiers. Callee paths have no braced block. Each identifier component of a path shares that occurrence's function link. Repeated instances share the token spelling with all its keys. The first instance fixes the ink for that spelling.
+Each physical row contributes exactly one numbered row. The reader compares the XML text to the compiler's normalized source, including the documented control-character substitutions. A shebang is visible text outside the Rust token stream. Inside an admitted body the binding and occurrence tokens are ordinary identifiers or raw identifiers. Callee paths have no braced block. Each identifier component of a path shares that occurrence's function link. Repeated input rules out a drawing. The [excerpt rule](15-excerpts.md) removes only directive comment suffixes. Line numbers stay fixed. An XML character substitution anywhere in the selected file rules out every drawing in that file. See [S and R](source-and-arrival.md).
 
 **Token order.** The code line sets a left-to-right override. Each styled token or non-ASCII token has its own isolated span on each line it occupies. Within the token stream, the remaining text between spans is ASCII. Direction marks in whitespace and right-to-left names can therefore affect the inside of a span only. The reader checks both the text and the span boundaries. Without this rule, even [two different argument lists](delivery.rs) could both appear as `g(x,0)`.
 

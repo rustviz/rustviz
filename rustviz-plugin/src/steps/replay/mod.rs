@@ -16,6 +16,7 @@ use super::{
     history::{Action::*, *},
     lowered,
     paths::Choice,
+    words::Ground,
     written::{Function, Place, Slot},
     Kind, LocalDefId, Paths, TyCtxt,
 };
@@ -81,6 +82,9 @@ pub(super) struct Proof {
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
     pub(super) observed: History,
+    /// Span of the actual constant installed in the return place.
+    #[serde(skip)]
+    pub(super) literal: Option<Site>,
 }
 
 // Distinguish public aggregates from the unit result of a statement.
@@ -152,6 +156,7 @@ struct Machine<'a, 'tcx> {
     arguments: BTreeMap<Id, Argument>,
     retained: VecDeque<BasicBlock>,
     last_store: Option<(Site, usize)>,
+    literal: Option<Site>,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -296,9 +301,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             Input::Constant => token(self.file, span, false)?.first,
             _ => value.row.ok_or(Error::Operand)?,
         };
-        let result = lowered::classify(self.tcx, self.body.local_decls[dst].ty, span)
+        let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
             .map_err(|_| Error::Operand)?;
-        if result.is_reference() || result == Kind::UNIT || self.install.is_some() {
+        if result.is_reference() || result == Kind::Value(Ground::Unit) || self.install.is_some() {
             return Err(Error::Destination);
         }
         let saved = self.record(
@@ -355,6 +360,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 Some(row) => row,
                 None => token(self.file, span, false)?.first,
             };
+            if value.input == Input::Constant {
+                let c = value.constant.as_ref().ok_or(Error::Operand)?;
+                if !matches!(c.value, Literal::Scalar { .. })
+                    || self.literal.replace(c.site).is_some()
+                {
+                    return Err(Error::Operand);
+                }
+            }
             let tail = self.outline.tail.take().ok_or(Error::Scope)?;
             // Follow the selected producer. A unit tail can have an
             // insertion before delivery to the caller.
@@ -379,7 +392,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             let leaf = self.supplier(store.receipt.arm_value, &value)?;
             let part = store.receipt.point;
             let row = match (store.receipt.brace, &value.input) {
-                (Some(b), Input::Constant) if self.outline.vars[slot].kind == Kind::UNIT => b.last,
+                (Some(b), Input::Constant)
+                    if self.outline.vars[slot].kind == Kind::Value(Ground::Unit) =>
+                {
+                    b.last
+                }
                 (Some(_), Input::Constant) => token(self.file, span, false)?.first,
                 (_, Input::Constant) if store.receipt.arm_value.is_some() => {
                     token(self.file, span, false)?.first
@@ -885,7 +902,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     head: op.path,
                     constructor: Constructor::EmptyVector,
                 };
-                let value = self.product(op.site, shape, vec![], op.result.clone());
+                let value = self.product(op.site, op.site.last, shape, vec![], op.result.clone());
                 self.store(op.to, value, op.invocation.span)?;
                 bb = next;
                 continue;
@@ -971,7 +988,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         row = row.max(call.finish);
                     }
                     let ty = self.body.local_decls[destination.local].ty;
-                    let result = lowered::classify(self.tcx, ty, t.source_info.span)
+                    let result = lowered::classify(self.tcx, self.file, ty, t.source_info.span)
                         .map_err(|_| Error::Operand)?;
                     let id = self.record(
                         part,
@@ -1180,6 +1197,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             arguments: BTreeMap::new(),
             tested: BTreeMap::new(),
             last_store: None,
+            literal: None,
             events: Vec::new(),
             parts: Vec::new(),
         })
@@ -1209,6 +1227,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         }
         census.visit(&self, &observed)?;
         let loans = loans::check(&self, &mut observed)?;
+        let literal = self.literal;
         Ok(Proof {
             cuts: self.cuts(&observed)?,
             events: observed.events.len(),
@@ -1217,6 +1236,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             drops,
             loans,
             observed,
+            literal,
         })
     }
 }

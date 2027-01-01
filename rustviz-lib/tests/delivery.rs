@@ -25,6 +25,13 @@ fn accounting(
     );
     assert!(r.marks > 0);
     match name {
+        "lines" => {
+            assert!(!r.gaps.iter().any(|g| g.name == "price" && g.row < 6));
+            assert!(gap(r, "price", 6));
+            assert!(!gap(r, "total", 29));
+            assert!(gap(r, "total", 30));
+            assert!(!r.gaps.iter().any(|g| g.row == 23 || g.row == 36));
+        }
         "gaps" => {
             assert!(!gap(r, "fixed", 11));
             assert!(gap(r, "fixed", 12));
@@ -886,6 +893,42 @@ fn accounting(
         "eight" => {
             assert!(!gap(r, "s", 14));
         }
+        "call_and_test" => {
+            assert!(gap(r, "s", 7) && !gap(r, "s", 9));
+            assert!(gap(r, "r", 16) && !gap(r, "r", 19));
+        }
+        "join_and_store" => {
+            assert!(gap(r, "r", 8) && !gap(r, "r", 11));
+            assert!(gap(r, "r", 20) && !gap(r, "r", 23));
+        }
+        "grouped_number" => {
+            assert!(gap(r, "page", 14) && gap(r, "n", 22));
+        }
+        "when_to_drop" => {
+            assert!(!gap(r, "s", 8) && gap(r, "book", 9) && !gap(r, "s", 22));
+        }
+        "old_address" => {
+            assert!(gap(r, "old", 4) && !gap(r, "old", 11));
+            assert!(gap(r, "old", 21) && !gap(r, "old", 24));
+        }
+        "ink_on_arms" => {
+            assert!(gap(r, "book", 9) && !gap(r, "book", 13));
+            assert!(gap(r, "book", 18) && !gap(r, "book", 20));
+        }
+        "waiting_for_let" => {
+            assert!(gap(r, "book", 12) && !gap(r, "book", 13));
+            assert!(!gap(r, "book", 21) && gap(r, "book", 24));
+        }
+        "a_reserved_borrow" => {
+            assert!(gap(r, "old", 6) && !gap(r, "old", 10) && gap(r, "v", 10));
+            assert!(rv.timeline_panel_string().contains(
+                "push borrows v mutably for the call. That borrow ends when push returns."
+            ));
+        }
+        "keeping_the_test" => {
+            assert!(!r.gaps.iter().any(|g| g.name == "side"));
+            assert!(gap(r, "page", 15) && !gap(r, "old", 26));
+        }
         "one_join" => {
             assert!(gap(r, "n", 8) && gap(r, "c", 16));
         }
@@ -1033,14 +1076,27 @@ fn accounting(
             assert!(gap(r, "s", 18));
             assert!(!gap(r, "s", 25) && gap(r, "s", 26));
         }
+        "groups" => {
+            assert_eq!(rv.author_warnings().len(), 11);
+            assert!(gap(r, "x", 9));
+            assert!(!gap(r, "s", 23));
+            assert!(gap(r, "x", 28));
+            assert!(gap(r, "q", 39));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| matches!(g.name.as_str(), "old" | "both" | "trash" | "i")));
+        }
         "neighbors" => {
+            assert_eq!(rv.author_warnings().len(), 1);
+            assert_eq!(rv.author_warnings()[0].0, 7);
             assert!(gap(r, "s", 12));
             assert!(!gap(r, "s", 14));
             assert!(!r.gaps.iter().any(|g| g.row == 13), "inside a comment");
             assert_eq!(rv.notes().len(), 1);
             assert!(rv.notes()[0].ends_with("one line: `busy`."));
             assert!(rv.code_panel_string().contains("flow"));
-            assert!(!rv.code_panel_string().contains("hidden"));
+            assert!(rv.code_panel_string().contains("hidden"));
         }
         "order" => {
             assert!(!gap(r, "t", 4));
@@ -1392,6 +1448,51 @@ fn moves_and_omissions_reach_the_library() {
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
             (3, 0, 3),
+        ),
+        (
+            "call_and_test",
+            include_str!("../../rustviz-plugin/steps/35/call_and_test.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "join_and_store",
+            include_str!("../../rustviz-plugin/steps/35/join_and_store.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "grouped_number",
+            include_str!("../../rustviz-plugin/steps/35/grouped_number.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "when_to_drop",
+            include_str!("../../rustviz-plugin/steps/35/when_to_drop.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "old_address",
+            include_str!("../../rustviz-plugin/steps/35/old_address.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "ink_on_arms",
+            include_str!("../../rustviz-plugin/steps/35/ink_on_arms.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "waiting_for_let",
+            include_str!("../../rustviz-plugin/steps/35/waiting_for_let.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "a_reserved_borrow",
+            include_str!("../../rustviz-plugin/steps/35/a_reserved_borrow.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "keeping_the_test",
+            include_str!("../../rustviz-plugin/steps/35/keeping_the_test.rs"),
+            (5, 0, 0),
         ),
         (
             "one_join",
@@ -1844,9 +1945,14 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 2),
         ),
         (
+            "groups",
+            include_str!("../../rustviz-plugin/steps/15/groups.rs"),
+            (18, 0, 0),
+        ),
+        (
             "authors",
             include_str!("../../rustviz-plugin/steps/1/authors.rs"),
-            (3, 8, 0),
+            (4, 7, 0),
         ),
         (
             "gaps",
@@ -1864,9 +1970,14 @@ fn moves_and_omissions_reach_the_library() {
             (8, 0, 0),
         ),
         (
+            "notice_names",
+            include_str!("../../rustviz-plugin/steps/15/notice_names.rs"),
+            (1, 2, 10),
+        ),
+        (
             "neighbors",
             include_str!("../../rustviz-plugin/steps/4/neighbors.rs"),
-            (3, 2, 1),
+            (4, 1, 1),
         ),
         (
             "numbers",
@@ -1956,7 +2067,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "returns",
             include_str!("../../rustviz-plugin/steps/11/returns.rs"),
-            (8, 0, 0),
+            (9, 0, 0),
         ),
         (
             "printing",
@@ -2001,6 +2112,31 @@ fn moves_and_omissions_reach_the_library() {
         (
             "constants",
             include_str!("../../rustviz-plugin/steps/14/constants.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "lines",
+            include_str!("../../rustviz-plugin/steps/15/lines.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "joins",
+            include_str!("../../rustviz-plugin/steps/15/joins.rs"),
+            (23, 0, 0),
+        ),
+        (
+            "parentheses",
+            include_str!("../../rustviz-plugin/steps/15/parentheses.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "page_order",
+            include_str!("../../rustviz-plugin/steps/15/page_order.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "field_words",
+            include_str!("../../rustviz-plugin/steps/15/field_words.rs"),
             (5, 0, 0),
         ),
         (
@@ -2067,6 +2203,16 @@ fn moves_and_omissions_reach_the_library() {
             "change",
             include_str!("../../rustviz-plugin/steps/16/change.rs"),
             (7, 0, 0),
+        ),
+        (
+            "last_input",
+            include_str!("../../rustviz-plugin/steps/16/last_input.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "unit_tails",
+            include_str!("../../rustviz-plugin/steps/16/unit_tails.rs"),
+            (5, 0, 0),
         ),
         (
             "reservations",

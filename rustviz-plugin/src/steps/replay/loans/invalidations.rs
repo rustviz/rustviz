@@ -195,12 +195,11 @@ impl Walk<'_, '_> {
 mod tests {
     use super::super::{prove, Error, Machine};
     use super::*;
-    use crate::steps::{compiler_test::with_compiler, file::File, lowered};
+    use crate::steps::{compiler_test::with_compiler, lowered};
 
     #[test]
     fn a_shared_reference_lasts_past_the_reservation_but_not_the_activation() {
-        with_compiler("16/reservations", |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler("16/reservations", |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == "prepare")
@@ -285,8 +284,7 @@ mod tests {
 
     #[test]
     fn a_mutable_borrow_in_the_history_cannot_supply_a_missing_fact() {
-        with_compiler("16/permissions", |tcx| {
-            let file = File::select(tcx, None).unwrap();
+        with_compiler("16/permissions", |tcx, file| {
             let def = tcx
                 .hir_body_owners()
                 .find(|&d| tcx.def_path_str(d) == "replace")
