@@ -608,6 +608,9 @@ struct Reader<'a, 'tcx> {
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
+    // A mutable number used to calculate a logical input can
+    // need a dot for its earlier value even without an address.
+    logical_input: bool,
     pending: Vec<(Slot, usize, Span)>,
 }
 
@@ -1249,7 +1252,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Path(_) => {
                 let place = self.place(e)?;
                 if usage == Use::Arithmetic {
-                    if self.exposed.contains(&place.slot) {
+                    if self.exposed.contains(&place.slot)
+                        || self.logical_input && self.bindings[place.slot].mutable
+                    {
                         self.charge(place.token);
                     }
                     self.pending
@@ -1367,6 +1372,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         changes: vec![],
         references: Default::default(),
         exposed: BTreeSet::new(),
+        logical_input: false,
         pending: vec![],
     };
     let e = body.value;

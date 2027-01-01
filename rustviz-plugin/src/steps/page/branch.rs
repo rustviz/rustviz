@@ -6,6 +6,7 @@
 mod after;
 mod gaps;
 mod incoming;
+mod inputs;
 mod order;
 mod qualifications;
 mod releases;
@@ -354,7 +355,8 @@ pub(super) struct Plan {
     end_order: BTreeMap<usize, usize>,
     stem: bool,
     // A read in arithmetic gets a dot when it is the first
-    // conflict on any visit. Use its token, never a row or
+    // conflict or a later change would hide the old input
+    // on any visit. Use its token, never a row or
     // a visit's local event number.
     pub marked_reads: BTreeSet<(Slot, usize)>,
     // All destinations visible at a single starred operation.
@@ -396,6 +398,7 @@ impl Plan {
         let mut supplied = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
         for path in paths.iter() {
             let h = &path.value;
+            result.calculated_inputs(h);
             for (id, e) in h.events.iter().enumerate() {
                 if let Action::Store { target: source, .. } | Action::Load { source, .. } = e.action
                 {

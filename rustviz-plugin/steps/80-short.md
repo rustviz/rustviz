@@ -317,3 +317,18 @@ forward check to settle a read early. The page check applies the
 instruction rule to the independently checked inputs, cuts and
 operations. The union argument of 66 applies unchanged. There is
 no new kind of mark, arrow, or statement break.
+
+Reserve room for any mutable numerical read inside a logical
+operand in addition to the previously charged reads. Mutability
+is necessary for the value to change in this class. A simple
+Boolean name here already pays for its occurrence. This is a
+structural upper bound before either walk.
+
+In [input_dates](80/input_dates.rs) I expected the five read
+dots at lines 13, 17, 21, 25 and 29. On line 25 only one of
+the two visits to the comparison writes to the slot before
+delivery. Both visits should have the dot. I expected no such
+dot for the next statement, a shadow, the write receiving
+the result itself or a previously saved answer. The pin and
+the [page](page/short_circuit.rs) agreed. Erasing the first
+date alone failed the check.

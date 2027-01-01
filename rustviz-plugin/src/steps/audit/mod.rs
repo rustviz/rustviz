@@ -109,7 +109,7 @@ struct Member<'a> {
     // uses on visits other than the one being described.
     reads_through: Vec<usize>,
     // Exact written operand and binding required by at least
-    // one independently reconstructed first conflict.
+    // one first conflict or intervening change.
     required_reads: BTreeMap<(usize, usize), Slot>,
     end_order: BTreeMap<usize, usize>,
     contracts: Vec<Contract>,
@@ -131,10 +131,13 @@ impl<'a> Member<'a> {
         let mut reads_through = vec![0; f.bindings.len()];
         let mut required_reads = BTreeMap::new();
         for h in &visits {
-            for r in h.shared.references.values() {
-                let Some(history::Loss::Read(k)) = r.lost else {
-                    continue;
-                };
+            let stale = super::replay::earlier_reads(h.events, &h.turns, f.bindings.len())
+                .map_err(|e| anyhow::anyhow!("unchecked calculation input {e:?}"))?;
+            let lost = h.shared.references.values().filter_map(|r| match r.lost {
+                Some(history::Loss::Read(k)) => Some(k),
+                _ => None,
+            });
+            for k in lost.chain(stale) {
                 if let history::Action::Read {
                     source,
                     mode: history::Mode::Copy,

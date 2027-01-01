@@ -2,6 +2,8 @@
 //! ordinary successors and elaborated drops. The proposed events
 //! enter only in compare(). No calls into the source interpreter.
 mod boolean;
+mod calculated;
+pub(super) use calculated::earlier_reads;
 mod construction;
 mod control;
 mod loans;

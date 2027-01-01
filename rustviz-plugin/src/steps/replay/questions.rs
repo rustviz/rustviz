@@ -7,8 +7,7 @@ use super::{
 };
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State, Turn},
-    words::{Ground, Kind},
+    history::{Action, Answer, Close, Event, Gap, History, Mode, State, Turn},
 };
 
 // Read only the text *between* successive compiled items. A newline
@@ -52,95 +51,6 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
         return Err(Error::Source);
     }
     Ok(spans)
-}
-
-// No later value may have replaced a silent read's input when the
-// result arrives. A closed declaration keeps its final receipt in
-// the history. Work back from the consumers of actual MIR operands.
-fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
-    if !events
-        .iter()
-        .any(|e| matches!(e.action, Action::Compute { .. }))
-    {
-        return Ok(());
-    }
-    let mut opaque = vec![Vec::new(); revisions.len()];
-    for (i, e) in events.iter().enumerate() {
-        if let Action::Borrow { source, access, .. } = e.action {
-            if !access.through && access.kind == crate::steps::history::BorrowKind::Mutable {
-                opaque[source.slot].push(i);
-            }
-        }
-        let Action::Complete { call } = e.action else {
-            continue;
-        };
-        let Action::Call { args, .. } = &events[call].action else {
-            return Err(Error::Order);
-        };
-        for arg in args {
-            if let Input::From(id) = *arg {
-                if let Action::Borrow { source, access, .. } = events[id].action {
-                    if !access.through && access.kind != crate::steps::history::BorrowKind::Shared {
-                        opaque[source.slot].push(i);
-                    }
-                }
-            }
-        }
-    }
-    let mut boundary: Vec<_> = (0..events.len()).collect();
-    for (i, event) in events.iter().enumerate().rev() {
-        let (inputs, at): (&[Input], _) = match &event.action {
-            Action::Compute { args, .. } => (args, boundary[i]),
-            Action::Call { args, result, .. } => (
-                args,
-                if matches!(
-                    result,
-                    Kind::Shared(_)
-                        | Kind::Mutable(_)
-                        | Kind::Value(Ground::String | Ground::Whole(_))
-                ) {
-                    i
-                } else {
-                    boundary[i]
-                },
-            ),
-            Action::Write { input, .. }
-            | Action::Save { input, .. }
-            | Action::Store { input, .. }
-            | Action::Return { input } => (std::slice::from_ref(input), i),
-            _ => continue,
-        };
-        for input in inputs {
-            let k = match *input {
-                Input::Constant => continue,
-                Input::From(k) | Input::Computed(k) if k < i => k,
-                _ => return Err(Error::Order),
-            };
-            boundary[k] = at;
-            if let (
-                Action::Compute { .. },
-                Action::Read {
-                    source, receipt, ..
-                },
-            ) = (&event.action, &events[k].action)
-            {
-                // The destination may be the source's own next write.
-                // Examine the state just before that instruction.
-                let slot = source.slot;
-                let changes = &revisions[slot];
-                let n = changes.partition_point(|&(id, _)| id < at);
-                let calls = &opaque[slot];
-                let next = calls.partition_point(|&id| id <= k);
-                if n == 0
-                    || changes[n - 1].1 != State::Full(*receipt)
-                    || calls.get(next).is_some_and(|&id| id < at)
-                {
-                    return Err(Error::ChangedOperand { read: k, at });
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn finish(
@@ -276,7 +186,7 @@ pub(super) fn finish(
         frame.slots.push(slot);
     }
     let closes: Vec<_> = by_end.into_values().collect();
-    silent_reads(&events, &revisions)?;
+    super::earlier_reads(&events, &turns, revisions.len())?;
     let exit = revisions
         .into_iter()
         .zip(&outline.vars)

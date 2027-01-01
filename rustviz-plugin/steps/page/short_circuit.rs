@@ -57,3 +57,36 @@ fn a_question_in_an_empty_block_has_a_support_of_its_own() {
         assert!(draw(example).get("notes").is_none(), "{example}");
     }
 }
+
+#[test]
+fn show_an_earlier_input_if_its_slot_can_change_before_delivery() {
+    let page = draw("80/input_dates");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let reads: Vec<_> = marks(&doc, "dot")
+        .filter(|m| {
+            m.attribute("data-tooltip-text")
+                .unwrap()
+                .ends_with(" is read here.")
+        })
+        .map(|m| {
+            (
+                m.attribute("data-rv-line").unwrap(),
+                m.attribute("data-rv-label").unwrap(),
+                m.attribute("data-rv-ways").unwrap(),
+            )
+        })
+        .collect();
+    // At 25 only one of the visits to n overwrites it. On both it
+    // is the old value which entered the first argument.
+    assert_eq!(
+        reads,
+        [
+            ("13", "b", "1"),
+            ("17", "a", "3"),
+            ("21", "b", "7"),
+            ("25", "n", "3"),
+            ("29", "b", "1")
+        ]
+    );
+}

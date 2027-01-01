@@ -75,3 +75,26 @@ fn the_right_side_has_its_own_words_support_and_drop() {
         }
     });
 }
+
+#[test]
+fn the_input_must_have_its_own_date_before_the_write() {
+    with_compiler("80/input_dates", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let s = &mut p.timeline_panel;
+        let doc = Document::parse(s).unwrap();
+        let r = doc
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("dot")
+                    && m.attribute("data-rv-line") == Some("13")
+                    && m.attribute("data-tooltip-text") == Some("b is read here.")
+            })
+            .unwrap()
+            .range();
+        s.replace_range(r, "");
+        Document::parse(s).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+    });
+}

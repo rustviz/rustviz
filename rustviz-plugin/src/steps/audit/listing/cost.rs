@@ -20,6 +20,8 @@ use rustc_middle::{
 struct Rows {
     by_row: BTreeMap<usize, usize>,
     exposed: BTreeSet<usize>,
+    mutable: BTreeSet<usize>,
+    logical_input: bool,
 }
 
 impl Rows {
@@ -52,6 +54,9 @@ impl Rows {
                 arms,
                 ..
             } => {
+                let outer = self.logical_input;
+                self.logical_input |=
+                    matches!(arms[0].label, crate::steps::history::Label::Right(_));
                 self.add(dispatch.first, 1);
                 self.term(test, false);
                 for a in arms {
@@ -60,8 +65,13 @@ impl Rows {
                     }
                 }
                 self.add(e.ungrouped.last, 1);
+                self.logical_input = outer;
             }
-            Form::Read(p) if !arithmetic || self.exposed.contains(&p.slot) => {
+            Form::Read(p)
+                if !arithmetic
+                    || self.exposed.contains(&p.slot)
+                    || self.logical_input && self.mutable.contains(&p.slot) =>
+            {
                 self.add(p.token.first, 1)
             }
             Form::Load(p) | Form::Share(p) => self.add(p.token.first, 1),
@@ -112,7 +122,15 @@ impl Rows {
     }
 
     fn busiest(f: &Function) -> Option<(usize, usize)> {
-        let mut sum = Self::default();
+        let mut sum = Self {
+            mutable: f
+                .bindings
+                .iter()
+                .enumerate()
+                .filter_map(|(s, b)| b.mutable.then_some(s))
+                .collect(),
+            ..Self::default()
+        };
         for b in f.bindings.iter().take(f.parameters) {
             sum.add(b.token.first, 1);
         }
