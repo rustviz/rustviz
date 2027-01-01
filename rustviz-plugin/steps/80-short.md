@@ -259,3 +259,61 @@ wrong visits or wrong drop support. It refused these
 refused synchronized mistakes in the two histories about inputs
 from an entered or bypassed right expression and the consequence
 of an earlier test. All are tests on particular examples.
+
+## A calculation which used an earlier value
+
+Consider `both(a && b, b = false)`, where the second parameter
+has type `()`. The compiler accepts it. It can copy the old `b`
+on the way through the right expression. The copy for the first
+argument precedes the assignment. A page with just the assignment
+and the later call would risk suggesting the new value. Indeed
+the first version drew no page for this example. The source walk
+had stopped following the copy at the end of the right expression.
+The compiler walk followed it to the call, where the last
+installation in the slot was different. A real switch consumes
+the left input, but the logical result can depend on that input
+just as well. For instance exchange the assignment for `a = false`.
+
+Keep the within-operand test of [9](9-operators.md). It applies
+to each calculation before it reaches a logical dispatch or
+result. For the enclosing expression, complete the following
+relation on one visit.
+
+* A calculation depends on its arguments. A logical calculation
+  depends also on the input of the dispatch which it finishes.
+  It depends on the right expression only on the first alternative.
+* Propagate dependence through scalar results of calls. Stop at
+  the first marked result, write, saved result, return or final
+  use as in 9. A field has its own occasion before the next field.
+  A normal decision consumes its input. It never depends on its
+  arms. An assignment supplies unit independently of the value
+  it installs.
+* The use of a direct Copy input by an operator needs the ordinary
+  read dot of [66](66-reads.md) also if before this boundary its
+  slot is written or can have been changed through a mutable grant
+  or a call. Stop just before a final delivery into that very slot.
+  Count that occasion on **all** visits to the operand when even
+  one requires the dot. A read serving an argument directly and
+  a load through a pointer keep their own rules.
+
+Every supplier has at most one next consumer. Adding the left
+dispatch input to the corresponding dependencies uses a previously
+terminal input. Both inputs precede the result. Thus the relation
+is still a forest directed towards later events. No write in
+a missed operand can supply a change on this visit. Keep
+the original 9 refusal if the within-operand test fails. An
+intervening write in the extended part of a chain instead has the
+witness of a logical decision between the calculation and the
+consumer. No other new opportunity to cross a change is admitted.
+
+The artist can carry the dates of outstanding reads forward to
+each use, testing against changes already seen. Independently
+the instruction walk propagates the final consumer backwards,
+with the first later possible change in each slot. A change is in
+the open interval precisely when the read's revision differs just
+before the final consumer. Equivalently it is in the interval if
+the revision differs by *any* intermediate use. This permits the
+forward check to settle a read early. The page check applies the
+instruction rule to the independently checked inputs, cuts and
+operations. The union argument of 66 applies unchanged. There is
+no new kind of mark, arrow, or statement break.
