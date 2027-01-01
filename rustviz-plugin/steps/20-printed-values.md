@@ -169,3 +169,15 @@ tuple between its aggregate and its loan. These are still
 ordinary instructions. Require a drop of a moved input to be
 absent after elaboration. Check that the immediately preceding
 **producer event** is the assignment to this exact place.
+
+The same argument applies to the outer address in
+`println!("{}", format!("{:?}", vec![a, b]))`. Inside out,
+the formatter borrows the vector, gives it up, drops it and
+delivers a String. The outer invocation then borrows the String.
+The emitter's `must_use` is the only permitted delivery of
+that inner result. Index checked deliveries by instruction.
+An expanded site in this position must be in that index, with
+the matching place and span. This still leaves each package a
+separate scope with its own ends. The final operation supplying
+a String belongs to the delivery instruction even when there
+are no temporary arguments to drop inside the format.
