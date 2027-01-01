@@ -395,29 +395,53 @@ impl Figure {
             .into_iter()
             .map(|v| v.into_iter().peekable())
             .collect();
-        // A change of spelling need not have a dot on the older
-        // column. Start just below the declaring row and restore at
-        // the closing row. No edit fits between two tracks of one row.
+        let mut dates = BTreeMap::new();
+        let mut first = vec![usize::MAX; self.x.len()];
+        for dot in &self.dots {
+            let slot = dot.item.slot;
+            first[slot] = first[slot].min(dot.row);
+            // The triangle dates the drop even when the single
+            // receipt caption also describes the arriving value.
+            if let Some(id) = dot.item.drop {
+                dates.insert(Fact::Event(id), dot.y);
+            }
+            for word in &dot.item.words {
+                dates.insert(word.fact, dot.y);
+                if let Fact::Direct(issue, end) = word.fact {
+                    dates.insert(Fact::Event(issue), dot.y);
+                    dates.insert(Fact::Release(end), dot.y);
+                }
+            }
+        }
+        // A semicolon or brace can change the selected binding without
+        // a dot on this column. Only its row is known. Stop on both
+        // edges, even if the spelling is lost and regained on one row.
         let mut switches: Vec<_> = self
             .body
             .columns
             .iter_mut()
-            .map(|col| {
+            .zip(first)
+            .map(|(col, first)| {
                 let mut changes = BTreeMap::new();
-                col.hidden.sort_unstable();
-                for &(start, end) in &col.hidden {
-                    let a = rows[start].last;
-                    if let Some(row) = end {
-                        let b = rows[row].first;
-                        if a >= b {
-                            continue;
-                        }
-                        changes.insert(b, false);
+                let mut switch = |row: usize, hide| {
+                    changes.insert(rows[row].first, false);
+                    changes.insert(rows[row].last, hide);
+                };
+                if let Some((decl, _)) = &col.scope {
+                    if first < decl.last {
+                        switch(decl.last, false);
                     }
-                    changes.insert(a, true);
                 }
-                let mut previous = false;
-                changes.retain(|_, now| std::mem::replace(&mut previous, *now) != *now);
+                // On one row a temporary shadow ends before a
+                // permanent one starts.
+                col.hidden
+                    .sort_unstable_by_key(|&(start, end)| (start, end.unwrap_or(usize::MAX)));
+                for &(start, end) in &col.hidden {
+                    switch(start, true);
+                    if let Some(row) = end {
+                        switch(row, false);
+                    }
+                }
                 changes.into_iter().peekable()
             })
             .collect();
@@ -440,21 +464,6 @@ impl Figure {
                 joined
             })
             .collect();
-        let mut dates = BTreeMap::new();
-        for dot in &self.dots {
-            // The triangle dates the drop even when the single
-            // receipt caption also describes the arriving value.
-            if let Some(id) = dot.item.drop {
-                dates.insert(Fact::Event(id), dot.y);
-            }
-            for word in &dot.item.words {
-                dates.insert(word.fact, dot.y);
-                if let Fact::Direct(issue, end) = word.fact {
-                    dates.insert(Fact::Event(issue), dot.y);
-                    dates.insert(Fact::Release(end), dot.y);
-                }
-            }
-        }
         // Repeated inputs can force the last argument lower than
         // the direct borrow, even on another column.
         let mut returns = vec![std::collections::BTreeSet::new(); self.x.len()];
@@ -464,10 +473,11 @@ impl Figure {
             }
         }
         let mut hidden = vec![false; self.x.len()];
-        let mut cursor: Vec<Option<(usize, usize, Brush)>> = vec![None; self.x.len()];
+        let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
-            if let Some((mut start, above, brush)) = cursor[slot] {
+            if let Some((mut start, brush)) = cursor[slot] {
+                let mut above = start;
                 let wait = returns[slot]
                     .range((Excluded(start), Excluded(dot.y)))
                     .next()
@@ -483,38 +493,44 @@ impl Figure {
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
-                        while let Some((_, hide)) = points.next_if(|&(at, _)| at <= start) {
+                        while let Some((y, hide)) = points.next_if(|&(at, _)| at <= start) {
+                            above = above.max(y);
                             hidden[slot] = hide;
                         }
-                        let mut bottom = points.peek().map_or(end, |&(at, _)| at.min(end));
-                        let waiting = wait.filter(|&y| start < y && brush == Brush::Full);
+                        // Look for changes on both sides. The end of an
+                        // answer can cut the stroke without changing it.
+                        let mut below = points.peek().map_or(dot.y, |&(at, _)| at.min(dot.y));
                         let paint = if invalid <= start {
+                            above = above.max(invalid);
                             Brush::Missing
                         } else {
-                            bottom = bottom.min(invalid);
+                            below = below.min(invalid);
                             if hidden[slot] && brush != Brush::Missing {
                                 Brush::Hidden
-                            } else if let Some(y) = waiting {
-                                bottom = bottom.min(y);
+                            } else if let Some(y) =
+                                wait.filter(|&y| start < y && brush == Brush::Full)
+                            {
+                                below = below.min(y);
                                 Brush::Double
                             } else {
                                 brush
                             }
                         };
+                        let mut bottom = end.min(below);
                         let purpose = if let Some(g) = gap.take() {
                             debug_assert_eq!((g.brush, end), (paint, bottom));
                             Purpose::Answer(g)
                         } else if start < scope_end {
-                            bottom = bottom.min(scope_end);
                             Purpose::Scope
                         } else {
-                            // The piece below a dot belongs to the next
-                            // row. None starts between two dots on one,
-                            // or before the last input of a joint return.
-                            let at = start.max(rows[above].last);
+                            // The first candidate is the row after the
+                            // upper stop. None starts between two stops
+                            // on one row, including a joint return.
+                            let last = rows[rows.partition_point(|r| r.last < above)].last;
+                            let at = start.max(last);
                             let next = doubts[slot].partition_point(|&(_, end)| end <= at);
                             match doubts[slot].get(next) {
-                                _ if above == dot.row || waiting.is_some() => Purpose::Unsettled,
+                                _ if below <= last => Purpose::Unsettled,
                                 Some(&(from, to)) if from <= at => {
                                     bottom = bottom.min(to);
                                     Purpose::Unsettled
@@ -547,7 +563,7 @@ impl Figure {
                 }
                 stroke(dot.y, None);
             }
-            cursor[slot] = dot.item.after.map(|b| (dot.y, dot.row, b));
+            cursor[slot] = dot.item.after.map(|b| (dot.y, b));
         }
         debug_assert!(next.iter_mut().all(|g| g.peek().is_none()));
     }

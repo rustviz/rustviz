@@ -469,6 +469,11 @@ fn moves_and_omissions_reach_the_library() {
             (23, 0, 0),
         ),
         (
+            "stops",
+            include_str!("../../rustviz-plugin/steps/15/stops.rs"),
+            (8, 0, 0),
+        ),
+        (
             "parentheses",
             include_str!("../../rustviz-plugin/steps/15/parentheses.rs"),
             (4, 0, 0),
