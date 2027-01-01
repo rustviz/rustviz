@@ -261,6 +261,90 @@ impl Live {
     }
 }
 
+// A definition of l may live on a different normal path. Read
+// every reference transfer in the body. A reborrow contributes
+// its base's edges as well as its own BorrowIndex, if present.
+// This graph has compiler *locals* as vertices. It cannot use the
+// region graph to decide which ancestors we ought to find in it.
+fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usize>>> {
+    use mir::{Operand as O, Rvalue as R, StatementKind as S};
+    let b = &w.facts.body;
+    let mut users = BTreeMap::<Local, BTreeSet<Local>>::new();
+    for block in b.basic_blocks.iter() {
+        for stmt in &block.statements {
+            let S::Assign(a) = &stmt.kind else { continue };
+            let Some(dst) = a.0.as_local() else { continue };
+            if !b.local_decls[dst].ty.is_ref() || w.formats.private.contains_key(&dst) {
+                continue;
+            }
+            let source = match &a.1 {
+                R::Use(O::Copy(p) | O::Move(p)) if p.projection.is_empty() => p.local,
+                R::Ref(_, _, p)
+                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                {
+                    p.local
+                }
+                _ => continue,
+            };
+            users.entry(source).or_default().insert(dst);
+        }
+        // Include instructions on other normal paths. A call sends
+        // lifetime constraints from each selected *operand local* to
+        // its own result, including temporaries without a local loan.
+        let mir::TerminatorKind::Call {
+            func: O::Constant(func),
+            args,
+            destination,
+            ..
+        } = &block.terminator().kind
+        else {
+            continue;
+        };
+        let Some(dst) = destination.as_local() else {
+            continue;
+        };
+        if !b.local_decls[dst].ty.is_ref() || w.formats.private.contains_key(&dst) {
+            continue;
+        }
+        let ty::FnDef(def, _) = *func.const_.ty().kind() else {
+            return Err(bad(0, "indirect reference call"));
+        };
+        let selected: &[usize] = if let Some(local) = def.as_local() {
+            &w.interfaces
+                .get(&local.local_def_index.as_u32())
+                .ok_or(bad(0, "no call interface"))?
+                .selected
+        } else {
+            // The admitted library calls returning references are
+            // String views, trim, Deref and Index. All use input zero.
+            &[0]
+        };
+        for &n in selected {
+            match &args.get(n).ok_or(bad(0, "missing contributor"))?.node {
+                O::Constant(_) => (),
+                O::Move(p) | O::Copy(p)
+                    if p.projection.is_empty() && b.local_decls[p.local].ty.is_ref() =>
+                {
+                    users.entry(p.local).or_default().insert(dst);
+                }
+                _ => return Err(bad(0, "expected contributing pointer")),
+            }
+        }
+    }
+    let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
+    for (index, data) in w.facts.borrow_set.location_map().values().enumerate() {
+        let mut stack = vec![data.assigned_place().local];
+        while let Some(l) = stack.pop() {
+            if result.entry(l).or_default().insert(index) {
+                if let Some(next) = users.get(&l) {
+                    stack.extend(next);
+                }
+            }
+        }
+    }
+    Ok(result)
+}
+
 pub(super) fn origins(
     w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
@@ -303,26 +387,8 @@ pub(super) fn origins(
             reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
-    // Exactly the common suffix has two supplying regions. Even
-    // there the selected value has only one issued ancestor.
-    let alternatives = if let Some(pair) = w.pair {
-        let map = w.facts.borrow_set.location_map();
-        let mut both = BTreeSet::new();
-        for p in &pair.issues {
-            both.insert(map.get_full(p).ok_or(bad(0, "no arm reservation"))?.0);
-        }
-        if both.len() != 2
-            || map.len() != 2
-            || w.reserved.len() != 1
-            || !w.reserved.is_subset(&both)
-            || pair.joint.iter().any(|l| !w.carriers.contains_key(l))
-        {
-            return Err(bad(0, "wrong arm reservations"));
-        }
-        Some((pair, both))
-    } else {
-        None
-    };
+    let all = transfers(w)?;
+    let none = BTreeSet::new();
     // At a mutable return, all the reborrows on the path
     // from the parameter to _0 have its one promised lifetime.
     // Their common component also reaches the earlier carriers.
@@ -377,16 +443,10 @@ pub(super) fn origins(
             }
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
-        let all = match &alternatives {
-            Some((_, _)) if selected != w.reserved => {
-                return Err(bad(c.first, "wrong selected loan"))
-            }
-            Some((pair, both)) if pair.joint.contains(&l) => both,
-            _ => &selected,
-        };
         if let Some((_, group, path)) = outgoing {
             if !supplied
                 || selected.len() != c.trail.len()
+                || selected != *all.get(&l).unwrap_or(&none)
                 || !path.starts_with(&c.trail)
                 || component(c.region)? != group
                 || actual != &w.reserved
@@ -395,12 +455,51 @@ pub(super) fn origins(
             }
             continue;
         }
-        if !supplied || selected.len() != c.trail.len() || actual != all {
+        if !supplied
+            || selected.len() != c.trail.len()
+            || !selected.is_subset(actual)
+            || actual != all.get(&l).unwrap_or(&none)
+        {
             return Err(bad(c.first, "unrelated loan"));
         }
-        if all != &selected {
+        if actual != &selected {
             w.evidence.joint.insert(l.index(), actual.clone());
         }
+    }
+    // While 28 is the only admitted multiple installation, also
+    // reconcile the old lowering witness against the general test.
+    if let Some(pair) = w.pair {
+        let map = w.facts.borrow_set.location_map();
+        let mut both = BTreeSet::new();
+        for p in &pair.issues {
+            both.insert(map.get_full(p).ok_or(bad(0, "no arm reservation"))?.0);
+        }
+        // Recover the sequence from the actual installation points.
+        // Equal lengths and membership would allow one local twice.
+        let mut chain: Vec<_> = w
+            .carriers
+            .iter()
+            .filter(|(l, _)| w.evidence.joint.contains_key(&l.index()))
+            .map(|(&l, c)| (c.first, l))
+            .collect();
+        chain.sort_unstable();
+        if both.len() != 2
+            || map.len() != 2
+            || w.reserved.len() != 1
+            || !w.reserved.is_subset(&both)
+            || chain
+                .into_iter()
+                .map(|(_, l)| l)
+                .ne(pair.joint.iter().copied())
+            || w.evidence.joint.values().any(|indices| indices != &both)
+            || w.carriers
+                .values()
+                .any(|c| c.trail.iter().copied().ne(w.reserved.iter().copied()))
+        {
+            return Err(bad(0, "wrong arm reservations"));
+        }
+    } else if !w.evidence.joint.is_empty() {
+        return Err(bad(0, "missing multiple installation"));
     }
     for &r in &raw.universal_region {
         let arrived = &reach[component(r.as_usize())?.as_usize()];

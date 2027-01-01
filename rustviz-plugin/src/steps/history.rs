@@ -8,6 +8,7 @@ use super::{
     Kind, Site,
 };
 use serde::Serialize;
+use std::collections::BTreeSet;
 
 pub(super) use super::answer::{Answer, Demand, Holder, Id, Loss, Requirement, State, Through};
 
@@ -452,6 +453,10 @@ pub(super) struct Shared {
     /// edges, so following one route never requires unfolding a tree.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub results: Results,
+    /// For each result, the read and borrow occurrences obtained by
+    /// following required argument positions through unnamed results.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub contributing: std::collections::BTreeMap<Id, BTreeSet<Id>>,
     /// Reborrows through private temporaries in derivation order.
     /// Keyed by the public operand they forward.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -510,6 +515,20 @@ impl Shared {
         std::iter::successors(Some(head), |&k| self.loans[&k].parent)
     }
 
+    /// Public issues required on this visit, including ancestors.
+    pub fn obligations(&self, origin: Origin) -> BTreeSet<Id> {
+        self.required(&origin).collect()
+    }
+
+    /// A read of a parameter contributes even with no local issue.
+    /// A call with no contributing position has an explicit empty set.
+    pub fn contributors(&self, operand: Id) -> BTreeSet<Id> {
+        self.contributing
+            .get(&operand)
+            .cloned()
+            .unwrap_or_else(|| BTreeSet::from([operand]))
+    }
+
     // A call can require several heads. Each of them can in turn
     // depend on loans of earlier places. Neither link chooses a referent.
     pub fn kept<'a>(&'a self, operand: &'a Waiting) -> impl Iterator<Item = Id> + 'a {
@@ -529,6 +548,7 @@ impl Shared {
             && self.loans.is_empty()
             && self.returned.is_none()
             && self.results.is_empty()
+            && self.contributing.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.carried.is_empty()

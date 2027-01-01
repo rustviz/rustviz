@@ -122,6 +122,63 @@ fn each_occurrence_needs_its_own_range_and_waiting_copy() {
 }
 
 #[test]
+fn contributing_occurrences_cannot_be_recovered_from_the_loan_set() {
+    const MISSING: &str = "wrong operands contributing to result";
+    // Both reads of name require a single loan of card. Removing
+    // one occurrence leaves the set of loan indices unchanged.
+    reject(
+        "56/two_positions",
+        "main",
+        |h| {
+            let (&call, leaves) = h
+                .shared
+                .contributing
+                .iter_mut()
+                .find(|(_, s)| s.len() == 2)
+                .unwrap();
+            assert_eq!(h.shared.results[&call].len(), 1);
+            assert!(leaves
+                .iter()
+                .all(|&k| matches!(h.events[k].action, history::Action::Read { .. })));
+            leaves.pop_first().unwrap();
+        },
+        MISSING,
+        None,
+    );
+    // The lifetime of s contributes although it carries no local loan.
+    reject(
+        "38/written_slice",
+        "different_path",
+        |h| {
+            let (&call, leaves) = h.shared.contributing.iter_mut().next().unwrap();
+            assert!(h.shared.results[&call].is_empty());
+            assert_eq!(leaves.len(), 1);
+            leaves.clear();
+        },
+        MISSING,
+        None,
+    );
+    // fixed(&x) takes an argument, but returns a static value.
+    reject(
+        "31/permanent",
+        "use_it",
+        |h| {
+            let (&call, leaves) = h.shared.contributing.iter_mut().next().unwrap();
+            let Call { ref args, .. } = h.events[call].action else {
+                panic!()
+            };
+            let [history::Input::From(k)] = args[..] else {
+                panic!()
+            };
+            assert!(leaves.is_empty());
+            leaves.insert(k);
+        },
+        MISSING,
+        None,
+    );
+}
+
+#[test]
 fn a_result_can_require_two_loans_or_none() {
     reject(
         "56/two_sources",

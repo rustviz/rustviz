@@ -132,6 +132,8 @@ impl<'a> Facts<'a> {
                 let got = &facts.shared;
                 let reason = if got.results != shared.results {
                     "wrong issues required by a result"
+                } else if got.contributing != shared.contributing {
+                    "wrong operands contributing to result"
                 } else if got.slices != shared.slices {
                     "wrong slice adjustments"
                 } else if got.returned != shared.returned {
@@ -263,6 +265,7 @@ impl<'a> Basis<'a> {
             paths,
             returned,
             results,
+            contributing,
             returned_by,
             last,
             exit,
@@ -289,6 +292,7 @@ impl<'a> Basis<'a> {
                 slices,
                 returned,
                 results,
+                contributing,
                 references,
                 loans,
                 forwarded,

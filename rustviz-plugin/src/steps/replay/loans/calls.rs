@@ -609,6 +609,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         edges.verify(&required, &instance.private, mid, i)?;
         let mut needs = BTreeSet::<Id>::new();
+        let mut leaves = BTreeSet::new();
         let mut selected = vec![];
         if let Some(from) = output {
             let longer = edges.suppliers(&instance.private, from, mid);
@@ -616,6 +617,9 @@ impl<'tcx> Walk<'_, 'tcx> {
             for (position, region, origin) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
                     selected.push(position);
+                    if let Input::From(k) = inputs[position] {
+                        leaves.extend(h.shared.contributors(k));
+                    }
                     if result.is_mutable_reference() {
                         let Origin::Issue(issue) = origin else {
                             return Err(bad(i, "missing mutable result input"));
@@ -650,6 +654,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Ok(None);
         };
         h.shared.results.insert(call, needs.into_iter().collect());
+        h.shared.contributing.insert(call, leaves);
         Ok(Some((destination.local, call, output)))
     }
 }

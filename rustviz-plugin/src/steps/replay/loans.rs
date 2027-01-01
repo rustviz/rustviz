@@ -355,6 +355,7 @@ impl LastOperand {
 
 struct Walk<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
+    interfaces: &'a crate::steps::Interfaces,
     slices: &'a BTreeMap<usize, Id>,
     file: &'a super::File,
     visits: &'a [super::control::Visit],
@@ -508,6 +509,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     }
     let mut walk = Walk {
         tcx: m.tcx,
+        interfaces: &m.program.interfaces,
         slices: &m.slices,
         file: m.file,
         visits: &m.visits,

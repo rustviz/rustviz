@@ -521,6 +521,9 @@ In [outside](rustviz-plugin/steps/70/base_ends.rs) the name
 `p` goes away on line 12. Why is `n` [still borrowed](rustviz-plugin/steps/70-pointers.md)?
 In [turn](rustviz-plugin/steps/70/projected_test.rs) the match
 copies a number through `p`. Can the borrow end at the test?
+How can [one address](rustviz-plugin/steps/28/either_owner.rs)
+arrive on either arm and [two loans](rustviz-plugin/steps/66-edges.md)
+reach the same call?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

@@ -9,6 +9,7 @@ use history::Action::*;
 pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
     pub results: history::Results,
+    pub contributing: BTreeMap<Id, BTreeSet<Id>>,
     pub returned: Option<Id>,
     pub returned_by: BTreeMap<Id, Id>,
     pub loans: BTreeMap<Id, Loan>,
@@ -63,6 +64,7 @@ impl Basis<'_> {
         let mut references = BTreeMap::<Id, Reference>::new();
         let mut loans = BTreeMap::new();
         let mut results = history::Results::new();
+        let mut contributing = BTreeMap::<Id, BTreeSet<Id>>::new();
         let mut returned = None;
         let mut returned_by = BTreeMap::<Id, Id>::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
@@ -275,18 +277,30 @@ impl Basis<'_> {
                         // Contributing positions are checked by syntax. Distinct
                         // positions can require exactly the same set of issues.
                         let mut needs = BTreeSet::new();
+                        let mut leaves = BTreeSet::new();
                         for r in requires {
                             let origin = match args[r.position] {
                                 Input::Constant => Origin::Literal,
                                 Input::From(v) if v < id => match self.events[v].action {
-                                    Borrow { .. } => Origin::Issue(v),
+                                    Borrow { .. } => {
+                                        leaves.insert(v);
+                                        Origin::Issue(v)
+                                    }
                                     Read { receipt, .. } => {
+                                        leaves.insert(v);
                                         references
                                             .get(&receipt)
                                             .context("no reference input")?
                                             .origin
                                     }
-                                    Call { .. } => Origin::Result(v),
+                                    Call { .. } => {
+                                        leaves.extend(
+                                            contributing
+                                                .get(&v)
+                                                .context("missing result sources")?,
+                                        );
+                                        Origin::Result(v)
+                                    }
                                     _ => bail!("wrong reference argument"),
                                 },
                                 _ => bail!("no reference producer"),
@@ -294,6 +308,7 @@ impl Basis<'_> {
                             needs.extend(heads(&results, &origin)?.iter().copied());
                         }
                         results.insert(id, needs.into_iter().collect());
+                        contributing.insert(id, leaves);
                     }
                     continue;
                 }
@@ -398,6 +413,7 @@ impl Basis<'_> {
         Ok(Sources {
             references,
             results,
+            contributing,
             returned,
             returned_by,
             loans,

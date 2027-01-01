@@ -158,17 +158,20 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 ..
             } if result.is_reference() => {
                 let mut needs = BTreeSet::new();
+                let mut leaves = BTreeSet::new();
                 for route in requires {
                     match args.get(route.position) {
                         Some(Input::Constant) => {} // a string literal
                         Some(Input::From(k)) => {
                             let origin = operands.get(k).ok_or(Error::Carrier)?;
                             needs.extend(origin.issues(&shared.results));
+                            leaves.extend(shared.contributors(*k));
                         }
                         _ => return Err(Error::Carrier),
                     }
                 }
                 shared.results.insert(id, needs.into_iter().collect());
+                shared.contributing.insert(id, leaves);
                 operands.insert(id, Origin::Result(id));
                 continue;
             }
@@ -308,7 +311,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         if r.slot != slot {
             return Err(Error::Carrier);
         }
-        for issue in shared.required(&r.origin) {
+        for issue in shared.obligations(r.origin) {
             final_use.insert(issue, (id, Holder::Named { slot, receipt }));
         }
     }
