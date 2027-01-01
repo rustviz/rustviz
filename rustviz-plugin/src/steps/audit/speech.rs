@@ -608,10 +608,72 @@ impl Reader<'_> {
         Ok(())
     }
 
+    fn stretch(&mut self, x: &str, fact: &crate::steps::words::Stretch) -> Result<()> {
+        use crate::steps::words::Stretch::*;
+        match fact {
+            Parameter(ty) => self.take(format!("{x} is a parameter of type {}", spelled(ty))),
+            Full(ty) => {
+                self.take(format!("{x} {} ", possession(ty)))?;
+                self.noun(ty, false, true)
+            }
+            Receiving(ty) => {
+                self.take(format!("This assignment gives {x} "))?;
+                self.noun(ty, false, true)
+            }
+            Building => self.take(format!("The value for {x} is still being built")),
+            Empty => self.take(format!("{x} has no value yet")),
+            Moved { line, call } => {
+                self.take(format!("{x} moved"))?;
+                if let Some(name) = call {
+                    self.take(format!(" into {name}"))?;
+                }
+                self.take(format!(" on L{line}. It has no value here"))
+            }
+            Borrow { access, until } => {
+                self.take("This ")?;
+                self.take(match access.kind {
+                    BorrowKind::Shared => "immutable",
+                    BorrowKind::Mutable => "mutable",
+                    BorrowKind::Reserved => bail!("reservation described as active"),
+                })?;
+                self.take(" borrow of ")?;
+                self.target(x, access.through)?;
+                self.take(format!(" ends on L{until}"))
+            }
+            Reserved { through, call } => {
+                self.take(format!("{call} reserves a mutable borrow of "))?;
+                self.target(x, *through)?;
+                self.take(format!(". That borrow ends when {call} returns"))
+            }
+            Conflict(cause, line) => {
+                if let Change::Activation(Some(call)) = cause {
+                    self.take(format!("Once {call}’s arguments are ready on L{line}, "))?;
+                    return self.take(format!("the borrow behind {x} can’t continue"));
+                }
+                self.take(format!("The borrow behind {x} can’t extend past this "))?;
+                self.take(match cause {
+                    Change::End => "closing brace",
+                    Change::Activation(_) => "call",
+                    Change::Reservation => "reservation",
+                    Change::Borrow => "mutable borrow",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Move => "move",
+                    Change::Update => "update",
+                    Change::Read => "read",
+                    Change::Assignment => "assignment",
+                })?;
+                self.take(format!(" on L{line}"))
+            }
+            Temporary(row) => self.take(format!("The value in {x} is dropped on L{row}")),
+            Returning => self.take(format!("{x} goes out of scope as the function returns")),
+        }
+    }
+
     fn sentence(&mut self, claim: &Claim) -> Result<()> {
         use Claim::*;
         match claim {
             AtBreak(line, allowed) => self.line(line, *allowed)?,
+            Between(name, fact) => self.stretch(name, fact)?,
             Function(f) => return self.take(f),
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {

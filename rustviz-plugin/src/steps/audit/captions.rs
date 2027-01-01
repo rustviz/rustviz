@@ -19,6 +19,8 @@ pub(super) enum Fact {
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
+    Between(Slot, Id),
+    Departure(Slot),
 }
 
 #[derive(Clone)]
@@ -99,6 +101,11 @@ impl Caption {
             ensure!(
                 matches!(item.fact, Fact::Gap(..)) == matches!(sentence.claim, Claim::AtBreak(..)),
                 "statement explanation on the wrong mark"
+            );
+            ensure!(
+                matches!(item.fact, Fact::Between(..) | Fact::Departure(_))
+                    == matches!(sentence.claim, Claim::Between(..)),
+                "expression fact on the wrong mark"
             );
             speech::check(&sentence.claim, &item.text)
                 .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;

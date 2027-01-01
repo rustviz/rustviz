@@ -116,6 +116,7 @@ pub(super) fn offer<'a>(
                 (Ok(f), Some(h), Some(Ok(_))) => {
                     let mut body = describe::body(file, r.owner, r.heading, f, h);
                     project::excerpt(file, f, h, &mut body);
+                    describe::divide(h, &mut body);
                     bodies.push(body);
                     None
                 }

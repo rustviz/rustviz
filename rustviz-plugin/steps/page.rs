@@ -8,6 +8,7 @@ mod grouping;
 mod inside;
 mod key;
 mod stops;
+mod strokes;
 
 fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -20,6 +21,7 @@ fn draw(example: &str) -> Value {
         let doc = Document::parse(page[field].as_str().unwrap()).unwrap();
         if field == "timeline_panel" {
             key::check_coverage(&doc);
+            strokes::check_targets(&doc);
         }
         let height = format!("{}px", page["height"]);
         assert_eq!(
@@ -403,34 +405,29 @@ fn following_an_arrow_chain_follows_one_value() {
             })
             .collect::<Vec<_>>()
     };
-    for (line, name) in [
-        ("4", "b"),
-        ("8", "b"),
-        ("14", "b"),
-        ("15", "b"),
-        ("26", "x"),
-    ] {
+    for (line, name) in [("4", "b"), ("8", "b"), ("14", "b"), ("26", "x")] {
         let ys = heights(line, name);
         assert_eq!(ys.len(), 2, "{name} on {line}");
         assert!(ys[0] < ys[1]);
     }
-    // Old b reaches c before a takes its place. New b is a's
-    // value, so there is a single readable path a -> b -> c.
+    // b has two different moments on either side of each
+    // semicolon, including an immediate copy of its new value.
+    assert_eq!(heights("15", "b").len(), 3);
     assert_eq!(heights("8", "c"), [heights("8", "b")[0]]);
     assert_eq!(heights("8", "a"), [heights("8", "b")[1]]);
     let chain = heights("11", "b");
-    assert_eq!(chain.len(), 1);
-    assert_eq!(chain, heights("11", "a"));
-    assert_eq!(chain, heights("11", "c"));
-    assert_eq!(heights("15", "d"), [heights("15", "b")[1]]);
-    for (line, name) in [("4", "b"), ("26", "x")] {
+    assert_eq!(chain.len(), 2);
+    assert_eq!([chain[0]], heights("11", "a").as_slice());
+    assert_eq!([chain[1]], heights("11", "c").as_slice());
+    assert_eq!(heights("15", "d"), [heights("15", "b")[2]]);
+    for (line, name, kind) in [("4", "b", "line"), ("26", "x", "connector")] {
         let key = marks(&tl, "dot")
             .find(|&n| at(n, line, name))
             .unwrap()
             .attribute("data-rv-var");
         let ys = heights(line, name);
         assert!(
-            marks(&tl, "connector").any(|n| {
+            marks(&tl, kind).any(|n| {
                 let segment = n.first_element_child().unwrap();
                 let path = segment.attribute("points").unwrap();
                 let ends: Vec<i32> = path
@@ -439,8 +436,15 @@ fn following_an_arrow_chain_follows_one_value() {
                     .collect();
                 n.attribute("data-rv-var") == key
                     && ends == ys
-                    && faded(n) == ["1.6", "1.6"]
+                    && if kind == "line" {
+                        n.attribute("data-rv-state") == Some("full_privilege_uninit")
+                            && n.attribute("data-rv-line-end") == Some(line)
+                    } else {
+                        n.attribute("opacity") == Some("0.32")
+                    }
+                    && strokes(n) == ["1.6", "1.6"]
                     && n.children()
+                        .filter(|p| p.attribute("class") != Some("hit"))
                         .all(|path| path.attribute("stroke-dasharray") == Some("4 3"))
             }),
             "missing moved interval for {name} on {line}"
@@ -1278,8 +1282,14 @@ fn copies(mut x: i32, y: i32) {
 fn an_end_does_not_promise_access_after_its_row() {
     let page = draw("11/holders");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let between = marks(&doc, "line")
+        .find(|&n| at(n, "41", "x") && n.attribute("data-rv-line-end") == Some("41"))
+        .unwrap();
+    assert_eq!(between.attribute("data-rv-state"), Some("full_privilege"));
     for (row, holder, last) in [("40", "r", 41), ("41", "q", 42)] {
-        let line = marks(&doc, "line").find(|&n| at(n, row, "x")).unwrap();
+        let line = marks(&doc, "line")
+            .find(|&n| at(n, row, "x") && n.attribute("data-rv-line-end") != Some(row))
+            .unwrap();
         assert_eq!(line.attribute("data-rv-state"), Some("partial_privilege"));
         assert_eq!(details(line)["items"][0]["text"], format!("x is borrowed immutably by {holder}. This borrow ends on L{last}. While it’s borrowed, you can only read x or borrow it immutably."));
     }
@@ -2483,9 +2493,13 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     let start = marks(&doc, "dot").find(|&s| at(s, "5", "price")).unwrap();
     let next = marks(&doc, "line").find(|&s| at(s, "6", "price")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("partial_privilege"));
-    // Only the scope lines and the join between two assignments on
-    // line 18 are faded. A comment or an initializer in progress
-    // changes nothing for the other names.
+    // The semicolon separates the assignments on line 18.
+    // The other variables keep their ink inside a comment or
+    // while a later initializer is in progress.
+    let between = marks(&doc, "line")
+        .find(|&m| at(m, "18", "amount") && m.attribute("data-rv-line-end") == Some("18"))
+        .unwrap();
+    assert_eq!(between.attribute("data-rv-state"), Some("full_privilege"));
     let joins = |faded: bool| {
         marks(&doc, "connector")
             .filter(|m| m.has_attribute("opacity") == faded)
@@ -2495,7 +2509,7 @@ fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(joins(true), [("amount", "")]);
+    assert!(joins(true).is_empty());
     assert_eq!(
         joins(false),
         [

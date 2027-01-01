@@ -273,18 +273,28 @@ impl Artist<'_> {
             Brush::Missing => ("full_privilege_uninit", " stroke-dasharray=\"4 3\""),
         };
         let attrs = match &s.purpose {
-            Purpose::Answer(g) => {
-                self.attributes("line", g.first - 1, g.last, std::slice::from_ref(&g.word))
-            }
+            Purpose::Answer(g) => self.attributes(
+                "line",
+                if g.inline.is_some() {
+                    g.first
+                } else {
+                    g.first - 1
+                },
+                g.last,
+                std::slice::from_ref(&g.word),
+            ),
             Purpose::Scope => {
                 let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
                 self.attributes("scope", site.first, site.last, std::slice::from_ref(word))
             }
-            Purpose::Settled | Purpose::Unsettled => {
-                r#"data-rv-kind="connector" pointer-events="none""#.into()
-            }
+            Purpose::Connection {
+                first, last, word, ..
+            } => self.attributes("connector", *first, *last, std::slice::from_ref(word)),
         };
-        let ink = if matches!(s.purpose, Purpose::Answer(_) | Purpose::Settled) {
+        let ink = if matches!(
+            s.purpose,
+            Purpose::Answer(_) | Purpose::Connection { settled: true, .. }
+        ) {
             format!(r#"data-rv-state="{state}""#)
         } else {
             r#"opacity="0.32""#.into()
@@ -294,13 +304,11 @@ impl Artist<'_> {
             r#"<g {attrs} {who} {ink} stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if !matches!(s.purpose, Purpose::Settled | Purpose::Unsettled) {
-            write!(
-                self.out,
-                r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#
-            )
-            .unwrap();
-        }
+        write!(
+            self.out,
+            r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#
+        )
+        .unwrap();
         if s.brush == Brush::Hidden {
             write!(
                 self.out,

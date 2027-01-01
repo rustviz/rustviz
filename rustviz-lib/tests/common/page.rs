@@ -19,8 +19,10 @@ pub struct Report {
 pub struct Gap {
     pub function: String,
     pub name: String,
-    // Physical row after which an edit is offered.
+    // On this physical row at the indicated byte, or just after
+    // the row when the line offers a line-start edit.
     pub row: usize,
+    pub inline: Option<usize>,
     pub full: bool,
     pub exclusive: bool,
     pub borrowed_mutably: bool,
@@ -352,7 +354,7 @@ fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
 // copy of the complete program. A discarded reference expression
 // exercises an actual by-value use, unlike a wildcard assignment.
 impl Question<'_> {
-    fn check(&self, source: &Source<'_>, row: usize, op: &str) {
+    fn check(&self, source: &Source<'_>, offset: usize, op: &str) {
         let name = self.spelling;
         let stmt = format!("; {op}{name};\n");
         let pointed = op.ends_with('*');
@@ -363,13 +365,12 @@ impl Question<'_> {
             (_, false) => self.read,
         };
         let mut edit = source.text.to_owned();
-        let offset = source.physical[row];
         edit.insert_str(offset, &stmt);
         let start = offset + 2 + op.len();
         let inserted = start..start + name.len();
         let errors = diagnostics(&edit).unwrap();
         let context =
-            || format!("after row {row}, {stmt}expected allowed={allowed}, got {errors:?}");
+            || format!("at byte {offset}, {stmt}expected allowed={allowed}, got {errors:?}");
         assert_eq!(errors.is_empty(), allowed, "{}", context());
         let mut expired = false;
         let mut spent = false;
@@ -637,14 +638,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         // A line without an insertion answer can have full ink if its
         // state is known there. The history decides that, so the
         // plugin checks it. An unfinished let is never one of them.
-        let bare = kind == "connector" && !mark.has_attribute("opacity");
-        if matches!(kind, "scope" | "connector") && !bare {
+        let settled = kind == "connector" && !mark.has_attribute("opacity");
+        if matches!(kind, "scope" | "connector") && !settled {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
         } else {
             assert!(!mark.has_attribute("opacity"));
         }
-        assert_eq!(mark.has_attribute("data-rv-state"), kind == "line" || bare);
-        if bare {
+        assert_eq!(
+            mark.has_attribute("data-rv-state"),
+            kind == "line" || settled
+        );
+        if settled {
             let path = mark.first_element_child().unwrap();
             let end = path
                 .attribute("points")
@@ -664,13 +668,30 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             });
             assert!(!unfinished, "full ink for {name} on L{}", row + 1);
         }
-        if kind == "connector" {
-            assert_eq!(mark.attribute("pointer-events"), Some("none"));
-            assert!(mark
-                .children()
-                .all(|p| p.has_tag_name("polyline") && !p.has_attribute("class")));
+        if matches!(kind, "line" | "scope" | "connector") {
+            assert!(!mark.has_attribute("pointer-events"));
+            let mut paths = mark.children().filter(Node::is_element);
+            let hit = paths.next().unwrap();
+            assert!(hit.has_tag_name("polyline"));
+            assert_eq!(hit.attribute("class"), Some("hit"));
+            assert_eq!(number(hit, "stroke-width"), 13);
+            let heights = |path: Node<'_, '_>| {
+                path.attribute("points")
+                    .unwrap()
+                    .split_whitespace()
+                    .map(|at| at.split_once(',').unwrap().1.parse::<usize>().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let target = heights(hit);
+            assert!(target.len() == 2 && target[0] < target[1]);
+            let ink: Vec<_> = paths.collect();
+            assert!(matches!(ink.len(), 1 | 2));
+            for path in ink {
+                assert!(path.has_tag_name("polyline") && !path.has_attribute("class"));
+                assert_eq!(target, heights(path));
+            }
         }
-        if matches!(kind, "connector" | "temporary") {
+        if kind == "temporary" {
             assert!(!mark.has_attribute("data-rv-id") && !mark.has_attribute("data-rv-details"));
             continue;
         }
@@ -759,6 +780,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .enumerate()
                     .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
             }
+            "connector" => {
+                let [message] = &details.items[..] else {
+                    panic!("one expression fact")
+                };
+                assert!(
+                    message.fact["Between"].is_array() || message.fact["Departure"].is_number()
+                );
+                assert!(message.fact.get("Gap").is_none());
+                assert!(
+                    !message.text.contains("You can ") && !message.text.contains("you can’t use ")
+                );
+            }
             "scope" => {
                 let &(heading, label, token, ..) = headers.get(slot).unwrap();
                 assert!(heading <= a && a < b && a <= token[0] && token[0] <= b);
@@ -781,6 +814,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     headers.get(slot).expect("stroke with no binding");
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
+                let mut details = details;
                 let sentence = &details.items[0].text;
                 let other = if sentence.contains(" here ") && sentence.contains(" means ") {
                     let [by] = details.pieces[1][..] else {
@@ -788,6 +822,25 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     };
                     assert!(token < by);
                     Some(by)
+                } else {
+                    None
+                };
+                let loss_links = 4 + usize::from(other.is_some());
+                let inline = if a == b {
+                    // An inline answer also underlines the final token
+                    // of the completed statement. Its closing brace
+                    // may already be the witness for a lost reference.
+                    let [mark] = details.pieces.last().expect("inline anchor")[..] else {
+                        panic!("long anchor")
+                    };
+                    assert_eq!(mark[0], a);
+                    assert!(matches!(source.token(mark).as_str(), ";" | "}"));
+                    let shared = sentence.contains(" went out of scope on L")
+                        && details.pieces.len() == loss_links;
+                    if !shared {
+                        details.pieces.pop();
+                    }
+                    Some(source.bytes(mark).end)
                 } else {
                     None
                 };
@@ -854,7 +907,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert!(sentence.contains(" went out of scope on L"));
                         "E0597"
                     };
-                    assert_eq!(details.pieces.len(), 4 + usize::from(other.is_some()));
+                    assert_eq!(details.pieces.len(), loss_links);
                     let issued = source.bytes(issue[0]);
                     assert!(path.contains(&issued), "{name} {sentence}");
                     invalid = Some(Conflict {
@@ -872,7 +925,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert_eq!(details.pieces.len(), 1 + usize::from(other.is_some()));
                 }
                 assert_eq!(label, name);
-                assert!(a < b && a >= heading);
+                assert!(a >= heading);
                 let (read, exclusive) = match mark.attribute("data-rv-state").unwrap() {
                     "full_privilege" => (true, true),
                     "partial_privilege" => (true, false),
@@ -904,11 +957,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     moved_pointer,
                 };
                 // Check every break offered by the line.
-                for row in a..b {
+                for row in a..b.max(a + 1) {
+                    let byte = inline.unwrap_or_else(|| source.physical[row]);
                     r.gaps.push(Gap {
                         function: f.name.clone(),
                         name: name.to_owned(),
                         row,
+                        inline,
                         full: read,
                         exclusive,
                         borrowed_mutably: active_mut,
@@ -919,20 +974,20 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     // point to that selected declaration's own line.
                     if let Some(winner) = other {
                         assert!(!read && !exclusive);
-                        winners.insert((row, winner));
+                        winners.insert((byte, winner));
                         continue;
                     }
-                    assert!(visible_names.insert((row, token)));
+                    assert!(visible_names.insert((byte, token)));
                     if oracle {
-                        question.check(source, row, "let _ = &");
-                        question.check(source, row, "let _ = &mut ");
+                        question.check(source, byte, "let _ = &");
+                        question.check(source, byte, "let _ = &mut ");
                         r.probes += 2;
                         if pointer {
-                            question.check(source, row, "let _ = &*");
-                            question.check(source, row, "let _ = &mut *");
+                            question.check(source, byte, "let _ = &*");
+                            question.check(source, byte, "let _ = &mut *");
                             r.probes += 2;
                         } else if reference {
-                            question.check(source, row, "");
+                            question.check(source, byte, "");
                             r.probes += 1;
                         }
                         // Before initialization a typed dereference
@@ -943,7 +998,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                 || !question.active.is_empty()
                                 || question.invalid.is_some())
                         {
-                            question.check(source, row, &load);
+                            question.check(source, byte, &load);
                             r.probes += 1;
                         }
                     }

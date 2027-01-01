@@ -32,8 +32,10 @@ pub(super) struct Grid {
     rows: Vec<Row>,
     // Heights with a checked access through a reference.
     pub stars: BTreeSet<Px>,
-    // Two measured dots on a column still awaiting its semicolon.
-    pub scope_pairs: BTreeSet<(Px, Px)>,
+    // A statement break has no track in its interior.
+    pub inline: BTreeSet<(Px, Px)>,
+    // Leave 16 px after the two endpoint dots on a column.
+    pub pairs: BTreeSet<(Px, Px)>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
@@ -66,7 +68,8 @@ impl Grid {
         Self {
             rows,
             stars: BTreeSet::new(),
-            scope_pairs: BTreeSet::new(),
+            inline: BTreeSet::new(),
+            pairs: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
     }
@@ -95,6 +98,13 @@ impl Grid {
     }
 
     pub fn complete(&self) -> Result<()> {
+        for &(a, b) in &self.inline {
+            let row = &self.rows[self.row(a) - 1];
+            ensure!(
+                row.tracks.range(a..=b).count() == 2,
+                "intervening track at inline edit"
+            );
+        }
         for (i, r) in self.rows.iter().enumerate() {
             ensure!(
                 r.count == r.tracks.len().max(1) as Px
@@ -113,7 +123,7 @@ impl Grid {
                         // A returning arrowhead is the tight
                         // case in delivery-proof.md.
                         28
-                    } else if self.scope_pairs.contains(&(at, y)) {
+                    } else if self.pairs.contains(&(at, y)) {
                         12 + 16
                     } else {
                         22

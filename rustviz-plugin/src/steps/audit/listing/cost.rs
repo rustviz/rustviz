@@ -20,6 +20,7 @@ use rustc_middle::{
 struct Rows {
     by_row: BTreeMap<usize, usize>,
     exposed: BTreeSet<usize>,
+    inline: usize,
 }
 
 impl Rows {
@@ -29,6 +30,13 @@ impl Rows {
     }
 
     fn block(&mut self, b: &Scope, arithmetic: bool) {
+        let mut next = b.tail_extent().map(|at| at.first);
+        for stmt in b.statements.iter().rev() {
+            if next == Some(stmt.site.last) {
+                self.inline = self.inline.saturating_add(1);
+            }
+            next = Some(stmt.site.first);
+        }
         for stmt in &b.statements {
             match &stmt.action {
                 Action::Let { value: Some(e), .. } | Action::Evaluate(e) => self.term(e, false),
@@ -92,14 +100,21 @@ impl Rows {
         }
     }
 
-    fn busiest(f: &Function) -> Option<(usize, usize)> {
+    fn measure(f: &Function) -> Self {
         let mut sum = Self::default();
         for b in f.bindings.iter().take(f.parameters) {
             sum.add(b.token.first, 1);
         }
         sum.block(&f.body, false);
-        let high = *sum.by_row.values().max()?;
-        sum.by_row.into_iter().find(|p| p.1 == high)
+        sum
+    }
+
+    fn busiest(&self) -> Option<(usize, usize)> {
+        let high = *self.by_row.values().max()?;
+        self.by_row
+            .iter()
+            .find(|&(_, &n)| n == high)
+            .map(|(&row, &n)| (row, n))
     }
 }
 
@@ -112,7 +127,7 @@ impl<'tcx> Visitor<'tcx> for Uses {
     }
 }
 
-fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> {
+fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain, inline: usize) -> Result<Decision> {
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, record.def);
     let body = &facts.body;
     let mut counts = Uses(vec![0; body.local_decls.len()]);
@@ -182,10 +197,9 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
             }
         }
     }
-    let ancestry_cells = locations
-        .max(rows)
-        .saturating_mul(carriers)
-        .saturating_mul(bases.saturating_add(middle));
+    let height = rows.saturating_add(inline).max(locations);
+    let ancestry_width = carriers.saturating_mul(bases.saturating_add(middle));
+    let ancestry_cells = height.saturating_mul(ancestry_width);
     ensure!(
         chain.size
             == lowered::Size {
@@ -195,11 +209,11 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
                 occurrences: uses,
                 path_cells,
                 loan_cells,
-                ancestry_cells,
+                ancestry_width,
             },
         "MIR cost differs"
     );
-    let a = usize::max(rows, locations).saturating_mul(locals.max(1));
+    let a = height.saturating_mul(locals.max(1));
     let b = usize::max(uses, locations).saturating_mul(uses);
     Ok(if a > 1_200_000 {
         Decision::TooLarge {
@@ -357,7 +371,9 @@ pub(super) fn inspect(
         },
         (Ok(_), Err(_)) => Decision::Unchecked,
         (Ok(f), Ok(chain)) => {
-            let row = Rows::busiest(f);
+            let cost = Rows::measure(f);
+            ensure!(cost.inline == f.inline, "different number of inline edits");
+            let row = cost.busiest();
             ensure!(row == f.busiest, "different number of transfers");
             let same = f.parameters == chain.parameters
                 && f.result == chain.result
@@ -387,7 +403,7 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, chain)?
+                machine(tcx, r, chain, cost.inline)?
             }
         }
     };

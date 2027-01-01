@@ -20,6 +20,7 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
         start,
         mut row,
         next,
+        siblings,
     } = *range;
     let between = file.text.get(start..next.start).ok_or(Error::Source)?;
     let mut spans: Vec<(usize, usize)> = vec![];
@@ -50,6 +51,11 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
     }
     if row != next.first {
         return Err(Error::Source);
+    }
+    // Adjacent compiled items on the same row. The first safe
+    // byte is immediately after the left item, before any trivia.
+    if siblings && row == range.row {
+        spans.push((row, row));
     }
     Ok(spans)
 }
@@ -221,6 +227,7 @@ pub(super) fn finish(
                 });
             }
             gaps.push(Gap {
+                inline: (first == range.row).then_some(point),
                 first,
                 last,
                 cut,

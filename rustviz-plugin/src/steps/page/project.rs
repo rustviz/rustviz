@@ -49,7 +49,13 @@ impl Groups {
     fn fact(&self, h: &History, f: Fact) -> usize {
         use Fact::*;
         match f {
-            Heading(s) | Fixed(s) | Scope(s) | End(s) | Gap(_, s) => s,
+            Heading(s)
+            | Fixed(s)
+            | Scope(s)
+            | End(s)
+            | Gap(_, s)
+            | Between(s, _)
+            | Departure(s) => s,
             Event(i) | Element(i, _) | ResultType(i) | Function(i) | Direct(i, _) => {
                 self.events + i
             }
@@ -123,7 +129,7 @@ impl Groups {
             if let Some(a) = &moment.arrow {
                 let at = self.port(a.from);
                 self.join(at, self.port(a.to));
-                for &s in &a.returns {
+                for &(s, _) in &a.returns {
                     self.join(at, s);
                 }
                 self.word(h, at, &a.word);

@@ -995,11 +995,12 @@ impl<'tcx> Walk<'_, 'tcx> {
     }
 
     fn bounds(&self, g: &Gap, events: &[Event]) -> Check<(usize, usize)> {
+        let byte = g.inline.unwrap_or(self.file.lines[g.first - 1]);
         let mut lo = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
         let mut hi = self.path.len() - 1;
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
-                if v.scope.last < g.first {
+                if v.scope.end <= byte {
                     lo = lo.max(dead);
                 } else {
                     hi = hi.min(dead - 1);
@@ -1015,7 +1016,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             let at = self.path[after - 1];
             let end = super::site(self.file, self.facts.body.source_info(at).span)?;
-            if end.last < g.first {
+            if end.end <= byte {
                 lo = lo.max(after)
             } else {
                 hi = hi.min(after - 1)
@@ -1034,7 +1035,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let v = &self.outline.vars[target.slot];
                     if v.kind != Kind::Value(Ground::Unit)
                         || v.uninitialized
-                        || v.token.first >= g.first
+                        || v.token.start >= byte
                         || g.active.contains(&target.slot)
                     {
                         return Err(bad(lo, "a store straddles this gap"));

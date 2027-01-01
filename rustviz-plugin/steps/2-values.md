@@ -46,7 +46,7 @@ rows against borrows tried in rustc.
 
 ## Read a gap
 
-**The answers describe inserting one well-typed statement while preserving the rest of the body.** Consider the rows from the one after the preceding statement or opening brace through the next statement's first row. Insertion is just above the row. Split this interval at every excluded break inside a block comment, where the inserted text would itself be comment. Each remaining run is a gap. A quoted `/*` has no effect on tokenization. Include the tail as a statement. Only a unit result permits insertion before the closing brace after the last statement, adding a semicolon to a unit tail. For a direct unit tail this last cut follows evaluation and precedes outward delivery. Empty intervals give no question. Repeat the rule inside [each block](8-scopes.md), with no final insertion after an explicit return.
+**The answers describe inserting one well-typed statement while preserving the rest of the body.** Consider the rows from the one after the preceding statement or opening brace through the next statement's first row. Insertion is just above the row. Split this interval at every excluded break inside a block comment, where the inserted text would itself be comment. Each remaining run is a gap. A quoted `/*` has no effect on tokenization. Include the tail as a statement. Only a unit result permits insertion before the closing brace after the last statement, adding a semicolon to a unit tail. For a direct unit tail this last cut follows evaluation and precedes outward delivery. Between consecutive items on one row also take the byte just after the first item's final token. This includes a block statement ending in `}` and a statement followed by the tail. The [same-row rule](19-strokes.md) gives no extra position at either edge of a block or inside a comment. Repeat the rule inside [each block](8-scopes.md), with no final insertion after an explicit return.
 
 **The block supplies the boundaries.** The [file reader](../src/steps/file.rs)
 advances from the opening brace over the written statements, including
@@ -79,7 +79,7 @@ comment. A truncated statement can put a gap before its semicolon.
 The instruction reader counts all whitespace newlines in the residual
 intervals and rejects any token there except trivia and empty statements.
 Consequently no part of an expression becomes a gap, and every eligible
-break outside the expression appears in a gap.
+break outside the expression appears in a gap. For adjacent items ending and starting on the same row the instruction reader takes the left boundary of that same residual interval, even when the interval has length zero.
 A call or a move still has the date of the supplying operation.
 See the [grouped invocation](12-formatting.md) for the distinction.
 

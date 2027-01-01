@@ -15,6 +15,7 @@ impl Contract {
                 let interval = columns[s].next().context("missing statement answer")?;
                 ensure!(
                     interval.word.fact == Fact::Gap(i, s)
+                        && interval.inline == gap.inline
                         && (interval.first, interval.last) == (gap.first, gap.last),
                     "wrong statement or column"
                 );

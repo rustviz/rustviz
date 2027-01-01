@@ -14,9 +14,9 @@ assumes the same compilation, including name resolution.
 
 The writer indexes these uses at their producers. The reader charges producers from their consumers, rejects duplicate charges and inspects all uncharged reads and calls. A read used in a calculation is charged once and adds no mark. A stored calculation is an installation and its return to the caller links the expression. Unkept Strings can never be left over. A named write from an operand has that operand's row since the target precedes the right side. A literal directly assigned to a name takes the target's row. In a block supplying an initializer, a nonunit literal keeps its row and an anonymous unit uses the closing brace. In each column the receiver's write immediately follows the supply, except for a possible replacement destruction. Those are the steps that form the receipt on the destination dot. Moving from and to the same slot leaves a hole before the write and so cannot drop a previous occupant.
 
-**Each [whole result](13-wholes.md) has a disposition, including a Copy result.** An argument to a call leaves no local receipt. A direct incoming read can share its ƒ with the result exactly when both have the same row and consecutive event numbers with no intervening [scope close](8-scopes.md). A read into a call always gets a moment. When the event immediately before the call is such an operand and no binding ends between them, it is the last moment at that point. Conversely the writer checks the destination and event number of that moment, so it cannot take an earlier input across a later argument. The reader checks the producer’s operands directly.
+**Each [whole result](13-wholes.md) has a disposition, including a Copy result.** An argument to a call leaves no local receipt. A direct incoming read can share its ƒ with the result exactly when both have the same row and consecutive event numbers with no intervening [closing dot](8-scopes.md) or [statement break](19-strokes.md). A read into a call always gets a moment. When the event immediately before the call is such an operand and no binding ends or break falls between them, it is the last moment at that point. Conversely the writer checks the destination and event number of that moment, so it cannot take an earlier input across a later argument. The reader checks the producer’s operands directly.
 
-Every other forwarded whole call result gets a separate ƒ. Two results can be grouped only if the first feeds the second and their events are consecutive on the same row without an intervening scope close. By induction a group consists of an uninterrupted interval ending at its last call. Moving that interval onto the last call’s track crosses no event outside the interval. Each step consumes one sign and advances to a larger event number, so grouping terminates. The reader dates the result sentences as well as arrows and dots. A result above an earlier event or below a later one fails even when all its words and links agree.
+Every other forwarded whole call result gets a separate ƒ. Two results can be grouped only if the first feeds the second and their events are consecutive on the same row without an intervening closing dot or break. By induction a group consists of an uninterrupted interval ending at its last call. Moving that interval onto the last call’s track crosses no event outside the interval. Each step consumes one sign and advances to a larger event number, so grouping terminates. The reader dates the result sentences as well as arrows and dots. A result above an earlier event or below a later one fails even when all its words and links agree.
 
 **Discards and scope exit.** Each abandoned whole expression is a statement in its own block and has one discard. In completion order match the statements to their ends. A remaining operand without glue ends unused and needs no extra column. Among the drops, the nth statement supplies the semicolon and the nth temporary label. At exit a full slot needing glue owes one drop naming its receipt. Empty slots and moved values have none.
 
@@ -45,20 +45,15 @@ the sum of the upper track's downward reach and the lower track's
 upward reach. In [siblings](19/call_ends.rs) two 26-unit function
 targets need 28. Require at least 28 also in two cases.
 
-* Between adjacent dots of one column before the last row of its
-  declaration. This leaves 16 units between their radii for the
-  faded [scope explanation](17/last_loan.rs).
-* Before a track bearing a star. In [last](19/swap.rs) line 29 the
-  read through b and the return are 22 apart. The following write
-  through a needs 28 from the return, so its star belongs visibly
-  to the write.
+* Between adjacent dots of one column. This leaves 16 units
+  between their radii for the [stroke target](19-strokes.md)
+  even within a statement, as in [around](4/order.rs).
+* Before a track bearing a star. In [last](19/swap.rs) line 29 both the read through b and the write through a are 28 from the intervening return.
 
 The reader measures the tracks at the marks, including their
-checked shapes and targets, and recognizes pending declarations by
-their dates. It requires separation and the applicable minimum,
+checked shapes and targets, and at the two ends of each same-row edit. It requires separation and the applicable minimum,
 then checks that two units less would fail one of these conditions.
-Horizontal packing, effect order and the partition into tracks are
-unchanged. The largest possible step remains 34 (two loops).
+An edit between two items on a row forces a new track. This does not change horizontal packing within a track. The largest possible step remains 34 (two loops).
 This is a geometric clearance. It makes no claim about the accuracy
 of a finger.
 
@@ -96,20 +91,21 @@ across rows. Bodies sharing a row have disjoint horizontal ranges,
 each reserving at least 52 around its columns. A new body with a
 column has a full heading band above it.
 
-**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must have ink.
+**Every mark on an event track lies nearer its own source line.** The line of code is centered between its first and last tracks. For adjacent stacks of half-heights a and b, separate their nearest tracks by at least 36 units, plus 36 for a heading if needed. Increase this distance to |a − b| + 18 if larger. The midpoint between the two text centers then lies at least 9 units from both stacks. Even the baselines, 5 units lower, give the same nearest line. The reader recovers both extremes from the baseline and the declared distance from first to last. It checks them and the count against the measured tracks, tests the midpoint and spacing, and checks the page boundaries. An empty row has one track. Every track of a larger stack must bear a mark or an endpoint of an edit.
 
 **Full ink shows an answer or a settled state.** Fix a surviving
 column. An answer belongs to that column and a sequence of physical
-breaks, as established in B. Read the last track above the first
-break and the first track below the last break. They bound a
+breaks or a single [same-row position](19-strokes.md), as established
+in B. For the former, read the last track above the first break
+and the first track below the last break. For the latter, read
+the two consecutive tracks that separate the items. Both give a
 nonempty vertical interval. No event changes the column in its
 interior. Two such intervals can meet only at an endpoint.
 
 A **stop** on a column is a dot there or a change that reaches
 the column from elsewhere. A reference can lose its target at a
 dot in another column. A joint loan end can fall at the last
-input of a call. Both give the exact track. A change of spelling
-has only a row, so take its first and last tracks. This includes
+input of a call. Both give the exact track. For a [change of spelling](8-scopes.md) take the first and last tracks of the part of the row containing its terminator. This includes
 the end of a `let` whose receipt was drawn earlier.
 
 Cut at every stop and every answer endpoint. An endpoint alone
@@ -125,12 +121,14 @@ It also requires the following exhaustive alternatives.
 * At the start of an answer require its exact other end, shape,
   state, hit path, dates and caption. No attenuation is allowed.
   Discharge the answer once.
-* Where the state is settled require full ink and the access label.
-  There is no hit path, pointer event or caption.
-* Everywhere else require group opacity 0.32 and no access label.
-  A segment before the final row of this column's `let` must
-  carry a scope explanation with a hit path. All other joins lack
-  hit paths, pointer events and captions.
+* Before the declaration's final part require the scope explanation,
+  opacity 0.32 and no access label.
+* For every other segment derive the [expression fact](19-strokes.md).
+  Where the state is settled require full ink and the access label.
+  Elsewhere require opacity 0.32 and no access label.
+
+In all three cases check the dates, caption, hit path and interactive
+group, including its source links. The same target covers both rails.
 
 A second stroke on the same interval, a missed interval, or an
 interval crossing another cut leaves an unmatched obligation or
@@ -141,10 +139,9 @@ an unmodified host and a display that preserves opacity. The interval is read fr
 segment endpoints, with the prescribed widths, dashes and round
 caps. Event dots and crossing arrows are separate marks.
 
-**Full ink without an answer can't mislead.** The key only speaks
-of places where you can add a statement. That limit is part of this
+**A fact on a join offers no edit.** The key gives edit permissions only at places where you can add a statement. That limit is part of this
 argument. The [compiler walk](../src/steps/replay/questions.rs)
-finds every such break between rows itself, including the one before
+finds each specified position itself, including those within a row and the break before
 `}` in a block without a value. Its list, with an answer for each name in
 scope, must equal the proposed one. The page reader then requires
 each of these answers. No statement fits between a final `n` and
@@ -192,7 +189,7 @@ moment of the next token, since neither changes anything.
 Between consecutive stops on rows `a` and `b`, the candidate rows
 are exactly `a + 1` through `b`. Start just below the upper stop.
 End each row's piece at its last track, clipped at the lower stop.
-If `a = b` no row starts there and the join stays faded. Cutting out
+If `a = b` no row starts there and any part left after taking out the same-row edits stays faded. Cutting out
 an answer does not restart the count. The writer follows successive
 changes and skips to the next change of ink. The reader finds both
 neighbours of each piece among all stops and tests each candidate row.
@@ -272,9 +269,7 @@ display date. Require equal byte bounds and the actual semicolon.
 For a simple `let` the binding's scope starts immediately after that
 terminator. The final row may already contain uses. The scope
 sentence names the numbered binding and links its declaration token
-and that exact semicolon. Its segment ends by the first track of
-the final row. The permitted gaps for the new name can begin only
-at or below the last track of that row. A previous binding can have
+and that exact semicolon. Its segment ends by the first track of the part containing that semicolon. The permitted gaps for the new name can begin only at or below the last track of that part. A previous binding can have
 its own answers in the initializer. The scope links add no edge to
 a different declaration in the [excerpt](15-excerpts.md) graph.
 See [lines](15/lines.rs) for same-row uses and a continuation

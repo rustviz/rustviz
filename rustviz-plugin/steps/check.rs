@@ -471,7 +471,11 @@ fn gap(h: &Value, row: u64) -> &Value {
         .as_array()
         .unwrap()
         .iter()
-        .find(|g| g["first"].as_u64().unwrap() <= row && row <= g["last"].as_u64().unwrap())
+        .find(|g| {
+            g["inline"].is_null()
+                && g["first"].as_u64().unwrap() <= row
+                && row <= g["last"].as_u64().unwrap()
+        })
         .unwrap();
     &g["slots"]
 }
@@ -642,13 +646,20 @@ fn assignment_results_keep_their_dates_and_literals_return_at_the_token() {
         ]
     );
     let g = &h[3]["gaps"];
-    assert_eq!(g.as_array().unwrap().len(), 3);
+    assert_eq!(g.as_array().unwrap().len(), 4);
+    assert_eq!(g[2]["first"], 22);
     assert_eq!(
-        (g[2]["first"].as_u64(), g[2]["last"].as_u64()),
+        g[2]["inline"],
+        include_str!("2/dates.rs").find("; x = 4").unwrap() + 1
+    );
+    assert_eq!(g[2]["cut"], 5);
+    assert_eq!(g[2]["slots"][0]["state"], json!({"Full":4}));
+    assert_eq!(
+        (g[3]["first"].as_u64(), g[3]["last"].as_u64()),
         (Some(23), Some(24))
     );
-    assert_eq!(g[2]["cut"], 6);
-    assert_eq!(g[2]["slots"][0]["state"], json!({"Full":5}));
+    assert_eq!(g[3]["cut"], 6);
+    assert_eq!(g[3]["slots"][0]["state"], json!({"Full":5}));
 }
 
 #[test]

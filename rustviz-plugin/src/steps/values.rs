@@ -35,7 +35,11 @@ enum Destination {
 }
 
 enum Observation {
-    Break { first: usize, last: usize },
+    Break {
+        first: usize,
+        last: usize,
+        inline: Option<usize>,
+    },
     Reservation(Slot),
 }
 
@@ -72,7 +76,17 @@ impl Frame<'_> {
         });
     }
 
-    fn gap(&mut self, previous: usize, next: usize) {
+    fn gap(&mut self, previous: usize, next: usize, between: Option<usize>) {
+        if let Some(p) = between {
+            if previous == next {
+                self.observe(Observation::Break {
+                    first: next,
+                    last: next,
+                    inline: Some(p),
+                });
+                return;
+            }
+        }
         if previous >= next {
             return;
         }
@@ -83,12 +97,17 @@ impl Frame<'_> {
                 self.observe(Observation::Break {
                     first,
                     last: row - 1,
+                    inline: None,
                 });
             }
             first = row + 1;
         }
         if first <= next {
-            self.observe(Observation::Break { first, last: next });
+            self.observe(Observation::Break {
+                first,
+                last: next,
+                inline: None,
+            });
         }
     }
 
@@ -587,15 +606,17 @@ impl Frame<'_> {
     ) -> Check<Option<Pending>> {
         let base = if outer { 0 } else { self.active.len() };
         let mut last = body.block.first;
+        let mut previous = None;
         for s in &body.statements {
-            self.gap(last, s.site.first);
+            self.gap(last, s.site.first, previous);
+            previous = Some(s.site.end);
             self.statement(&s.action, s.site.last)?;
             last = s.site.last;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && body.return_end().is_none();
         if let Some(extent) = body.tail_extent() {
-            self.gap(last, extent.first);
+            self.gap(last, extent.first, previous);
             last = extent.last;
         }
         // A tail normally inherits the destination, so its receipt
@@ -613,7 +634,7 @@ impl Frame<'_> {
         {
             let pending = self.scope(child, ty, inner, false)?;
             if after {
-                self.gap(last, end);
+                self.gap(last, end, None);
             }
             pending
         } else {
@@ -628,7 +649,7 @@ impl Frame<'_> {
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
             if after {
-                self.gap(last, end);
+                self.gap(last, end, None);
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
@@ -781,8 +802,12 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
         }
         // Ask the same question just before the receiver is
         // evaluated, even on one line with no editable break.
-        let (first, last) = match cut.why {
-            Observation::Break { first, last } => (first, last),
+        let (first, last, inline) = match cut.why {
+            Observation::Break {
+                first,
+                last,
+                inline,
+            } => (first, last, inline),
             Observation::Reservation(owner) => {
                 if let Some(readers) = waiting.remove(&owner) {
                     let mut receipts = Vec::new();
@@ -826,7 +851,13 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                     | Loss::SharedBorrow(k)
                     | Loss::Reservation(k)
                     | Loss::Update(k) => k < cut.at,
-                    Loss::Close(owner) => f.bindings[owner].scope.last < first,
+                    Loss::Close(owner) => {
+                        let scope = f.bindings[owner].scope;
+                        match inline {
+                            Some(byte) => scope.end <= byte,
+                            None => scope.last < first,
+                        }
+                    }
                 });
                 let demands = waiting.remove(&slot).unwrap_or_default();
                 let free = demands.is_empty();
@@ -866,6 +897,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
             })
             .collect();
         gaps.push(Gap {
+            inline,
             first,
             last,
             cut: cut.at,
