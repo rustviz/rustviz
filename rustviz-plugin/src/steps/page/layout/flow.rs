@@ -23,7 +23,8 @@ impl Tick {
 pub struct Leg {
     pub x: usize,
     pub ways: Ways,
-    pub after: Brush,
+    // An if let temporary has been dropped on this leg.
+    pub after: Option<Brush>,
 }
 
 pub struct Junction {
@@ -407,13 +408,13 @@ impl Drawing<'_> {
             self.trail(arm);
             for (_, j, _, ends) in &mut columns {
                 let s = j.slot;
-                let pen = self.pen[s].take().unwrap();
+                let pen = self.pen[s].take();
                 j.legs.push(Leg {
                     x: self.x[s],
                     ways: selected,
-                    after: pen.brush,
+                    after: pen.map(|p| p.brush),
                 });
-                ends.push(pen);
+                ends.extend(pen);
             }
         }
         for _ in 0..extra {
@@ -423,7 +424,16 @@ impl Drawing<'_> {
         for (original, mut j, _, ends) in columns {
             j.shoulder = shoulder;
             let s = j.slot;
-            let mut after = ends[0].brush;
+            let Some(first) = ends.first() else {
+                // No value survives to join. A companion column
+                // still carries all the ways to the lower ring.
+                debug_assert_eq!(j.before, Some(Brush::Waiting));
+                self.x[s] = j.x;
+                self.links.splits.push((top, bottom, j));
+                continue;
+            };
+            debug_assert_eq!(j.legs.len(), ends.len());
+            let mut after = first.brush;
             for (leg, pen) in j.legs.iter().zip(ends) {
                 self.x[s] = leg.x;
                 self.edge(s, pen, bottom, shoulder);

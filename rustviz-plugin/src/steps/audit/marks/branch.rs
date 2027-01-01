@@ -13,7 +13,7 @@ type Ways = u64;
 struct Ring {
     x: Px,
     a: Option<Px>,
-    b: Px,
+    b: Option<Px>,
     shoulder: Px,
     axes: Vec<Px>,
 }
@@ -80,12 +80,16 @@ impl Mark<'_> {
         self.tag.finish()?;
         let (upper, lower) = if fork.fresh == Some(s) {
             let [join] = children(self.el)?;
-            (None, join)
+            (None, Some(join))
+        } else if fork.spent == Some(s) {
+            let [open] = children(self.el)?;
+            (Some(open), None)
         } else {
             let [open, join] = children(self.el)?;
-            (Some(open), join)
+            (Some(open), Some(join))
         };
-        let x = number(lower.attribute("cx").context("no ring center")?)?;
+        let center = lower.or(upper).context("empty junction")?;
+        let x = number(center.attribute("cx").context("no ring center")?)?;
         let ring = |element: Element<'_>| -> Result<Px> {
             let y = number(element.attribute("cy").context("no height")?)?;
             leaf(
@@ -96,11 +100,13 @@ impl Mark<'_> {
             Ok(y)
         };
         let a = upper.map(ring).transpose()?;
-        let b = ring(lower)?;
+        let b = lower.map(ring).transpose()?;
         if let Some(y) = a {
             grid.use_track(fork.syntax.test.last, y)?;
         }
-        grid.use_track(fork.syntax.extent.last, b)?;
+        if let Some(y) = b {
+            grid.use_track(fork.syntax.extent.last, y)?;
+        }
         Ok((
             k,
             Ring {
@@ -310,7 +316,9 @@ impl<'a> Ink<'a> {
                 if let Some(y) = ring.a {
                     self.reserve(y, Use::Split(test), ways)?;
                 }
-                self.reserve(ring.b, Use::Join(test), ways)?;
+                if let Some(y) = ring.b {
+                    self.reserve(y, Use::Join(test), ways)?;
+                }
                 ensure!(
                     self.rings.insert((s, test), ring).is_none(),
                     "fork repeated"
@@ -360,14 +368,15 @@ impl<'a> Ink<'a> {
                 .iter()
                 .find_map(|&s| {
                     let ring = self.rings.get(&(s, k))?;
-                    Some((ring.a?, ring.b))
+                    Some((ring.a?, ring.b?))
                 })
-                .context("missing upper ring")?;
+                .context("missing complete fork")?;
             let mut width = 0;
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
-                    ring.b == b && ring.a == (fork.fresh != Some(s)).then_some(a),
+                    ring.b == (fork.spent != Some(s)).then_some(b)
+                        && ring.a == (fork.fresh != Some(s)).then_some(a),
                     "unaligned rings"
                 );
                 let mut previous = None;
@@ -492,7 +501,11 @@ impl<'a> Ink<'a> {
                 .iter()
                 .find_map(|&s| self.rings[&(s, k)].a)
                 .context("undated split")?;
-            let b = self.rings[&(*fork.columns.first().context("no columns")?, k)].b;
+            let b = fork
+                .columns
+                .iter()
+                .find_map(|&s| self.rings[&(s, k)].b)
+                .context("undated join")?;
             v.geo.boundaries(i, t, a, b)?;
             for &s in &fork.columns {
                 let ring = &self.rings[&(s, k)];
@@ -500,7 +513,7 @@ impl<'a> Ink<'a> {
                 ensure!(bit & ways != 0, "wrong selected arm");
                 v.stops[s].extend([
                     Stop::Open(a, ring.x, x, ways, ring.a.map(|_| ring.shoulder)),
-                    Stop::Close(ring.b, ring.x, x, ways, ring.shoulder),
+                    Stop::Close(b, ring.x, x, ways, ring.b.map(|_| ring.shoulder)),
                 ]);
             }
         }

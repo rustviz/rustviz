@@ -493,10 +493,10 @@ fn each_statement_must_end_at_its_own_last_token() {
             // of the statement. Only the first version loses a break.
             let s = &mut inner.statements[0];
             assert!(s.site.end < inner.block.end - 1);
-            assert_eq!(s.complete < inner.block.last, name == "ready");
+            assert_eq!(s.complete.last < inner.block.last, name == "ready");
             s.site.end = inner.block.end - 1;
             s.site.last = inner.block.last;
-            s.complete = s.site.last;
+            s.complete = s.site;
             let history = values::evaluate(&f).unwrap();
             assert!(matches!(
                 replay::check(tcx, &file, def, &f, &history, &program),

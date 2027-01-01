@@ -139,6 +139,9 @@ struct Machine<'a, 'tcx> {
     named: Vec<Option<Id>>,
     /// A scratch carries its producer through to the consuming operand.
     scratch: Vec<Option<Value>>,
+    /// Whole enum places inspected by their tag, still awaiting
+    /// Drop or storage end. The index identifies the exact test.
+    tested: BTreeMap<Local, usize>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
@@ -591,7 +594,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         if ty.needs_drop(self.tcx, env) {
                             return Err(Error::RuntimeDrop);
                         }
-                        self.discard(value, false)?;
+                        if let Some(i) = self.tested.remove(local) {
+                            if self.turns[i].input != value.input {
+                                return Err(Error::Operand);
+                            }
+                        } else {
+                            self.discard(value, false)?;
+                        }
                     }
                 }
             }
@@ -661,7 +670,12 @@ impl<'tcx> Machine<'_, 'tcx> {
             if survives != temp.is_some() {
                 return Err(Error::RuntimeDrop);
             }
-            if let Some(value) = temp {
+            if let Some(turn) = self.tested.remove(&local) {
+                if replace {
+                    return Err(Error::Order);
+                }
+                self.destroy_test(bb, turn, temp.ok_or(Error::RuntimeDrop)?)?;
+            } else if let Some(value) = temp {
                 self.discard(value, true)?;
             }
         }
@@ -962,7 +976,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 _ => return Err(Error::Order),
             };
         }
-        if !self.retained.is_empty() || self.replacement.is_some() {
+        if !self.retained.is_empty() || self.replacement.is_some() || !self.tested.is_empty() {
             return Err(Error::RuntimeDrop);
         }
         if !self.outline.tests.is_empty() || !self.open.is_empty() {
@@ -1138,6 +1152,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             replacement: None,
             install: None,
             arguments: BTreeMap::new(),
+            tested: BTreeMap::new(),
             last_store: None,
             events: Vec::new(),
             parts: Vec::new(),

@@ -456,6 +456,16 @@ pub enum Claim {
     },
     Assigned(String, Kind),
     Provides(Kind),
+    TestColumn {
+        call: String,
+        keyword: &'static str,
+    },
+    Tested {
+        call: String,
+        ty: Kind,
+        keyword: &'static str,
+    },
+    TestEnd(String),
     ResultColumn {
         name: String,
         keyword: &'static str,
@@ -887,6 +897,14 @@ impl Claim {
             }
             Assigned(x, ty) => format!("{x} is assigned {}.", ty.noun()),
             Provides(ty) => format!("This arm supplies {}.", ty.noun()),
+            TestColumn { call, keyword } => {
+                format!("The result of {call} is a temporary. The {keyword} tests this value.")
+            }
+            Tested { call, ty, keyword } => format!(
+                "{call} returns {}. The {keyword} checks its variant.",
+                ty.noun()
+            ),
+            TestEnd(call) => format!("The temporary holding the result of {call} is dropped here."),
             ResultColumn {
                 name,
                 keyword,

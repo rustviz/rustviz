@@ -392,6 +392,12 @@ come from a separate assignment. In [one and two](rustviz-plugin/steps/31/one_or
 point at each arrow into `r`. Which left token does it underline?
 In which function could you use `r` in a new line inside the arm?
 
+A [temporary tested by its variant](rustviz-plugin/steps/32-tested.md)
+has a grey line too when its type needs dropping. In [first](rustviz-plugin/steps/32/two_endings.rs)
+both legs end in triangles. Only one drop belongs to each way.
+In [second](rustviz-plugin/steps/32/one_ending.rs) both ways
+share a single drop. Which one can drop the result before `take`?
+
 Try [one possible move](rustviz-plugin/steps/21/perhaps.rs),
 [three match arms](rustviz-plugin/steps/22/order_of_arms.rs) or
 [three choices in a row](rustviz-plugin/steps/21/successive.rs).

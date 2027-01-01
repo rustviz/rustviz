@@ -337,8 +337,10 @@ impl Artist<'_> {
                 let knee = (l.x, a + j.shoulder);
                 self.segment("", before, (x, a), knee, Some([(mid, a + offset), knee]));
             }
-            let knee = (l.x, b - j.shoulder);
-            self.segment("", l.after, knee, (x, b), Some([knee, (mid, b - offset)]));
+            if let Some(after) = l.after {
+                let knee = (l.x, b - j.shoulder);
+                self.segment("", after, knee, (x, b), Some([knee, (mid, b - offset)]));
+            }
             self.out.push_str("</g>");
         }
         let start = j.fork.test.start;
@@ -347,7 +349,10 @@ impl Artist<'_> {
         if j.before.is_some() {
             write!(self.out, r#"<circle cx="{x}" cy="{a}" r="5"/>"#).unwrap();
         }
-        write!(self.out, r#"<circle cx="{x}" cy="{b}" r="5"/></g>"#).unwrap();
+        if j.legs.iter().any(|l| l.after.is_some()) {
+            write!(self.out, r#"<circle cx="{x}" cy="{b}" r="5"/>"#).unwrap();
+        }
+        self.out.push_str("</g>");
     }
 
     fn stroke(&mut self, s: &Stroke) {

@@ -2917,3 +2917,107 @@ fn both_arms_give_their_address_to_one_occurrence_of_r() {
         2
     );
 }
+
+#[test]
+fn the_temporary_has_only_the_rings_it_reaches() {
+    for (example, test, ends) in [
+        ("two_endings", "if let", vec![("8", "1"), ("8", "2")]),
+        ("one_ending", "match", vec![("11", "3")]),
+    ] {
+        let p = draw(&format!("32/{example}"));
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let temp = |n: &Node<'_, '_>| n.attribute("data-rv-label") == Some("get result");
+        let headers = marks(&doc, "header").filter(temp).collect::<Vec<_>>();
+        assert_eq!(headers.len(), 1);
+        assert_eq!(
+            details(headers[0])["items"][0]["text"],
+            format!("The result of get is a temporary. The {test} tests this value.")
+        );
+        let incoming = marks(&doc, "arrow")
+            .find(|n| n.attribute("data-rv-to-label") == Some("get result"))
+            .unwrap();
+        assert!(at(incoming, "6", "get"));
+        assert_eq!(
+            details(incoming)["items"][0]["text"],
+            format!("get returns an Option<String>. The {test} checks its variant.")
+        );
+        assert_eq!(details(incoming)["pieces"].as_array().unwrap().len(), 2);
+        let rings = marks(&doc, "fork")
+            .filter(temp)
+            .map(|g| g.children().count())
+            .collect::<Vec<_>>();
+        let slopes = marks(&doc, "leg")
+            .filter(temp)
+            .map(|g| g.children().count())
+            .collect::<Vec<_>>();
+        if test == "if let" {
+            assert_eq!(rings, [1]);
+            assert_eq!(slopes, [1, 1]);
+        } else {
+            assert!(rings.is_empty() && slopes.is_empty());
+        }
+        assert!(marks(&doc, "fork")
+            .any(|n| n.attribute("data-rv-label") == Some("t") && n.children().count() == 2));
+        let drops = marks(&doc, "dot")
+            .filter(temp)
+            .filter(|n| n.has_attribute("data-rv-drop"))
+            .collect::<Vec<_>>();
+        assert_eq!(drops.len(), ends.len());
+        let mut keys = BTreeSet::new();
+        for (n, (row, ways)) in drops.iter().zip(ends) {
+            let d = details(*n);
+            assert!(keys.insert(d["items"][0]["fact"].to_string()));
+            assert_eq!(d["pieces"][0], details(incoming)["pieces"][0]);
+            assert_eq!(
+                d["items"][0]["text"],
+                "The temporary holding the result of get is dropped here."
+            );
+            assert_eq!(n.attribute("data-rv-line"), Some(row));
+            assert_eq!(n.attribute("data-rv-drop"), Some("true"));
+            assert_eq!(n.attribute("data-rv-drop-ways"), Some(ways));
+            assert_eq!(n.attribute("data-rv-ways"), Some(ways));
+        }
+    }
+}
+
+#[test]
+fn inner_and_outer_temporaries_have_separate_columns() {
+    let p = draw("32/two_temporaries");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let labels = marks(&doc, "header")
+        .filter(|n| !details(*n)["items"][0]["fact"]["TestColumn"].is_null())
+        .map(|n| n.attribute("data-rv-label").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["get result", "get result₂"]);
+    for (label, line, ways) in [("get result", "11", "7"), ("get result₂", "9", "3")] {
+        let drop = marks(&doc, "dot").find(|&n| at(n, line, label)).unwrap();
+        assert_eq!(drop.attribute("data-rv-drop-ways"), Some(ways));
+    }
+}
+
+#[test]
+fn one_sign_for_a_call_with_only_a_discriminant_test() {
+    let p = draw("32/just_the_variant");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "header").count(), 0);
+    for (name, line, text) in [
+        (
+            "today",
+            "7",
+            "today returns a Shift. The match checks its variant.",
+        ),
+        (
+            "number",
+            "14",
+            "number returns an Option<u8>. The if let checks its variant.",
+        ),
+    ] {
+        let signs = marks(&doc, "fn")
+            .filter(|&n| at(n, line, name))
+            .collect::<Vec<_>>();
+        assert_eq!(signs.len(), 1);
+        let d = details(signs[0]);
+        assert_eq!(d["items"][0]["text"], text);
+        assert_eq!(d["pieces"].as_array().unwrap().len(), 2);
+    }
+}

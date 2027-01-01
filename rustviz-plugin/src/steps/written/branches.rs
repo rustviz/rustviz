@@ -18,8 +18,8 @@ fn no_binding(pat: &hir::Pat<'_>) -> Check<()> {
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
-    // A scalar may be computed. For a variant test retain the
-    // identity of the named place inspected by the discriminant.
+    // A variant test inspects the tag of a named place or
+    // the temporary holding the return value of a call.
     fn subject(
         &mut self,
         input: &hir::Expr<'tcx>,
@@ -33,7 +33,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if d.is_enum()
                     && (d.did().is_local()
                         || Some(d.did()) == self.cx.lang_items().option_type())
-                    && matches!(test.form, Form::Read(_)) =>
+                    && (matches!(test.form, Form::Read(_))
+                        || (input.span.at_least_rust_2024()
+                            && matches!(test.form, Form::Call { .. }))) =>
             {
                 Some(d.variants().len())
             }
@@ -264,6 +266,14 @@ fn expression(
                 _ => If,
             };
             if position == Position::Operand || (e.ty == Kind::UNIT) != (position == Position::Unit)
+            {
+                return Err(reason);
+            }
+            // No test temporary can outlive a surrounding delivery.
+            // On this step the choice itself must be in unit position.
+            if test.ty.marked_result()
+                && matches!(test.form, Form::Call { .. })
+                && position != Position::Unit
             {
                 return Err(reason);
             }

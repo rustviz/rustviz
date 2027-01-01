@@ -10,7 +10,7 @@ pub(super) enum Stop {
     Pass(Px),
     Lost(Px, bool),
     Open(Px, Px, Px, Ways, Option<Px>),
-    Close(Px, Px, Px, Ways, Px),
+    Close(Px, Px, Px, Ways, Option<Px>),
 }
 
 impl Stop {
@@ -80,7 +80,7 @@ impl Ring {
         let y = if top {
             self.a.context("missing split")?
         } else {
-            self.b
+            self.b.context("missing join")?
         };
         let dy = if top { 1 } else { -1 };
         ensure!(knee == (x, y + dy * self.shoulder), "target misses knee");
@@ -152,7 +152,7 @@ impl Lines {
             stops.sort_by_key(Stop::y);
             for stop in stops {
                 let at = stop.y();
-                let end = if let Stop::Close(.., dy) = *stop {
+                let end = if let Stop::Close(.., Some(dy)) = *stop {
                     at - dy
                 } else {
                     at
@@ -221,17 +221,24 @@ impl Lines {
                         route.push((ring, ways));
                         x = chosen;
                     }
-                    Stop::Close(_, ring, chosen, ways, _) => {
+                    Stop::Close(_, ring, chosen, ways, outgoing) => {
                         ensure!(
                             chosen == x && route.pop() == Some((ring, ways)),
                             "changed legs before join"
                         );
+                        x = ring;
+                        if outgoing.is_none() {
+                            ensure!(
+                                !plain && active.is_none(),
+                                "temporary still present at join"
+                            );
+                            continue;
+                        }
                         let prior = active.context("end of missing leg")?.1;
                         self.slopes
                             .entry((s, ways, false))
                             .or_default()
                             .add(bit, prior)?;
-                        x = ring;
                         active = (!plain || !route.is_empty()).then_some((at, prior));
                     }
                 }
@@ -254,15 +261,16 @@ impl Lines {
         m.arm(grid, family, ways)?;
         m.tag.finish()?;
         let mut pieces = vec![];
-        let lower = if let Some(a) = ring.a {
-            let [upper, lower] = children(m.el)?;
+        let mut strokes = m.el.children();
+        if let Some(a) = ring.a {
+            let upper = strokes.next().context("missing upper slope")?;
             pieces.push((upper, true, (ring.x, a), (x, a + ring.shoulder)));
-            lower
-        } else {
-            let [lower] = children(m.el)?;
-            lower
-        };
-        pieces.push((lower, false, (x, ring.b - ring.shoulder), (ring.x, ring.b)));
+        }
+        if let Some(b) = ring.b {
+            let lower = strokes.next().context("missing lower slope")?;
+            pieces.push((lower, false, (x, b - ring.shoulder), (ring.x, b)));
+        }
+        ensure!(strokes.next().is_none(), "extra slope");
         for (node, top, u, v) in pieces {
             let p = self.slopes.remove(&(s, ways, top)).context("extra slope")?;
             ensure!(p.ways == ways, "missing selected path");

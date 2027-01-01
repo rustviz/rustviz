@@ -6,8 +6,10 @@ mod arms;
 mod construction;
 mod reservations;
 mod results;
+mod subjects;
 pub(super) use arms::arm_label;
 pub(super) use results::{results, ResultPlace};
+pub(super) use subjects::{subjects, Tested};
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
@@ -1241,6 +1243,7 @@ impl Contract {
         h: &History,
         grid: &Grid,
         places: &[ResultPlace],
+        tests: &[Tested],
     ) -> Result<Self> {
         use Action::*;
         let mut c = Self::default();
@@ -1253,6 +1256,14 @@ impl Contract {
                 .enumerate()
                 .map(|(i, r)| r.column(f, i)),
         );
+        for (i, subject) in tests.iter().filter(|t| t.slot.is_some()).enumerate() {
+            ensure!(
+                subject.slot == Some(c.columns.len()),
+                "wrong result numbering"
+            );
+            c.columns.push(subject.column(i));
+        }
+        let mut dropped_tests = BTreeSet::new();
         c.constructions(f, h)?;
         let mut discards = f.discards.iter();
         let mut seen = BTreeSet::new();
@@ -1451,6 +1462,9 @@ impl Contract {
                     Cause::Exit(s) => {
                         ensure!(exit[s].replace((i, *value)).is_none(), "repeated exit")
                     }
+                    Cause::Test { turn, .. } => {
+                        ensure!(dropped_tests.insert(turn), "duplicate temporary drop")
+                    }
                     Cause::Discard => {
                         let s = c.columns.len();
                         let n = s + 1 - f.bindings.len();
@@ -1522,7 +1536,7 @@ impl Contract {
         );
         // A test consumes its operand, including a direct read which
         // would otherwise look like an unused copy.
-        for turn in &h.turns {
+        for (n, turn) in h.turns.iter().enumerate() {
             match turn.input {
                 Input::From(k) => {
                     ensure!(k < turn.start && seen.insert(k), "reused test value");
@@ -1558,6 +1572,17 @@ impl Contract {
                                 col.full,
                             );
                         }
+                        Call { result, .. } if !scalar(result) => {
+                            ensure!(
+                                dropped_tests.remove(&n) == result.needs_drop(),
+                                "wrong drop for a variant test"
+                            );
+                            let subject = tests
+                                .iter()
+                                .find(|a| a.choice == turn.fork.extent)
+                                .context("missing test column")?;
+                            subject.require(&mut c, h, file, grid, n)?;
+                        }
                         Call { .. } => {}
                         _ => bail!("invalid test"),
                     }
@@ -1568,6 +1593,7 @@ impl Contract {
                 Input::Constant => {}
             }
         }
+        ensure!(dropped_tests.is_empty(), "unexpected temporary drop");
         for (id, e) in h
             .events
             .iter()

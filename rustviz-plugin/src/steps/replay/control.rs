@@ -104,22 +104,50 @@ impl<'tcx> Machine<'_, 'tcx> {
         let next = switch.target(targets, edge).ok_or(Error::Choices)?;
         let input = if let Some(test) = &switch.matching {
             if let Some(local) = test.tag {
-                // The switch moved its private integer. The named
-                // enum was only read by the discriminant instruction.
-                let slot = self.outline.named(local).ok_or(Error::Binding)?;
-                let receipt = self.named[slot].ok_or(Error::Ownership)?;
-                let token = token(self.file, test.span, false)?;
-                let source = Place { slot, token };
-                let id = self.record(
-                    token.end,
-                    token.first,
-                    Read {
-                        source,
-                        receipt,
-                        mode: Mode::Discriminant,
-                    },
-                );
-                Input::From(id)
+                // The switch moved its private integer. The
+                // discriminant read leaves the enum itself in place.
+                if let Some(slot) = self.outline.named(local) {
+                    let receipt = self.named[slot].ok_or(Error::Ownership)?;
+                    let token = token(self.file, test.span, false)?;
+                    let source = Place { slot, token };
+                    let id = self.record(
+                        token.end,
+                        token.first,
+                        Read {
+                            source,
+                            receipt,
+                            mode: Mode::Discriminant,
+                        },
+                    );
+                    Input::From(id)
+                } else {
+                    let Input::From(id) = self.scratch[local.index()]
+                        .as_ref()
+                        .ok_or(Error::Operand)?
+                        .input
+                    else {
+                        return Err(Error::Operand);
+                    };
+                    let Call { path, result, .. } = &self.events[id].action else {
+                        return Err(Error::Operand);
+                    };
+                    if !test.span.at_least_rust_2024()
+                        || !result.marked_result()
+                        || local == mir::RETURN_PLACE
+                        || id + 1 != self.events.len()
+                        || site(self.file, test.span)? != fork.test
+                        || path.start < fork.test.start
+                        || path.end > fork.test.end
+                        || self.parts[id] != fork.test.end
+                        || self.tested.insert(local, self.turns.len()).is_some()
+                    {
+                        return Err(Error::Choices);
+                    }
+                    // The result supplies this discriminant at the
+                    // subject, including a multiline argument list.
+                    self.events[id].row = fork.test.last;
+                    Input::From(id)
+                }
             } else {
                 self.operand(discr, test.span)?.input
             }
@@ -146,6 +174,54 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(next)
     }
 
+    // Consume the actual anonymous enum place. A match must
+    // reach this Drop on the common stretch. An if let must
+    // reach it with the chosen alternative still open.
+    pub(super) fn destroy_test(&mut self, bb: BasicBlock, i: usize, temp: Value) -> Check<()> {
+        let t = &self.turns[i];
+        let Input::From(value) = temp.input else {
+            return Err(Error::Operand);
+        };
+        if t.input != Input::From(value) {
+            return Err(Error::Operand);
+        }
+        let (scope, completed) = match t.fork.arms[0].label {
+            Label::Let { .. } => {
+                if self.open.last() != Some(&i) {
+                    return Err(Error::Choices);
+                }
+                let yes = t.fork.arms[0].body.ok_or(Error::Choices)?;
+                (yes, yes)
+            }
+            Label::Case { .. } => {
+                if self.visits[i].join != bb || self.open.contains(&i) || self.events.len() != t.end
+                {
+                    return Err(Error::Choices);
+                }
+                let extent = t.fork.extent;
+                self.outline
+                    .match_statements
+                    .get(&extent.start)
+                    .copied()
+                    .unwrap_or((extent, extent))
+            }
+            _ => return Err(Error::Choices),
+        };
+        let at = site(self.file, self.body[bb].terminator().source_info.span)?;
+        if at.end != scope.end || at.start + 1 != at.end {
+            return Err(Error::Scope);
+        }
+        self.record(
+            completed.end,
+            completed.last,
+            Drop {
+                value,
+                cause: Cause::Test { turn: i, completed },
+            },
+        );
+        Ok(())
+    }
+
     pub(super) fn arrive(&mut self, bb: BasicBlock) -> Check<()> {
         while let Some(&i) = self.open.last() {
             let visit = &mut self.visits[i];
@@ -159,8 +235,26 @@ impl<'tcx> Machine<'_, 'tcx> {
             // The implicit skip writes it at the zero-width right end.
             // A condition can have storage deaths on either edge.
             let arm = turn.fork.arms[turn.arm];
+            let boundary = if matches!(turn.fork.arms[0].label, Label::Let { .. })
+                && matches!(turn.input,Input::From(k) if matches!(&self.events[k].action,Call{result,..} if result.needs_drop()))
+            {
+                let id = if turn.arm == 0 {
+                    turn.end.checked_sub(1).ok_or(Error::Order)?
+                } else {
+                    turn.start
+                };
+                if id < turn.start
+                    || id >= turn.end
+                    || !matches!(self.events[id].action,Drop{cause:Cause::Test{turn:k,..},..} if k==i)
+                {
+                    return Err(Error::Order);
+                }
+                Some(self.points[id])
+            } else {
+                None
+            };
             let mut witnessed = false;
-            for &loc in &self.path[visit.first..visit.after] {
+            for (j, &loc) in self.path[visit.first..visit.after].iter().enumerate() {
                 let block = &self.body[loc.block];
                 let span = if let Some(stmt) = block.statements.get(loc.statement_index) {
                     if !matches!(stmt.kind, S::Assign(_)) {
@@ -174,6 +268,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                     t.source_info.span
                 };
+                // Even the unit write on an empty or implicit
+                // alternative must lie on the right side of the drop.
+                if boundary.is_some_and(|p| (visit.first + j < p) != (turn.arm == 0)) {
+                    return Err(Error::Order);
+                }
                 let at = site(self.file, span)?;
                 if let Some(region) = arm.body {
                     witnessed |= region.start <= at.start && at.end <= region.end;

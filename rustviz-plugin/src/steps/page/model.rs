@@ -7,6 +7,9 @@ use crate::steps::words::{Borrowing, Claim};
 pub(super) enum Fact {
     Heading(Slot),
     ResultColumn(usize),
+    TestColumn(usize),
+    /// The same call can have two alternative ends at one brace.
+    TestEnd(usize, Option<usize>),
     Fixed(Slot),
     Event(Id),
     /// A branching page identifies the marked occurrence in each
@@ -66,7 +69,7 @@ impl Column {
     pub fn result(&self) -> bool {
         self.heading
             .first()
-            .is_some_and(|word| matches!(word.fact, Fact::ResultColumn(_)))
+            .is_some_and(|word| matches!(word.fact, Fact::ResultColumn(_) | Fact::TestColumn(_)))
     }
 }
 

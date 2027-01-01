@@ -1196,3 +1196,65 @@ fn the_common_chain_still_needs_its_last_move_and_its_named_destination() {
         }
     });
 }
+
+#[test]
+fn the_scrutinee_and_its_own_end_are_identified_by_the_compiler() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    for (page, name) in [
+        ("32/two_endings", "first"),
+        ("32/one_ending", "second"),
+        ("32/two_temporaries", "within"),
+    ] {
+        with_compiler(page, move |tcx| {
+            let file = File::select(tcx, None).unwrap();
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let p = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let good = values::evaluate(&f).unwrap();
+            let count = check(tcx, &file, def, &f, &good, &p).unwrap().len();
+            assert_eq!(count, if name == "within" { 3 } else { 2 });
+            for v in 0..count {
+                for change in 0..6 {
+                    let mut proposed = values::evaluate(&f).unwrap();
+                    let h = proposed.values_mut().nth(v).unwrap();
+                    let id = h
+                        .events
+                        .iter()
+                        .position(|e| {
+                            matches!(
+                                e.action,
+                                Drop {
+                                    cause: Cause::Test { turn: 0, .. },
+                                    ..
+                                }
+                            )
+                        })
+                        .unwrap();
+                    let e = &mut h.events[id];
+                    let Drop {
+                        value,
+                        cause: Cause::Test { turn, completed },
+                    } = &mut e.action
+                    else {
+                        unreachable!()
+                    };
+                    match change {
+                        0 => *turn += 1,
+                        1 => *value -= 1,
+                        2 => completed.end -= 1,
+                        3 => e.row -= 1,
+                        4 => h.turns[0].end += 1,
+                        _ => h.turns[0].input = Input::Constant,
+                    }
+                    assert!(matches!(
+                        check(tcx, &file, def, &f, &proposed, &p),
+                        Err(Error::Different { .. })
+                    ));
+                }
+            }
+        })
+    }
+}

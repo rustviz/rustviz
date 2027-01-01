@@ -6,6 +6,8 @@ use super::*;
 pub(super) enum Fact {
     Heading(Slot),
     ResultColumn(usize),
+    TestColumn(usize),
+    TestEnd(usize, Option<usize>),
     Fixed(Slot),
     Event(Id),
     /// A branching page identifies the marked occurrence in each
@@ -239,6 +241,32 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 }
             }
         }
+        Claim::TestColumn { call, keyword } => ensure!(
+            matches!(*keyword, "if let" | "match")
+                && text
+                    == format!(
+                        "The result of {call} is a temporary. The {keyword} tests this value."
+                    ),
+            "wrong tested temporary"
+        ),
+        Claim::Tested {
+            call,
+            ty: Kind::Value(ty),
+            keyword,
+        } => {
+            let description = text
+                .strip_prefix(&format!("{call} returns "))
+                .and_then(|s| s.strip_suffix(&format!(". The {keyword} checks its variant.")))
+                .context("wrong test of a call result")?;
+            ensure!(
+                matches!(*keyword, "if let" | "match") && ground(description, ty),
+                "wrong tested type"
+            )
+        }
+        Claim::TestEnd(call) => ensure!(
+            text == format!("The temporary holding the result of {call} is dropped here."),
+            "wrong temporary dropped"
+        ),
         Claim::ResultColumn {
             name,
             keyword,

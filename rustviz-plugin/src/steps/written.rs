@@ -102,10 +102,10 @@ pub(super) struct Binding {
 #[derive(Serialize)]
 pub(super) struct Statement {
     pub site: Site,
-    /// Last row before the following break. An optional trailing
+    /// Complete extent before the following break. An optional trailing
     /// semicolon can be on a later row than the closing brace.
     #[serde(skip)]
-    pub complete: usize,
+    pub complete: Site,
     pub action: Action,
 }
 
@@ -806,9 +806,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                         && e.site.start == statement.start
                         && self.file.snippet(e.site).ends_with('}') =>
                 {
-                    e.site.last
+                    e.site
                 }
-                _ => statement.last,
+                _ => statement,
             };
             statements.push(Statement {
                 site: statement,

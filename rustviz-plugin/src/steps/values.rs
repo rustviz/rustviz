@@ -3,9 +3,7 @@
 use super::{
     history::{Action::*, *},
     paths::{Choice, Path},
-    written::{
-        Action as Statement, Alternative, Expr, Form, Function, Ingredient, Place, Scope, Slot,
-    },
+    written::{Action as Statement, Expr, Form, Function, Ingredient, Place, Scope, Slot},
     Kind, Paths, Site,
 };
 use serde::Serialize;
@@ -210,14 +208,14 @@ impl Frame<'_> {
                 return Ok(e.site.last);
             }
         }
-        if let Form::Choose { test, arms } = &e.form {
+        if let Form::Choose { .. } = &e.form {
             if e.ty.is_reference() {
                 // An empty holder, an address last in each arm and
                 // no intervening event or break. As for a coerced
                 // initializer, one delivery covers the whole chain.
                 if self.slots[target.slot] != State::Empty
                     || self
-                        .branch(e, test, arms, Delivery::direct(Destination::Local(target)))?
+                        .branch(e, e.site, Delivery::direct(Destination::Local(target)))?
                         .is_some()
                 {
                     return Err(Error::MissingResult);
@@ -235,14 +233,9 @@ impl Frame<'_> {
     // An immediate choice fills the operand before closing the arm.
     // Its consumer can be an assignment or a later call.
     fn operand(&mut self, e: &Expr) -> Check<Pending> {
-        if let Form::Choose { test, arms } = &e.form {
-            self.branch(
-                e,
-                test,
-                arms,
-                Delivery::direct(Destination::Temporary(e.site)),
-            )?
-            .ok_or(Error::MissingResult)
+        if let Form::Choose { .. } = &e.form {
+            self.branch(e, e.site, Delivery::direct(Destination::Temporary(e.site)))?
+                .ok_or(Error::MissingResult)
         } else {
             self.eval(e)
         }
@@ -332,12 +325,12 @@ impl Frame<'_> {
         self.expression(e, None)
     }
 
-    // Only the immediate expression can supply the anonymous unit
-    // at a closing brace. No operand inherits that date.
-    fn expression(&mut self, e: &Expr, unit_end: Option<usize>) -> Check<Pending> {
+    // A call can supply anonymous unit at a closing brace or
+    // a temporary at a variant test. No operand inherits that date.
+    fn expression(&mut self, e: &Expr, due: Option<usize>) -> Check<Pending> {
         match &e.form {
-            Form::Choose { test, arms } => self
-                .branch(e, test, arms, Delivery::direct(Destination::Operand))?
+            Form::Choose { .. } => self
+                .branch(e, e.site, Delivery::direct(Destination::Operand))?
                 .ok_or(Error::MissingResult),
             Form::Block(b) => self
                 .scope(b, &e.ty, Delivery::direct(Destination::Operand), false)?
@@ -420,7 +413,7 @@ impl Frame<'_> {
                         },
                     );
                 }
-                let row = unit_end.unwrap_or(finish);
+                let row = due.unwrap_or(finish);
                 let id = self.emit(
                     row,
                     Call {
@@ -442,7 +435,7 @@ impl Frame<'_> {
                 args,
                 text,
             } => {
-                let mut row = unit_end.unwrap_or(path.first);
+                let mut row = due.unwrap_or(path.first);
                 let mut inputs = Vec::new();
                 if text.is_some() {
                     inputs.push(Input::Constant);
@@ -537,15 +530,13 @@ impl Frame<'_> {
         Ok(None)
     }
 
-    fn branch(
-        &mut self,
-        e: &Expr,
-        test: &Expr,
-        arms: &[Alternative],
-        mut dest: Delivery,
-    ) -> Check<Option<Pending>> {
+    fn branch(&mut self, e: &Expr, completed: Site, mut dest: Delivery) -> Check<Option<Pending>> {
+        let Form::Choose { test, arms } = &e.form else {
+            return Err(Error::Choices);
+        };
         let input = match (&test.form, test.ty.marked_result()) {
             (Form::Read(place), true) => self.read(*place, Mode::Discriminant)?,
+            (Form::Call { .. }, true) => self.expression(test, Some(test.site.last))?,
             _ => self.eval(test)?,
         }
         .input;
@@ -569,6 +560,44 @@ impl Frame<'_> {
             start: self.events.len(),
             end: 0,
         });
+        // Testing a temporary inspects the tag and leaves the
+        // whole value to be destroyed. In 2024 the failure edge
+        // of an if let leaves that scope before the next arm.
+        let (before, after, joined) =
+            if matches!(test.form, Form::Call { .. }) && test.ty.needs_drop() {
+                let Input::From(value) = self.turns[index].input else {
+                    return Err(Error::MissingResult);
+                };
+                let end = |completed: Site| {
+                    Some((
+                        completed.last,
+                        Drop {
+                            value,
+                            cause: Cause::Test {
+                                turn: index,
+                                completed,
+                            },
+                        },
+                    ))
+                };
+                match arms[0].label {
+                    Label::Let { .. } => {
+                        let d = end(arms[0].body.as_ref().ok_or(Error::Choices)?.site);
+                        if arm == 0 {
+                            (None, d, None)
+                        } else {
+                            (d, None, None)
+                        }
+                    }
+                    Label::Case { .. } => (None, None, end(completed)),
+                    _ => return Err(Error::Choices),
+                }
+            } else {
+                (None, None, None)
+            };
+        if let Some((row, d)) = before {
+            self.emit(row, d);
+        }
         dest.through_choice = e.ty != Kind::UNIT;
         let mut pending = match &arms.get(arm).ok_or(Error::Choices)?.body {
             Some(Expr {
@@ -577,10 +606,10 @@ impl Frame<'_> {
             }) => self.scope(b, &e.ty, dest, false)?,
             Some(
                 b @ Expr {
-                    form: Form::Choose { test, arms },
+                    form: Form::Choose { .. },
                     ..
                 },
-            ) => self.branch(b, test, arms, dest)?,
+            ) => self.branch(b, b.site, dest)?,
             Some(value) => {
                 let result = self.eval(value)?;
                 self.deliver(result, dest, &e.ty, Some(value))?
@@ -596,14 +625,20 @@ impl Frame<'_> {
                 }
             },
         };
+        if let Some((row, d)) = after {
+            self.emit(row, d);
+        }
         self.turns[index].end = self.events.len();
+        if let Some((row, d)) = joined {
+            self.emit(row, d);
+        }
         if let Some(p) = &mut pending {
             p.row = Some(e.site.last);
         }
         Ok(pending)
     }
 
-    fn statement(&mut self, statement: &Statement, last: usize) -> Check<()> {
+    fn statement(&mut self, statement: &Statement, completed: Site) -> Check<()> {
         match statement {
             Statement::Let { slot, value } => {
                 let slot = *slot;
@@ -624,11 +659,11 @@ impl Frame<'_> {
                     }
                     Some(
                         e @ Expr {
-                            form: Form::Choose { test, arms },
+                            form: Form::Choose { .. },
                             ..
                         },
                     ) => {
-                        self.branch(e, test, arms, Delivery::direct(Destination::Local(target)))?;
+                        self.branch(e, e.site, Delivery::direct(Destination::Local(target)))?;
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
@@ -652,6 +687,10 @@ impl Frame<'_> {
                 }
                 self.active.push(slot);
             }
+            Statement::Evaluate(e) if matches!(e.form, Form::Choose { .. }) => {
+                self.branch(e, completed, Delivery::direct(Destination::Operand))?
+                    .ok_or(Error::MissingResult)?;
+            }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
                 if e.ty.marked_result() {
@@ -666,7 +705,7 @@ impl Frame<'_> {
                     } else {
                         Unused { value }
                     };
-                    self.emit(last, end);
+                    self.emit(completed.last, end);
                 }
             }
         }
@@ -684,8 +723,8 @@ impl Frame<'_> {
         let mut last = body.block.first;
         for s in &body.statements {
             self.gap(last, s.site.first);
-            self.statement(&s.action, s.site.last)?;
-            last = s.complete;
+            self.statement(&s.action, s.complete)?;
+            last = s.complete.last;
         }
         let end = body.block.last;
         let after = *ty == Kind::UNIT && !body.ends_in_return();
@@ -697,12 +736,12 @@ impl Frame<'_> {
         // Its receipt, if any, must precede the inner destructions.
         let mut pending = if let Some(
             e @ Expr {
-                form: Form::Choose { test, arms },
+                form: Form::Choose { .. },
                 ..
             },
         ) = &body.tail
         {
-            let pending = self.branch(e, test, arms, dest)?;
+            let pending = self.branch(e, e.site, dest)?;
             if after {
                 self.gap(last, end);
             }

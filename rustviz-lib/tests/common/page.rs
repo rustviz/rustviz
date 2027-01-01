@@ -403,6 +403,58 @@ impl Question<'_> {
     }
 }
 
+// A tested temporary has either a split with two private drops
+// or no rings and a common drop. In both cases the subject starts
+// between the start of the choice and the callee token. Grouping
+// can make the start of the subject earlier than the callee.
+#[derive(Default)]
+struct Tested {
+    start: usize,
+    split: bool,
+    receipt: Option<(usize, u64, usize)>,
+    ring: Option<(usize, u64, usize)>,
+    endings: BTreeMap<Option<usize>, (usize, u64, usize)>,
+}
+
+impl Tested {
+    fn dot(&mut self, fact: &serde_json::Value, ways: u64, y: usize, drop: bool) {
+        if drop {
+            let site = fact["TestEnd"][0].as_u64().unwrap() as usize;
+            let leg = fact["TestEnd"][1].as_u64().map(|i| i as usize);
+            assert_eq!(self.split, leg.is_some());
+            assert!(self.endings.insert(leg, (site, ways, y)).is_none());
+        } else {
+            let site = fact["At"].as_u64().unwrap() as usize;
+            assert!(self.receipt.replace((site, ways, y)).is_none());
+        }
+    }
+
+    fn verify(self, bounds: &BTreeMap<usize, (usize, usize)>, paths: &BTreeMap<usize, Vec<u64>>) {
+        let (call, ways, receipt) = self.receipt.unwrap();
+        let mut matches = bounds.range(self.start..=call);
+        let (&choice, &(top, bottom)) = matches.next().unwrap();
+        assert!(matches.next().is_none() && receipt < top);
+        let arms = &paths[&choice];
+        assert_eq!(ways, arms.iter().fold(0, |set, arm| set | arm));
+        if self.split {
+            assert_eq!(self.ring, Some((choice, ways, top)));
+            assert_eq!(arms.len(), 2);
+            assert_eq!(self.endings.len(), 2);
+            for (i, &leg) in arms.iter().enumerate() {
+                let (path, visits, y) = self.endings[&Some(i)];
+                assert_eq!((path, visits), (call, leg));
+                assert!(top < y && y < bottom);
+            }
+        } else {
+            assert!(self.ring.is_none());
+            assert_eq!(self.endings.len(), 1);
+            let (path, visits, y) = self.endings[&None];
+            assert_eq!((path, visits), (call, ways));
+            assert!(bottom < y);
+        }
+    }
+}
+
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
@@ -424,6 +476,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut paths = BTreeMap::new();
     let mut bounds = BTreeMap::new();
     let mut joins = Vec::new();
+    let mut tested = BTreeMap::<&str, Tested>::new();
     let mut dots = BTreeMap::<&str, Vec<(u64, usize)>>::new();
     let mask = |node: Node<'_, '_>, key: &str| {
         let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
@@ -445,7 +498,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             let site = number(mark, "data-rv-choice");
             let circles: Vec<_> = mark.children().filter(Node::is_element).collect();
             assert!(circles.iter().all(|n| n.has_tag_name("circle")));
-            let lower = match circles.as_slice() {
+            let outer = match circles.as_slice() {
                 [upper, lower] => {
                     assert_eq!(number(*upper, "cx"), number(*lower, "cx"));
                     let pair = (number(*upper, "cy"), number(*lower, "cy"));
@@ -453,16 +506,17 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert_eq!(*bounds.entry(site).or_insert(pair), pair);
                     *lower
                 }
-                [lower] if slot != "control" => *lower,
+                [one] if slot != "control" => *one,
                 _ => panic!("unpaired rings"),
             };
-            joins.push((
-                site,
-                slot,
-                mask(mark, "data-rv-ways"),
-                number(lower, "cy"),
-                circles.len(),
-            ));
+            let ways = mask(mark, "data-rv-ways");
+            let y = number(outer, "cy");
+            if let Some(t) = tested.get_mut(slot) {
+                assert!(t.split && circles.len() == 1);
+                assert!(t.ring.replace((site, ways, y)).is_none());
+            } else {
+                joins.push((site, slot, ways, y, circles.len()));
+            }
             let arms = forks.remove(&(slot, site)).expect("rings without legs");
             let mut union = 0;
             for &w in &arms {
@@ -499,6 +553,33 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     assert_eq!(details.items[0].fact["Way"][1], list.len());
                     list.push(ways);
                 }
+            }
+            "header" if details.items[0].fact["TestColumn"].is_u64() => {
+                assert_eq!(details.items.len(), 1);
+                assert_eq!(details.pieces.len(), 2);
+                let [control] = details.pieces[1][..] else {
+                    panic!("split control keyword")
+                };
+                let keyword = match source.token(control).as_str() {
+                    "if" => "if let",
+                    "match" => "match",
+                    _ => panic!("test without choice"),
+                };
+                let t = Tested {
+                    start: details.items[0].fact["TestColumn"].as_u64().unwrap() as usize,
+                    split: keyword == "if let",
+                    ..Tested::default()
+                };
+                assert!(tested.insert(slot, t).is_none());
+                let call = details.pieces[0]
+                    .iter()
+                    .map(|&s| source.token(s))
+                    .collect::<String>();
+                assert!(name.starts_with(&format!("{call} result")));
+                assert_eq!(
+                    details.items[0].text,
+                    format!("The result of {call} is a temporary. The {keyword} tests this value.")
+                );
             }
             "header" if details.items[0].fact["ResultColumn"].is_u64() => {
                 assert_eq!(details.items.len(), 1);
@@ -617,6 +698,15 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     .children()
                     .any(|n| n.attribute("class") == Some("possible"));
                 assert_eq!(hollow, mark.attribute("data-rv-drop") == Some("may"));
+                if let Some(t) = tested.get_mut(slot) {
+                    assert!(!hollow && details.items.len() == 1);
+                    t.dot(
+                        &details.items[0].fact,
+                        mask(mark, "data-rv-ways"),
+                        y,
+                        triangle,
+                    );
+                }
                 if mark.has_attribute("data-rv-ways") {
                     assert_eq!(triangle || hollow, mark.has_attribute("data-rv-drop-ways"));
                     if triangle || hollow {
@@ -867,6 +957,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     }
     assert!(forks.is_empty());
     assert!(paths.values().all(|v| v.len() >= 2));
+    for test in tested.into_values() {
+        test.verify(&bounds, &paths);
+    }
     // Each split has a complete pair somewhere. Recover the one
     // possible new binding from its first dot on every incoming way.
     let mut new = BTreeSet::new();

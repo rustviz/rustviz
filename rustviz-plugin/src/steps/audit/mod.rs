@@ -62,7 +62,7 @@ impl Member<'_> {
                     matches!(
                         e.action,
                         history::Action::Drop {
-                            cause: history::Cause::Discard,
+                            cause: history::Cause::Discard | history::Cause::Test { .. },
                             ..
                         }
                     )

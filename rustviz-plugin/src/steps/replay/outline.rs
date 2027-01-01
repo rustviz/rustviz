@@ -102,6 +102,10 @@ pub(super) struct Outline {
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
+    /// A statement with a semicolon can have two ends. Check
+    /// the scope of an actual drop against the full statement,
+    /// and charge it by the first legal insertion after the match.
+    pub match_statements: BTreeMap<usize, (Site, Site)>,
 }
 
 pub(super) fn site(file: &File, span: Span) -> Check<Site> {
@@ -496,6 +500,7 @@ impl Outline {
 
         let mut intervals = vec![];
         let mut discards = vec![];
+        let mut match_statements = BTreeMap::new();
         let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
@@ -544,6 +549,20 @@ impl Outline {
                     }
                     _ => next,
                 };
+                if entered
+                    && matches!(
+                        s.kind,
+                        S::Semi(hir::Expr {
+                            kind: E::Match(..),
+                            ..
+                        })
+                    )
+                    && match_statements
+                        .insert(anchor.start, (next, completed))
+                        .is_some()
+                {
+                    return Err(Error::Source);
+                }
                 (start, row) = (completed.end, completed.last);
                 match s.kind {
                     S::Let(l) => {
@@ -923,6 +942,7 @@ impl Outline {
             calculations: calculations.into(),
             calls,
             discards: discards.into(),
+            match_statements,
         })
     }
 

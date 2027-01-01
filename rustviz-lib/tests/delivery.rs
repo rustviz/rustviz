@@ -523,6 +523,78 @@ fn accounting(
             );
             assert!(gap(r, "n", 15));
         }
+        "two_endings" => {
+            assert!(!gap(r, "s", 6) && gap(r, "t", 6) && gap(r, "b", 7));
+            assert!(gap(r, "t", 8) && !gap(r, "t", 9) && !gap(r, "t", 10));
+        }
+        "one_ending" => {
+            assert!(!gap(r, "s", 7) && gap(r, "t", 7) && gap(r, "b", 8));
+            assert!(!gap(r, "t", 11));
+        }
+        "no_other_name" => {
+            assert!(r.gaps.is_empty());
+            assert!(rv
+                .timeline_panel_string()
+                .contains("The result of ask is a temporary."));
+        }
+        "before_the_next_arm" => {
+            assert!(!gap(r, "x", 6) && gap(r, "y", 6) && !gap(r, "y", 8) && gap(r, "z", 8));
+            assert!(!gap(r, "z", 10));
+        }
+        "earlier_in_a_tail" => {
+            assert!(!gap(r, "u", 7) && gap(r, "b", 7) && gap(r, "b", 11));
+            assert!(!gap(r, "t", 12) && !gap(r, "u", 12));
+        }
+        "the_borrow_ends_first" => {
+            assert!(gap(r, "r", 6) && gap(r, "r", 7) && gap(r, "s", 7));
+            assert!(!gap(r, "r", 8) && !gap(r, "s", 9));
+        }
+        "read_a_new_value" => {
+            assert!(!gap(r, "s", 15) && !gap(r, "t", 15));
+            assert!(rv.timeline_panel_string().contains("book returns a Book."));
+        }
+        "first_test" => {
+            assert!(!gap(r, "x", 9) && !gap(r, "x", 10));
+        }
+        "grouped_match" => {
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| g.name == "s" && (9..=10).contains(&g.row)));
+            assert!(!gap(r, "s", 11));
+        }
+        "which_value" => {
+            assert!(gap(r, "p", 7) && gap(r, "q", 8) && !gap(r, "p", 8));
+            assert!(!gap(r, "s", 13));
+        }
+        "next_drop" => {
+            assert!(!gap(r, "x", 8) && gap(r, "y", 8));
+            assert!(gap(r, "x", 13) && !gap(r, "y", 13));
+            assert!(!gap(r, "x", 14) && !gap(r, "y", 14) && !gap(r, "t", 14));
+        }
+        "just_the_variant" => {
+            assert!(r.gaps.is_empty());
+            let timeline = rv.timeline_panel_string();
+            assert!(timeline.contains("today returns a Shift."));
+            assert!(timeline.contains("number returns an Option"));
+            assert!(!timeline.contains("is a temporary."));
+        }
+        "binding_in_the_arm" => {
+            assert_eq!(
+                rv.inventory()
+                    .iter()
+                    .filter_map(|f| f.notice.as_ref())
+                    .collect::<Vec<_>>(),
+                [
+                    &rustviz_lib::Notice::PatternBinding,
+                    &rustviz_lib::Notice::PatternBinding
+                ]
+            );
+            assert!(!gap(r, "s", 12) && !gap(r, "s", 26));
+        }
+        "two_temporaries" => {
+            assert!(!gap(r, "s", 11) && !gap(r, "t", 11));
+        }
         "first_pointer" => {
             assert!(!gap(r, "r", 4) && !gap(r, "r", 5) && !gap(r, "r", 7));
             assert!(gap(r, "r", 9) && gap(r, "r", 10));
@@ -1214,6 +1286,76 @@ fn moves_and_omissions_reach_the_library() {
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
             (3, 0, 3),
+        ),
+        (
+            "two_endings",
+            include_str!("../../rustviz-plugin/steps/32/two_endings.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_ending",
+            include_str!("../../rustviz-plugin/steps/32/one_ending.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "no_other_name",
+            include_str!("../../rustviz-plugin/steps/32/no_other_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "before_the_next_arm",
+            include_str!("../../rustviz-plugin/steps/32/before_the_next_arm.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "earlier_in_a_tail",
+            include_str!("../../rustviz-plugin/steps/32/earlier_in_a_tail.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "the_borrow_ends_first",
+            include_str!("../../rustviz-plugin/steps/32/the_borrow_ends_first.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "read_a_new_value",
+            include_str!("../../rustviz-plugin/steps/32/read_a_new_value.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_test",
+            include_str!("../../rustviz-plugin/steps/32/first_test.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "which_value",
+            include_str!("../../rustviz-plugin/steps/32/which_value.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "next_drop",
+            include_str!("../../rustviz-plugin/steps/32/next_drop.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "just_the_variant",
+            include_str!("../../rustviz-plugin/steps/32/just_the_variant.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "binding_in_the_arm",
+            include_str!("../../rustviz-plugin/steps/32/binding_in_the_arm.rs"),
+            (4, 0, 2),
+        ),
+        (
+            "two_temporaries",
+            include_str!("../../rustviz-plugin/steps/32/two_temporaries.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "grouped_match",
+            include_str!("../../rustviz-plugin/steps/32/grouped_match.rs"),
+            (2, 0, 0),
         ),
         (
             "first_pointer",

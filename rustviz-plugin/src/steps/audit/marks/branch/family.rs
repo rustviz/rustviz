@@ -22,6 +22,8 @@ pub(super) struct Fork {
     pub columns: BTreeSet<Slot>,
     /// If present this column begins separately on each arm.
     pub fresh: Option<Slot>,
+    /// The tested temporary of an if let ends separately on both ways.
+    pub spent: Option<Slot>,
 }
 
 #[derive(Default)]
@@ -96,7 +98,24 @@ impl Dot {
                 change.row == *row && word.sites == common.sites,
                 "different positions"
             );
-            if visit.c.columns[s].result() {
+            if matches!(word.claim, Claim::Tested { .. } | Claim::TestEnd(_)) {
+                let end = matches!(word.claim, Claim::TestEnd(_));
+                ensure!(
+                    visit.c.columns[s].result()
+                        && word.claim == common.claim
+                        && change.destruction == end.then_some(change.order)
+                        && change.after == (!end).then_some(Access::Waiting)
+                        && match visit.history.events[change.order].action {
+                            Action::Call { .. } => !end,
+                            Action::Drop {
+                                cause: history::Cause::Test { .. },
+                                ..
+                            } => end,
+                            _ => false,
+                        },
+                    "wrong test result"
+                );
+            } else if visit.c.columns[s].result() {
                 let installed = matches!(word.claim, Claim::Install { .. });
                 ensure!(
                     change.destruction.is_none()
@@ -444,12 +463,13 @@ impl<'a> Family<'a> {
         let mut family = Self::default();
         let f = m.f;
         let places = results(file, grid, f, &m.visits)?;
-        let neutral =
-            f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
+        let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
+        let tests = subjects(file, grid, m, first)?;
+        let neutral = first + tests.iter().filter(|t| t.slot.is_some()).count();
         for (v, &h) in m.visits.iter().enumerate() {
             let bit = 1 << v;
             check_departures(h, &m.visits)?;
-            let mut c = Contract::derive(file, m, h, grid, &places)?;
+            let mut c = Contract::derive(file, m, h, grid, &places, &tests)?;
             let geo = Geometry::new(width, h, &c)?;
             c.project(h)?;
             for k in c.printed.keys() {
@@ -465,6 +485,10 @@ impl<'a> Family<'a> {
                         choices: vec![0; t.fork.arms.len()],
                         columns: BTreeSet::new(),
                         fresh: None,
+                        spent: tests
+                            .iter()
+                            .find(|p| p.choice == t.fork.extent && p.split)
+                            .and_then(|p| p.slot),
                     });
                 ensure!(
                     fork.syntax == t.fork && fork.ways & bit == 0,
@@ -499,7 +523,16 @@ impl<'a> Family<'a> {
                                 _ => inside(&d.order),
                             }
                     });
-                    if col.result() {
+                    if s >= first {
+                        if fork.spent == Some(s) {
+                            ensure!(
+                                col.changes.len() == 2
+                                    && col.changes[1].destruction.is_some_and(|i| inside(&i)),
+                                "missing end of tested value"
+                            );
+                            fork.columns.insert(s);
+                        }
+                    } else if col.result() {
                         let place = places
                             .iter()
                             .find(|r| r.slot == s)
@@ -604,7 +637,11 @@ impl<'a> Family<'a> {
         let empty: Vec<_> = family
             .forks
             .values()
-            .filter(|b| b.columns.iter().all(|s| Some(*s) == b.fresh))
+            .filter(|b| {
+                b.columns
+                    .iter()
+                    .all(|s| Some(*s) == b.fresh || Some(*s) == b.spent)
+            })
             .map(|b| b.syntax.extent)
             .collect();
         for (&key, fork) in &mut family.forks {

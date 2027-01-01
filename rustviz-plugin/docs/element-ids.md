@@ -64,7 +64,7 @@ On a branching page, `data-rv-ways` on a mark below the headings
 is a nonzero hexadecimal mask. Bit zero belongs to the first complete
 key. `data-rv-choice` is the byte offset of the test. A `fork` has
 a circle at each end and a `leg` has the two slants of one alternative,
-except on a new result column as described below. A `rail`
+except on a new result or a tested temporary as described below. A `rail`
 continues a leg without offering an edit. The leg hover has a
 `Way([test offset, arm])` fact. `data-rv-control` identifies a fork
 without a variable. A `line` still gives one actual insertion interval,
@@ -161,7 +161,7 @@ takes this event index as input. A grey stroke with
 the join to the assignment. An empty named column can carry
 that stroke. Its subject key stays that of the name. This
 stroke offers no insertion. When the name can already have a
-value, a separate `temporary` heading identifies the result
+value, a separate `header` with a `ResultColumn` fact identifies the result
 column. The outgoing arrow and its two dots have the support
 of the assignment. Only the named dot can bear a triangle
 and `data-rv-drop-ways` for a replacement. To find the source
@@ -178,6 +178,18 @@ literal, calculation or scalar call a separate ƒ with `At`
 evidence starts at the selected expression and links the
 receiving call. Its subject identifies the latter. Several
 such signs can share a subject and a row, even on one visit.
+
+For [a temporary subject](../steps/32-tested.md) a `TestColumn`
+fact names the start of the choice. Read `At` at the call path
+for its delivery and `TestEnd` for the destruction. The latter
+carries the start of that path and an optional zero-based arm.
+In an `if let` there is an upper ring only. Each `leg` consists
+of the upper slant. Each end names its own arm, even for a skip.
+In a `match` there is no fork in this column. The common end
+has `null` in the arm field. Each `Drop` in a visit has a `Test`
+cause with the turn index and the complete region for the
+payment. Its operand is the turn's input, also the result of
+the particular supplying call.
 
 ## Reading an id
 

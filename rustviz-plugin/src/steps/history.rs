@@ -316,6 +316,11 @@ pub(super) enum Cause {
     Replace(Slot),
     Exit(Slot),
     Discard,
+    /// Drop the enum held for this turn's discriminant test.
+    Test {
+        turn: usize,
+        completed: Site,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -93,6 +93,7 @@ fn steps(
                 let c = closes.next().unwrap();
                 (c.cut, c.block.end, 0)
             }
+            Fact::TestEnd(..) => (m.dots[0].drop.expect("end of a temporary"), usize::MAX, 0),
             Fact::Event(k) | Fact::Direct(k, _) => (k, usize::MAX, 0),
             Fact::Release(r) => {
                 let (k, byte) = h.shared.ends[r].at(&h.turns);
@@ -393,6 +394,13 @@ pub(super) struct ResultSlot {
     pub keyword: &'static str,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct TestSlot {
+    pub slot: Option<Slot>,
+    pub keyword: &'static str,
+    pub anchor: Site,
+}
+
 pub(super) struct ResultColumn {
     pub choice: Site,
     pub label: String,
@@ -405,18 +413,39 @@ pub(super) struct Plan {
     pub last_read: BTreeMap<Slot, usize>,
     pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<usize, ResultSlot>,
+    pub tested: BTreeMap<usize, TestSlot>,
 }
 
 impl Plan {
     fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
         let mut result = Self::default();
         let mut sites = BTreeMap::new();
+        let mut tests = BTreeMap::new();
         // Being occupied on entry and receiving a first value inside
         // the expression are distinct witnesses for a separate column.
         let mut occupied = BTreeSet::new();
         let mut supplied = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
         for path in paths.iter() {
             let h = &path.value;
+            for t in &h.turns {
+                let history::Input::From(value) = t.input else {
+                    continue;
+                };
+                if let Action::Call {
+                    path,
+                    result: ref kind,
+                    ..
+                } = h.events[value].action
+                {
+                    if kind.marked_result() {
+                        tests.entry(t.fork.extent.start).or_insert((
+                            &t.fork,
+                            path,
+                            kind.needs_drop(),
+                        ));
+                    }
+                }
+            }
             for e in &h.events {
                 if let Action::Read { source, .. } = e.action {
                     let last = result.last_read.entry(source.slot).or_default();
@@ -514,6 +543,51 @@ impl Plan {
                 });
             }
             result.places.insert(start, place);
+        }
+        let mut number = 0;
+        for (start, (fork, path, dropped)) in tests {
+            let choice = fork.extent;
+            let pattern = match fork.arms[0].label {
+                Label::Let { pattern, .. } => Some(pattern),
+                _ => None,
+            };
+            let token = file
+                .keyword(
+                    start,
+                    fork.test.start,
+                    if pattern.is_some() { "if" } else { "match" },
+                )
+                .expect("test keyword");
+            let slot = dropped.then_some(f.bindings.len() + result.columns.len());
+            let keyword = if pattern.is_some() { "if let" } else { "match" };
+            result.tested.insert(
+                start,
+                TestSlot {
+                    slot,
+                    keyword,
+                    anchor: pattern.unwrap_or(token),
+                },
+            );
+            if !dropped {
+                continue;
+            }
+            number += 1;
+            let call = describe::path(file, path);
+            let mut label = format!("{call} result");
+            if number > 1 {
+                label.push_str(&crate::steps::words::number(number));
+            }
+            let heading = Word::new(
+                Fact::TestColumn(start),
+                Claim::TestColumn { call, keyword },
+                path,
+            )
+            .also(token);
+            result.columns.push(ResultColumn {
+                choice,
+                label,
+                heading,
+            });
         }
         result
     }

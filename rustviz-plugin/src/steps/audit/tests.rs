@@ -1878,3 +1878,64 @@ fn equal_values_on_one_row_cannot_pay_for_each_others_transfers() {
         }
     });
 }
+
+#[test]
+fn a_temporary_dropped_twice_on_paper_needs_two_different_ways() {
+    with_compiler("32/two_endings", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let p = draft();
+        assert!(p.inventory.iter().all(|r| r.drawn));
+        publish(&file, &records, p).unwrap();
+        for change in 0..11 {
+            let mut p = draft();
+            let text = &mut p.timeline_panel;
+            let doc = Document::parse(text).unwrap();
+            let select = |kind| {
+                doc.descendants().filter(move |n| {
+                    n.attribute("data-rv-kind") == Some(kind)
+                        && n.attribute("data-rv-label") == Some("get result")
+                })
+            };
+            let split = select("fork").next().unwrap();
+            let leg = select("leg").next().unwrap();
+            let mut dots = select("dot");
+            let receipt = dots.next().unwrap();
+            let a = dots.next().unwrap();
+            let b = dots.next().unwrap();
+            assert!(dots.next().is_none());
+            let mut addition = String::new();
+            let range = match change {
+                0 => a.range(),
+                1 => b.range(),
+                2 => leg.range(),
+                3 => split.range(),
+                4 => receipt.range(),
+                5 => a.last_child().unwrap().range(),
+                6 => {
+                    addition = text[split.first_child().unwrap().range()].to_owned();
+                    let y = split.last_child().unwrap().range().end;
+                    y..y
+                }
+                7 => {
+                    addition = text[leg.first_child().unwrap().range()].to_owned();
+                    let y = leg.last_child().unwrap().range().end;
+                    y..y
+                }
+                8..=10 => {
+                    let field =
+                        ["data-rv-details", "data-rv-ways", "data-rv-drop-ways"][change - 8];
+                    addition = text[b.attribute_node(field).unwrap().range()].to_owned();
+                    a.attribute_node(field).unwrap().range()
+                }
+                _ => unreachable!(),
+            };
+            assert_ne!(&text[range.clone()], addition);
+            text.replace_range(range, &addition);
+            Document::parse(text).unwrap();
+            assert!(publish(&file, &records, p).is_err(), "change {change}");
+        }
+    })
+}

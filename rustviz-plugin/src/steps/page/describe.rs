@@ -9,7 +9,7 @@ use crate::steps::words::{
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Loss, Mode, Origin, State};
 
-fn path(file: &File, site: Site) -> String {
+pub(super) fn path(file: &File, site: Site) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let text = file.snippet(site);
     let mut name = String::new();
@@ -358,6 +358,7 @@ enum Destination {
     Caller,
     Temporary(Slot),
     Saving(branch::ResultSlot),
+    Testing(branch::TestSlot),
     Unused,
 }
 
@@ -442,6 +443,11 @@ pub(super) fn body(
     // A consumer occurs after the operation that supplies it, sometimes
     // many steps after. Record the relation once, then walk in producer order.
     let mut to = vec![Destination::Unused; h.events.len()];
+    for t in &h.turns {
+        if let (Input::From(k), Some(&place)) = (&t.input, plan.tested.get(&t.fork.extent.start)) {
+            to[*k] = Destination::Testing(place);
+        }
+    }
     let mut dropped = vec![None; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
         match &e.action {
@@ -622,7 +628,10 @@ impl Book<'_> {
                 (Port::Function(i), To::Named(name.clone()), Some(*site))
             }
             Destination::Caller => (Port::Caller, To::Caller, None),
-            Destination::Unused | Destination::Calculation | Destination::Field(..) => {
+            Destination::Testing(_)
+            | Destination::Unused
+            | Destination::Calculation
+            | Destination::Field(..) => {
                 unreachable!("no ordinary transfer")
             }
         }
@@ -691,6 +700,7 @@ impl Book<'_> {
                     // sign the support and links of this very transfer.
                     Port::Function(id) => match word.fact {
                         Fact::Event(k) if matches!(self.to[k], Destination::ChosenArgument(i) if i==id) => word.clone(),
+                        Fact::Event(k) if k==id && matches!(self.to[k],Destination::Testing(_))=>word.clone(),
                         _ => {
                             let (name, site) = &self.body.calls[&id];
                             Word::new(Fact::Function(id), Claim::Function(name.clone()), *site)
@@ -1024,6 +1034,27 @@ impl Book<'_> {
             && matches!(from, Port::Function(_))
             && matches!(receiver, Destination::Caller)
         {
+            return;
+        }
+        if let Destination::Testing(place) = receiver {
+            let call = self.body.calls[&id].0.clone();
+            let claim = Claim::Tested {
+                call,
+                ty: ty.clone(),
+                keyword: place.keyword,
+            };
+            let word = Word::new(Fact::Event(id), claim, token).also(place.anchor);
+            if let Some(slot) = place.slot {
+                let dot = self.named(slot, word.clone(), Brush::Waiting);
+                self.transfer(row, from, Port::Column(slot), moved, word, vec![dot]);
+            } else {
+                let mut m = Moment::dots(row, vec![]);
+                m.signs.push(Sign {
+                    port: from,
+                    words: vec![word],
+                });
+                self.body.moments.push(m);
+            }
             return;
         }
         if let Destination::Unused = receiver {
@@ -1365,6 +1396,32 @@ impl Book<'_> {
                         .next()
                         .expect("each unused whole ends at a statement");
                     continue;
+                }
+                Drop {
+                    value,
+                    cause: Cause::Test { turn, completed },
+                } => {
+                    let t = &h.turns[*turn];
+                    let p = self.plan.tested[&t.fork.extent.start];
+                    let (call, path) = &self.body.calls[value];
+                    let arm =
+                        matches!(t.fork.arms[0].label, history::Label::Let { .. }).then_some(t.arm);
+                    let mut word = Word::new(
+                        Fact::TestEnd(path.start, arm),
+                        Claim::TestEnd(call.clone()),
+                        *path,
+                    )
+                    .also(last_byte(*completed));
+                    if arm == Some(1) {
+                        word = word.also(branch::entrance(self.file, &t.fork, 1).1);
+                    }
+                    Dot {
+                        slot: p.slot.expect("tested value with a drop"),
+                        install: None,
+                        words: vec![word],
+                        drop: Some(id),
+                        after: None,
+                    }
                 }
                 Drop {
                     value,
