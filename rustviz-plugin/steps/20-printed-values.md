@@ -42,3 +42,83 @@ A bare star in a print slot is a separate case. It denotes
 a place. A numeric result type does not justify treating its
 address as the address of a calculated copy. A whole value
 with drop glue also needs an owner and a destruction date.
+
+## A temporary can be an owner
+
+Now compare
+`println!("{} {}", a.clone(), b.clone());` with
+`println!("{a} {b}");`. In the first case each loan of a
+name finishes when its own clone call returns. Two unnamed
+Strings reach the print. Both have actual drops, the second
+before the first. In the second case both **names** stay
+borrowed until the print returns. There is no temporary
+String to drop. In `println!("{:?}", v.pop())` the argument
+can have type Option of i32. This is still a whole value,
+but there is no destructor to run.
+
+Represent a borrowed temporary by three distinct operations.
+
+1. Its existing supplier, for example the clone call or the
+   construction of a list. Give this value exactly one storage
+   destination. Give that destination the next anonymous
+   column, never a declaration or an editable name.
+2. A shared loan **of that storage**. This is the input of the
+   call. It is a new event, even when its date agrees with the
+   producer. Give it a dashed arrow and date its end by the
+   return of that call. No second transfer of ownership is
+   possible. Count the lender on its own row.
+3. The end of that storage. Check the type's drop requirement
+   against an actual retained destructor on the normal path.
+   Give only an actual destruction a triangle.
+
+In a formatting invocation each new owner is filled immediately
+before making its address. The packaging rule for a named
+operand now applies also to the temporary. Check the private
+region of this address and all its inner positions separately.
+A loan of a temporary cannot restrict any *named slot* by
+identity. No additional question about this private loan is
+offered at a line. Its enclosing shared borrow lasts to the
+sink and is explained on the arrow. Give each delivery a dot
+and give the end its own dot, even on the same line.
+
+This differs from a private number in a further respect. A
+list or an Option can require any number of earlier issues.
+Keep those requirements from the producing instruction, across
+the borrowing instruction and right through to the consumer.
+The temporary may already be holding the first title borrowed
+when a later argument starts. As for named fields, use the
+call as the keeper of those issues. In particular a temporary
+result of pop can carry an element lifetime and release the
+mutable receiver at pop itself.
+
+The pinned print and format macros put these temporaries in a
+block around the sink. Predict their ends in reverse order of
+creation between the sink and the delivery of the macro's
+result. Check the exact sequence of drop terminators and
+storage deaths there. For a String result of format!, the
+must_use call comes **after** these ends. A different order
+would put the new value into its receiving binding too early.
+An unwind drop still belongs only to the exceptional path.
+
+## Read every temporary back
+
+The expression checker reconstructs the supplier, loan and
+order of ends from the list of format inputs. Demand one
+temporary for each whole result regardless of drop glue, none
+for an ordinary variable and none on the page for a number.
+The ordered call inputs use the borrow event for a temporary,
+the producer itself for a number. A swap between two identical
+Strings or two positions with the same result type is still
+detectable. The call's closing delimiter dates these ends.
+Check its position against the original invocation.
+
+Independently prescribe a new column, delivery, dashed loan
+to the format call and closing dot. Compare “moves into the
+temporary” with the call or construction result and its type.
+Compare “borrows the temporary … until it returns” with that
+column, access and call. Check the ordinal and “goes out of
+scope” against this storage end and the drop sentence against
+the destruction flag and type. Require each relevant word,
+event order, link and triangle. The column's line is faded
+because an insertion can never name it. The reading of these
+words with the key still has one human check.
