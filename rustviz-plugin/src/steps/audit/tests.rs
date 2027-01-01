@@ -2,6 +2,9 @@
 //! function. Each changed panel must still be well-formed XML.
 use super::super::{compiler_test::with_compiler, evidence, page, read, Trace};
 use super::*;
+use history::History;
+
+mod answers;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
@@ -2818,8 +2821,18 @@ fn even_two_matching_texts_must_explain_the_right_loan() {
         ("19/braces", " add still needs the reference.", ""),
         (
             "19/last_pointer",
+            "r was borrowed immutably on L7",
+            "What r points to was borrowed immutably on L7",
+        ),
+        (
+            "17/last_loan",
+            "price was borrowed immutably on L26",
+            "price was borrowed immutably on L28",
+        ),
+        (
+            "19/last_pointer",
+            "r was borrowed immutably on L7",
             "r was borrowed immutably on L9",
-            "What r points to was borrowed immutably on L9",
         ),
         (
             "19/borrowed_place",
@@ -3442,3 +3455,105 @@ fn two_bare_forks_cannot_cross_or_exchange_places_on_one_row() {
         }
     });
 }
+
+#[test]
+fn measured_tracks_have_to_realize_the_required_order_of_ends() {
+    with_compiler("19/call_ends", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        let mut bodies = members(&file, &Grid::new(&file), &records, &p, &BTreeMap::new()).unwrap();
+        let doc = Document::parse(&p.timeline_panel).unwrap();
+        let check = |bodies: &mut [Member<'_>]| {
+            let mut grid = Grid::new(&file);
+            code::inspect(
+                &file,
+                &Document::parse(&p.code_panel).unwrap(),
+                bodies,
+                &mut grid,
+                p.height as Px,
+            )
+            .unwrap();
+            marks::inspect(&file, &doc, bodies, &mut grid, p.height as Px)
+        };
+        check(&mut bodies).unwrap();
+        // Both issues, their own endpoints and their own words still
+        // match. Only the two simultaneous returns exchange ranks.
+        let order = &mut bodies[0].contracts[0].release_rank;
+        assert_eq!(order, &[1, 0]);
+        order.swap(0, 1);
+        let err = check(&mut bodies).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("effects out of order"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
+    with_compiler("19/swap", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        let (arrow, shaft, stars) = {
+            let doc = Document::parse(&good.timeline_panel).unwrap();
+            let row = |kind| {
+                doc.descendants().filter(move |n| {
+                    n.attribute("data-rv-line") == Some("13")
+                        && n.attribute("data-rv-kind") == Some(kind)
+                })
+            };
+            let a = row("arrow")
+                .find(|n| n.attribute("data-rv-event") == Some("copy"))
+                .unwrap();
+            let shaft = a
+                .descendants()
+                .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+                .unwrap();
+            let stars = row("dot")
+                .flat_map(|n| n.children())
+                .filter(|n| n.has_tag_name("path"))
+                .map(|n| n.range())
+                .collect::<Vec<_>>();
+            (a.range(), shaft.range(), stars)
+        };
+        assert_eq!(stars.len(), 2);
+        publish(tcx, &file, &records, good).unwrap();
+        for cut in [arrow, stars[0].clone(), stars[1].clone()] {
+            let mut p = draft();
+            p.timeline_panel.replace_range(cut, "");
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+        let mut p = draft();
+        let thick =
+            p.timeline_panel[shaft.clone()].replace("stroke-width=\"2\"", "stroke-width=\"4\"");
+        assert_ne!(thick, p.timeline_panel[shaft.clone()]);
+        p.timeline_panel.replace_range(shaft, &thick);
+        assert!(publish(tcx, &file, &records, p).is_err());
+
+        for (before, after) in [
+            (
+                "y is copied through b into x through a.",
+                "x is copied through b into y through a.",
+            ),
+            (
+                "What b points to is copied into what a points to.",
+                "b is copied into a.",
+            ),
+            ("[[9,25,26]],[[9,13,14]]", "[[9,13,14]],[[9,25,26]]"),
+        ] {
+            let mut p = draft();
+            let svg = &mut p.timeline_panel;
+            // Both endpoints and the arrow tell the same wrong story.
+            assert!(svg.matches(before).count() >= 3, "{before}");
+            *svg = svg.replace(before, after);
+            Document::parse(svg).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
+        }
+    });
+}
+
+mod paths;

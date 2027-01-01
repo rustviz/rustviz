@@ -2,7 +2,7 @@
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
 use super::*;
-use crate::steps::history::{Action, Constructor, Field};
+use crate::steps::history::{Action, Constructor, Field, Label};
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -61,7 +61,7 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        visit(file, types, &syntax, h, &locate)?;
+        visit(file, types, &syntax, h.events.as_slice(), &h.turns, &locate)?;
     }
     Ok(())
 }
@@ -91,9 +91,23 @@ fn choice<'tcx>(
             } else {
                 ensure!(fork.arms[1].body.is_none(), "no implicit skip");
             }
+            ensure!(
+                fork.arms[1].label
+                    == if no.is_some() {
+                        Label::Else
+                    } else {
+                        Label::Skip
+                    },
+                "wrong alternative for if"
+            );
             let input = if let E::Let(l) = condition.kind {
+                ensure!(
+                    matches!(fork.arms[0].label, Label::Let{pattern,..} if Some(pattern) == locate(l.pat.span)),
+                    "wrong if let pattern"
+                );
                 l.init
             } else {
+                ensure!(fork.arms[0].label == Label::Then, "wrong first alternative");
                 condition
             };
             (input, if t.arm == 0 { Some(yes) } else { no })
@@ -101,6 +115,10 @@ fn choice<'tcx>(
         E::Match(subject, arms, hir::MatchSource::Normal) => {
             ensure!(fork.arms.len() == arms.len(), "wrong match arity");
             for (i, arm) in arms.iter().enumerate() {
+                ensure!(
+                    matches!(fork.arms[i].label, Label::Case{pattern,..} if Some(pattern) == locate(arm.pat.span)),
+                    "wrong match pattern"
+                );
                 body(i, arm.body)?;
             }
             (subject, Some(arms[t.arm].body))
@@ -131,21 +149,25 @@ fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
-    h: &History,
+    events: &[history::Event],
+    turns: &[history::Turn],
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<()> {
-    let mut choices = BTreeMap::new();
-    for t in &h.turns {
-        ensure!(
-            choices.insert(t.fork.extent.start, t).is_none(),
-            "two visits to a test"
-        );
-    }
+    // Visit the HIR in preorder, suppressing exactly the bodies
+    // refused by earlier choices. Tests cannot have inner choices.
+    let mut choices = turns.iter();
+    let mut outside = Vec::<Site>::new();
+    let mut mentions = events.iter().filter_map(|e| match e.action {
+        Action::Mention {
+            source, pattern, ..
+        } => Some((source.token, pattern)),
+        _ => None,
+    });
     let mut suppliers = BTreeMap::new();
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
-    for event in &h.events {
+    for event in events {
         if let Some(s) = event.arm_value {
             ensure!(
                 suppliers.insert(s.start, s).is_none(),
@@ -171,7 +193,7 @@ fn visit<'tcx>(
                 continue;
             }
             Action::Complete { call } => {
-                let call = h.events.get(*call).context("missing call")?;
+                let call = events.get(*call).context("missing call")?;
                 let Action::Call { path, .. } = call.action else {
                     bail!("completion without a call")
                 };
@@ -189,14 +211,6 @@ fn visit<'tcx>(
                 .is_none(),
             "two producers at one expression"
         );
-    }
-    if wanted.is_empty()
-        && returns.is_empty()
-        && choices.is_empty()
-        && suppliers.is_empty()
-        && loads.is_empty()
-    {
-        return Ok(());
     }
     for &e in &syntax.0 {
         let Some(at) = locate(e.span.source_callsite()) else {
@@ -234,14 +248,36 @@ fn visit<'tcx>(
         if e.span.from_expansion() {
             continue;
         }
-        if matches!(e.kind, E::If(..) | E::Match(..)) {
-            if let Some(t) = choices.remove(&at.start) {
-                ensure!(at == t.fork.extent, "incomplete choice");
-                if let Some(s) = choice(e, types, t, locate)? {
-                    ensure!(
-                        suppliers.remove(&s.start) == Some(s),
-                        "incomplete arm value"
-                    );
+        if matches!(e.kind, E::If(..) | E::Match(..))
+            && !outside
+                .iter()
+                .any(|s| s.start <= at.start && at.end <= s.end)
+        {
+            if let E::Match(input, [a], hir::MatchSource::Normal) = e.kind {
+                let (place, pattern) = mentions.next().context("missing wildcard mention")?;
+                let subject = locate(input.span).context("missing mentioned place")?;
+                let pat = locate(a.pat.span).context("missing wildcard")?;
+                ensure!(
+                    matches!(a.pat.kind, hir::PatKind::Wild)
+                        && subject.start <= place.start
+                        && place.end <= subject.end
+                        && pat.start <= pattern.start
+                        && pattern.end <= pat.end,
+                    "wrong wildcard occurrence"
+                );
+                continue;
+            }
+            let t = choices.next().context("missing written choice")?;
+            ensure!(at == t.fork.extent, "incomplete choice");
+            if let Some(s) = choice(e, types, t, locate)? {
+                ensure!(
+                    suppliers.remove(&s.start) == Some(s),
+                    "incomplete arm value"
+                );
+            }
+            for (i, a) in t.fork.arms.iter().enumerate() {
+                if i != t.arm {
+                    outside.extend(a.body);
                 }
             }
         }
@@ -309,7 +345,8 @@ fn visit<'tcx>(
             _ => bail!("missing constructor"),
         }
     }
-    ensure!(choices.is_empty(), "missing choice");
+    ensure!(choices.next().is_none(), "extra choice");
+    ensure!(mentions.next().is_none(), "extra mention");
     ensure!(suppliers.is_empty(), "extra arm value");
     ensure!(loads.is_empty(), "missing copy through a pointer");
     ensure!(returns.is_empty(), "missing returning call");

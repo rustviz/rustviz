@@ -342,6 +342,27 @@ struct Book<'a> {
     builds: BTreeMap<Id, construction::Mount>,
     until: BTreeMap<Id, Id>,
     losses: Vec<Option<loss::Obstruction>>,
+    releases: &'a [Id],
+}
+
+// The history numbers simultaneous ends in issue order. Display
+// each family in postorder. In the lexicographic key a finished
+// path sorts after every continuation. Formatting borrows the
+// slot and also holds the loan behind its pointer.
+fn release_order(h: &History) -> Vec<Id> {
+    let shared = &h.shared;
+    let mut ids: Vec<_> = (0..shared.ends.len()).collect();
+    ids.sort_by_cached_key(|&id| {
+        let end = &shared.ends[id];
+        let mut path: Vec<_> = shared.lineage(end.issue).collect();
+        if let Some(head) = shared.arguments.get(&end.issue).and_then(|a| a.through) {
+            path.extend(shared.lineage(head));
+        }
+        path.reverse();
+        path.push(usize::MAX);
+        (end.at(&h.turns), path)
+    });
+    ids
 }
 
 // A mark can lie above or below the row where its change happens.
@@ -415,7 +436,9 @@ fn unsettled(
             }
             // A formatting argument can be borrowed before the
             // invocation's last row.
-            (_, Change::SharedBorrow) => rows[slot].push((loss.site.first, loss.line)),
+            (Fact::Event(k), Change::SharedBorrow) => {
+                rows[slot].push((loss.site.first, h.events[k].row))
+            }
             _ => (),
         }
     }
@@ -639,8 +662,10 @@ pub(super) fn body(
         .enumerate()
         .map(|(k, end)| (end.issue, k))
         .collect();
+    let releases = release_order(h);
     let mut book = Book {
         file,
+        releases: &releases,
         f,
         h,
         body: b,
@@ -885,13 +910,14 @@ impl Book<'_> {
 
     fn access(&self, s: Slot, at: (Id, Option<Id>)) -> Brush {
         let point = at.1.map_or((at.0, usize::MAX), |r| {
-            self.h.shared.ends[r].at(&self.h.turns)
+            self.h.shared.ends[self.releases[r]].at(&self.h.turns)
         });
         let mut brush = held(self.f, s);
-        for (id, end) in self.h.shared.ends.iter().enumerate() {
+        for (rank, &id) in self.releases.iter().enumerate() {
+            let end = &self.h.shared.ends[id];
             if self.h.shared.loans[&end.issue].owner == s
                 && (end.issue, usize::MAX) <= point
-                && (point, at.1) < (end.at(&self.h.turns), Some(id))
+                && (point, at.1) < (end.at(&self.h.turns), Some(rank))
             {
                 let Borrow { access, .. } = self.h.events[end.issue].action else {
                     unreachable!()
@@ -1078,11 +1104,11 @@ impl Book<'_> {
         Some(word)
     }
 
-    fn release(&mut self, id: Id, end: &history::LoanEnd) {
+    fn release(&mut self, rank: usize, id: Id, end: &history::LoanEnd) {
         let issue = end.issue;
         let owner = self.h.shared.loans[&issue].owner;
         let point = end.at(&self.h.turns);
-        let after = self.access(owner, (point.0, Some(id)));
+        let after = self.access(owner, (point.0, Some(rank)));
         let direct = end
             .last()
             .is_some_and(|u| matches!(u.by, Holder::Argument { operand, .. } if operand == issue));
@@ -1196,7 +1222,7 @@ impl Book<'_> {
                 ) {
                     Brush::Missing
                 } else {
-                    self.access(s, (end.after, Some(id)))
+                    self.access(s, (end.after, Some(rank)))
                 };
                 dots.push(self.named(s, word.clone(), brush))
             }
@@ -1216,12 +1242,6 @@ impl Book<'_> {
         let row = self.h.events[id].row;
         let moved = ty.moves();
         let receiver = self.to[id];
-        if let Destination::Store(write, target) = receiver {
-            if matches!(self.h.events[write].action, Store { .. }) {
-                self.transfer_through(id, from, token, ty, write, target);
-                return;
-            }
-        }
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
                 if self
@@ -1304,9 +1324,31 @@ impl Book<'_> {
             }
             return;
         }
+        // A copy from a star, into one, or both is still just
+        // one value transfer. Link local owners in the same order
+        // as the two written operands.
         let (dest, to, site) = self.destination(receiver);
-        let claim = match from {
-            Port::Column(s) => {
+        let load = matches!(self.h.events[id].action, Load { .. });
+        let store = match receiver {
+            Destination::Store(w, p) if matches!(self.h.events[w].action, Store { .. }) => {
+                Some((w, p))
+            }
+            _ => None,
+        };
+        let claim = match (store, from) {
+            (Some((w, p)), _) => {
+                let src = match from {
+                    Port::Column(s) if load => WriteFrom::Through(self.pointed(id, s)),
+                    Port::Column(s) => WriteFrom::Binding(self.body.columns[s].label.clone()),
+                    Port::Function(i) => WriteFrom::Call(self.body.calls[&i].0.clone()),
+                    _ => unreachable!(),
+                };
+                Claim::IndirectWrite(self.pointed(w, p.slot), ty.clone(), src)
+            }
+            (None, Port::Column(s)) if load => {
+                Claim::IndirectCopy(self.pointed(id, s), ReadFor::Transfer(to))
+            }
+            (None, Port::Column(s)) => {
                 let name = self.body.columns[s].label.clone();
                 if moved {
                     Claim::Move(name, to)
@@ -1322,13 +1364,13 @@ impl Book<'_> {
                     Claim::Copy(name, to)
                 }
             }
-            Port::Function(i) if ty.marked_result() => {
+            (None, Port::Function(i)) if ty.marked_result() => {
                 Claim::Result(self.body.calls[&i].0.clone(), ty.clone(), to)
             }
-            Port::Function(_) if matches!(receiver, Destination::Saving(_)) => {
+            (None, Port::Function(_)) if matches!(receiver, Destination::Saving(_)) => {
                 Claim::Provides(ty.clone())
             }
-            Port::Function(_) => match to {
+            (None, Port::Function(_)) => match to {
                 To::Caller => Claim::Return(ty.clone()),
                 To::Named(name) => Claim::Assigned(name, ty.clone()),
             },
@@ -1338,6 +1380,12 @@ impl Book<'_> {
         if let Some(site) = site {
             word = word.also(site);
         }
+        if load {
+            word = self.link_owner(id, word);
+        }
+        if let Some((write, _)) = store {
+            word = self.link_owner(write, word);
+        }
         if let (Port::Function(_), Port::Function(_)) = (from, dest) {
             if ty.marked_result() {
                 self.forward(id, row, word);
@@ -1346,7 +1394,9 @@ impl Book<'_> {
         }
         let mut dots = vec![];
         if let Port::Column(s) = from {
-            if from != dest {
+            if load {
+                dots.push(self.starred(id, s, word.clone()));
+            } else if from != dest {
                 let brush = if moved {
                     Brush::Missing
                 } else {
@@ -1438,12 +1488,12 @@ impl Book<'_> {
         let mut discarded = f.discards.iter().map(|&s| last_byte(s));
         let mut closes = h.departures().peekable();
         let mut constants = construction::constants(h).into_iter().peekable();
-        let mut ends = h.shared.ends.iter().enumerate().peekable();
+        let mut ends = self.releases.iter().copied().enumerate().peekable();
         for id in 0..=h.events.len() {
-            while let Some((release, end)) =
-                ends.next_if(|(_, end)| end.at(&h.turns) < (id, usize::MAX))
+            while let Some((rank, release)) =
+                ends.next_if(|&(_, k)| h.shared.ends[k].at(&h.turns) < (id, usize::MAX))
             {
-                self.release(release, end);
+                self.release(rank, release, &h.shared.ends[release]);
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
                 while let Some((_, _, build, field)) =
@@ -1605,9 +1655,13 @@ impl Book<'_> {
                     );
                     continue;
                 }
-                Load { source, .. } => {
-                    self.read_through(id, *source);
-                    continue;
+                Load { source, result, .. } => {
+                    if let Some(dot) = self.lone_star(id, *source) {
+                        dot
+                    } else {
+                        self.supply(id, Port::Column(source.slot), source.token, result);
+                        continue;
+                    }
                 }
                 Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) => {
                     self.receive_copy(id, *target, input)

@@ -645,7 +645,7 @@ pub(super) fn read(
                 continue;
             }
             if let Some(reason) = r.lost {
-                let y = v.geo.invalid(v.history, r, reason)?;
+                let y = v.geo.invalid(&v.history, r, reason)?;
                 *losses.entry((r.slot, y)).or_default() |= 1 << i;
             }
         }

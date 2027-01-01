@@ -4,7 +4,7 @@
 //! tell this reader what to require.
 use super::{
     file::{File, Site},
-    history::{self, History, Id},
+    history::{self, Id},
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
     written::{Function, Slot},
@@ -103,7 +103,7 @@ struct Member<'a> {
     owner: u32,
     top: usize,
     f: &'a Function,
-    visits: Vec<&'a History>,
+    visits: Vec<Facts<'a>>,
     // The latest source token for a read of each name, including
     // uses on visits other than the one being described.
     reads_through: Vec<usize>,
@@ -122,10 +122,10 @@ impl<'a> Member<'a> {
             .and_then(|v| v.as_ref().ok())
             .context("missing replay")?;
         ensure!(histories.len() == f.ways, "wrong number of visits");
-        let visits: Vec<_> = histories.iter().map(|p| &p.value.observed).collect();
+        let visits = Facts::check(file, f, histories)?;
         let mut reads_through = vec![0; f.bindings.len()];
         for h in &visits {
-            for event in &h.events {
+            for event in h.events {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
                 | history::Action::Mention { source, .. } = event.action
@@ -147,14 +147,11 @@ impl<'a> Member<'a> {
         let places = results(file, grid, f, &member.visits)?;
         let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
         let tests = subjects(file, grid, &member, first)?;
-        for path in histories.iter() {
-            let p = &path.value;
-            let contract =
-                Contract::derive(file, &member, &p.observed, grid, &places, &tests, p.literal)
-                    .with_context(|| format!("history {}", r.owner))?;
+        for h in &member.visits {
+            let contract = Contract::derive(file, &member, h, grid, &places, &tests)
+                .with_context(|| format!("history {}", r.owner))?;
             member.contracts.push(contract);
         }
-        member.permissions()?;
         member.forks = marks::forks(&member, &places, &tests, first)?;
         contract::excerpt(file, &mut member);
         Ok(member)

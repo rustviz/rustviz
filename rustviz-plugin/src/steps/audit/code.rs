@@ -226,7 +226,7 @@ impl Links {
             // not expect an identifier span in a string token.
             for (h, c) in m.visits.iter().zip(&m.contracts) {
                 let mut captures = BTreeSet::new();
-                for e in &h.events {
+                for e in h.events {
                     let history::Action::Call {
                         format: Some(shape),
                         args,

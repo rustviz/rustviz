@@ -19,12 +19,12 @@ pub(in crate::steps::audit) fn results(
     file: &File,
     grid: &Grid,
     f: &Function,
-    visits: &[&History],
+    visits: &[Facts<'_>],
 ) -> Result<Vec<ResultPlace>> {
     let mut places = BTreeMap::new();
     let mut initial = BTreeSet::new();
     let mut inside = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
-    for &h in visits {
+    for h in visits {
         let mut used = BTreeSet::new();
         for (i, e) in h.events.iter().enumerate() {
             let Action::Write {
@@ -173,7 +173,7 @@ impl ResultPlace {
     pub(super) fn receive(
         &self,
         c: &mut Contract,
-        h: &History,
+        h: &Facts<'_>,
         i: Id,
         seen: &mut BTreeSet<Id>,
     ) -> Result<()> {
@@ -195,7 +195,7 @@ impl ResultPlace {
     pub(super) fn install(
         &self,
         c: &mut Contract,
-        h: &History,
+        h: &Facts<'_>,
         i: Id,
         old: Option<Id>,
     ) -> Result<()> {
@@ -258,7 +258,7 @@ impl ResultPlace {
 // deciding whether this visit owes an arrow or a scalar supply.
 fn supply<'h>(
     c: &Contract,
-    h: &'h History,
+    h: &'h Facts<'_>,
     i: Id,
     seen: &mut BTreeSet<Id>,
 ) -> Result<(&'h Kind, Site, Option<Id>)> {
@@ -303,7 +303,7 @@ fn supply<'h>(
 
 pub(super) fn argument(
     c: &mut Contract,
-    h: &History,
+    h: &Facts<'_>,
     i: Id,
     call: Id,
     seen: &mut BTreeSet<Id>,

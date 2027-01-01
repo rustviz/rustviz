@@ -83,7 +83,7 @@ impl Geometry {
         self.rightmost_lane
             .or_else(|| self.columns.last_key_value().map(|(_, &x)| x))
     }
-    pub fn new(width: Px, h: &History, c: &Contract) -> Result<Self> {
+    pub fn new(width: Px, h: &Facts<'_>, c: &Contract) -> Result<Self> {
         let mut literals = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
             if let history::Action::Build { fields, .. } = &e.action {
@@ -137,11 +137,15 @@ impl Geometry {
                             } => u.after + 1,
                             _ => u.after,
                         };
-                        (after, usize::MAX, Phase::Release(id))
+                        (after, usize::MAX, Phase::Release(c.release_rank[id]))
                     }
                     history::End::Entry { turn, .. } => {
                         let t = &h.turns[turn];
-                        (t.start, t.fork.test.end, Phase::Entrance(id))
+                        (
+                            t.start,
+                            t.fork.test.end,
+                            Phase::Entrance(c.release_rank[id]),
+                        )
                     }
                 })
                 .collect(),
@@ -196,7 +200,7 @@ impl Geometry {
 
     pub fn invalid(
         &self,
-        h: &History,
+        h: &Facts<'_>,
         reference: &history::Reference,
         loss: history::Loss,
     ) -> Result<Px> {

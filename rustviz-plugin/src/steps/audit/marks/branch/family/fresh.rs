@@ -26,7 +26,7 @@ pub(in crate::steps::audit::marks::branch) struct Return {
 }
 
 fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
-    let h = v.history;
+    let h = &v.history;
     let ([turn], [end]) = (h.turns.as_slice(), h.shared.ends.as_slice()) else {
         bail!("wrong number of supplying arms or ends")
     };
@@ -106,7 +106,7 @@ fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
 pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Return>> {
     let mut suppliers = BTreeMap::<Slot, BTreeSet<usize>>::new();
     for visit in &family.visits {
-        let h = visit.history;
+        let h = &visit.history;
         for r in h.shared.references.values() {
             if let Origin::Issue(i) = r.origin {
                 let Action::Borrow { source, .. } = h.events[i].action else {

@@ -328,11 +328,10 @@ An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
 `vec![]` needs no inputs. Lists with elements and repeat counts are
 outside the lesson.
 
-[Mutable borrows in calls](rustviz-plugin/steps/16-exclusive.md)
-include passing `&mut s` and calling `s.push_str("!")`. In
-[reservations](rustviz-plugin/steps/16/reservations.rs), look for
-the read of a vector between reserving it for `push` and writing
-through that borrow. A thick dashed arrow shows a mutable borrow.
+A thick dashed arrow starts a mutable borrow or
+[reserves one for a call](rustviz-plugin/steps/16-exclusive.md).
+In `v.push(v.len())` follow the reservation, the read and the return
+of exclusive access. Try [the same question with an explicit `&mut`](rustviz-plugin/steps/16/reservations.rs).
 You can also [lend through a reference](rustviz-plugin/steps/17-reborrows.md)
 and see how long the original borrow lasts.
 
@@ -455,6 +454,10 @@ In [announce](rustviz-plugin/steps/42/read_aloud.rs) the first
 `println!` needs `name` only on one arm.
 [Printing beside a choice](rustviz-plugin/steps/42-print.md)
 explains why the title can change on the other arm.
+In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare
+the borrow just above lines 7 and 8. See how the page reader
+[checks the answers](rustviz-plugin/steps/43-contract.md)
+even when a choice has no action on one arm.
 In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
 compare the line of `price` under the lower ring. The two declarations
 [end on different rows](rustviz-plugin/steps/38-ink.md).

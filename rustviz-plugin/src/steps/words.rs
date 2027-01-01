@@ -435,6 +435,7 @@ pub enum ReadFor {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum WriteFrom {
     Binding(String),
+    Through(Pointee),
     Call(String),
     Literal,
     Calculation,
@@ -749,6 +750,7 @@ impl Claim {
                     WriteFrom::Binding(y) if ty.moves() => format!("{y} moves"),
                     WriteFrom::Binding(y) => format!("{y} is copied"),
                     WriteFrom::Call(f) if drop => format!("the result of {f} moves"),
+                    WriteFrom::Through(p) => p.copied(""),
                     WriteFrom::Call(f) if ty.moves() => format!("{f} moves {}", ty.noun()),
                     WriteFrom::Call(f) => format!("The result of {f} goes"),
                     WriteFrom::Literal => "This value goes".into(),

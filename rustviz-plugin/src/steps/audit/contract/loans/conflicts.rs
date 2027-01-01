@@ -107,7 +107,7 @@ impl Loans<'_> {
                         }
                         _ => bail!("compatible loans"),
                     };
-                    (k, why, access.through, h.events[k].row, source.token)
+                    (k, why, access.through, source.token.first, source.token)
                 }
                 Loss::Read(k) => {
                     let (Action::Read {
@@ -183,7 +183,8 @@ impl Loans<'_> {
                 Loss::Close(s) => {
                     ensure!(s == x, "wrong end of storage");
                     let close = h
-                        .departures()
+                        .closes
+                        .iter()
                         .find(|c| c.slots.contains(&s))
                         .context("unrecorded close")?;
                     ensure!(

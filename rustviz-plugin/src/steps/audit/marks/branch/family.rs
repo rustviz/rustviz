@@ -10,7 +10,7 @@ use crate::steps::{
 };
 
 pub(super) struct Visit<'a> {
-    pub history: &'a History,
+    pub history: Facts<'a>,
     pub c: Contract,
     pub geo: Geometry,
     pub stops: Vec<Vec<lane::Stop>>,
@@ -35,7 +35,7 @@ struct Losses {
 }
 
 impl Losses {
-    fn observe(&mut self, bit: Ways, h: &History, slot: Slot, state: State) -> Result<()> {
+    fn observe(&mut self, bit: Ways, h: &Facts<'_>, slot: Slot, state: State) -> Result<()> {
         match state {
             State::Empty => self.empty |= bit,
             State::Moved(k) => {
@@ -130,7 +130,7 @@ impl Dot {
                 );
             } else if fact == Fact::End(s) {
                 ensure!(change.after.is_none(), "ongoing exit");
-                exits.observe(1 << v, visit.history, s, visit.history.exit[s])?;
+                exits.observe(1 << v, &visit.history, s, visit.history.exit[s])?;
             } else {
                 ensure!(
                     word.claim == common.claim && change.after.is_some(),
@@ -365,99 +365,6 @@ impl Gap {
     }
 }
 
-// At a dispatch only a named reference can carry a loan over
-// the cut. Recover every demand from the resolved future reads,
-// even if a second holder of the same issue would suffice.
-fn check_departures(h: &History, visits: &[&History]) -> Result<()> {
-    use history::{End, Origin};
-    type Readers = BTreeMap<(Slot, Id), BTreeMap<usize, Site>>;
-    for (turn, t) in h.turns.iter().enumerate() {
-        let mut before = BTreeMap::<Id, Readers>::new();
-        let mut after = BTreeSet::new();
-        for other in visits {
-            let Some(a) = other.turns.get(turn) else {
-                continue;
-            };
-            if t.fork.test != a.fork.test
-                || h.turns[..turn]
-                    .iter()
-                    .zip(&other.turns)
-                    .any(|(x, y)| x.arm != y.arm || x.fork.test != y.fork.test)
-            {
-                continue;
-            }
-            ensure!(t.start == a.start, "different dispatch cuts");
-            for event in &other.events[a.start..] {
-                let (Action::Read {
-                    source, receipt, ..
-                }
-                | Action::Borrow {
-                    source, receipt, ..
-                }
-                | Action::Mention {
-                    source,
-                    receipt: Some(receipt),
-                    ..
-                }) = event.action
-                else {
-                    continue;
-                };
-                if receipt >= t.start {
-                    continue;
-                }
-                let Some(r) = h.shared.references.get(&receipt) else {
-                    continue;
-                };
-                let Origin::Issue(k) = r.origin else { continue };
-                ensure!(
-                    r.slot == source.slot
-                        && other
-                            .shared
-                            .references
-                            .get(&receipt)
-                            .is_some_and(|x| x.origin == r.origin && x.slot == r.slot),
-                    "wrong incoming carrier"
-                );
-                before
-                    .entry(k)
-                    .or_default()
-                    .entry((r.slot, receipt))
-                    .or_default()
-                    .insert(source.token.start, source.token);
-                if t.arm == a.arm {
-                    after.insert(k);
-                }
-            }
-        }
-        for e in h.shared.ends.iter().filter(|e| e.issue < t.start) {
-            let readers = before.remove(&e.issue);
-            let (at, past) = match e.point {
-                End::Use(u) => (u.after >= t.start, u.after >= t.start),
-                End::Entry { turn: i, .. } => (i >= turn, i > turn),
-            };
-            ensure!(
-                at == readers.is_some() && past == after.contains(&e.issue),
-                "wrong demand at dispatch"
-            );
-            if at && !past {
-                let End::Entry { departed, .. } = &e.point else {
-                    bail!("missing entry end")
-                };
-                let due = readers.unwrap();
-                ensure!(due.len() == departed.len(), "missing departing name");
-                for (((slot, receipt), uses), r) in due.into_iter().zip(departed) {
-                    ensure!(
-                        (slot, receipt) == (r.slot, r.receipt) && uses.values().eq(&r.uses),
-                        "wrong departing name or uses"
-                    );
-                }
-            }
-        }
-        ensure!(before.is_empty(), "unaccounted incoming demand");
-    }
-    Ok(())
-}
-
 #[derive(Default)]
 pub(super) struct Family<'a> {
     pub visits: Vec<Visit<'a>>,
@@ -479,7 +386,7 @@ pub(in crate::steps::audit) fn forks(
 ) -> Result<BTreeMap<usize, Fork>> {
     let mut forks = BTreeMap::new();
     let f = m.f;
-    for (v, (&h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
+    for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         let bit = 1 << v;
         for t in &h.turns {
             let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
@@ -602,16 +509,14 @@ impl<'a> Family<'a> {
         };
         let f = m.f;
         let neutral = m.contracts[0].columns.len();
-        for (v, (&h, mut c)) in m
-            .visits
-            .iter()
+        for (v, (h, mut c)) in std::mem::take(&mut m.visits)
+            .into_iter()
             .zip(std::mem::take(&mut m.contracts))
             .enumerate()
         {
             let bit = 1 << v;
-            check_departures(h, &m.visits)?;
-            let geo = Geometry::new(width, h, &c)?;
-            c.project(h)?;
+            let geo = Geometry::new(width, &h, &c)?;
+            c.project(&h)?;
             for k in c.printed.keys() {
                 *family.glyphs.entry(*k).or_default() |= bit;
             }
@@ -642,20 +547,20 @@ impl<'a> Family<'a> {
                         ways: 0,
                         first: g.first,
                         last: g.last,
-                        state: g.state(),
+                        state: g.state,
                         loss: Losses::default(),
                         reasons: vec![],
                         alternative: None,
                     });
                     ensure!(
-                        group.ways & bit == 0 && group.last == g.last && group.state == g.state(),
+                        group.ways & bit == 0 && group.last == g.last && group.state == g.state,
                         "inconsistent edits"
                     );
                     if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
                         group.reasons.push((bit, g.word.clone()));
                     }
                     group.ways |= bit;
-                    group.loss.observe(bit, h, s, cut.slots[index].state)?;
+                    group.loss.observe(bit, &h, s, cut.slots[index].state)?;
                 }
             }
             let stops = (0..=neutral).map(|_| vec![]).collect();

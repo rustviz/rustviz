@@ -134,12 +134,16 @@ The result is the same first event or closer, still attached to
 an issue and restricted to each holder's scope. The ordinary
 comparison checks its identity and every use of it in the
 answers. Consequently the public questions, painting obligations
-and inverse stay unchanged. If both histories were to forget one
-kind of conflict when enumerating events, the compiler point
-would still have to be accounted for. The check trusts rustc's
-input relation and the argument relating it to the default
-checker on this language. It cannot establish that relation by
-testing.
+and inverse stay unchanged. A compiler point left over when
+enumerating conflicts still has to be accounted for. This
+establishes an obligation for **one issue**. A holder can depend
+on a chain of them. Both histories could agree on every single
+conflict yet ignore a parent when answering for the holder.
+The [page reader](19-answers.md) therefore reconstructs the
+entire path and its earliest obstruction from the operations,
+including for a line that grants access. The argument relating
+rustc's input relation to the default checker on this language
+remains a premise. Testing cannot establish it.
 
 The tests next to the [reader](../src/steps/replay/loans/invalidations.rs)
 remove one activation fact, add a conflict at an inspection,

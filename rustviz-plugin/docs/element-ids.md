@@ -22,6 +22,13 @@ A [dereference](../steps/18-dereference.md) uses the pointer slot and its receip
 
 A shared reference obtained by borrowing through another shared reference can have a Read with mode Share. It keeps the supplier's origin. A [mutable block result](../steps/19-pointers.md) can travel through private reborrows before installation. Both `shared.forwarded` and `proof.Ok.loans.forwarded` are indexed by the operand event, including a Read for a move. The optional `shared.at_reservation` maps each public reservation that overlaps earlier shared loans of its place to the receipts of their current users, in binding order. Two receipts can have one origin.
 
+For a drawing, the [page reader](../steps/43-contract.md) starts
+from the agreed operations and their positions in the typed
+program. It reconstructs the other history fields before checking
+the marks. The operation positions used for this check are private.
+The checked trace alone does not certify a delivered page.
+
+
 ## Families of histories
 
 [Choices](../steps/21-if.md) introduce parallel arrays under
@@ -44,7 +51,6 @@ has no close. Its locals have no exit on this path. The proof gives
 one `cuts` entry for each gap, omitting the field for no gaps. `Before`
 names a block and statement index. `Edge` names a from and to block,
 after the successful edge effect and before joining the other arm.
-
 ## Delivered output
 
 One object with inventory, optional notes, optional `author_warnings`, integer height, code_panel and timeline_panel. Author warnings refer to physical lines and go to the author separately. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record gives owner, name, heading and the flattened publication decision. Author carries a line and a legacy hidden flag, always false. Page limits can change an Inside record to TooLarge. The record also has drawn and a nullable [notice](../src/steps/words.rs). The notes array contains the visible notices in groups.
@@ -223,6 +229,23 @@ corresponding dot links the name and the underscore. It uses
 `Event` on a straight history and `At` for a family. No `Turn`,
 `Way` or test read is owed for this match.
 On a dot, a six-ray star above and to the right of the circle means a value access through that pointer. The path is a child of the dot after the circle and optional triangle. A triangle here belongs to the old contents of the pointed-to place. Match an arrow's endpoint to its dot by subject and occurrence, since a transfer into a star does not install a reference. An indirect read saved before a loan ends and the subsequent receipt can be two separately dated dots with links to both uses.
+
+In [swap](../steps/19/swap.rs) the thin arrow on line 5
+and both starred dots share the load's `Event`. Follow that
+index to the store consuming the load. The links name the
+source pointer and then the destination pointer, followed by
+the local owners in that order when present. When a copy
+needs both stars in one column or on opposite sides of a
+release, the dots have separate `Event` indices and no copy
+arrow.
+
+Indices in `shared.ends` keep issue order for ties. Read
+separate marks at one operation from top to bottom, children
+before parents. In [append](../steps/19/call_ends.rs) on
+line 4, `Release(1)` precedes `Release(0)`. Both date the
+same return. In a multiline print the borrow dot is on the
+last row of the invocation. The reason for an earlier reference
+becoming unusable cites the row of the underlined operand.
 
 On a reservation with earlier readers, both the dot and the arrow
 link the place and the call, the last use of each earlier name in

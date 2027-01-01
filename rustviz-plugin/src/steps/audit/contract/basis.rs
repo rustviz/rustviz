@@ -1,0 +1,209 @@
+//! The boundary between the two readings and the page reader.
+//!
+//! Basis admits operations, their source positions and the typed
+//! program. No end, answer, cut or even list of loans crosses it.
+//! Build the record used for the picture from this basis alone.
+//! Compare with the walk here, including answers with no visible ink.
+use super::*;
+use crate::steps::{
+    paths::{Choice, Paths},
+    replay::Proof,
+};
+use history::{
+    Answer, Close, Contents, Demand, Event, Forward, Gap, Loan, LoanEnd, Reference, Shared,
+    Through, Waiting,
+};
+
+mod blocks;
+mod chains;
+mod conflicts;
+mod contents;
+mod family;
+mod permissions;
+
+struct Basis<'a> {
+    f: &'a Function,
+    via: &'a [Choice],
+    events: &'a [Event],
+    positions: &'a [usize],
+    literal: Option<Site>,
+}
+
+type Held = BTreeMap<(Id, Id), Vec<(Id, Site)>>;
+
+// Only operations themselves are borrowed. The view has no way to
+// look up a suggested answer, even when making the last geometry check.
+pub(in crate::steps::audit) struct Facts<'a> {
+    pub events: &'a [Event],
+    pub literal: Option<Site>,
+    pub turns: Vec<history::Turn>,
+    pub shared: Shared,
+    pub gaps: Vec<Gap>,
+    pub closes: Vec<Close>,
+    pub discards: Vec<Site>,
+    pub exit: Vec<State>,
+    pub destruction: Vec<Option<Id>>,
+    // Root first. The last issue is the one that supplied the operand.
+    pub paths: BTreeMap<Id, Vec<Id>>,
+    // For each (call, issue), all the operands keeping it until return.
+    pub held: Held,
+    pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
+    pub(super) last: BTreeMap<Id, Id>,
+}
+
+impl<'a> Facts<'a> {
+    pub fn check(file: &File, f: &'a Function, proof: &'a Paths<Proof>) -> Result<Vec<Self>> {
+        // Exhaustive on purpose. A candidate word is a premise,
+        // subject to a complete check by projection in blocks.
+        let mut claims = Vec::new();
+        let mut walks = Vec::new();
+        for path in proof.iter() {
+            let history::History {
+                events,
+                turns,
+                shared,
+                gaps,
+                closes,
+                exit,
+            } = &path.value.observed;
+            claims.push((turns, shared, gaps, closes, exit));
+            walks.push(Basis {
+                f,
+                via: &path.via,
+                events,
+                positions: &path.value.positions,
+                literal: path.value.literal,
+            });
+        }
+        let mut visits = walks
+            .iter()
+            .map(|w| w.derive(file, &walks))
+            .collect::<Result<Vec<_>>>()?;
+        family::intersect(&mut visits)?;
+        for (facts, (turns, shared, gaps, closes, exit)) in visits.iter().zip(claims) {
+            if facts.turns != *turns {
+                for (t, claimed) in facts.turns.iter().zip(turns) {
+                    ensure!(
+                        t.fork.join == claimed.fork.join
+                            && t.fork.test.last == claimed.fork.test.last,
+                        "wrong split or join date"
+                    );
+                }
+                bail!("wrong dispatch, selected body or control cut");
+            }
+            ensure!(facts.discards == f.discards, "wrong discard statements");
+            ensure!(facts.closes == *closes, "wrong block close");
+            ensure!(facts.exit == *exit, "wrong exit state");
+            if facts.shared != *shared {
+                let got = &facts.shared;
+                let reason = if got.references != shared.references {
+                    "wrong reference or first obstacle"
+                } else if got.loans != shared.loans {
+                    "wrong loan ancestry"
+                } else if got.forwarded != shared.forwarded {
+                    "wrong or missing final reborrow"
+                } else if got.arguments != shared.arguments {
+                    "wrong held operands"
+                } else if got.ends != shared.ends {
+                    "wrong last demand"
+                } else if got.at_reservation != shared.at_reservation {
+                    "incomplete group of readers at reservation"
+                } else if got.contents != shared.contents {
+                    "wrong current contents"
+                } else {
+                    "wrong mutable arguments"
+                };
+                bail!(reason)
+            }
+            ensure!(
+                facts.gaps.len() == gaps.len(),
+                "missing or extra statement break"
+            );
+            for (g, alleged) in facts.gaps.iter().zip(gaps) {
+                if g != alleged {
+                    let why = if g
+                        .slots
+                        .iter()
+                        .zip(&alleged.slots)
+                        .any(|(a, b)| a.invalid != b.invalid)
+                    {
+                        " (wrong cause or date of expiry)"
+                    } else {
+                        ""
+                    };
+                    bail!("wrong permissions at break on L{}{why}", g.first);
+                }
+            }
+        }
+        Ok(visits)
+    }
+
+    // The initializer inspection precedes every use by name. If it
+    // is the last use, no later written occurrence can be owed.
+    pub fn named_after(&self, receipt: Id, at: Id) -> bool {
+        self.last
+            .get(&receipt)
+            .is_some_and(|&k| k > at && !matches!(self.events[k].action, Action::Inspect { .. }))
+    }
+}
+
+impl<'a> Basis<'a> {
+    fn derive(&self, file: &File, peers: &[Basis<'_>]) -> Result<Facts<'a>> {
+        let blocks::Syntax {
+            turns,
+            closes,
+            breaks,
+            forwarded,
+            discards,
+        } = self.syntax(file)?;
+        let mut sources = self.sources()?;
+        let destruction = self.departures(&closes, &sources.exit)?;
+        let contents::Objects {
+            contents,
+            writable,
+            indirect,
+        } = self.objects(&sources, &forwarded)?;
+        self.conflicts(&mut sources, &closes)?;
+        let later = self.later(&turns, peers, &sources)?;
+        let chains::Coverage {
+            arguments,
+            held,
+            ends,
+            keepers,
+        } = self.coverage(&sources, &turns, &later)?;
+        let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
+        let at_reservation = self.reservations(&sources, &turns, &ends, &arguments)?;
+        let chains::Sources {
+            references,
+            loans,
+            paths,
+            last,
+            exit,
+            ..
+        } = sources;
+        Ok(Facts {
+            events: self.events,
+            turns,
+            literal: self.literal,
+            gaps,
+            discards,
+            closes,
+            exit,
+            destruction,
+            paths,
+            held,
+            last,
+            indirect,
+            shared: Shared {
+                references,
+                loans,
+                forwarded,
+                ends,
+                arguments,
+                at_reservation,
+                contents,
+                writable,
+            },
+        })
+    }
+}

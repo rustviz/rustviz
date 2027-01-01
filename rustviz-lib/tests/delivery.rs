@@ -1658,6 +1658,11 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "one_visit",
+            include_str!("../../rustviz-plugin/steps/43/one_visit.rs"),
+            (3, 0, 0),
+        ),
+        (
             "two_forks",
             include_str!("../../rustviz-plugin/steps/41/two_forks.rs"),
             (1, 0, 0),
@@ -2606,6 +2611,16 @@ fn moves_and_omissions_reach_the_library() {
             "ending_key",
             include_str!("../../rustviz-plugin/steps/15/key.rs"),
             (5, 0, 0),
+        ),
+        (
+            "call_ends",
+            include_str!("../../rustviz-plugin/steps/19/call_ends.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "swap",
+            include_str!("../../rustviz-plugin/steps/19/swap.rs"),
+            (6, 0, 0),
         ),
         (
             "tokens",
