@@ -2283,7 +2283,7 @@ fn the_actual_cause_of_loss_survives_the_join() {
         let after = marks(&doc, "line").find(|&n| at(n, row, "r")).unwrap();
         assert_eq!(
             after.attribute("data-tooltip-text").unwrap(),
-            format!("{why}, so you can’t use r here.")
+            format!("{why}, so you can’t use r.")
         );
         assert_eq!(
             after.attribute("data-rv-state"),
@@ -2697,7 +2697,7 @@ fn one_description_keeps_both_mutable_borrow_sites() {
         let line = marks(&d, "line").find(|&n| at(n, row, "r")).unwrap();
         assert_eq!(
             line.attribute("data-tooltip-text").unwrap(),
-            format!("x {phrase}, so you can’t use r here.")
+            format!("x {phrase}, so you can’t use r.")
         );
         assert_eq!(details(line)["pieces"].as_array().unwrap().len(), count);
     }

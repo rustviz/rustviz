@@ -495,6 +495,8 @@ copies a number through `p`. Can the borrow end at the test?
 How can [one address](rustviz-plugin/steps/28/either_owner.rs)
 arrive on either arm and [two loans](rustviz-plugin/steps/66-edges.md)
 reach the same call?
+Why is the [read on line 9](rustviz-plugin/steps/66/common_reads.rs)
+marked on [both visits](rustviz-plugin/steps/66-reads.md)?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

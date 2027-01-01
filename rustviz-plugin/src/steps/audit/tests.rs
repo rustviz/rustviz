@@ -3751,3 +3751,35 @@ fn a_foreign_non_exhaustive_enum_has_another_case() {
         assert!(format!("{err:#}").contains("wrong obstacle"), "{err:#}");
     });
 }
+
+#[test]
+fn a_conditional_loss_does_not_make_the_calculation_read_conditional() {
+    with_compiler("66/common_reads", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for how in 0..4 {
+            let mut p = page::render(&file, &records);
+            let d = Document::parse(&p.timeline_panel).unwrap();
+            let r = d
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some("dot")
+                        && n.attribute("data-rv-label") == Some("n")
+                        && n.attribute("data-rv-line") == Some("31")
+                })
+                .unwrap()
+                .range();
+            let mut s = p.timeline_panel[r.clone()].to_owned();
+            match how {
+                0 => s.clear(),
+                1 => first(&mut s, "data-rv-ways=\"3\"", "data-rv-ways=\"1\""),
+                2 => first(&mut s, "[[31,11,12]]", "[[31,19,20]]"),
+                _ => first(&mut s, "data-rv-ways=\"3\"", "data-rv-ways=\"2\""),
+            }
+            p.timeline_panel.replace_range(r, &s);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{how}");
+        }
+    });
+}

@@ -116,14 +116,14 @@ fn two_names_keep_one_loan_to_the_inner_call() {
     }
     assert_eq!(heights, [8, 18]);
     for name in ["first", "copy"] {
-        for (row, subject, date, here) in [
-            ("10", "v was", 10, " here"),
-            ("11", "v may have been", 10, " here"),
-            ("20", "What v points to was", 20, ""),
+        for (row, subject, date) in [
+            ("10", "v was", 10),
+            ("11", "v may have been", 10),
+            ("20", "What v points to was", 20),
         ] {
             let line = marks(&d, "line").find(|&n| at(n, row, name)).unwrap();
             assert_eq!(line.attribute("data-tooltip-text").unwrap(), format!(
-                "{subject} borrowed mutably once push’s arguments were ready, on L{date}, so you can’t use {name}{here}."
+                "{subject} borrowed mutably once push’s arguments were ready, on L{date}, so you can’t use {name}."
             ));
         }
     }
@@ -211,7 +211,7 @@ fn two_shared_references_can_differ_on_assignment() {
             if name == "old" {
                 "n may have been reassigned on L27, so you can’t use old until you assign it a new value."
             } else {
-                "n may have been reassigned on L27, so you can’t use copy here."
+                "n may have been reassigned on L27, so you can’t use copy."
             }
         );
         for visit in paths {
@@ -511,4 +511,48 @@ fn the_match_copies_through_the_pointer_once_before_dispatch() {
         .map(|m| m.attribute("data-rv-line").unwrap())
         .collect();
     assert_eq!(tests, ["13", "23", "34", "44"]);
+}
+
+#[test]
+fn the_first_conflict_needs_the_same_read_on_every_arrival() {
+    let page = draw("66/common_reads");
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == true));
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, x, offset) in [(9, "n", 16), (18, "n", 12), (31, "n", 11), (31, "k", 15)] {
+        let line = row.to_string();
+        let reads = marks(&d, "dot")
+            .filter(|&n| at(n, &line, x))
+            .collect::<Vec<_>>();
+        let [dot] = reads[..] else {
+            panic!("expected exactly one read of {x} on L{line}")
+        };
+        assert_eq!(dot.attribute("data-rv-ways"), Some("3"));
+        assert_eq!(
+            dot.attribute("data-tooltip-text").unwrap(),
+            format!("{x} is read here.")
+        );
+        assert_eq!(details(dot)["pieces"], json!([[[row, offset, offset + 1]]]));
+    }
+    assert!(!marks(&d, "dot").any(|n| at(n, "36", "n")));
+    let records = checked("66/common_reads");
+    for (i, visiting, slot) in [(0, 1, 2), (1, 0, 2), (2, 0, 4), (2, 1, 5)] {
+        for (j, arrival) in records[i]["values"]["Ok"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let h = &arrival["value"];
+            let read = h["shared"]["references"]
+                .as_object()
+                .into_iter()
+                .flat_map(|r| r.values())
+                .any(|r| r["slot"] == slot && r["lost"]["Read"].is_number());
+            assert_eq!(read, visiting == j);
+        }
+    }
 }

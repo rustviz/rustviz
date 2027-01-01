@@ -842,12 +842,7 @@ impl Join {
                         text.push_str(&cause.phrase(*possible, lines));
                     }
                 }
-                let here = if hidden || allowed.offers_assignment() {
-                    ""
-                } else {
-                    " here"
-                };
-                format!("{text}, {}{here}.", unavailable(name, allowed))
+                format!("{text}, {}.", unavailable(name, allowed))
             }
             MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),
             MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),

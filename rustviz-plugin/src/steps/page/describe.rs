@@ -10,7 +10,7 @@ use crate::steps::words::{
     Readers, Referent, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
-use history::{Action::*, Cause, End, Holder, Input, Loss, Mode, Origin, State};
+use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
 
 pub(super) fn path(file: &File, site: Site) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -1296,13 +1296,7 @@ impl Book<'_> {
         let receiver = self.to[id];
         if matches!(receiver, Destination::Calculation) {
             if let Port::Column(s) = from {
-                if self
-                    .h
-                    .shared
-                    .references
-                    .values()
-                    .any(|r| r.lost == Some(Loss::Read(id)))
-                {
+                if self.plan.marked_reads.contains(&(s, token.start)) {
                     let word = Word::new(
                         Fact::Event(id),
                         Claim::Read(self.f.bindings[s].label.clone()),

@@ -123,7 +123,7 @@ pub(super) fn offer<'a>(
                                 r.heading,
                                 f,
                                 path,
-                                &branch::Plan::default(),
+                                &branch::Plan::new(file, f, h),
                                 products.pop().unwrap(),
                             );
                             if let Some(mut request) = project::Request::new(file, f, &b) {
