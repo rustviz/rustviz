@@ -10,6 +10,7 @@ pub(super) enum At {
     Enter(Slot),
     Empty(Slot),
     Inspect(Slot),
+    InspectResult(Id),
     Mention(Place, Site),
     Read(Place),
     Load(Place),
@@ -33,6 +34,7 @@ impl At {
             Enter { slot } => Self::Enter(slot),
             Empty { slot } => Self::Empty(slot),
             Inspect { slot, .. } => Self::Inspect(slot),
+            InspectResult { call } => Self::InspectResult(call),
             Mention {
                 source, pattern, ..
             } => Self::Mention(source, pattern),

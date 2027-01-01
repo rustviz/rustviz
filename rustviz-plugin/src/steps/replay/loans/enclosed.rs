@@ -178,6 +178,51 @@ impl Walk<'_, '_> {
                 continue;
             };
             match &e.action {
+                // The returned place is read immediately. There is no
+                // saved operand across a gap and no reservation to activate.
+                InspectResult { call } => {
+                    let Some(S::Assign(pair)) = b[loc.block]
+                        .statements
+                        .get(loc.statement_index)
+                        .map(|s| &s.kind)
+                    else {
+                        return Err(bad(i, "missing tag read"));
+                    };
+                    let Rvalue::Discriminant(place) = pair.1 else {
+                        return Err(bad(i, "wrong tag read"));
+                    };
+                    let local = place.as_local().ok_or(bad(i, "projected enum"))?;
+                    let first = self.points[*call];
+                    let start =
+                        self.path[first.checked_sub(1).ok_or(bad(i, "missing enum result"))?];
+                    if *call + 1 != id
+                        || first > i
+                        || self.outline.named(local).is_some()
+                        || start.statement_index != b[start.block].statements.len()
+                        || !matches!(
+                            &b[start.block].terminator().kind,
+                            T::Call { destination, .. } if *destination == place
+                        )
+                    {
+                        return Err(bad(i, "wrong enum result"));
+                    }
+                    if let Some(indices) = self.interior.get(&local).filter(|v| !v.is_empty()) {
+                        if !self
+                            .lifetimes
+                            .iter()
+                            .any(|p| p.local == local && p.first == first && p.last == i)
+                        {
+                            return Err(bad(i, "missing last use of enum"));
+                        }
+                        self.require(
+                            &mut h.shared,
+                            *call,
+                            Holder::Tested { call: *call },
+                            id,
+                            indices.iter().copied(),
+                        )?;
+                    }
+                }
                 Build { fields, result, .. } if !result.inner_lifetimes().is_empty() => {
                     let at = match program.calls.get(&loc).map(|op| &op.arm) {
                         Some(Arm::List { store, .. }) => *store,

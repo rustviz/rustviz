@@ -753,6 +753,7 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
     }
     let k = match events[receipt].action {
         Complete { call } if call > receipt => call,
+        InspectResult { call } if call + 1 == receipt => call,
         ref a @ Compute { .. } => elements::operand(a)
             .filter(|&k| k + 1 == receipt)
             .context("wrong source of copied element")?,

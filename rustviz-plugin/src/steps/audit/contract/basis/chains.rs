@@ -354,6 +354,7 @@ impl Basis<'_> {
                     result: _,
                 }
                 | Lend { .. }
+                | InspectResult { .. }
                 | EndTemporary { .. }
                 | Save {
                     choice: _,

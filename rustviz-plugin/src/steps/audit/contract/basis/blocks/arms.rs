@@ -81,6 +81,19 @@ impl Scan<'_> {
         let start = points.partition_point(|&p| p <= subject_site.end);
         ensure!(subject.is_none_or(|k| k < start), "late test result");
         let input = source(self.basis.events, subject);
+        if matches!(test.form, Form::Call { .. })
+            && matches!(test.ty, Kind::Value(Ground::Whole(_)))
+        {
+            let call = subject.context("missing result for variant test")?;
+            let read = self.need(At::InspectResult(call))?;
+            ensure!(
+                call + 1 == read
+                    && read + 1 == start
+                    && points[read] == subject_site.end
+                    && self.basis.events[read].row == self.basis.events[call].row,
+                "wrong tag read"
+            );
+        }
         self.boundary(start, None)?;
         let fork = Fork {
             extent: e.site,

@@ -37,11 +37,38 @@ impl Continuations {
             );
             // The next use must precede the first installation after
             // this switch. A mention of an empty name is a use, too.
-            for &[first, entry] in &d.switches {
+            let h = &proof.observed;
+            for (turn, &[first, entry]) in decisions(h).zip(&d.switches) {
                 ensure!(
                     0 < first && first <= entry && entry < d.path.len(),
                     "bad dispatch"
                 );
+                // The switch consumes an integer. For an enum the
+                // previous instruction, in that block, consumed the tag.
+                // A nested constant test can have the same preceding
+                // event. Match the input of this particular test.
+                let test = &h.turns[turn];
+                if let (Some(read), Input::From(source)) = (test.start.checked_sub(1), &test.input)
+                {
+                    let tag = match h.events.get(read).map(|e| &e.action) {
+                        Some(InspectResult { call }) => call == source,
+                        Some(Read {
+                            mode: Mode::Discriminant,
+                            ..
+                        }) => read == *source,
+                        _ => false,
+                    };
+                    if tag {
+                        let [block, statement] = d.path[first - 1];
+                        ensure!(
+                            first >= 2
+                                && statement > 0
+                                && d.path[first - 2] == [block, statement - 1]
+                                && d.points[read] == first - 1,
+                            "tag read at wrong instruction"
+                        );
+                    }
+                }
                 for &local in d.named.values() {
                     let Some(dates) = d.uses.get(&local) else {
                         continue;

@@ -182,6 +182,9 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                 value = flow.value(&f.bindings[source.slot].ty);
                 flow.transfer(&names[source.slot].cells, &value.cells)?;
             }
+            InspectResult { call } => {
+                consumers.insert(*call, (Holder::Tested { call: *call }, id));
+            }
             Inspect { receipt, .. } | DropThrough { receipt, .. } => {
                 last.insert(*receipt, id);
             }

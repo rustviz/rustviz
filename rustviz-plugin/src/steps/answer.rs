@@ -100,6 +100,10 @@ pub enum Holder {
         operand: Id,
         build: Id,
     },
+    /// A returned enum waiting for its tag to be read.
+    Tested {
+        call: Id,
+    },
     /// A subscript result used only by the following scalar copy.
     Element {
         call: Id,

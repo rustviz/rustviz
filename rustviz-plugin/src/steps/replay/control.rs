@@ -112,8 +112,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         };
         let input = if let Some(test) = &switch.matching {
             if let Some(local) = test.tag {
-                // The switch moved its private integer. The
-                // discriminant read leaves the enum itself in place.
+                // The checked tag assignment immediately precedes
+                // SwitchInt. Only the assignment uses the enum.
+                let tag = first.checked_sub(1).ok_or(Error::Choices)?;
                 if let Some(slot) = self.outline.named(local) {
                     let receipt = self.named[slot].ok_or(Error::Ownership)?;
                     let token = token(self.file, test.span, false)?;
@@ -127,6 +128,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             mode: Mode::Discriminant,
                         },
                     );
+                    self.points[id] = tag;
                     Input::From(id)
                 } else {
                     let Input::From(id) = self.scratch[local.index()]
@@ -151,8 +153,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     {
                         return Err(Error::Choices);
                     }
-                    // The call itself completed at the end of its
-                    // argument list. Dispatch waits for all grouping.
+                    let read = self.record(
+                        self.parts[id],
+                        self.events[id].row,
+                        InspectResult { call: id },
+                    );
+                    self.points[read] = tag;
                     Input::From(id)
                 }
             } else {
@@ -745,9 +751,10 @@ impl Witnesses {
                 .values()
                 .any(|held| held.by == d.by && held.issues.contains(&d.issue));
             let by = match d.by {
-                Holder::Storage { .. } | Holder::Element { .. } | Holder::Replaced { .. } => {
-                    return Err(Error::Ownership)
-                }
+                Holder::Storage { .. }
+                | Holder::Tested { .. }
+                | Holder::Element { .. }
+                | Holder::Replaced { .. } => return Err(Error::Ownership),
                 Holder::Parameter { slot } => {
                     if !h
                         .events

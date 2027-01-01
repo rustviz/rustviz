@@ -403,6 +403,10 @@ pub(super) enum Action {
         end: usize,
         dropped: bool,
     },
+    /// The discriminant reads the anonymous result before the switch.
+    InspectResult {
+        call: Id,
+    },
     /// The inspection of a completed reference initializer follows
     /// any inner destructions, even without another written use.
     Inspect {

@@ -41,6 +41,13 @@ the call, just as an initializer has its own inspection. In both
 cases the switch still uses the same tested expression. No extra
 test, branch or statement position is introduced.
 
+Two switches can have the same preceding event. In the older
+lesson `later` in `27/still_checked`, the outer test consumes
+the tag of p. The inner test consumes a constant and adds no
+event. Identify the producer through each test's input before
+requiring adjacency. An event number alone at that cut would
+charge one read to two different instructions.
+
 ## Duration and evidence
 
 An anonymous result owes its interior lifetime positions from
@@ -64,3 +71,24 @@ already says that its variant is tested. A release at that use
 is the ordinary end dot, linked to the tested call and the source
 of the loan. It makes no claim that pop kept the list borrowed
 after its return, or that the compiler knows which variant arrived.
+
+## The owner changes inside one arm
+
+In `check_both_ways` the page check then rejected a fork in the
+column for pages. The old check looked for a change in the column
+or a direct reference whose address became unusable. A whole
+list can also become unusable at another column. A call on book
+makes a new use of pages illegal on that arm, even after pop has
+returned. The line and the painting already use these losses.
+
+Ask about every installation that carries a lifetime. The
+reader's existing installation record takes the first obstacle,
+including any earlier point at which a use would close a gap.
+A loss inside the arm counts as an incident operation on its
+column. To compare access on arrival at a later forced choice,
+consult the receipt reaching that choice. An obstruction of
+an earlier receipt does not invalidate the replacement. This is
+also the rule for names holding an address copied out of a list.
+It uses the dated obstruction independently of the shape of the
+arrow at the other column. The mark for that arrow still has
+to occur and the reader checks its exact height separately.

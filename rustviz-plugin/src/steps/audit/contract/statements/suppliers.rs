@@ -299,7 +299,10 @@ impl Wording<'_> {
                     }
                     f.bindings[slot].label.clone()
                 }
-                Holder::Element { .. } | Holder::Storage { .. } | Holder::Replaced { .. } => {
+                Holder::Tested { .. }
+                | Holder::Element { .. }
+                | Holder::Storage { .. }
+                | Holder::Replaced { .. } => {
                     bail!("no such holder at a break")
                 }
             };

@@ -341,19 +341,16 @@ pub(in crate::steps::audit) fn forks(
                 let inside = |i: &usize| (t.start..t.end).contains(i);
                 let region = t.fork.extent;
                 let during = |span: Site| support::within(t, span);
-                let expires = h.shared.references.values().any(|r| {
-                    r.slot == s
-                        && r.lost.is_some_and(|loss| match loss {
-                            history::Loss::Close(x) => during(f.bindings[x].scope),
-                            history::Loss::Move(i)
-                            | history::Loss::Borrow(i)
-                            | history::Loss::Activation(i)
-                            | history::Loss::Replace(i)
-                            | history::Loss::SharedBorrow(i)
-                            | history::Loss::Read(i)
-                            | history::Loss::Reservation(i)
-                            | history::Loss::Update(i) => inside(&i),
-                        })
+                let expires = h.obstacles(s).any(|(_, loss)| match loss {
+                    history::Loss::Close(x) => during(f.bindings[x].scope),
+                    history::Loss::Move(i)
+                    | history::Loss::Borrow(i)
+                    | history::Loss::Activation(i)
+                    | history::Loss::Replace(i)
+                    | history::Loss::SharedBorrow(i)
+                    | history::Loss::Read(i)
+                    | history::Loss::Reservation(i)
+                    | history::Loss::Update(i) => inside(&i),
                 });
                 let paid = |i: Id| {
                     if c.deliveries.contains_key(&i) {

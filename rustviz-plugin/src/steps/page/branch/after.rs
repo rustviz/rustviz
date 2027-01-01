@@ -14,6 +14,7 @@ enum At {
     Drop(usize),
     Write(usize),
     Return(usize),
+    Tag(usize),
     Element(usize),
     Mention(usize),
     Retire(Slot),
@@ -40,6 +41,12 @@ impl At {
                 site,
                 ..
             } => Self::Element(site.end),
+            InspectResult { call } => {
+                let Call { path, .. } = h.events[call].action else {
+                    unreachable!()
+                };
+                Self::Tag(path.start)
+            }
             Complete { call } => {
                 let Call { path, .. } = h.events[call].action else {
                     unreachable!()

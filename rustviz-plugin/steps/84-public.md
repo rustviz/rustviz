@@ -114,3 +114,13 @@ edits. Four of the six notices share a file with a drawing.
 All edits agreed after the [gap check](84-list-inputs.md).
 Changing the final use on a single line from len to push was
 rejected even when the date in the words was unchanged.
+
+## A method on a borrowed element and an Option used in a test
+
+Adding [first_title](84/first_title.rs) and [the_last_page](84/the_last_page.rs)
+gives 30 files, 228 functions, 222 drawings, 7,931 marks and
+4,403 proposed edits. Both new files draw in full. The edited
+programs agree with the page. Shifting an inspection by one
+instruction to the switch was refused for four cases, including
+a receipt whose last use is later. The independent edit check
+for the tag is in [84-reading-a-tag](84-reading-a-tag.md).

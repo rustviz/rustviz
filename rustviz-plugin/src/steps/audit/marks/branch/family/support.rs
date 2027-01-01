@@ -96,8 +96,13 @@ pub(super) fn incident(m: &Member<'_>, forks: &mut BTreeMap<usize, Fork>) -> Res
                 let Some(mut access) = col.changes[..k].last().and_then(|d| d.after) else {
                     continue;
                 };
-                for r in h.shared.references.values().filter(|r| r.slot == s) {
-                    let Some(loss) = r.lost else { continue };
+                // A lost receipt can have a successor before this
+                // choice. Only the reaching installation can expire.
+                if let Some((_, _, Some((_, loss)))) = h
+                    .installations()
+                    .rev()
+                    .find(|&(id, slot, _)| slot == s && id < t.start)
+                {
                     let when = match loss {
                         Loss::Close(slot) => {
                             let b = h

@@ -35,7 +35,8 @@ fn corresponding(v: &Facts<'_>, e: &history::LoanEnd, w: &Facts<'_>) -> Result<D
                 ..
             },
         ) => left == right,
-        (Complete { call: x }, Complete { call: y }) => {
+        (InspectResult { call: x }, InspectResult { call: y })
+        | (Complete { call: x }, Complete { call: y }) => {
             matches!((&v.events[*x].action,&w.events[*y].action),(Call{path:a,..},Call{path:b,..}) if a==b)
         }
         (Read { source: x, .. }, Read { source: y, .. })

@@ -863,7 +863,14 @@ impl Frame<'_> {
         let owners = self.temporaries.len();
         let input = match (&test.form, test.ty.marked_result()) {
             (Form::Read(place), true) => self.read(*place, Mode::Discriminant)?,
-            (Form::Call { .. }, true) => self.expression(test, Some(test.ungrouped.last))?,
+            (Form::Call { .. }, true) => {
+                let result = self.expression(test, Some(test.ungrouped.last))?;
+                let Input::From(call) = result.input else {
+                    return Err(Error::Choices);
+                };
+                self.emit(test.ungrouped.last, InspectResult { call });
+                result
+            }
             _ => self.eval(test)?,
         }
         .input;
@@ -1374,6 +1381,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
                 | Retire { .. }
                 | Empty { .. }
                 | Lend { .. }
+                | InspectResult { .. }
                 | EndTemporary { .. }
                 | Compute { .. }
                 | Build { .. }

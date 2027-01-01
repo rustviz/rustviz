@@ -224,3 +224,19 @@ states the argument. The changes to shared files are as follows.
 | --- | --- |
 | lowered.rs and lowered/borrowing.rs | Track the result of a checked index operation as the start of a fresh shared address for a method. |
 | audit/tests/list_inputs.rs and rustviz-lib/tests/delivery/short_circuit.rs | Reject a claim of a copy in place of a borrow. Exercise the public result on six functions. |
+
+## A tag read before the branch
+
+| Shared files | Reason |
+| --- | --- |
+| history and answer | Identify an inspection of a returned enum and the loan it can hold. |
+| values and values/enclosed | Consume the anonymous value at the tag read. |
+| replay/control, replay/loans and replay/loans/enclosed | Place a named or anonymous read at the discriminant assignment, verify the destination and use, and find the actual loan end. |
+| page/describe and page/branch/after | Use the existing end dot and locate corresponding reads across visits. |
+| audit/contract, audit/contract/basis/blocks/arms, blocks/order and subjects | Demand the exact call, read and branch in order. |
+| audit/contract/basis/chains, conflicts and positions | Include the lifetime requirement of the returned place. The read of a private result cannot change a name. |
+| audit/contract/loans, references, references/claims/ends and statements/suppliers | Recover the release, date, link and absence of a named holder at an editable cut. |
+| audit/witnesses/holders and holders/lifetimes | Check the source line and both adjacent MIR instructions. |
+| audit/marks/branch/family, family/remaining and family/support | Include losses on all installed values that carry loans. Distinguish release after the tag from release on return. |
+| steps/tested | Require the anonymous inspection between the call and dispatch, keeping the original tests on both destruction orders. |
+| audit/tests/list_inputs and rustviz-lib/tests/delivery/short_circuit | Shift the tag date in an otherwise unchanged proof. Read the public examples and test their proposed edits. |

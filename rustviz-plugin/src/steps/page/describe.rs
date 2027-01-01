@@ -111,6 +111,12 @@ fn last_use(f: &Function, h: &History, end: Id) -> Site {
         Read { source, .. } | Mention { source, .. } | Load { source, .. } => source.token,
         Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => target.token,
         Inspect { slot, .. } => f.bindings[slot].token,
+        InspectResult { call } => {
+            let Call { path, .. } = h.events[call].action else {
+                unreachable!()
+            };
+            path
+        }
         Retire { slot } => last_byte(f.bindings[slot].scope),
         Compute {
             operator: history::Operator::CopyElement,
@@ -161,7 +167,10 @@ impl Book<'_> {
             let mut receipt = match d.by {
                 Holder::Contribution { .. } => unreachable!("missing saved input"),
                 Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
-                Holder::Storage { .. } | Holder::Element { .. } | Holder::Replaced { .. } => {
+                Holder::Storage { .. }
+                | Holder::Tested { .. }
+                | Holder::Element { .. }
+                | Holder::Replaced { .. } => {
                     unreachable!("storage cannot carry a demand")
                 }
                 Holder::Named { receipt, .. } => receipt,
@@ -360,7 +369,10 @@ impl Book<'_> {
                     .values()
                     .any(|v| v.by == d.by && v.issues.contains(&d.issue));
                 let mut label = match d.by {
-                    Holder::Storage { .. } | Holder::Element { .. } | Holder::Replaced { .. } => {
+                    Holder::Storage { .. }
+                    | Holder::Tested { .. }
+                    | Holder::Element { .. }
+                    | Holder::Replaced { .. } => {
                         unreachable!("storage ends are not keepers")
                     }
                     Holder::Parameter { slot: s } => {
@@ -1660,6 +1672,15 @@ impl Book<'_> {
                     .push(Moment::dots(self.h.events[end.after].row, vec![dot]));
                 return;
             }
+            Holder::Tested { call } => (
+                Port::Function(call),
+                Claim::Ends {
+                    reset: false,
+                    access,
+                    owner: label,
+                    still,
+                },
+            ),
             Holder::Element { call } => (
                 Port::Function(call),
                 Claim::AfterCopy {
@@ -1790,7 +1811,7 @@ impl Book<'_> {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }
-            Holder::Element { .. } => {
+            Holder::Element { .. } | Holder::Tested { .. } => {
                 self.body.moments.push(Moment::dots(row, dots));
                 return;
             }
@@ -2221,7 +2242,7 @@ impl Book<'_> {
                     };
                     self.named(s, word, after)
                 }
-                Inspect { .. } | Retire { .. } => continue,
+                Inspect { .. } | InspectResult { .. } | Retire { .. } => continue,
                 Complete { call } => {
                     let (name, path) = &self.body.calls[call];
                     if self.plan.starts.contains(&path.start) {

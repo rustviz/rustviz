@@ -74,3 +74,63 @@ fn an_address_passed_to_a_method_keeps_the_list_borrowed_until_return() {
         "The element has been copied, so this immutable borrow of books ends here.",
     );
 }
+
+#[test]
+fn a_constant_at_the_same_cut_does_not_consume_the_tag_again() {
+    with_compiler("27/still_checked", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        assert!(page.inventory.iter().all(|f| f.drawn));
+        publish(tcx, &file, &records, page).unwrap();
+    });
+}
+
+#[test]
+fn the_tag_uses_the_option_before_the_switch() {
+    for name in [
+        "a_book_on_loan",
+        "the_last_page",
+        "check_both_ways",
+        "look_again",
+    ] {
+        with_compiler("84/the_last_page", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let page = page::render(&file, &records);
+            assert!(page.inventory.iter().all(|f| f.drawn));
+            publish(tcx, &file, &records, page).unwrap();
+            let record = records.iter_mut().find(|r| r.name == name).unwrap();
+            let proof = record
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .values_mut()
+                .next()
+                .unwrap();
+            let h = &proof.observed;
+            let date = &mut proof.loans.instructions;
+            let read = h.turns[0].start - 1;
+            let switch = date.switches[0][0];
+            assert_eq!(date.points[read] + 1, switch);
+            if name == "the_last_page" || name == "check_both_ways" {
+                assert!(
+                    matches!(h.events[read].action, history::Action::InspectResult {call} if call+1==read)
+                );
+                let ends = &h.shared.ends;
+                assert_eq!(h.shared.loans[&ends[0].issue].owner, 1);
+                assert_eq!(h.shared.loans[&ends[1].issue].owner, 0);
+                assert_eq!(ends[0].last().unwrap().after, read - 2);
+                assert_eq!(ends[1].last().unwrap().after, read);
+            }
+            date.points[read] = switch;
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("tag read at wrong instruction"),
+                "{err:#}"
+            );
+        });
+    }
+}

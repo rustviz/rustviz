@@ -218,7 +218,7 @@ impl Loans<'_> {
             }
             let id = match d.by {
                 Holder::Contribution { .. } => bail!("missing saved input"),
-                Holder::Element { .. } => bail!("gap at an element copy"),
+                Holder::Element { .. } | Holder::Tested { .. } => bail!("gap before a private use"),
                 Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
                 Holder::Storage { .. } | Holder::Replaced { .. } => {
                     bail!("no carrier at primary kill")
@@ -685,7 +685,9 @@ impl Loans<'_> {
                                 }
                                 f.bindings[s].label.clone()
                             }
-                            Holder::Element { .. } => bail!("gap at an element copy"),
+                            Holder::Element { .. } | Holder::Tested { .. } => {
+                                bail!("gap before a private use")
+                            }
                             Holder::Lifetime {
                                 slot: s,
                                 receipt,
@@ -1185,6 +1187,25 @@ impl Loans<'_> {
                                 )
                                 .to(Some(source.token))
                                 .to(Some(f.bindings[slot].token)),
+                                None,
+                            )
+                        }
+                        Holder::Tested { call } => {
+                            ensure!(matches!(h.events[l.after].action, Action::InspectResult{call:k} if k==call)
+                                && h.shared.enclosed.get(&call).is_some_and(|p| p.last==l.after && p.issues.contains(&k)),
+                                "wrong end on reading the tag");
+                            (
+                                Sentence::at(
+                                    Fact::Release(id),
+                                    Claim::Ends {
+                                        reset: false,
+                                        access,
+                                        owner: label,
+                                        still,
+                                    },
+                                    last,
+                                )
+                                .to(Some(source.token)),
                                 None,
                             )
                         }

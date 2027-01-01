@@ -1934,7 +1934,7 @@ impl Contract {
                     };
                     col.add(i, row, word, after);
                 }
-                Retire { .. } | Inspect { .. } | Complete { .. } => {}
+                Retire { .. } | Inspect { .. } | InspectResult { .. } | Complete { .. } => {}
                 Read { .. } | Borrow { .. } | Load { .. } => {} // charged to the consumer, if any
             }
         }

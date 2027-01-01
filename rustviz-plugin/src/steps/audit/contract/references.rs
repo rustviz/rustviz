@@ -473,6 +473,10 @@ impl Contract {
             Action::Write { target, .. }
             | Action::Store { target, .. }
             | Action::DropThrough { target, .. } => target.token,
+            Action::InspectResult { call } if call + 1 == k => match h.events[call].action {
+                Action::Call { path, .. } => path,
+                _ => bail!("missing tested call"),
+            },
             Action::Complete { call } => match h.events[call].action {
                 Action::Call { path, .. } if call > k => path,
                 _ => bail!("missing call"),

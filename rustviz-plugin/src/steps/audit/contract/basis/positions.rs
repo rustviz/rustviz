@@ -103,6 +103,16 @@ impl Basis<'_> {
         let mut consumers = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate() {
             match &e.action {
+                InspectResult { call } => {
+                    ensure!(
+                        call + 1 == i
+                            && matches!(self.events[*call].action, Call { .. })
+                            && consumers
+                                .insert(*call, (Holder::Tested { call: *call }, i))
+                                .is_none(),
+                        "unmatched tag read"
+                    );
+                }
                 Lend { value, access, .. } => {
                     let mut invariant = vec![false];
                     for (n, &cell) in shapes[*value].invariant.iter().enumerate() {

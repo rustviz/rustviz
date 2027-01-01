@@ -48,7 +48,7 @@ pub(in crate::steps::audit) fn subjects(
                 _ => bail!("variant test expected"),
             };
             ensure!(
-                i + 1 == t.start
+                i + 2 == t.start
                     && matches!(result, Kind::Value(Ground::Whole(_)))
                     && h.events[i].row == end_row(file, fork.test, path.start)?
                     && fork.test.start <= path.start

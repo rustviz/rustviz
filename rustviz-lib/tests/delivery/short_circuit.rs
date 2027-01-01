@@ -30,6 +30,7 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("82/later_reader", 6),
         lesson!("82/page_numbers", 8),
         lesson!("82/record_score", 8),
+        lesson!("84/the_last_page", 8),
         lesson!("84/first_title", 6),
         lesson!("84/storing_a_slice", 7),
         lesson!("84/written_in_macros", 1),

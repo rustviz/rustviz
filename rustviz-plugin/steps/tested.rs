@@ -15,14 +15,18 @@ fn a_tag_test_has_one_drop_per_visit_at_the_right_side_of_the_join() {
             let call = t["input"]["From"].as_u64().unwrap() as usize;
             assert_eq!(es[call]["op"], "Call");
             assert_eq!(es[call]["row"], 6);
-            assert_eq!(t["start"], call + 1);
+            let read = call + 1;
+            assert_eq!(es[read]["op"], "InspectResult");
+            assert_eq!(es[read]["call"], call);
+            assert_eq!(es[read]["row"], 6);
+            assert_eq!(t["start"], read + 1);
             let end = t["end"].as_u64().unwrap() as usize;
             let at_drop = if matched {
                 end
             } else if arm == 0 {
                 end - 1
             } else {
-                call + 1
+                read + 1
             };
             let e = &es[at_drop];
             assert_eq!(e["op"], "Drop");
@@ -136,7 +140,11 @@ fn a_tag_test_without_drop_glue_only_uses_the_result() {
             assert_eq!(h["turns"][0]["input"]["From"], 0);
             assert_eq!(h["events"][0]["op"], "Call");
             assert_eq!(h["events"][0]["row"], row);
-            assert_eq!(h["events"].as_array().unwrap().len(), 1);
+            assert_eq!(h["events"][1]["op"], "InspectResult");
+            assert_eq!(h["events"][1]["call"], 0);
+            assert_eq!(h["events"][1]["row"], row);
+            assert_eq!(h["turns"][0]["start"], 2);
+            assert_eq!(h["events"].as_array().unwrap().len(), 2);
         }
     }
 }

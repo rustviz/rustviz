@@ -76,7 +76,7 @@ impl Application<'_> {
             }
             (
                 history::End::Use(history::LastUse {
-                    by: Holder::Lifetime { .. } | Holder::Parameter { .. },
+                    by: Holder::Lifetime { .. } | Holder::Parameter { .. } | Holder::Tested { .. },
                     ..
                 }),
                 Claim::Ends {

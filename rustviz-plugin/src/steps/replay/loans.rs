@@ -2076,6 +2076,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                         receipt,
                         ..
                     } => (source.slot, former.or(receipt)),
+                    InspectResult { call } => {
+                        let held = h.shared.enclosed.get(&call)?;
+                        return (held.last == after && held.issues.contains(&issue))
+                            .then_some(LoanEnd::used(issue, after, held.by));
+                    }
                     Inspect { slot, receipt } => (slot, Some(receipt)),
                     Borrow {
                         source, receipt, ..
