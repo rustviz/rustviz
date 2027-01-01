@@ -152,7 +152,7 @@ pub(super) struct Question<'a> {
     spent: Vec<Bytes>,
     invalid: Vec<Conflict>,
     moved_pointer: bool,
-    may_be_empty: bool,
+    pub may_be_empty: bool,
     // A rejected use can impose additional constraints even if
     // checking initialization already fails.
     path: Vec<Bytes>,
@@ -293,8 +293,10 @@ impl<'a> Loans<'a> {
         }
         let origins = self.actual(source, slot, visits.iter().copied(), headers);
         let mut path = origins.path;
-        let may_be_empty =
-            reference && sentence.starts_with(&format!("{name} may have no value yet"));
+        let may_be_empty = sentence.starts_with(&format!("{name} may have no value yet"));
+        if may_be_empty {
+            assert!(visits.len() >= 2 && !read && !exclusive);
+        }
         let moved = sentence.split(". ").any(|s| {
             s.starts_with(&format!("{name} moved on L"))
                 || s.starts_with(&format!("{name} may have moved on L"))
