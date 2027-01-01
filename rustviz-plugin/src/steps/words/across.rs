@@ -25,36 +25,7 @@ impl Extension {
             };
             format!("Using {name} would make the {kind} borrow of {what} on L{from} conflict with the {event} on L{line}")
         } else {
-            format!("Using {name} would keep the {kind} borrow of {what} from L{from} alive during that very use")
-        }
-    }
-}
-
-impl Keeper {
-    fn borrowing(&self, owner: &str) -> String {
-        let place = self.access.target(owner);
-        let who = &self.name;
-        if self.access.kind == BorrowKind::Reserved {
-            return format!("{who} has reserved a mutable borrow of {place}");
-        }
-        let shared = self.access.kind == BorrowKind::Shared;
-        if self.lifetime {
-            let how = if shared { "immutable" } else { "mutable" };
-            let verb = if self.possible {
-                "may still need"
-            } else {
-                "still needs"
-            };
-            return format!("Rust {verb} the {how} borrow of {place} for {who}");
-        }
-        let what = subject(owner, self.access.through);
-        let verb = if self.possible { "may be" } else { "is" };
-        if shared {
-            format!("{what} {verb} borrowed immutably by {who}")
-        } else if self.indirect {
-            format!("{what} {verb} borrowed mutably through {who}")
-        } else {
-            format!("{what} {verb} borrowed mutably by {who}")
+            format!("Using {name} would conflict with the {kind} borrow of {what} on L{from}")
         }
     }
 }
@@ -115,14 +86,14 @@ impl Across {
             facts.push(moved);
         }
         if self.opposite {
-            let who = &self.keepers[0].name;
+            let who = self.restrictions[0].who();
             let mut text = format!("Otherwise, {name} is borrowed immutably by {who}");
             if !hidden && allowed.refuses_assignment() {
                 text.push_str(&format!(", so you can’t assign to {name} either"));
             }
             facts.push(text);
         } else {
-            for k in &self.keepers {
+            for k in &self.restrictions {
                 facts.push(k.borrowing(name));
             }
         }
@@ -155,11 +126,21 @@ impl Across {
             && !allowed.read()
             && (!hidden || !self.obstacles.is_empty())
         {
-            answer.push_str(&format!(", {}", unavailable(name, allowed)));
+            if !self.restrictions.is_empty()
+                && self.moves.is_empty()
+                && !self.empty
+                && self.obstacles.is_empty()
+            {
+                answer.push_str(&format!(", so you can’t use {name} here"));
+            } else {
+                answer.push_str(&format!(", {}", unavailable(name, allowed)));
+            }
         }
         if !self.until.is_empty() {
-            let which = if self.several || self.keepers.len() > 1 {
-                "The last borrow"
+            let which = if self.several {
+                "The last of these borrows"
+            } else if self.restrictions.len() > 1 {
+                "Any such borrow"
             } else {
                 "This borrow"
             };
@@ -169,9 +150,9 @@ impl Across {
         if pointer {
             answer.push(' ');
             answer.push_str(&through_permission(name, allowed));
-        } else if allowed.read() && !self.keepers.is_empty() {
+        } else if allowed.read() && !self.restrictions.is_empty() {
             answer.push(' ');
-            answer.push_str(&while_borrowed(name));
+            answer.push_str(&while_borrowed(name, &self.restrictions));
         }
         answer
     }

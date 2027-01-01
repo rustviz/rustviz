@@ -1,7 +1,7 @@
 //! Joined claims have a finite sequence of witnessed clauses, one
 //! permission and at most one date clause for the last restriction.
 use super::*;
-use crate::steps::words::{Across, Extension, Keeper, Obstruction};
+use crate::steps::words::{Across, Extension, Obstruction};
 
 impl Reader<'_> {
     fn conflict(&mut self, o: &Obstruction, before: Option<&Obstruction>) -> Result<()> {
@@ -39,7 +39,11 @@ impl Reader<'_> {
         self.take("Using ")?;
         self.take(name)?;
         self.take(" would ")?;
-        self.take(if e.conflict.is_none() { "keep" } else { "make" })?;
+        self.take(if e.conflict.is_none() {
+            "conflict with"
+        } else {
+            "make"
+        })?;
         self.take(match e.access.kind {
             BorrowKind::Shared => " the immutable borrow of ",
             BorrowKind::Mutable => " the mutable borrow of ",
@@ -47,7 +51,13 @@ impl Reader<'_> {
         })?;
         self.target(&e.owner, e.access.through)?;
         match &e.conflict {
-            None => self.take(format!(" from L{} alive during that very use", e.from)),
+            None => {
+                ensure!(
+                    e.access.kind == BorrowKind::Mutable && e.access.through && e.owner == name,
+                    "no returning exclusive loan"
+                );
+                self.take(format!(" on L{}", e.from))
+            }
             Some((why, row)) => {
                 self.take(format!(" on L{} conflict with the ", e.from))?;
                 self.take(match why {
@@ -64,44 +74,6 @@ impl Reader<'_> {
                 self.take(format!(" on L{row}"))
             }
         }
-    }
-
-    fn keeper(&mut self, owner: &str, k: &Keeper) -> Result<()> {
-        let through = k.access.through;
-        if k.access.kind == BorrowKind::Reserved {
-            ensure!(!k.possible && !k.lifetime, "uncertain reservation");
-            self.take(&k.name)?;
-            self.take(" has reserved a mutable borrow of ")?;
-            return self.target(owner, through);
-        }
-        if k.lifetime {
-            self.take("Rust ")?;
-            self.take(if k.possible {
-                "may still need"
-            } else {
-                "still needs"
-            })?;
-            self.take(if k.access.kind == BorrowKind::Shared {
-                " the immutable"
-            } else {
-                " the mutable"
-            })?;
-            self.take(" borrow of ")?;
-            self.target(owner, through)?;
-            self.take(" for ")?;
-        } else {
-            self.subject(owner, through)?;
-            self.take(if k.possible { " may be" } else { " is" })?;
-            self.take(" borrowed ")?;
-            self.take(if k.access.kind == BorrowKind::Shared {
-                "immutably by "
-            } else if k.indirect {
-                "mutably through "
-            } else {
-                "mutably by "
-            })?;
-        }
-        self.take(&k.name)
     }
 
     pub(super) fn across(&mut self, a: &Across, allowed: Permissions, hidden: bool) -> Result<()> {
@@ -137,7 +109,10 @@ impl Reader<'_> {
         }
         if a.opposite {
             ensure!(
-                a.keepers.len() == 1 && !a.moves.is_empty() && allowed.refuses_assignment(),
+                a.restrictions.len() == 1
+                    && a.restrictions[0].holders.len() == 1
+                    && !a.moves.is_empty()
+                    && allowed.refuses_assignment(),
                 "not complementary"
             );
             if !hidden {
@@ -145,14 +120,14 @@ impl Reader<'_> {
             }
             next(self)?;
             self.take(format!("Otherwise, {x} is borrowed immutably by "))?;
-            self.take(&a.keepers[0].name)?;
+            self.take(&a.restrictions[0].holders[0].name)?;
             if !hidden {
                 self.take(format!(", so you can’t assign to {x} either"))?;
             }
         } else {
-            for k in &a.keepers {
+            for r in &a.restrictions {
                 next(self)?;
-                self.keeper(x, k)?;
+                self.restriction(x, r)?;
             }
         }
         let mut run = 0;
@@ -192,13 +167,21 @@ impl Reader<'_> {
             && (lost || allowed.through().is_none())
         {
             self.take(format!(", so you can’t use {x}"))?;
-            if self.offer(" until you assign it a new value", allowed)? {
-                ensure!(lost, "a restriction alone does not require a new value");
+            if lost {
+                self.offer(" until you assign it a new value", allowed)?;
+            } else {
+                ensure!(
+                    !a.restrictions.is_empty() && !allowed.offers_assignment(),
+                    "no present restriction"
+                );
+                self.take(" here")?;
             }
         }
-        if !a.keepers.is_empty() {
-            self.take(if a.several || a.keepers.len() > 1 {
-                ". The last borrow"
+        if !a.restrictions.is_empty() {
+            self.take(if a.several {
+                ". The last of these borrows"
+            } else if a.restrictions.len() > 1 {
+                ". Any such borrow"
             } else {
                 ". This borrow"
             })?;
@@ -213,18 +196,18 @@ impl Reader<'_> {
                     self.take(format!(". You can read or write through {x}"))?;
                 } else {
                     let exclusive = a
-                        .keepers
+                        .restrictions
                         .iter()
                         .find(|k| k.access.kind == BorrowKind::Mutable);
                     ensure!(
-                        exclusive.is_some() != t.read && !a.keepers.is_empty(),
+                        exclusive.is_some() != t.read && !a.restrictions.is_empty(),
                         "missing through restriction"
                     );
                     self.through_permission(x, exclusive.is_some(), allowed)?;
                 }
             }
-        } else if allowed.read() && !a.keepers.is_empty() {
-            self.permission(x, &Restriction::default(), allowed)?;
+        } else if allowed.read() && !a.restrictions.is_empty() {
+            self.permission(x, &a.restrictions, allowed)?;
         }
         Ok(())
     }

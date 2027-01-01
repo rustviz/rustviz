@@ -6,8 +6,8 @@ pub(super) mod loss;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Line, Pointee, ReadFor, Readers,
-    Referent, Remaining, Restriction, To, WriteFrom,
+    temporary, BorrowKind, Change, Claim, EndCause, Exit, Hidden, Keeper, KeptBy, Line, Need,
+    Pointee, ReadFor, Readers, Referent, Remaining, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
@@ -216,103 +216,94 @@ impl Book<'_> {
                 hidden,
             }
         } else if !answer.demands.is_empty() {
-            let mut holders = Vec::new();
-            let mut restriction = Restriction::default();
-            let mut calls = std::collections::BTreeSet::new();
-            let mut named = std::collections::BTreeSet::new();
+            // A reservation belongs to the call. A need for one
+            // name's lifetime says nothing about a neighbouring
+            // operand, even at a break in the very same call.
+            let mut claims = BTreeMap::<history::Access, BTreeMap<KeptBy, Keeper>>::new();
             for d in &answer.demands {
                 let Borrow { access, .. } = h.events[d.issue].action else {
                     unreachable!()
                 };
-                restriction.through = access.through;
-                let mut label = match d.by {
+                let call_name = |links: &mut Vec<Site>, operand, call, need| {
+                    let (name, path) = &body.calls[&call];
+                    links.extend([argument(h, operand), *path]);
+                    Keeper {
+                        by: KeptBy::Call(path.start),
+                        name: name.clone(),
+                        need,
+                    }
+                };
+                let named = |s: Slot, need| Keeper {
+                    by: KeptBy::Name(s),
+                    name: f.bindings[s].label.clone(),
+                    need,
+                };
+                let holder = match d.by {
                     Holder::Storage { .. } | Holder::Replaced { .. } => {
-                        unreachable!("storage ends are not keepers")
+                        unreachable!("end is not a keeper")
                     }
                     Holder::Parameter { slot: s } => {
-                        restriction.lifetime = true;
                         links.extend([argument(h, d.issue), f.bindings[s].token]);
-                        if !named.insert(s) {
-                            continue;
-                        }
-                        f.bindings[s].label.clone()
+                        named(s, Need::Input)
                     }
                     Holder::Lifetime {
                         slot: s,
-                        argument: input,
+                        argument: None,
                         ..
                     } => {
-                        restriction.lifetime = true;
+                        links.extend([argument(h, d.issue), f.bindings[s].token]);
+                        named(s, Need::Lifetime)
+                    }
+                    Holder::Lifetime {
+                        argument: Some((operand, call)),
+                        ..
+                    } => {
                         links.push(argument(h, d.issue));
-                        if let Some((operand, call)) = input {
-                            let (name, path) = &body.calls[&call];
-                            links.extend([argument(h, operand), *path]);
-                            if !calls.insert(call) {
-                                continue;
-                            }
-                            name.clone()
-                        } else {
-                            links.push(f.bindings[s].token);
-                            if !named.insert(s) {
-                                continue;
-                            }
-                            f.bindings[s].label.clone()
-                        }
+                        call_name(&mut links, operand, call, Need::Lifetime)
                     }
                     Holder::Named { slot: s, receipt } => {
                         let gap = &h.gaps[gap_id];
-                        let current = gap.active.binary_search(&s).expect("named keeper in scope");
-                        restriction.lifetime |= matches!(gap.slots[current].state, State::Moved(_));
-                        if access.kind == BorrowKind::Mutable
+                        let current = gap.active.binary_search(&s).expect("keeper in scope");
+                        let need = if matches!(gap.slots[current].state, State::Moved(_)) {
+                            Need::Lifetime
+                        } else if access.kind == BorrowKind::Mutable
                             && (!f.bindings[s].ty.is_mutable_reference()
                                 || h.shared.references[&receipt].origin != Origin::Issue(d.issue))
                         {
-                            restriction.indirect = true;
-                        }
+                            Need::Derived
+                        } else {
+                            Need::Address
+                        };
                         links.push(f.bindings[s].token);
-                        named.insert(s);
-                        f.bindings[s].label.clone()
+                        named(s, need)
                     }
                     Holder::Argument { operand, call } => {
-                        if access.kind == BorrowKind::Mutable
+                        let need = if access.kind == BorrowKind::Mutable
                             && (operand != d.issue || h.shared.weakens(operand))
                         {
-                            restriction.indirect = true
-                        }
-                        let (name, site) = &body.calls[&call];
-                        links.extend([argument(h, operand), *site]);
-                        if !calls.insert(call) {
-                            continue;
-                        }
-                        name.clone()
+                            Need::Derived
+                        } else {
+                            Need::Address
+                        };
+                        call_name(&mut links, operand, call, need)
                     }
                 };
-                if let Holder::Parameter { slot: s }
-                | Holder::Named { slot: s, .. }
-                | Holder::Lifetime {
-                    slot: s,
-                    argument: None,
-                    ..
-                } = d.by
-                {
-                    if answer
-                        .demands
-                        .iter()
-                        .any(|x| x.issue == d.issue && x.by == Holder::Parameter { slot: s })
-                    {
-                        label = format!("the lifetime of {label}");
-                    }
-                }
-                if access.kind == BorrowKind::Shared {
-                    holders.push(label);
+                let by = holder.by;
+                let keepers = claims.entry(access).or_default();
+                if let Some(k) = keepers.get_mut(&by) {
+                    k.need = k.need.max(holder.need);
                 } else {
-                    restriction
-                        .mutable
-                        .get_or_insert_with(|| (Vec::new(), access.kind))
-                        .0
-                        .push(label);
+                    keepers.insert(by, holder);
                 }
             }
+            let restrictions = claims
+                .into_iter()
+                .map(|(access, names)| Restriction {
+                    access,
+                    holders: names.into_values().collect(),
+                    possible: false,
+                })
+                .collect();
             // A date on a line concerns the borrowed object. A
             // pointer can leave scope before that object's final use.
             let last = answer
@@ -336,9 +327,8 @@ impl Book<'_> {
             links.push(site);
             self.suppliers(&answer.demands, &mut links);
             Line::Borrowed {
-                restriction,
+                restrictions,
                 owner: name,
-                holders,
                 several: answer
                     .demands
                     .iter()

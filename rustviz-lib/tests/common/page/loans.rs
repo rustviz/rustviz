@@ -299,17 +299,15 @@ impl<'a> Loans<'a> {
         };
         let active_mut = sentence.contains(" borrowed mutably by ")
             || sentence.contains(" borrowed mutably through ")
-            || sentence.contains("Rust still needs the mutable borrow of ")
-            || sentence.contains("Rust may still need the mutable borrow of ");
+            || sentence.contains(" borrowed mutably for ");
         let active_shared = sentence.contains(" borrowed immutably by ")
-            || sentence.contains("Rust still needs the immutable borrow of ")
-            || sentence.contains("Rust may still need the immutable borrow of ");
+            || sentence.contains(" borrowed immutably for ");
         let reserved = sentence.contains(" has reserved a mutable borrow of ");
         let mut active = Vec::new();
         if active_shared || reserved || active_mut {
             assert!(details.pieces.len() >= 2);
             let conditional = sentence.contains(" may be borrowed ")
-                || sentence.contains("Rust may still need ")
+                || sentence.contains(" may still be borrowed ")
                 || sentence.contains(". Otherwise, ");
             if conditional {
                 assert!(visits.len() >= 2);
@@ -379,13 +377,13 @@ impl<'a> Loans<'a> {
             assert!(
                 sentence.contains(&format!("{place} on L{}", site[0]))
                     || sentence.contains(&format!("what {place} points to on L{}", site[0]))
-                    || sentence.contains(&format!("what {place} points to from L{}", site[0]))
             );
             path = self.predecessors(source, slot);
             let issued = source.bytes(*site);
             assert!(path.contains(&issued), "unrelated issue: {sentence}");
-            if sentence.contains(" alive during that very use") {
+            if sentence.contains(&format!("Using {name} would conflict with the ")) {
                 assert!(mutable && *owner == token);
+                assert!(sentence.contains(&format!("Using {name} would conflict with the mutable borrow of what {name} points to on L{}",site[0])));
                 self_conflict = Some(issued);
             } else {
                 let c = invalid.entry(*owner).or_default();

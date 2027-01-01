@@ -4,7 +4,7 @@
 //! that refusal independently of the contents of a particular slot.
 use super::*;
 use crate::steps::words::{
-    Across, BorrowKind, Borrowing, Change, Keeper, Obstruction, Restriction,
+    Across, Borrowing, Change, Keeper, KeptBy, Need, Obstruction, Restriction,
 };
 
 // A read can be the first conflict for p on just one visit and
@@ -46,9 +46,7 @@ impl Addresses {
 
 #[derive(Default)]
 struct Open {
-    // The same holder can keep more than one issue. Its name
-    // occurs just once for each kind of restriction.
-    names: Vec<(Keeper, Ways)>,
+    names: BTreeMap<(Borrowing, KeptBy, bool), (Ways, Keeper)>,
     several: bool,
     dates: BTreeSet<usize>,
     sites: BTreeMap<usize, Site>,
@@ -56,50 +54,40 @@ struct Open {
 }
 
 impl Open {
-    fn add(
-        &mut self,
-        bit: Ways,
-        limit: &Restriction,
-        shared: &[String],
-        several: bool,
-        until: &[usize],
-    ) {
+    fn add(&mut self, bit: Ways, restrictions: &[Restriction], several: bool, until: &[usize]) {
         self.several |= several;
         self.count += 1;
         self.dates.extend(until);
-        let mut add = |labels: &[String], kind| {
-            let access = Borrowing {
-                kind,
-                through: limit.through,
-            };
-            for label in labels {
-                let indirect = kind == BorrowKind::Mutable && limit.indirect;
-                if let Some((k, support)) = self
+        for r in restrictions {
+            for k in &r.holders {
+                let claim = self
                     .names
-                    .iter_mut()
-                    .find(|(k, _)| k.name == *label && k.access == access)
-                {
-                    *support |= bit;
-                    k.lifetime |= limit.lifetime;
-                    k.indirect |= indirect;
-                } else {
-                    self.names.push((
-                        Keeper {
-                            name: label.clone(),
-                            access,
-                            indirect,
-                            lifetime: limit.lifetime,
-                            possible: false,
-                        },
-                        bit,
-                    ));
-                }
+                    .entry((r.access, k.by, k.need == Need::Input))
+                    .or_insert_with(|| (0, k.clone()));
+                claim.0 |= bit;
+                claim.1.need = claim.1.need.max(k.need);
             }
-        };
-        add(shared, BorrowKind::Shared);
-        if let Some((names, kind)) = &limit.mutable {
-            add(names, *kind);
         }
+    }
+
+    // Only identical sets can justify "and". Two possible
+    // keepers may even belong to mutually exclusive arms.
+    fn clauses(&self, ways: Ways) -> Vec<Restriction> {
+        let mut positions = BTreeMap::new();
+        let mut clauses = Vec::<Restriction>::new();
+        for (&(access, ..), &(support, ref keeper)) in &self.names {
+            let i = *positions.entry((access, support)).or_insert_with(|| {
+                let n = clauses.len();
+                clauses.push(Restriction {
+                    access,
+                    holders: vec![],
+                    possible: support != ways,
+                });
+                n
+            });
+            clauses[i].holders.push(keeper.clone());
+        }
+        clauses
     }
 }
 
@@ -265,44 +253,24 @@ impl Accesses {
                         .expect("owner, issue and conflict"),
                 }),
                 Line::Borrowed {
-                    restriction,
-                    holders,
+                    restrictions,
                     several,
                     until,
                     ..
                 } => {
-                    open.add(bit, restriction, holders, *several, until);
+                    open.add(bit, restrictions, *several, until);
                     for d in &a.demands {
                         let Action::Borrow { source, .. } = h.events[d.issue].action else {
                             unreachable!()
                         };
                         open.sites.insert(source.token.start, source.token);
                     }
-                    // One uniform premise can simply acquire more dates.
-                    let mut other = reason.clone();
-                    if let (
-                        Claim::AtBreak(
-                            Line::Borrowed {
-                                restriction: r,
-                                until: dates,
-                                ..
-                            },
-                            _,
-                        ),
-                        Line::Borrowed {
-                            restriction: o,
-                            until: end,
-                            ..
-                        },
-                    ) = (&mut word.claim, &mut other)
-                    {
-                        r.lifetime |= o.lifetime;
-                        o.lifetime = r.lifetime;
-                        end.clone_from(dates);
-                        same &= Claim::AtBreak(other, rights) == word.claim;
-                    } else {
-                        same = false
+                    // A uniform reason needs only the distinct dates.
+                    let mut base = word.claim.clone();
+                    if let Claim::AtBreak(Line::Borrowed { until: dates, .. }, _) = &mut base {
+                        dates.clone_from(until);
                     }
+                    same &= base == i.word.claim;
                 }
                 _ => same &= i.word.claim == word.claim,
             }
@@ -363,12 +331,9 @@ impl Accesses {
                 }
                 joint.obstacles = self.reasons(ways, losses);
             }
+            joint.restrictions = open.clauses(ways);
             joint.until = open.dates.into_iter().collect();
             joint.several = open.several;
-            for (mut keeper, w) in open.names {
-                keeper.possible = w != ways;
-                joint.keepers.push(keeper);
-            }
             for &site in open.sites.values() {
                 word = word.also(site);
             }
@@ -393,14 +358,8 @@ impl Accesses {
                 && !joint.moves.is_empty()
                 && open.count == 1
                 && !joint.several
-                && matches!(
-                    joint.keepers.as_slice(),
-                    [Keeper {
-                        access: history::Access::SHARED,
-                        lifetime: false,
-                        ..
-                    }]
-                );
+                && matches!(joint.restrictions.as_slice(), [r] if r.access.direct_shared()
+                    && matches!(r.holders.as_slice(),[k] if k.need<Need::Lifetime));
             word.claim = joined(Join::Across(Box::new(joint)));
         } else if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut word.claim {
             *until = open.dates.into_iter().collect();

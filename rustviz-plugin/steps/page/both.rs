@@ -431,7 +431,7 @@ fn a_mention_after_a_move_can_still_keep_the_loan_live() {
     let page = draw("70/mentioned_pointer");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     let after = marks(&d, "line").find(|&m| at(m, "13", "n")).unwrap();
-    assert_eq!(after.attribute("data-tooltip-text"),Some("Rust still needs the mutable borrow of n for p, so you can’t use n here. This borrow ends on L14 or L15."));
+    assert_eq!(after.attribute("data-tooltip-text"),Some("n is still borrowed mutably for p, so you can’t use n here. This borrow ends on L14 or L15."));
 }
 
 #[test]

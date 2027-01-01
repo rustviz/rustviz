@@ -1859,6 +1859,11 @@ fn moves_and_omissions_reach_the_library() {
             (3, 0, 0),
         ),
         (
+            "separate_needs",
+            include_str!("../../rustviz-plugin/steps/68/separate_needs.rs"),
+            (6, 0, 0),
+        ),
+        (
             "repeated_borrow",
             include_str!("../../rustviz-plugin/steps/68/repeated_borrow.rs"),
             (5, 0, 0),

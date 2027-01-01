@@ -443,12 +443,14 @@ fn a_possible_loan_has_one_actual_date() {
                 Line::Joined(
                     Join::Across(Box::new(crate::steps::words::Across {
                         name: "a".into(),
-                        keepers: vec![crate::steps::words::Keeper {
-                            name: "r".into(),
+                        restrictions: vec![crate::steps::words::Restriction {
                             access: history::Access::SHARED,
                             possible: true,
-                            indirect: false,
-                            lifetime: false,
+                            holders: vec![crate::steps::words::Keeper {
+                                by: crate::steps::words::KeptBy::Name(3),
+                                name: "r".into(),
+                                need: crate::steps::words::Need::Address,
+                            }],
                         }],
                         until: vec![until],
                         ..Default::default()
@@ -1009,6 +1011,112 @@ fn an_owners_support_does_not_authorize_a_return_on_every_visit() {
                 publish(tcx, &file, &records, p).is_err(),
                 "{kind} {label} on {line}"
             );
+        }
+    });
+}
+
+#[test]
+fn a_reservation_and_a_named_reader_have_separate_reasons() {
+    refuse_phrases(
+        "68/caller_lifetime",
+        &[
+            ("for the lifetime of p.", "for p."),
+            ("for the lifetime of p and r", "for the lifetime of r and p"),
+        ],
+    );
+    refuse_phrases(
+        "68/separate_needs",
+        &[
+            (
+                "a may still be borrowed immutably for p and q",
+                "a may still be borrowed immutably by p and q",
+            ),
+            ("push has reserved", "push may have reserved"),
+            ("Until push begins", "Until q ends"),
+            (
+                "Any such borrow ends on L17",
+                "The last of these borrows ends on L17",
+            ),
+            (
+                "The last of these borrows ends on L23",
+                "This borrow ends on L23",
+            ),
+        ],
+    );
+    refuse_phrases(
+        "68/changed_base",
+        &[
+            (
+                "a is still borrowed mutably through p and q",
+                "a is still borrowed mutably for p and q",
+            ),
+            (
+                "b may still be borrowed mutably for p and q",
+                "b may still be borrowed mutably through p and q",
+            ),
+            (
+                "b may still be borrowed mutably for p and q",
+                "b is still borrowed mutably for p and q",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn conjunction_uses_the_witnesses_of_each_name() {
+    use crate::steps::words::{Across, Join, Keeper, KeptBy, Line, Need, Restriction};
+    with_compiler("68/separate_needs", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (name, line, joined, several) in [
+            ("one", 4, true, false),
+            ("both_arms", 17, false, false),
+            ("varying", 23, false, true),
+        ] {
+            let record = records.iter().find(|r| r.name == name).unwrap();
+            let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+            let slot = |name: &str| m.f.bindings.iter().position(|v| v.label == name).unwrap();
+            let facts = premises(&m, slot("a"), line);
+            let Claim::AtBreak(_, rights) = *facts[0] else {
+                panic!()
+            };
+            let keeper = |name: &str| Keeper {
+                by: KeptBy::Name(slot(name)),
+                name: name.into(),
+                need: Need::Address,
+            };
+            let part = |holders| Restriction {
+                access: history::Access::SHARED,
+                possible: true,
+                holders,
+            };
+            for together in [true, false] {
+                let (p, q) = (keeper("p"), keeper("q"));
+                let clauses = if together {
+                    vec![part(vec![p, q])]
+                } else {
+                    vec![part(vec![p]), part(vec![q])]
+                };
+                let say = Claim::AtBreak(
+                    Line::Joined(
+                        Join::Across(Box::new(Across {
+                            name: "a".into(),
+                            restrictions: clauses,
+                            until: vec![line],
+                            several,
+                            ..Default::default()
+                        })),
+                        None,
+                    ),
+                    rights,
+                );
+                speech::check(&say, &say.say()).unwrap();
+                assert_eq!(
+                    conclusion(&m.f.bindings[slot("a")], &say, &facts).is_ok(),
+                    joined == together,
+                    "{name} {together}"
+                );
+            }
         }
     });
 }

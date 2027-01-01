@@ -6,7 +6,7 @@ pub(in crate::steps::audit) use conflicts::extension;
 mod order;
 use super::*;
 use crate::steps::words::{
-    Alternative, BorrowedPlace, EndCause, Line, NextValue, Readers, Remaining,
+    Alternative, BorrowedPlace, EndCause, Keeper, KeptBy, Line, Need, NextValue, Readers, Remaining,
 };
 pub(in crate::steps::audit) use order::corresponding;
 
@@ -453,10 +453,9 @@ impl Loans<'_> {
                         hidden,
                     }
                 } else if !answer.demands.is_empty() {
-                    let mut holders = vec![];
-                    let mut restriction = Restriction::default();
+                    let mut claims = Vec::new();
                     let mut named = BTreeSet::new();
-                    let mut waiting = BTreeSet::new();
+                    let mut through = None;
                     let mut dates = BTreeMap::new();
                     let mut exclusive = None;
                     for d in &answer.demands {
@@ -474,10 +473,10 @@ impl Loans<'_> {
                         let Action::Borrow { access, .. } = h.events[d.issue].action else {
                             bail!("not a loan")
                         };
-                        if !holders.is_empty() || restriction.mutable.is_some() {
-                            ensure!(access.through == restriction.through, "mixed targets");
-                        }
-                        restriction.through = access.through;
+                        ensure!(
+                            *through.get_or_insert(access.through) == access.through,
+                            "mixed targets"
+                        );
                         if access.kind != BorrowKind::Shared {
                             ensure!(
                                 *exclusive.get_or_insert(d.issue) == d.issue,
@@ -485,7 +484,7 @@ impl Loans<'_> {
                             );
                             blocked = access.kind == BorrowKind::Mutable;
                         }
-                        let mut label = match d.by {
+                        let (by, need, name) = match d.by {
                             Holder::Storage { .. } | Holder::Replaced { .. } => {
                                 bail!("end cannot keep a loan alive")
                             }
@@ -499,19 +498,14 @@ impl Loans<'_> {
                                 let Action::Borrow { source, .. } = h.events[d.issue].action else {
                                     bail!("missing universal issue")
                                 };
-                                restriction.lifetime = true;
                                 links.extend([source.token, f.bindings[s].token]);
-                                if !named.insert(s) {
-                                    continue;
-                                }
-                                f.bindings[s].label.clone()
+                                (KeptBy::Name(s), Need::Input, f.bindings[s].label.clone())
                             }
                             Holder::Lifetime {
                                 slot: s,
                                 receipt,
                                 argument,
                             } => {
-                                restriction.lifetime = true;
                                 let Action::Borrow { source, .. } = h.events[d.issue].action else {
                                     bail!("missing issue")
                                 };
@@ -534,12 +528,13 @@ impl Loans<'_> {
                                         source.slot == s && arg < gap.cut && gap.cut < call,
                                         "unavailable argument"
                                     );
-                                    let (name, path) = &c.calls[&call];
-                                    links.extend([source.token, *path]);
-                                    if !waiting.insert(call) {
-                                        continue;
-                                    }
-                                    name.clone()
+                                    let path = c.calls[&call].1;
+                                    links.extend([source.token, path]);
+                                    (
+                                        KeptBy::Call(path.start),
+                                        Need::Lifetime,
+                                        c.calls[&call].0.clone(),
+                                    )
                                 } else {
                                     let j = gap
                                         .active
@@ -555,10 +550,7 @@ impl Loans<'_> {
                                     };
                                     ensure!(receipt == actual, "wrong lifetime receipt");
                                     links.push(f.bindings[s].token);
-                                    if !named.insert(s) {
-                                        continue;
-                                    }
-                                    f.bindings[s].label.clone()
+                                    (KeptBy::Name(s), Need::Lifetime, f.bindings[s].label.clone())
                                 }
                             }
                             Holder::Named { slot: s, receipt } => {
@@ -570,8 +562,7 @@ impl Loans<'_> {
                                 let Origin::Issue(head) = r.origin else {
                                     bail!("missing loan on holder")
                                 };
-                                restriction.lifetime |=
-                                    matches!(gap.slots[index].state, State::Moved(_));
+                                let moved = matches!(gap.slots[index].state, State::Moved(_));
                                 let supplied = match gap.slots[index].state {
                                     State::Full(k) => k == receipt,
                                     State::Empty => false,
@@ -584,14 +575,18 @@ impl Loans<'_> {
                                     "wrong holder at gap"
                                 );
                                 let v = &f.bindings[s];
-                                if access.kind == BorrowKind::Mutable
+                                let need = if moved {
+                                    Need::Lifetime
+                                } else if access.kind == BorrowKind::Mutable
                                     && (head != d.issue || !matches!(v.ty, Kind::Mutable(_)))
                                 {
-                                    restriction.indirect = true;
-                                }
+                                    Need::Derived
+                                } else {
+                                    Need::Address
+                                };
                                 links.push(v.token);
                                 ensure!(named.insert(s), "duplicate actual holder");
-                                v.label.clone()
+                                (KeptBy::Name(s), need, v.label.clone())
                             }
                             Holder::Argument { operand, call } => {
                                 ensure!(
@@ -606,48 +601,41 @@ impl Loans<'_> {
                                         })
                                         .context("unrelated argument")?,
                                 );
-                                if access.kind == BorrowKind::Mutable
-                                    && (operand != d.issue
-                                        || h.shared.forwarded.get(&operand).is_some_and(|steps| {
-                                            steps.iter().any(|t| t.kind == BorrowKind::Shared)
-                                        }))
-                                {
-                                    restriction.indirect = true;
-                                }
-                                let (name, path) = &c.calls[&call];
-                                links.push(*path);
-                                if !waiting.insert(call) {
-                                    continue;
-                                }
-                                name.clone()
+                                let through = operand != d.issue
+                                    || h.shared.forwarded.get(&operand).is_some_and(|steps| {
+                                        steps.iter().any(|t| t.kind == BorrowKind::Shared)
+                                    });
+                                let need = if access.kind == BorrowKind::Mutable && through {
+                                    Need::Derived
+                                } else {
+                                    Need::Address
+                                };
+                                let site = c.calls[&call].1;
+                                links.push(site);
+                                (KeptBy::Call(site.start), need, c.calls[&call].0.clone())
                             }
                         };
-                        let current = match d.by {
-                            Holder::Named { slot, .. }
-                            | Holder::Lifetime {
-                                slot,
-                                argument: None,
-                                ..
-                            }
-                            | Holder::Parameter { slot } => Some(slot),
-                            _ => None,
-                        };
-                        if let Some(s) = current {
-                            if answer.demands.iter().any(|x| {
-                                x.issue == d.issue
-                                    && matches!(x.by,Holder::Parameter{slot} if slot==s)
-                            }) {
-                                label = format!("the lifetime of {}", f.bindings[s].label);
-                            }
+                        claims.push((access, Keeper { by, name, need }));
+                    }
+                    claims.sort_by_key(|(access, k)| (*access, k.by));
+                    let mut restrictions = vec![];
+                    for group in claims.chunk_by(|a, b| a.0 == b.0) {
+                        let access = group[0].0;
+                        ensure!(
+                            !blocked || access.kind == BorrowKind::Mutable,
+                            "incompatible loans"
+                        );
+                        let mut holders = vec![];
+                        for uses in group.chunk_by(|a, b| a.1.by == b.1.by) {
+                            let mut k = uses[0].1.clone();
+                            k.need = uses.iter().map(|u| u.1.need).max().unwrap();
+                            holders.push(k);
                         }
-                        if access.kind == BorrowKind::Shared {
-                            holders.push(label);
-                        } else {
-                            let (names, kind) =
-                                restriction.mutable.get_or_insert((vec![], access.kind));
-                            ensure!(*kind == access.kind, "inconsistent mutable access");
-                            names.push(label);
-                        }
+                        restrictions.push(Restriction {
+                            access,
+                            holders,
+                            possible: false,
+                        });
                     }
                     // Each issue has to agree on its own, even where
                     // the sentence gives only the last of several ends.
@@ -674,11 +662,9 @@ impl Loans<'_> {
                         None => self.last_token(last.0)?,
                     });
                     self.suppliers(&answer.demands, &mut links)?;
-                    ensure!(!blocked || holders.is_empty(), "incompatible loans");
                     Line::Borrowed {
-                        restriction,
+                        restrictions,
                         owner: name,
-                        holders,
                         several: due.len() > 1,
                         until: vec![date],
                         hidden,

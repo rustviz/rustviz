@@ -362,16 +362,40 @@ impl Borrowing {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+/// Declaration or written call, even if a second call has
+/// exactly the same spelling. These keys agree across visits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum KeptBy {
+    Name(usize),
+    Call(usize),
+}
+
+/// Increasingly general descriptions. A lifetime requirement
+/// need not be accompanied by the corresponding address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum Need {
+    Address,
+    Derived,
+    Lifetime,
+    /// The lifetime on entry. This can subsume a need on
+    /// the current value of this very parameter.
+    Input,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Keeper {
+    pub by: KeptBy,
+    pub name: String,
+    pub need: Need,
+}
+
+/// All the keepers here require this mode on the same visits.
+/// A separate reservation can coexist with immutable borrows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Restriction {
-    pub through: bool,
-    /// One reservation can coexist with several immutable borrows.
-    pub mutable: Option<(Vec<String>, BorrowKind)>,
-    /// At least one holder keeps an ancestor alive, or has only
-    /// the shared reference produced by a weakening.
-    pub indirect: bool,
-    /// A lifetime can be needed after a pointer has been moved.
-    pub lifetime: bool,
+    pub access: Borrowing,
+    pub holders: Vec<Keeper>,
+    pub possible: bool,
 }
 
 /// Only a construction with checked contents can claim a particular
@@ -514,9 +538,8 @@ pub enum Line {
     Reference(String, Referent),
     MutableReference(String, Referent),
     Borrowed {
-        restriction: Restriction,
         owner: String,
-        holders: Vec<String>,
+        restrictions: Vec<Restriction>,
         several: bool,
         until: Vec<usize>,
         hidden: Option<(String, String)>,
@@ -552,17 +575,6 @@ pub struct Obstruction {
     pub possible: bool,
 }
 
-/// One keeper under one kind of restriction. Several keepers may
-/// rely on the same loan. A lifetime alone need not carry an address.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Keeper {
-    pub name: String,
-    pub access: Borrowing,
-    pub indirect: bool,
-    pub lifetime: bool,
-    pub possible: bool,
-}
-
 /// A use would extend a loan. It could even conflict with the
 /// extension itself. Neither assertion describes a loss already paid.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -577,7 +589,7 @@ pub struct Extension {
 pub struct Across {
     pub name: String,
     pub targets: Vec<Referent>,
-    pub keepers: Vec<Keeper>,
+    pub restrictions: Vec<Restriction>,
     pub until: Vec<usize>,
     pub several: bool,
     pub moves: Vec<usize>,
@@ -972,8 +984,81 @@ impl Change {
     }
 }
 
-fn while_borrowed(owner: &str) -> String {
-    format!("While it’s borrowed, you can only read {owner} or borrow it immutably.")
+impl Restriction {
+    fn who(&self) -> String {
+        conjunction(
+            &self
+                .holders
+                .iter()
+                .map(|k| {
+                    if k.need == Need::Input {
+                        format!("the lifetime of {}", k.name)
+                    } else {
+                        k.name.clone()
+                    }
+                })
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    fn borrowing(&self, owner: &str) -> String {
+        let who = self.who();
+        let shared = self.access.kind == BorrowKind::Shared;
+        if self.access.kind == BorrowKind::Reserved {
+            return format!(
+                "{who} has reserved a mutable borrow of {}",
+                self.access.target(owner)
+            );
+        }
+        let how = if shared { "immutably" } else { "mutably" };
+        let weakest = self.holders.iter().map(|k| k.need).max().unwrap();
+        let relation = if weakest >= Need::Lifetime {
+            "for"
+        } else if !shared && (weakest == Need::Derived || self.holders.len() > 1) {
+            "through"
+        } else {
+            "by"
+        };
+        let verb = match (self.possible, relation == "by") {
+            (false, true) => "is",
+            (true, true) => "may be",
+            (false, false) => "is still",
+            (true, false) => "may still be",
+        };
+        format!(
+            "{} {verb} borrowed {how} {relation} {who}",
+            subject(owner, self.access.through)
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn by(access: Borrowing, names: Vec<String>) -> Self {
+        let holders = names
+            .into_iter()
+            .enumerate()
+            .map(|(s, name)| Keeper {
+                name,
+                by: KeptBy::Name(s),
+                need: Need::Address,
+            })
+            .collect();
+        Self {
+            access,
+            holders,
+            possible: false,
+        }
+    }
+}
+
+fn while_borrowed(owner: &str, limits: &[Restriction]) -> String {
+    let when = limits
+        .iter()
+        .find(|r| r.access.kind == BorrowKind::Reserved)
+        .map_or_else(
+            || "While it’s borrowed".into(),
+            |r| format!("Until {} begins", r.who()),
+        );
+    format!("{when}, you can only read {owner} or borrow it immutably.")
 }
 
 #[path = "words/across.rs"]
@@ -1039,90 +1124,45 @@ impl Line {
                 }
             }
             Borrowed {
-                restriction,
                 owner,
-                holders,
+                restrictions,
                 several,
                 until,
                 hidden,
             } => {
-                let mut loan = Vec::new();
-                let through = restriction.through;
-                let what = subject(owner, through);
-                if !holders.is_empty() {
-                    let names = conjunction(holders);
-                    if restriction.lifetime {
-                        let place = Borrowing {
-                            kind: BorrowKind::Shared,
-                            through,
-                        }
-                        .target(owner);
-                        loan.push(format!(
-                            "Rust still needs the immutable borrow of {place} for {names}."
-                        ));
-                    } else {
-                        loan.push(format!("{what} is borrowed immutably by {names}."));
-                    }
+                let mut text = String::new();
+                if let Some((spelling, by)) = hidden {
+                    text.push_str(&format!(
+                        "{owner} has a value, but here {spelling} means {by}. "
+                    ));
                 }
-                let mut reservation = None;
-                if let Some((keep, kind)) = &restriction.mutable {
-                    let by = conjunction(keep);
-                    loan.push(if *kind == BorrowKind::Mutable {
-                        let how = if restriction.indirect || keep.len() > 1 {
-                            "is still borrowed mutably through"
-                        } else {
-                            "is borrowed mutably by"
-                        };
-                        let mut sentence = if restriction.lifetime {
-                            format!(
-                                "Rust still needs the mutable borrow of {} for {by}",
-                                Borrowing {
-                                    through,
-                                    kind: *kind
-                                }
-                                .target(owner)
-                            )
-                        } else {
-                            format!("{what} {how} {by}")
-                        };
-                        if !through && hidden.is_none() && !allowed.read() {
-                            sentence.push_str(&format!(", so you can’t use {owner} here"));
-                        }
-                        sentence.push('.');
-                        sentence
-                    } else {
-                        let target = Borrowing {
-                            through,
-                            kind: *kind,
-                        }
-                        .target(owner);
-                        let sentence = format!("{by} has reserved a mutable borrow of {target}.");
-                        reservation = Some(by);
-                        sentence
-                    });
+                for r in restrictions {
+                    text.push_str(&r.borrowing(owner));
+                    if r.access.kind == BorrowKind::Mutable
+                        && !r.access.through
+                        && hidden.is_none()
+                        && !allowed.read()
+                    {
+                        text.push_str(&format!(", so you can’t use {owner} here"));
+                    }
+                    text.push_str(". ");
                 }
                 let end = if *several {
                     "The last of these borrows"
                 } else {
                     "This borrow"
                 };
-                loan.push(format!("{end} ends {}.", dates(until)));
-                if let Some((spelling, by)) = hidden {
-                    return format!(
-                        "{owner} has a value, but here {spelling} means {by}. {}",
-                        loan.join(" ")
-                    );
+                text.push_str(&format!("{end} ends {}.", dates(until)));
+                if hidden.is_none() {
+                    if restrictions[0].access.through {
+                        text.push(' ');
+                        text.push_str(&through_permission(owner, allowed));
+                    } else if allowed.read() {
+                        text.push(' ');
+                        text.push_str(&while_borrowed(owner, restrictions));
+                    }
                 }
-                if through {
-                    loan.push(through_permission(owner, allowed));
-                } else if let Some(call) = reservation.filter(|_| allowed.read()) {
-                    loan.push(format!(
-                        "Until {call} begins, you can only read {owner} or borrow it immutably."
-                    ));
-                } else if allowed.read() {
-                    loan.push(while_borrowed(owner));
-                }
-                loan.join(" ")
+                text
             }
             Invalid {
                 through,
@@ -1763,12 +1803,14 @@ mod tests {
         );
         assert_eq!(
             unavailable(Line::Borrowed {
-                restriction: Restriction {
-                    mutable: Some((vec![r()], BorrowKind::Mutable)),
-                    ..Default::default()
-                },
+                restrictions: vec![Restriction::by(
+                    Borrowing {
+                        through: false,
+                        kind: BorrowKind::Mutable
+                    },
+                    vec![r()]
+                )],
                 owner: x(),
-                holders: vec![],
                 until: vec![9],
                 several: false,
                 hidden: None,
@@ -1778,9 +1820,8 @@ mod tests {
         );
         let active = |holders, several| {
             readable(Line::Borrowed {
-                restriction: Restriction::default(),
+                restrictions: vec![Restriction::by(Borrowing::SHARED, holders)],
                 owner: x(),
-                holders,
                 until: vec![7],
                 several,
                 hidden: None,
@@ -1795,9 +1836,8 @@ mod tests {
         assert_eq!(active(vec![r(),"q".into(),"s".into()],false),"x is borrowed immutably by r, q, and s. This borrow ends on L7. While it’s borrowed, you can only read x or borrow it immutably.");
         assert_eq!(
             unavailable(Line::Borrowed {
-                restriction: Restriction::default(),
+                restrictions: vec![Restriction::by(Borrowing::SHARED,vec![r()])],
                 owner: "x₁".into(),
-                holders: vec![r()],
                 until: vec![7],
                 several: false,
                 hidden: Some((x(), "x₂".into()))

@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Borrowing, Extension, Join, Line},
+    words::{Across, Extension, Join, Line, Need},
     written::Binding,
 };
 
@@ -12,10 +12,15 @@ fn readable(line: &Line) -> bool {
     match line {
         Line::Full(..) | Line::Reference(..) | Line::MutableReference(..) => true,
         Line::Borrowed {
-            restriction,
+            restrictions,
             hidden,
             ..
-        } => hidden.is_none() && !matches!(restriction.mutable, Some((_, BorrowKind::Mutable))),
+        } => {
+            hidden.is_none()
+                && restrictions
+                    .iter()
+                    .all(|r| r.access.kind != BorrowKind::Mutable)
+        }
         Line::Invalid { .. } | Line::Empty(_) | Line::Lost { .. } | Line::Shadow { .. } => false,
         Line::Joined(..) => unreachable!("not a premise"),
     }
@@ -107,39 +112,18 @@ pub(in crate::steps::audit) fn check_conclusion(
             }
             joined(binding, form, *rights, &arrivals, evidence)
         }
-        Line::Borrowed {
-            until, restriction, ..
-        } => {
-            // A keeper might have only its lifetime left.
-            ensure!(
-                restriction.lifetime
-                    == arrivals
-                        .iter()
-                        .any(|a| matches!(a,Line::Borrowed {restriction:r,..} if r.lifetime)),
-                "wrong claim of a moved holder"
-            );
+        Line::Borrowed { until, .. } => {
             // Compare each whole premise
             // before collapsing distinct last uses on the same row.
             let mut dates = BTreeSet::new();
             let mut expected = line.clone();
             for premise in arrivals {
-                let Line::Borrowed {
-                    until: date,
-                    restriction: r,
-                    ..
-                } = premise
-                else {
+                let Line::Borrowed { until: date, .. } = premise else {
                     bail!("missing restriction")
                 };
-                let Line::Borrowed {
-                    until,
-                    restriction: limit,
-                    ..
-                } = &mut expected
-                else {
+                let Line::Borrowed { until, .. } = &mut expected else {
                     unreachable!()
                 };
-                limit.lifetime = r.lifetime;
                 until.clone_from(date);
                 ensure!(
                     date.len() == 1 && &expected == premise,
@@ -282,8 +266,7 @@ impl JointEvidence {
                     ));
                 }
                 Line::Borrowed {
-                    holders,
-                    restriction,
+                    restrictions,
                     until,
                     several: many,
                     owner,
@@ -293,24 +276,10 @@ impl JointEvidence {
                     last.insert(until[0]);
                     several |= *many;
                     restricted += 1;
-                    let mut record = |labels: &[String], kind| {
-                        let how = Borrowing {
-                            through: restriction.through,
-                            kind,
-                        };
-                        for label in labels {
-                            uses.push((
-                                label.clone(),
-                                how,
-                                i,
-                                restriction.lifetime,
-                                restriction.indirect && kind == BorrowKind::Mutable,
-                            ));
+                    for r in restrictions {
+                        for k in &r.holders {
+                            uses.push((r.access, k, i));
                         }
-                    };
-                    record(holders, BorrowKind::Shared);
-                    if let Some((names, kind)) = &restriction.mutable {
-                        record(names, *kind);
                     }
                 }
                 Line::Full(..)
@@ -330,24 +299,40 @@ impl JointEvidence {
                 && last.into_iter().eq(a.until.iter().copied()),
             "missing or wrong dates"
         );
-        for k in &a.keepers {
-            let mut found = BTreeSet::new();
-            let (mut lifetime, mut indirect) = (false, false);
-            uses.retain(|&(ref name, access, i, l, r)| {
-                if name != &k.name || access != k.access {
-                    return true;
-                }
-                found.insert(i);
-                lifetime |= l;
-                indirect |= r;
-                false
-            });
+        // Read the conjunction literally. Every named keeper must
+        // have the identical set of arrivals as every other one in
+        // this clause. Check the exact need even for the weaker
+        // wording chosen for the whole group.
+        let mut groups = BTreeSet::new();
+        for r in &a.restrictions {
+            let mut support = None;
+            for k in &r.holders {
+                let mut found = BTreeSet::new();
+                let mut need = None;
+                uses.retain(|&(access, u, i)| {
+                    if access != r.access
+                        || u.by != k.by
+                        || u.name != k.name
+                        || (u.need == Need::Input) != (k.need == Need::Input)
+                    {
+                        return true;
+                    }
+                    found.insert(i);
+                    need = need.max(Some(u.need));
+                    false
+                });
+                ensure!(
+                    need == Some(k.need) && r.possible == (found.len() != arrivals.len()),
+                    "wrong keeper or certainty of a borrow"
+                );
+                ensure!(
+                    support.get_or_insert_with(|| found.clone()) == &found,
+                    "conjunction without common witnesses"
+                );
+            }
             ensure!(
-                !found.is_empty()
-                    && lifetime == k.lifetime
-                    && indirect == k.indirect
-                    && k.possible == (found.len() != arrivals.len()),
-                "wrong keeper or certainty of a borrow"
+                groups.insert((r.access, support.context("no keeper")?)),
+                "split explanation"
             );
         }
         ensure!(uses.is_empty(), "missing keeper");
@@ -355,9 +340,10 @@ impl JointEvidence {
             && restricted == 1
             && !a.moves.is_empty()
             && !a.several
-            && a.keepers.len() == 1
-            && a.keepers[0].access.direct_shared()
-            && !a.keepers[0].lifetime;
+            && a.restrictions.len() == 1
+            && a.restrictions[0].access.direct_shared()
+            && a.restrictions[0].holders.len() == 1
+            && a.restrictions[0].holders[0].need < Need::Lifetime;
         ensure!(a.opposite == complementary, "wrong opposition of arms");
         for o in &a.obstacles {
             ensure!(!o.causes.is_empty(), "no cause of loss");
