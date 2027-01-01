@@ -112,3 +112,30 @@ reborrow against the new destination. The interpretation
 of the standard implementations and of the terms “borrows”
 and “the contents” needs one human reading. Actual edits
 test, independently, which uses rustc permits at a break.
+
+## Two routes to an element loan
+
+In sorted the receiver has type Vec<&String>. On this pin
+the lifetime of the element outlives the newly instantiated
+lifetime of DerefMut, and that lifetime reaches the outer
+lifetime of the returned slice. Its inner position also
+requires the loan of each String. The two routes lead to
+the same obligation. Neither String is the parent place
+of a reborrow of the vector.
+
+Require all address ancestors as before. For a private result
+or its sole reborrow, subtract the ancestors from the set of
+loans reaching its outer lifetime. Every remaining loan must
+also reach an inner lifetime of that same pointer and of the
+actual input pointer. The two positions on a local have the
+same use interval. Proving the extra route is therefore
+redundant for duration. The ordinary check on inner positions
+still requires the full set at each instruction, independently
+of whether a second route exists. No other local qualifies.
+
+An existing shared pointer r can supply a different type of
+pointer for this call. Read “borrows the contents through r”
+only with the checked shared conversion at this exact input.
+A Copy of r as a pointer of its original type keeps its usual
+description. Check both positions even in
+`books.starts_with(books)`.
