@@ -2,6 +2,7 @@
 //! for each one, including connectors without hovers.
 mod branch;
 mod connections;
+mod iteration;
 use super::*;
 use super::{
     captions::{Caption, Fact},
@@ -882,7 +883,9 @@ pub(super) fn inspect(
         if group.has_children() {
             sizes.push((group.range().len(), m.owner));
         }
-        let area = if m.visits.len() == 1 {
+        let area = if m.iteration.is_some() {
+            iteration::read(file, grid, m, group, width)
+        } else if m.visits.len() == 1 {
             body(file, grid, m, group, width)
         } else {
             branch::read(file, grid, m, group, width)

@@ -270,7 +270,13 @@ domain and both test outcomes independently of list equality. It
 also requires the question cases to enumerate those same records.
 The comparison checks reachability, ranks and exact step, successor,
 payment, state, answer and reason equality. An answer alone cannot
-certify any of its reasons.
+certify any of its reasons. At publication recover the typed syntax
+and schedule again and require the complete replay, including cut
+locations and the drop comparison, to match the saved proof. This
+guards against changing both saved histories after their first
+comparison. Independence between the source transfer and MIR replay,
+plus the separate domain census, still matters if the mistake is
+present from the start.
 
 There are exactly two active, visible bindings at every port. The
 argument dates precede all edit dates. No new name can hide either
@@ -342,7 +348,9 @@ a checked pair reuses its continuations without asserting an eventual
 exit. No printed table or selection contributes evidence.
 
 Consume one stroke per eligible newline on each of the three vertical
-intervals, in order. Check the faded connectors between them. The
+intervals, in order. Check the faded connectors between them. Split
+a connector at each intervening event on its own lane. Check every
+piece for ink, a reachable hit and a linked explanation. The
 short connector from read to fork denotes control between two marks.
 A connector through an unfinished statement or comment also offers no
 edit. The two full-strength side arrows have control hovers. Neither

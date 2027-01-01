@@ -201,7 +201,7 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-fn size(
+pub(super) fn size(
     facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
     rows: usize,
 ) -> Check<(Size, Vec<usize>)> {
@@ -352,7 +352,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
+pub(super) fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
     if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
         return Err((FunctionItem, at));
     }

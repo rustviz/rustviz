@@ -20,6 +20,7 @@ mod file;
 mod formatting;
 mod history;
 pub(crate) mod inputs;
+mod loops;
 mod lowered;
 mod page;
 mod paths;
@@ -136,6 +137,13 @@ struct Obstacle {
 }
 
 #[derive(Serialize)]
+#[serde(untagged)]
+enum Code {
+    Paths(Box<lowered::Program>),
+    Loop(Box<loops::compiler::Program>),
+}
+
+#[derive(Serialize)]
 struct Record {
     #[serde(skip)]
     def: LocalDefId,
@@ -147,7 +155,9 @@ struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     obstacle: Option<Obstacle>,
     written: Result<written::Function, Exclusion>,
-    lowered: Result<lowered::Program, Exclusion>,
+    lowered: Result<Code, Exclusion>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    iteration: Option<loops::Evidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Result<Paths<history::History>, values::Error>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -203,7 +213,7 @@ fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
 // Only a successful pair can reach the constructor. A compiler
 // disagreement on a source member is a finding, never an exclusion
 // by syntax. A source exclusion can survive erasure in MIR.
-fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> Decision {
+fn decide(source: &Check<written::Function>, code: &Check<Code>) -> Decision {
     const PER_ROW: usize = 16;
     let written = match source {
         Err((Reason::TypeLimit(measured, limit), _)) => {
@@ -253,9 +263,11 @@ fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> 
         }
         _ => return Decision::Unchecked,
     };
-    if !agree(chain, written) {
-        return Decision::Unchecked;
-    }
+    let size = match (chain, &written.iteration) {
+        (Code::Paths(p), None) if agree(p, written) => &p.size,
+        (Code::Loop(p), Some(s)) if p.agrees(written, s) => &p.size,
+        _ => return Decision::Unchecked,
+    };
     if let Some(&(line, transfers)) = written.busiest.as_ref().filter(|p| p.1 > PER_ROW) {
         return Decision::Crowded {
             line,
@@ -263,7 +275,7 @@ fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> 
             limit: PER_ROW,
         };
     }
-    if let Some((dimension, measured, limit)) = chain.size.excess() {
+    if let Some((dimension, measured, limit)) = size.excess() {
         return Decision::TooLarge {
             dimension,
             measured,
@@ -321,7 +333,14 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             };
             let (written, lowered) = match boundary {
                 Some(why) => (Err(why), Err(why)),
-                None => (written::read(tcx, file, d), lowered::read(tcx, file, d)),
+                None => {
+                    let code = if loops::compiler::candidate(tcx, d) {
+                        loops::compiler::read(tcx, file, d).map(|p| Code::Loop(Box::new(p)))
+                    } else {
+                        lowered::read(tcx, file, d).map(|p| Code::Paths(Box::new(p)))
+                    };
+                    (written::read(tcx, file, d), code)
+                }
             };
             let decision = decide(&written, &lowered);
             Record {
@@ -337,6 +356,7 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 },
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
+                iteration: None,
                 values: None,
                 proof: None,
             }
@@ -348,8 +368,20 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
     if let Trace::Values | Trace::Checked | Trace::Page = trace {
         for record in records {
             if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
+                if let (Some(s), Ok(Code::Loop(program))) = (&f.iteration, &record.lowered) {
+                    record.iteration = Some(loops::evaluate(
+                        tcx,
+                        file,
+                        record,
+                        f,
+                        s,
+                        program,
+                        matches!(trace, Trace::Checked | Trace::Page),
+                    ));
+                    continue;
+                }
                 let result = values::evaluate(f);
-                if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(chain)) =
+                if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(Code::Paths(chain))) =
                     (trace, &result, &record.lowered)
                 {
                     record.proof = Some(replay::check(tcx, file, record.def, f, proposed, chain));
@@ -435,6 +467,7 @@ mod tests {
             end: 1,
         };
         let f = Ok(written::Function {
+            iteration: None,
             ways: 1,
             body: written::Scope {
                 block: site,
@@ -480,7 +513,7 @@ mod tests {
                 result: Kind::UNIT,
                 size: Default::default(),
             };
-            decide(&f, &Ok(chain))
+            decide(&f, &Ok(Code::Paths(Box::new(chain))))
         };
         assert!(matches!(
             compare(1, Kind::Value(Ground::I32), false),

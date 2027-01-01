@@ -4,6 +4,7 @@ mod borrowing;
 mod branches;
 mod construction;
 mod format;
+mod iteration;
 mod vector;
 
 use super::expansion::Invocation;
@@ -31,6 +32,8 @@ pub(super) use super::answer::Slot;
 pub(super) struct Function {
     #[serde(skip)]
     pub ways: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iteration: Option<super::loops::Syntax>,
     #[serde(flatten)]
     pub body: Scope,
     /// All tracked statement results, in order of their semicolons.
@@ -1359,7 +1362,19 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let scope = r.block(block, true, Use::Finish)?;
+    let iteration = r.iteration(block, &result)?;
+    let scope = if iteration.is_some() {
+        // The sole cyclic expression accounts for the entire body.
+        Scope {
+            block: site,
+            statements: vec![],
+            tail: None,
+            outgoing: None,
+            enclosure: None,
+        }
+    } else {
+        r.block(block, true, Use::Finish)?
+    };
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
@@ -1379,7 +1394,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
-    let ways = if r.branching {
+    let ways = if iteration.is_some() {
+        2 // First entry and the return from the body.
+    } else if r.branching {
         branches::check(&scope, block)?
     } else {
         1
@@ -1415,6 +1432,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     }
     Ok(Function {
         ways,
+        iteration,
         body: scope,
         discards: r.discards,
         in_comment,

@@ -1,0 +1,441 @@
+//! Single edits with the same flags as the driver. Each declaration
+//! in the batch has its own parameters and one insertion.
+use super::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+fn checked(r: &Value) -> &Value {
+    assert_eq!(
+        r["decision"], "Inside",
+        "{} {:?}",
+        r["name"], r["lowered"]["Err"]
+    );
+    let values = &r["iteration"]["values"]["Ok"];
+    let proof = &r["iteration"]["proof"];
+    assert!(
+        values.is_object() && proof["Ok"].is_object(),
+        "{} {proof}",
+        r["name"]
+    );
+    let p = &proof["Ok"];
+    assert_eq!(values, &p["observed"]);
+    assert_eq!(p["loans"], 0);
+    assert_eq!(
+        p["checked_locations"],
+        r["lowered"]["Ok"]["size"]["locations"]
+    );
+    assert!(p["runtime_pairs"].as_u64().unwrap() > 0);
+    values
+}
+
+const EXAMPLES: &str = "69/while_examples";
+
+#[test]
+fn move_and_refill_have_different_answers() {
+    let rows = trace("checked", EXAMPLES);
+    for (r, letters) in rows[2..]
+        .iter()
+        .zip(["yltll", "ttlty", "yry", "yyyy", "yyyyy"])
+    {
+        let h = checked(r);
+        let qs = h["questions"].as_array().unwrap();
+        assert_eq!(qs.len(), letters.len());
+        assert_eq!(h["ports"].as_array().unwrap().len(), 2 * qs.len() + 1);
+        for (j, (q, expect)) in qs.iter().zip(letters.bytes()).enumerate() {
+            let cases = q["cases"].as_array().unwrap();
+            assert_eq!(cases.len(), if j == 0 { 1 } else { 2 });
+            for case in cases {
+                let slots = &case["slots"];
+                let (c, s) = (&slots[0], &slots[1]);
+                assert_eq!(c["read"], true);
+                assert_eq!(c["exclusive"], false);
+                assert_eq!(c["assign"], false);
+                assert_eq!(c.get("take"), Some(&Value::Null));
+                assert_eq!(s["assign"], true);
+                assert_eq!(s["read"], expect != b'l');
+                assert_eq!(s["exclusive"], expect != b'l');
+                assert_eq!(s["take"], expect == b'y');
+            }
+            let failures = q["failures"].as_array().unwrap();
+            assert_eq!(failures.is_empty(), expect == b'y');
+            for f in failures {
+                let later = f["route"].as_array().unwrap().contains(&json!("Back"));
+                assert_eq!(f["lost"] == "Edit", expect != b'l');
+                assert_eq!(f["needed"] == "Edit", expect != b't');
+                if expect == b'r' || (letters == "ttlty" && j == 3) {
+                    assert_eq!(f["route"], json!(["Back", "Enter"]));
+                    assert_eq!(f["when"], "Again");
+                } else if expect == b't' {
+                    assert!(!later);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_loop_brace_can_finish_before_its_semicolon() {
+    let rows = trace("checked", "69/line_breaks");
+    let h = checked(&rows[2]);
+    let gaps: Vec<_> = h["newlines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|n| Some((n["row"].as_u64()?, n["at"].get("Gap")?.clone())))
+        .collect();
+    assert_eq!(
+        gaps,
+        vec![
+            (5, json!("Before")),
+            (6, json!("Before")),
+            (9, json!({"Body":0})),
+            (12, json!({"Body":1})),
+            (14, json!({"Body":1})),
+            (18, json!({"Body":2})),
+            (19, json!("After")),
+            (20, json!("After")),
+            (21, json!("After")),
+        ]
+    );
+    for r in &rows[3..=4] {
+        assert_eq!(checked(r)["newlines"], json!([]));
+    }
+    checked(&rows[6]);
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/69/line_breaks.rs");
+    let page = output("page", "line breaks", &file);
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|e| e["drawn"] == true));
+}
+
+#[test]
+fn only_the_stated_while_class_is_new() {
+    let rows = trace("membership", "69/other_loops");
+    for r in &rows[2..] {
+        let expect = if r["name"] == "hidden_loop" {
+            "Inside"
+        } else {
+            "Outside"
+        };
+        assert_eq!(r["decision"], expect, "{}", r["name"]);
+    }
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/69/other_loops.rs");
+    let page = output("page", "a hidden loop", &file);
+    let last = page["inventory"].as_array().unwrap().last().unwrap();
+    assert_eq!(last["name"], "hidden_loop");
+    assert_eq!(last["decision"], "Author");
+    assert_eq!(last["drawn"], false);
+    assert!(page.get("author_warnings").is_none());
+}
+
+#[test]
+fn the_page_limit_includes_the_loop() {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/69/while_examples.rs");
+    let send = |n| driver("page", &file, &[], EDITION, Some(n));
+    let all = send(4 * 1024 * 1024);
+    assert!(all.status.success());
+    let limit = all.stdout.len() - 1;
+    let one = send(limit);
+    assert!(
+        one.status.success(),
+        "{}",
+        String::from_utf8_lossy(&one.stderr)
+    );
+    assert!(one.stdout.len() <= limit);
+    let page: Value = serde_json::from_slice(&one.stdout).unwrap();
+    let inventory = page["inventory"].as_array().unwrap();
+    assert_eq!(inventory.len(), 7);
+    assert!(inventory[..2].iter().all(|e| e["drawn"] == true));
+    let omitted: Vec<_> = inventory.iter().filter(|e| e["drawn"] == false).collect();
+    assert_eq!(omitted.len(), 1);
+    assert_eq!(omitted[0]["dimension"], "page");
+    assert_eq!(omitted[0]["notice"], "PageLimit");
+    assert_eq!(omitted[0]["limit"], limit);
+    assert_eq!(omitted[0]["measured"], all.stdout.len());
+}
+
+const HELPERS: &str = "fn make()->String{String::new()}\nfn take(x:String){}\n";
+
+// One rustc invocation per layout. Attribute errors by the primary
+// span's enclosing function, never by the number of diagnostics.
+fn check_batch(
+    dir: &Path,
+    source: &str,
+    predictions: &BTreeMap<usize, (String, Option<&'static str>)>,
+) {
+    let path = dir.join("edits_in_while.rs");
+    std::fs::write(&path, source).unwrap();
+    let out = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
+        .args([
+            EDITION,
+            "--crate-type=lib",
+            "--emit=metadata",
+            "-Coverflow-checks=yes",
+            "-Zidentify-regions",
+            "-Zmir-opt-level=0",
+            "-Ztrack-diagnostics=yes",
+            "-Zmaximal-hir-to-mir-coverage",
+            "--allow",
+            "warnings",
+            "--error-format=json",
+            "--out-dir",
+        ])
+        .arg(dir)
+        .arg(&path)
+        .output()
+        .unwrap();
+    let mut actual = BTreeMap::<usize, BTreeSet<String>>::new();
+    let err = String::from_utf8_lossy(&out.stderr);
+    for line in err.lines() {
+        let d: Value = serde_json::from_str(line).unwrap();
+        if d["level"] != "error" || d["code"].is_null() {
+            continue;
+        }
+        let code = d["code"]["code"].as_str().unwrap();
+        for span in d["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|s| s["is_primary"] == true)
+        {
+            let byte = span["byte_start"].as_u64().unwrap() as usize;
+            let (&start, _) = predictions.range(..=byte).next_back().unwrap();
+            actual.entry(start).or_default().insert(code.into());
+        }
+    }
+    assert_eq!(out.status.success(), actual.is_empty(), "{err}");
+    for (&start, (name, prediction)) in predictions {
+        let expected: BTreeSet<_> = prediction.iter().map(|s| s.to_string()).collect();
+        let result = actual.remove(&start).unwrap_or_default();
+        assert_eq!(
+            result, expected,
+            "{name}, page says {prediction:?}, compiler says {result:?}"
+        );
+    }
+}
+
+#[test]
+fn the_compiler_checks_the_same_insertion_in_every_iteration() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let edits = [
+        (1, "read", "let k=&s;"),
+        (1, "exclusive", "let k=&mut s;"),
+        (1, "take", "let k=s;"),
+        (1, "assign", "s=make();"),
+        (0, "read", "let k=&c;"),
+        (0, "exclusive", "let k=&mut c;"),
+        (0, "assign", "c=false;"),
+        (0, "read", "let k=c;"),
+    ];
+    for (layout, ending) in ["}\n}", "};\n}", "}\n; }"].into_iter().enumerate() {
+        let code = include_str!("69/while_examples.rs").replace("}\n}", ending);
+        let path = dir.path().join("original.rs");
+        std::fs::write(&path, &code).unwrap();
+        let rows = trace_path("checked", "original", &path);
+        let mut batch = String::from(HELPERS);
+        let mut predictions = BTreeMap::new();
+        for r in &rows[2..] {
+            let h = checked(r);
+            let f = r["name"].as_str().unwrap();
+            let last = r["written"]["Ok"]["block"]["end"].as_u64().unwrap() as usize;
+            for n in h["newlines"].as_array().unwrap() {
+                let Some(point) = n["at"].get("Gap") else {
+                    continue;
+                };
+                let q = h["questions"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|q| q["at"] == *point)
+                    .unwrap();
+                let start = n["byte"].as_u64().unwrap() as usize + 1;
+                for (slot, key, edit) in edits {
+                    let allowed = q["cases"][0]["slots"][slot][key].as_bool().unwrap();
+                    let failure = if allowed {
+                        None
+                    } else if slot == 1 {
+                        Some("E0382")
+                    } else if key == "exclusive" {
+                        Some("E0596")
+                    } else {
+                        Some("E0384")
+                    };
+                    predictions.insert(
+                        batch.len(),
+                        (
+                            format!("{f} above L{} {edit} layout {layout}", n["row"]),
+                            failure,
+                        ),
+                    );
+                    let first = r["written"]["Ok"]["block"]["start"].as_u64().unwrap() as usize;
+                    batch.push_str(&format!(
+                        "fn insert_{}(c:bool,mut s:String) {}{edit}\n{}\n",
+                        predictions.len(),
+                        &code[first..start],
+                        &code[start..last]
+                    ));
+                }
+            }
+        }
+        assert_eq!(predictions.len(), 176);
+        assert_eq!(predictions.values().filter(|p| p.1.is_some()).count(), 61);
+        for (name, part) in [
+            ("take_only", "take(s);"),
+            ("take_twice", "take(s);take(s);"),
+        ] {
+            predictions.insert(batch.len(), (name.to_string(), Some("E0382")));
+            batch.push_str(&format!(
+                "fn {name}(c:bool,mut s:String) {{while c {{{part}{ending}\n"
+            ));
+        }
+        check_batch(dir.path(), &batch, &predictions);
+    }
+}
+
+#[test]
+fn a_line_break_between_each_pair_of_tokens() {
+    // Annotate completions as we compose the text. Do not infer them
+    // from the checker, the syntax tree or the generated picture.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("places_for_a_new_line.rs");
+    let mut source = String::from(HELPERS);
+    let mut expected = vec![];
+    let gap = |point: Value| json!({"Gap":point});
+    let p = gap(json!("Before"));
+    let z = gap(json!("After"));
+    let open = json!("Unfinished");
+    let body = |i: usize| gap(json!({"Body":i}));
+    let book = "book_waiting_to_be_checked_out";
+    let test = "someone_is_waiting_for_a_book";
+    for (name, list) in [
+        ("empty", ""),
+        ("replace", "a"),
+        ("replace_twice", "aa"),
+        ("lend_and_replace", "ta"),
+        ("replace_and_lend", "at"),
+    ] {
+        let mut words = vec![
+            ("{", p.clone()),
+            (";", p.clone()),
+            ("while", open.clone()),
+            (test, open.clone()),
+            ("{", body(0)),
+            (";", body(0)),
+        ];
+        for (i, kind) in list.bytes().enumerate() {
+            let action: &[&str] = match kind {
+                b'a' => &[book, "=", "crate", "::", "make", "(", ")"],
+                b't' => &["crate", "::", "take", "(", book, ",", ")"],
+                _ => unreachable!(),
+            };
+            words.extend(action.iter().map(|&word| (word, open.clone())));
+            words.extend([(";", body(i + 1)), (";", body(i + 1))]);
+        }
+        words.extend([("}", z.clone()), (";", z.clone()), (";", z.clone())]);
+        for (at, (_, boundary)) in words.iter().enumerate() {
+            let title = format!("{name}_line_break_{at}");
+            source += &format!("fn {title}({test}: bool, mut {book}: String) ");
+            for (i, (word, _)) in words.iter().enumerate() {
+                source += word;
+                source += if i == at {
+                    " /* a /* nested */\n comment */ // here\n\n"
+                } else {
+                    " "
+                };
+            }
+            source += "}\n";
+            expected.push((title, boundary.clone()));
+        }
+    }
+    std::fs::write(&path, source.replace('\n', "\r\n")).unwrap();
+    let rows = trace_path("checked", "possible line breaks", &path);
+    assert_eq!(rows.len(), expected.len() + 2);
+    let mut count = 0;
+    for (r, (name, boundary)) in rows[2..].iter().zip(expected) {
+        assert_eq!(r["name"], name);
+        let h = checked(r);
+        let breaks = h["newlines"].as_array().unwrap();
+        assert_eq!(breaks.len(), 3, "{name}");
+        assert_eq!(breaks[0]["at"], "Comment", "{name}");
+        for n in &breaks[1..] {
+            assert_eq!(n["at"], boundary, "{name}");
+            count += usize::from(boundary.is_object());
+        }
+    }
+    let page = output("page", "possible line breaks", &path);
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == true));
+    let svg = page["timeline_panel"].as_str().unwrap();
+    assert_eq!(svg.matches("data-rv-kind=\"line\"").count(), 2 * count);
+    assert!(!svg.contains("data-rv-ways"));
+}
+
+#[test]
+fn read_the_move_and_assignment_on_the_same_line() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/69/while_examples.rs");
+    let page = output("page", "the line answers", &path);
+    let svg = page["timeline_panel"].as_str().unwrap();
+    let doc = roxmltree::Document::parse(svg).unwrap();
+    for tag in doc.descendants().filter(|n| n.has_tag_name("text")) {
+        assert!(
+            matches!(tag.attribute("class"), Some("label" | "fn-sign")),
+            "{:?}",
+            tag.text()
+        );
+    }
+    let count = |kind| {
+        doc.descendants()
+            .filter(|n| n.attribute("data-rv-kind") == Some(kind))
+            .count()
+    };
+    for (kind, n) in [
+        ("line", 44),
+        ("between", 25),
+        ("leave", 10),
+        ("back", 10),
+        ("summary", 0),
+        ("leg", 0),
+        ("move", 0),
+        ("assign", 0),
+    ] {
+        assert_eq!(count(kind), n);
+    }
+    for segment in doc
+        .descendants()
+        .filter(|m| m.attribute("data-rv-kind") == Some("between"))
+    {
+        assert_eq!(segment.attribute("opacity"), Some("0.42"));
+        assert!(!segment.attribute("data-tooltip-text").unwrap().is_empty());
+    }
+    let line = |end: &str| {
+        let node = doc
+            .descendants()
+            .find(|m| {
+                m.attribute("data-rv-kind") == Some("line")
+                    && m.attribute("data-rv-line-end") == Some(end)
+                    && m.attribute("data-rv-label") == Some("s")
+            })
+            .unwrap();
+        node.attribute("data-tooltip-text").unwrap()
+    };
+    for (end, why) in [
+        ("6", "may have moved on L7 in an earlier iteration"),
+        ("7", "would break take(s) on L7"),
+        ("8", "s moved on L7"),
+        ("9", "may have moved on L7 in the loop"),
+        ("15", "take(s) on L13 needs it in the next iteration"),
+        ("20", "back to this move in the next iteration"),
+    ] {
+        assert!(line(end).contains(why), "{}", line(end));
+        assert!(line(end).contains("You can assign to s here."));
+    }
+    assert!(line("5").contains("move it or assign to it"));
+    assert_eq!(svg.matches("data-rv-drop=\"may\"").count(), 2);
+    assert!(svg.contains("The old String is dropped here only in the first iteration."));
+    assert!(svg.contains("After that, s has already moved on L7."));
+    assert!(svg.contains("only if the loop has zero iterations"));
+}

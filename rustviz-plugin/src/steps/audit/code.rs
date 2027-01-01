@@ -250,7 +250,8 @@ impl Links {
         let mut links = Self::default();
         for m in bodies {
             let mut add = |at: usize, subject: Subject| {
-                if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
+                if matches!(subject,Subject::Slot(s) if m.contracts.first().is_some_and(|c| c.omitted.contains(&s)))
+                {
                     return;
                 }
                 let list = links.by_start.entry(at).or_default();
@@ -260,6 +261,27 @@ impl Links {
             };
             for (i, b) in m.f.bindings.iter().enumerate() {
                 add(b.token.start, Subject::Slot(i));
+            }
+            if let Some((program, _)) = m.iteration {
+                add(program.syntax.test.start, Subject::Slot(0));
+                for action in &program.syntax.actions {
+                    add(action.variable.start, Subject::Slot(1));
+                    let id = action.helper.start;
+                    grid.call_colors
+                        .entry(id)
+                        .or_insert(Subject::Call(id).color());
+                    let mut at = id;
+                    for token in tokenize(
+                        fragment(file, action.helper).context("helper")?,
+                        FrontmatterAllowed::No,
+                    ) {
+                        if matches!(token.kind, K::Ident | K::RawIdent) {
+                            add(at, Subject::Call(id));
+                        }
+                        at += token.len as usize;
+                    }
+                }
+                continue;
             }
             // Establish independently which operands are *inside*
             // the literal. Keep their exact underline ranges, but do
@@ -444,7 +466,12 @@ pub(super) fn inspect(
     let mut elements = group.children();
     let headers: BTreeSet<_> = bodies
         .iter()
-        .filter(|m| m.contracts[0].omitted.len() < m.contracts[0].columns.len())
+        .filter(|m| {
+            m.iteration.is_some()
+                || m.contracts
+                    .first()
+                    .is_some_and(|c| c.omitted.len() < c.columns.len())
+        })
         .map(|m| m.top)
         .collect();
     let ends: BTreeSet<_> = bodies
@@ -452,6 +479,12 @@ pub(super) fn inspect(
         .flat_map(|m| &m.visits)
         .flat_map(|h| &h.turns)
         .flat_map(|t| [t.fork.test.last, t.fork.join])
+        .chain(
+            bodies
+                .iter()
+                .filter_map(|m| m.iteration)
+                .flat_map(|(p, _)| p.syntax.outer.first..=p.syntax.outer.last),
+        )
         .collect();
     grid.fixed_pitch.extend(&ends);
     let mut spans = Spans::new();

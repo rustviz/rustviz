@@ -4,6 +4,7 @@ use super::{layout::*, model::*, *};
 use std::fmt::Write;
 
 mod code;
+mod iteration;
 
 pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u32)>) {
     let css = crate::steps::style::stylesheet();
@@ -34,7 +35,11 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
             fig,
             serial: 0,
         };
-        a.paint();
+        if let Some(chart) = &fig.body.iteration {
+            a.iteration(chart, &scene.rows);
+        } else {
+            a.paint();
+        }
         let nonempty = panel.len() > content;
         panel.push_str("</g>");
         if nonempty {
@@ -197,7 +202,10 @@ struct Artist<'a> {
 
 impl Artist<'_> {
     fn attributes(&mut self, kind: &str, first: usize, last: usize, words: &[Word]) -> String {
-        let details = Details::new(self.index, words);
+        self.details(kind, first, last, Details::new(self.index, words))
+    }
+
+    fn details(&mut self, kind: &str, first: usize, last: usize, details: Details) -> String {
         let text = xml(&details
             .items
             .iter()

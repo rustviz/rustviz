@@ -480,6 +480,36 @@ impl Plan {
         if body.branches.is_some() {
             return flow::arrange(body, rows, left);
         }
+        if let Some(chart) = &body.iteration {
+            let mut right = left;
+            let mut x = vec![];
+            for column in &body.columns {
+                let half = (8 * column.label.width() + 6).max(92);
+                x.push(right + half);
+                right += 2 * half;
+            }
+            rows[body.top].header = true;
+            for row in &mut rows[chart.syntax.outer.first..=body.bottom] {
+                row.fork = true;
+            }
+            for &(row, track) in chart.beats.values() {
+                let bands = &mut rows[row].bands;
+                if bands.len() <= track {
+                    bands.resize_with(track + 1, Band::default);
+                }
+                bands[track].up = bands[track].up.max(16);
+                bands[track].down = bands[track].down.max(16);
+            }
+            return (
+                Self {
+                    body,
+                    x,
+                    rows: BTreeMap::new(),
+                    links: None,
+                },
+                right,
+            );
+        }
         let mut right = left;
         let mut x = vec![];
         let mut space = vec![Room::MIN; body.columns.len()];
@@ -606,6 +636,7 @@ impl Plan {
         }
         match self.links {
             Some(links) => links.draw(&mut fig, rows),
+            None if fig.body.iteration.is_some() => (),
             None => fig.connect(rows),
         }
         fig

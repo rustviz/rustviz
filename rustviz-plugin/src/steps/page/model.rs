@@ -254,4 +254,5 @@ pub(super) struct Body {
     pub moments: Vec<Moment>,
     pub intervals: Vec<Vec<Interval>>,
     pub branches: Option<branch::Branches>,
+    pub iteration: Option<Box<iteration::Chart>>,
 }

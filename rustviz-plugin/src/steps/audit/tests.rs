@@ -2259,7 +2259,10 @@ fn a_refusal_needs_the_source_interval_and_the_original_cost() {
             .iter_mut()
             .find(|r| r.decision == Decision::Inside)
             .unwrap();
-        good.lowered.as_mut().ok().unwrap().size.occurrences = 1_200_001;
+        let Ok(crate::steps::Code::Paths(program)) = &mut good.lowered else {
+            panic!("missing straight-line program")
+        };
+        program.size.occurrences = 1_200_001;
         good.decision = Decision::TooLarge {
             dimension: "uses",
             measured: 1_200_001usize.saturating_mul(1_200_001),

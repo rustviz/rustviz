@@ -4,8 +4,10 @@
 use super::*;
 use crate::steps::{
     history::BorrowKind,
-    lowered::{self, Program},
+    loops::Operation,
+    lowered,
     written::{Action, Expr, Form, Scope},
+    Code,
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
 use rustc_middle::{
@@ -116,7 +118,19 @@ impl Rows {
         for b in f.bindings.iter().take(f.parameters) {
             sum.add(b.token.first, 1);
         }
-        sum.block(&f.body, false);
+        if let Some(s) = &f.iteration {
+            sum.add(s.keyword.first, 1);
+            sum.add(s.test.first, 1);
+            sum.add(s.body.last, 1);
+            for action in &s.actions {
+                sum.add(action.helper.first, 1);
+                if action.kind == Operation::Take {
+                    sum.add(action.variable.first, 1);
+                }
+            }
+        } else {
+            sum.block(&f.body, false);
+        }
         let high = *sum.by_row.values().max()?;
         sum.by_row.into_iter().find(|p| p.1 == high)
     }
@@ -134,15 +148,32 @@ impl<'tcx> Visitor<'tcx> for Uses {
 fn machine(
     tcx: TyCtxt<'_>,
     record: &Record,
-    program: Option<&Program>,
+    size: Option<&lowered::Size>,
     ways: usize,
 ) -> Result<Decision> {
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, record.def);
     let body = &facts.body;
-    ensure!(
-        ways == routes::arrivals(body)?,
-        "different number of returning walks"
-    );
+    if matches!(record.lowered, Ok(Code::Loop(_))) {
+        let mut headers = body.basic_blocks.iter_enumerated().filter_map(|(id, bb)| {
+            matches!(
+                bb.terminator().kind,
+                mir::TerminatorKind::FalseUnwind { .. }
+            )
+            .then_some(id)
+        });
+        let one = headers.next().context("missing loop header")?;
+        ensure!(
+            headers.next().is_none()
+                && ways == 2
+                && body.basic_blocks.predecessors()[one].len() == ways,
+            "loop arrival count"
+        );
+    } else {
+        ensure!(
+            ways == routes::arrivals(body)?,
+            "different number of returning walks"
+        );
+    }
     let mut counts = Uses(vec![0; body.local_decls.len()]);
     let mut locations = body.basic_blocks.len();
     for (id, block) in body.basic_blocks.iter_enumerated() {
@@ -234,9 +265,9 @@ fn machine(
         .max(rows)
         .saturating_mul(carriers)
         .saturating_mul(width);
-    if let Some(chain) = program {
+    if let Some(actual) = size {
         ensure!(
-            chain.size
+            *actual
                 == lowered::Size {
                     ways,
                     locals,
@@ -459,7 +490,23 @@ pub(super) fn inspect(
             exact
         }
         (Ok(_), Err(_)) => Decision::Unchecked,
-        (Ok(f), Ok(chain)) => {
+        (Ok(f), Ok(Code::Loop(p))) => {
+            let s = f.iteration.as_ref().context("missing loop production")?;
+            let row = Rows::busiest(f);
+            ensure!(row == f.busiest && f.ways == 2, "loop source cost");
+            if !p.agrees(f, s) {
+                Decision::Unchecked
+            } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
+                Decision::Crowded {
+                    line,
+                    transfers,
+                    limit: 16,
+                }
+            } else {
+                machine(tcx, r, Some(&p.size), f.ways)?
+            }
+        }
+        (Ok(f), Ok(Code::Paths(chain))) => {
             let row = Rows::busiest(f);
             ensure!(row == f.busiest, "different number of transfers");
             let extent = routes::Extent::of(tcx, r);
@@ -496,7 +543,7 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(chain), extent.ways)?
+                machine(tcx, r, Some(&chain.size), extent.ways)?
             }
         }
     };

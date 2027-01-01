@@ -573,6 +573,7 @@ pub(super) fn body(
         intervals: (0..f.bindings.len()).map(|_| vec![]).collect(),
         moments: vec![],
         branches: None,
+        iteration: None,
     };
     let losses = loss::losses(file, f, h);
     let mut unsettled = unsettled(file, f, h, &losses);
