@@ -1742,7 +1742,7 @@ fn a_reservation_through_a_fixed_pointer_limits_the_referent() {
     let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
     assert_eq!(
         details(line("40", "r"))["items"][0]["text"],
-        "push has reserved a mutable borrow of what r points to. This borrow ends on L43. Until push begins, you can only read through r or borrow what it points to immutably."
+        "push has reserved a mutable borrow of what r points to. This borrow ends on L43. You can read through r, but you can’t write through it or move it here."
     );
     assert_eq!(
         details(line("8", "view"))["items"][0]["text"],
