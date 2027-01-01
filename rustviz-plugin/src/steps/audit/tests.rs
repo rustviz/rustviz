@@ -2022,20 +2022,21 @@ fn only_an_identified_drawing_can_be_omitted() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         listing::inspect(tcx, &file, &records).unwrap();
-        let mut log = String::new();
-        let change = |records: &mut [Record], log: &mut String, old: &str, new: &str| {
-            drawing::recover(&file, records, log, |records| {
-                let mut page = page::render(&file, records);
-                page.timeline_panel = page.timeline_panel.replace(old, new);
-                Ok(inspect(&file, records, page, &BTreeMap::new())?.text)
-            })
-        };
+        let mut log = drawing::Diagnostics::default();
+        let change =
+            |records: &mut [Record], log: &mut drawing::Diagnostics, old: &str, new: &str| {
+                drawing::recover(&file, records, log, |records| {
+                    let mut page = page::render(&file, records);
+                    page.timeline_panel = page.timeline_panel.replace(old, new);
+                    Ok(inspect(&file, records, page, &BTreeMap::new())?.text)
+                })
+            };
         for (old, new) in [
             ("data-rv-owner", "wrong-owner"),
             ("timeline", "wrong-panel"),
         ] {
             assert!(change(&mut records, &mut log, old, new).is_err());
-            assert!(log.is_empty());
+            assert!(log.text.is_empty());
         }
 
         // The page says the String is copied, in both versions of
@@ -2051,8 +2052,9 @@ fn only_an_identified_drawing_can_be_omitted() {
         )
         .unwrap();
         assert!(
-            log.contains("receipts") && log.contains("marks.rs:"),
-            "{log}"
+            log.text.contains("receipts") && log.text.contains("marks.rs:"),
+            "{}",
+            log.text
         );
         let result: serde_json::Value = serde_json::from_str(&got).unwrap();
         let entries = result["inventory"].as_array().unwrap();

@@ -267,13 +267,23 @@ fn inspect(
     let requests = bodies
         .iter()
         .flat_map(|m| m.contract.requests.iter().copied());
+    // A binding of a failed drawing has no column left to skip.
+    // Use the original declarations, never the abandoned contract.
+    let absent = records
+        .iter()
+        .filter(|r| r.decision == Decision::InternalError)
+        .filter_map(|r| r.written.as_ref().ok())
+        .flat_map(|f| f.bindings.iter().skip(f.parameters))
+        .map(|b| b.declared.first)
+        .filter(|row| file.author.skip.contains(row))
+        .map(|row| (row, true));
     let text = serde_json::to_string(&Verified {
         code_panel,
         timeline_panel,
         height,
         notes,
         inventory,
-        author_warnings: file.author.warnings(requests),
+        author_warnings: file.author.warnings(requests.chain(absent)),
     })?;
     Ok(Checked {
         text,

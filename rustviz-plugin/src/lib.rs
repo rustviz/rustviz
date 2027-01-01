@@ -213,6 +213,12 @@ thread_local! {
     static LAST_PANIC: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
+fn location(at: &std::panic::Location<'_>) -> String {
+    let path = at.file().replace('\\', "/");
+    let file = path.rsplit_once("/src/").map_or(path.as_str(), |(_, s)| s);
+    format!("{file}:{}", at.line())
+}
+
 fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
     let detail = LAST_PANIC.take().unwrap_or_else(|| {
         payload
@@ -221,7 +227,11 @@ fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
             .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_else(|| "unknown panic".to_string())
     });
-    // Keep it on one line: rustviz-lib looks for the prefix line-wise.
+    one_line(&detail)
+}
+
+// rustviz-lib reads the prefix line by line.
+fn one_line(detail: &str) -> String {
     let detail: String = detail.split_whitespace().collect::<Vec<_>>().join(" ");
     match detail.char_indices().nth(300) {
         Some((i, _)) => format!("{}...", &detail[..i]),
@@ -245,11 +255,7 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
             .map(|s| (*s).to_string())
             .or_else(|| info.payload().downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "unknown panic".to_string());
-        let loc = info.location().map(|l| {
-            let path = l.file().replace('\\', "/");
-            let file = path.rsplit_once("/src/").map_or(path.as_str(), |(_, s)| s);
-            format!("{}:{}", file, l.line())
-        });
+        let loc = info.location().map(location);
         let msg = friendly_reason(&msg);
         LAST_PANIC.set(Some(match loc {
             Some(loc) => format!("{}: {}", loc, msg),

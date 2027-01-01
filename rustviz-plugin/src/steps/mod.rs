@@ -325,21 +325,15 @@ pub(super) fn emit(
     };
     let mut records = read(tcx, &mut file);
     evidence(tcx, &file, &mut records, trace);
-    let mut diagnostics = String::new();
+    let mut diagnostics = drawing::Diagnostics::for_command(args.snippet);
     let json = match trace {
         Trace::Page => audit::deliver(tcx, &file, &mut records, args.page_bytes, &mut diagnostics),
         // A trace reports membership and evidence for the original
         // file. Only the page has an author projection.
         _ => serde_json::to_string(&records).map_err(anyhow::Error::from),
     };
-    if !diagnostics.is_empty() {
-        if json.is_err() {
-            eprint!("{diagnostics}");
-        } else if std::env::var_os("RUSTVIZ_STRICT").is_some_and(|v| v == "1") {
-            tcx.dcx()
-                .err(format!("{} (RUSTVIZ_STRICT=1)", diagnostics.trim_end()));
-            return;
-        }
+    if json.is_err() {
+        eprint!("{}", diagnostics.text);
     }
     match json {
         Ok(text) => {
@@ -351,7 +345,7 @@ pub(super) fn emit(
                     .err(format!("rustviz: cannot verify the source inputs: {e}"));
                 return;
             }
-            if let Err(e) = selection::write(tcx, args, &file, text, diagnostics) {
+            if let Err(e) = selection::write(tcx, args, &file, text, diagnostics.text) {
                 tcx.dcx().err(format!("rustviz: cannot save output: {e}"));
             }
         }

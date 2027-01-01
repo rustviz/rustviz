@@ -174,7 +174,7 @@ pub(in crate::steps) fn deliver(
     file: &File,
     records: &mut [Record],
     byte_limit: Option<usize>,
-    diagnostics: &mut String,
+    diagnostics: &mut drawing::Diagnostics,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
     drawing::recover(file, records, diagnostics, |records| {
@@ -359,17 +359,18 @@ fn a_failed_drawing_gives_back_its_tracks_columns_and_page_budget() {
         let loops = records.iter_mut().find(|r| r.name == "loops").unwrap();
         let proof = loops.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
         proof.observed.exit.clear();
-        let mut log = String::new();
+        let mut log = drawing::Diagnostics::default();
         let got = deliver(tcx, &file, &mut records, limit, &mut log).unwrap();
         assert!(
             got == wanted,
             "the failed attempts changed the delivered bytes"
         );
         assert!(
-            log.contains("panic at") && log.contains("wrong exit state"),
-            "{log}"
+            log.text.contains("couldn't draw left") && log.text.contains("wrong exit state"),
+            "{}",
+            log.text
         );
-        assert_eq!(log.lines().count(), 2, "{log}");
+        assert_eq!(log.text.lines().count(), 2, "{}", log.text);
         let page: serde_json::Value = serde_json::from_str(&got).unwrap();
         assert_eq!(
             page["notes"][0],
@@ -380,5 +381,50 @@ fn a_failed_drawing_gives_back_its_tracks_columns_and_page_budget() {
         assert_eq!(page["inventory"][1]["drawn"], true);
         // The same disposition supplied as an input has no witness.
         assert!(deliver(tcx, &file, &mut expected, limit, &mut log).is_err());
+    });
+}
+
+#[test]
+fn strict_mode_stops_on_the_same_error_a_teacher_can_report() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    // Change the environment in an isolated child, never in another
+    // test's compiler. No fault-injection switch in the shipped plugin.
+    if std::env::var_os("RUSTVIZ_STRICT").is_none_or(|v| v != "1") {
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("strict_mode_stops_on_the_same_error_a_teacher_can_report")
+            .env("RUSTVIZ_STRICT", "1")
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stdout)
+        );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        return;
+    }
+    with_compiler("15/groups", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "independent")
+            .unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+        proof.observed.exit.clear();
+        let mut strict = drawing::Diagnostics::for_command(true);
+        let error = deliver(tcx, &file, &mut records, None, &mut strict).unwrap_err();
+        assert!(error.to_string().contains("internal error at"), "{error:#}");
+        assert!(error.to_string().contains("RUSTVIZ_STRICT=1"), "{error:#}");
+
+        let mut ordinary = drawing::Diagnostics::default();
+        let text = deliver(tcx, &file, &mut records, None, &mut ordinary).unwrap();
+        assert!(ordinary
+            .text
+            .contains("groups.rs:7: couldn't draw independent"));
+        let page: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let warnings = page["author_warnings"].as_array().unwrap();
+        assert!(!warnings.iter().any(|w| w[0] == 8 || w[0] == 9));
+        assert!(warnings.iter().any(|w| w[0] == 14));
     });
 }

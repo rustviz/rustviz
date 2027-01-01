@@ -260,6 +260,7 @@ fn every_use_of_the_selected_file_counts_against_a_single_edit() {
         fs::write(root.join("src/lib.rs"), src).unwrap();
         let out = Command::new(env!("CARGO_BIN_EXE_cargo-rv-plugin"))
             .current_dir(root)
+            .env("RUSTVIZ_STRICT", "1")
             .env("CARGO_NET_OFFLINE", "true")
             .env("CARGO_TARGET_DIR", root.join("target"))
             .args(["rv-plugin", "--lesson", "page", "--file", "src/shared.rs"])
