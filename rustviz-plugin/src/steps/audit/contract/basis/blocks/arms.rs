@@ -135,21 +135,40 @@ impl Scan<'_> {
         // even on a skip. That brace can also end an outer else-if.
         let limit = e.ungrouped.end;
         let mut end = points.partition_point(|&p| p < limit);
-        if points.get(end) == Some(&limit) {
-            if let Action::Drop {
-                cause: Cause::Test { turn, completed },
-                ..
-            } = self.basis.events[end].action
-            {
-                if turn >= n
-                    && self.result.turns.get(turn).is_some_and(|t| {
-                        let a = t.fork.arms[0];
-                        matches!(a.label, Label::Let { .. }) && a.body == Some(completed)
-                    })
-                {
-                    end += 1;
+        while points.get(end) == Some(&limit) {
+            let on_leg = match self.basis.events[end].action {
+                Action::Drop {
+                    cause: Cause::Test { turn, completed },
+                    ..
+                } => {
+                    turn >= n
+                        && self.result.turns.get(turn).is_some_and(|t| {
+                            let a = t.fork.arms[0];
+                            matches!(a.label, Label::Let { .. }) && a.body == Some(completed)
+                        })
                 }
+                Action::EndTemporary { value, .. } => {
+                    let Some(history::Event {
+                        action: Action::Lend { site, .. },
+                        ..
+                    }) = value.checked_add(1).and_then(|i| self.basis.events.get(i))
+                    else {
+                        bail!("temporary without its address")
+                    };
+                    self.result.turns[n..].iter().any(|t| {
+                        let a = t.fork.arms[0];
+                        matches!(a.label, Label::Let { .. })
+                            && a.body.is_some_and(|s| s.end == limit)
+                            && t.fork.test.start <= site.start
+                            && site.end <= t.fork.test.end
+                    })
+                }
+                _ => false,
+            };
+            if !on_leg {
+                break;
             }
+            end += 1;
         }
         if reference(&e.ty) {
             let (k, event) = self

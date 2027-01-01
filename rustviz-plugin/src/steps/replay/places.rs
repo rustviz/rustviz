@@ -135,18 +135,11 @@ impl<'tcx> Census<'tcx> {
         if m.points.len() != h.events.len() || !m.points.is_sorted() {
             return Err(Error::Order);
         }
-        // Restore the physical order only for a Boolean initializer
-        // delivered by a short circuit. This is where rustc installs
-        // the fresh binding, possibly ahead of inner scope deaths.
-        let point = |id: usize| {
-            m.booleans
-                .installed
-                .get(&id)
-                .copied()
-                .unwrap_or(m.points[id])
-        };
+        // Restore the physical order of dormant Boolean and
+        // unit receipts when comparing with rustc's initializations.
+        let point = |id: usize| m.early_writes.get(&id).copied().unwrap_or(m.points[id]);
         let mut ordered = h.events.iter().enumerate().collect::<Vec<_>>();
-        if !m.booleans.installed.is_empty() {
+        if !m.early_writes.is_empty() {
             ordered.sort_by_key(|(id, _)| point(*id));
         }
         let mut events = ordered.into_iter().peekable();

@@ -42,6 +42,7 @@ mod short_circuit;
 mod stored;
 mod suppliers;
 mod temporaries;
+mod temporary_loans;
 mod tested;
 
 fn trace_path(mode: &str, example: &str, source: &Path) -> Vec<Value> {
@@ -726,6 +727,12 @@ fn interpretation_keeps_the_ledger_and_only_extends_members() {
     assert_eq!(actual, original);
 }
 
+fn actual_drop(e: &Value) -> bool {
+    e["op"] == "Drop"
+        || e["op"] == "DropThrough"
+        || (e["op"] == "EndTemporary" && e["dropped"] == true)
+}
+
 fn checked(file: &str) -> Vec<Value> {
     let rows = trace("checked", file);
     let mut errors = Vec::new();
@@ -750,7 +757,7 @@ fn checked(file: &str) -> Vec<Value> {
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|e| e["op"] == "Drop" || e["op"] == "DropThrough")
+                .filter(|e| actual_drop(e))
                 .count();
             assert_eq!(proof["drops"].as_array().unwrap().len(), drops);
         } else {
@@ -2265,7 +2272,7 @@ fn compatibility_hints_only_stop_the_body_that_needs_them() {
             fn see(x: &i32) {}
             fn tail(x: i32) { see(&x) }
             fn semi(x: i32) { see(&x); }
-            fn outside() -> usize { String::new().len() }
+            fn temporary() -> usize { String::new().len() }
             fn after() -> i32 { 1 }
             fn nested() { let _f = || { let x = 5; see(&x) }; }
         "#
@@ -2281,7 +2288,7 @@ fn compatibility_hints_only_stop_the_body_that_needs_them() {
             }
             if edition == EDITION {
                 assert_eq!(rows[1]["drawn"], true);
-                assert_eq!(rows[3]["notice"], "Outside");
+                assert_eq!(rows[3]["drawn"], true, "{rows:?}");
             } else {
                 assert_eq!(rows[1]["notice"], "DropHint", "{rows:?}");
                 assert_eq!(rows[3]["notice"], "DropHint", "{rows:?}");

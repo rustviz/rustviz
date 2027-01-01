@@ -350,7 +350,7 @@ impl Track {
     // A pointed access must keep its own star and order, including
     // a saved copy before a second access on the same source line.
     fn separate(dots: &[Dot]) -> bool {
-        dots.iter().any(|d| d.through)
+        dots.iter().any(|d| d.through || d.separate)
             || dots.iter().flat_map(|d| &d.words).any(|w| {
                 matches!(
                     w.fact,

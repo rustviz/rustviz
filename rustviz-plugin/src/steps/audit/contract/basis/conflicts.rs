@@ -125,6 +125,8 @@ impl Basis<'_> {
                 | Empty { .. }
                 | Mention { .. }
                 | Save { .. }
+                | Lend { .. }
+                | EndTemporary { .. }
                 | Inspect { .. }
                 | Retire { .. }
                 | Compute { .. }

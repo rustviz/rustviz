@@ -15,6 +15,10 @@ pub(super) enum Fact {
     /// participating visit, never a receipt taken from another visit.
     At(usize),
     Calculated(usize, usize),
+    // A receiver and its producer can start at the same byte.
+    // Several loans can have a common destruction site.
+    LentAt(usize),
+    EndAt(usize, usize, Option<usize>),
     StoreAt(usize),
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
@@ -78,6 +82,25 @@ impl Sentence {
                 Fact::Calculated(self.sites[0].start, self.sites[0].end)
             }
             Fact::Event(id) => match h.events[id].action {
+                Action::Lend { .. } => Fact::LentAt(self.sites[0].end),
+                Action::EndTemporary { value, .. } => {
+                    let Action::Lend { site, .. } = h.events[value + 1].action else {
+                        unreachable!("checked loan")
+                    };
+                    let at = self.sites[0].end;
+                    let leg = h
+                        .turns
+                        .iter()
+                        .find(|t| {
+                            let a = t.fork.arms[0];
+                            matches!(a.label, history::Label::Let { .. })
+                                && a.body.is_some_and(|s| s.end == at)
+                                && t.fork.test.start <= site.start
+                                && site.end <= t.fork.test.end
+                        })
+                        .map(|t| t.arm);
+                    Fact::EndAt(site.end, at, leg)
+                }
                 Action::Store { target, .. } => Fact::StoreAt(target.token.start),
                 Action::Write {
                     target,

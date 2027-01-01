@@ -5,6 +5,7 @@ mod borrowing;
 pub(super) use borrowing::access;
 mod flow;
 use flow::blocks;
+pub(super) mod temporaries;
 mod transfers;
 pub(super) use transfers::{Definition, Source};
 pub(super) mod invocation;
@@ -59,6 +60,8 @@ pub(super) struct Program {
     pub formats: Formats,
     #[serde(skip)]
     pub vectors: Vectors,
+    #[serde(skip)]
+    pub temporaries: temporaries::Program,
     pub normal: Paths<Vec<usize>>,
     #[serde(skip)]
     pub definitions: Paths<Vec<Definition>>,
@@ -585,6 +588,7 @@ fn instructions<'tcx>(
     cleanup: &BTreeSet<usize>,
     forms: &Formats,
     vectors: &Vectors,
+    temps: &temporaries::Program,
     controls: &BTreeSet<mir::Location>,
 ) -> Check<()> {
     let mut receivers = BTreeMap::new();
@@ -601,7 +605,8 @@ fn instructions<'tcx>(
             };
             let support = forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
-                || vectors.storage.contains_key(&loc);
+                || vectors.storage.contains_key(&loc)
+                || temps.support.contains(&loc);
             if controls.contains(&loc) && support {
                 return Err((Branch, s.source_info.span));
             }
@@ -612,7 +617,15 @@ fn instructions<'tcx>(
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(b, dst, kind, p, s.source_info.span, &mut receivers)?;
+                    borrowing::check(
+                        b,
+                        dst,
+                        kind,
+                        p,
+                        s.source_info.span,
+                        &mut receivers,
+                        temps.borrows.contains_key(&loc),
+                    )?;
                 }
             }
         }
@@ -620,6 +633,7 @@ fn instructions<'tcx>(
         if forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
+            || temps.support.contains(&last)
         {
             continue;
         }
@@ -797,6 +811,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (mut size, counts) = size(facts, snippet.lines().count())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
+    let temporaries =
+        temporaries::Program::read(tcx, file, b, &routes.paths, &normal, &formats, &vectors)?;
     instructions(
         tcx,
         file,
@@ -805,11 +821,13 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         &cleanup,
         &formats,
         &vectors,
+        &temporaries,
         &routes.controls,
     )?;
     let definitions = transfers::read(b, &routes.paths, &formats)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Program {
+        temporaries,
         formats,
         vectors,
         arithmetic,
@@ -926,6 +944,7 @@ mod tests {
                     &cleanup,
                     &Formats::default(),
                     &Vectors::default(),
+                    &temporaries::Program::default(),
                     &BTreeSet::new(),
                 )
                 .is_ok()

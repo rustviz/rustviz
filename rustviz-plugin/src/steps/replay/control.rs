@@ -98,13 +98,18 @@ impl<'tcx> Machine<'_, 'tcx> {
         bb: BasicBlock,
         discr: &Operand<'tcx>,
         targets: &mir::SwitchTargets,
-    ) -> Check<BasicBlock> {
+    ) -> Check<mir::Location> {
         let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
         if edge.determined {
             return Err(Error::Choices);
         }
         let switch = self.program.switches.get(&bb).ok_or(Error::Choices)?;
-        let next = switch.target(targets, edge).ok_or(Error::Choices)?;
+        let first = self.path.len();
+        let start = switch.target(targets, edge).ok_or(Error::Choices)?;
+        let mut next = mir::Location {
+            block: start,
+            statement_index: 0,
+        };
         let input = if let Some(test) = &switch.matching {
             if let Some(local) = test.tag {
                 // The switch moved its private integer. The
@@ -156,9 +161,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         } else {
             let span = self.body[bb].terminator().source_info.span;
             let operand = self.operand(discr, span)?;
-            self.tested_boolean(edge.test, Some(operand))?
+            self.tested_boolean(edge.test, Some(operand), Some(&mut next))?
         };
-        self.enter(edge, fork, input, next, switch.join);
+        self.enter(edge, fork, input, start, switch.join, first);
         // One physical edge can finish several short circuits. Do
         // not take another runtime decision for their consequences.
         while self
@@ -168,14 +173,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             .is_some_and(|(c, _)| c.determined)
         {
             let (edge, fork) = self.outline.tests.pop_front().ok_or(Error::Choices)?;
-            let input = self.tested_boolean(edge.test, None)?;
+            let input = self.tested_boolean(edge.test, None, None)?;
             let consumer = self
                 .program
                 .switches
                 .values()
                 .find(|s| s.test == edge.test)
                 .ok_or(Error::Choices)?;
-            self.enter(edge, fork, input, next, consumer.join);
+            self.enter(edge, fork, input, start, consumer.join, first);
         }
         Ok(next)
     }
@@ -187,13 +192,14 @@ impl<'tcx> Machine<'_, 'tcx> {
         input: Input,
         next: BasicBlock,
         join: BasicBlock,
+        first: usize,
     ) {
         self.open.push(self.turns.len());
         let candidate = self.body[next].statements.is_empty()
             && matches!(self.body[next].terminator().kind, T::FalseEdge { .. });
         self.visits.push(Visit {
-            first: self.path.len(),
-            entry: self.path.len() + usize::from(candidate),
+            first,
+            entry: first + usize::from(candidate),
             after: 0,
             join,
         });
@@ -276,7 +282,21 @@ impl<'tcx> Machine<'_, 'tcx> {
                 && matches!(turn.input,Input::From(k) if matches!(&self.events[k].action,Call{result,..} if result.needs_drop()))
             {
                 let id = if turn.arm == 0 {
-                    turn.end.checked_sub(1).ok_or(Error::Order)?
+                    // Earlier arguments can remain alive until the
+                    // subject is destroyed. Require exactly their
+                    // scope ends after its drop on the success leg.
+                    let mut end = turn.end;
+                    while end > turn.start {
+                        let EndTemporary { value, end: at, .. } = self.events[end - 1].action
+                        else {
+                            break;
+                        };
+                        if value >= turn.start || arm.body.is_none_or(|a| at != a.end) {
+                            break;
+                        }
+                        end -= 1;
+                    }
+                    end.checked_sub(1).ok_or(Error::Order)?
                 } else {
                     turn.start
                 };

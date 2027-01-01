@@ -291,6 +291,19 @@ pub(super) enum Action {
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
     },
+    /// Private storage lent to a call. It is never a new named place.
+    Lend {
+        value: Id,
+        site: Site,
+        #[serde(skip_serializing_if = "Access::direct_shared")]
+        access: Access,
+    },
+    /// Storage can end even when there is no destructor.
+    EndTemporary {
+        value: Id,
+        end: usize,
+        dropped: bool,
+    },
     /// The inspection of a completed reference initializer follows
     /// any inner destructions, even without another written use.
     Inspect {

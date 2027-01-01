@@ -1,6 +1,7 @@
 //! A producer and its consumer can agree on a truncated source
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
+mod temporaries;
 use super::*;
 use crate::steps::history::{Action, Constructor, Field, Label, Logical, Operator};
 use rustc_hir::{
@@ -64,7 +65,8 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        visit(file, types, &syntax, h.events.as_slice(), &h.turns, &locate)?;
+        let calls = visit(file, types, &syntax, h.events.as_slice(), &h.turns, &locate)?;
+        temporaries::inspect(tcx, file, types, &calls, h, &path.value.positions, &locate)?;
     }
     Ok(())
 }
@@ -173,7 +175,8 @@ fn visit<'tcx>(
     events: &[history::Event],
     turns: &[history::Turn],
     locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<()> {
+) -> Result<Vec<(Site, &'tcx hir::Expr<'tcx>)>> {
+    let mut calls = Vec::new();
     // Visit the HIR in preorder, suppressing exactly the bodies
     // refused by earlier choices. The dispatch of an if with a
     // compound test comes after the choices in its condition.
@@ -283,6 +286,9 @@ fn visit<'tcx>(
             .any(|s| s.start <= at.start && at.end <= s.end)
         {
             continue;
+        }
+        if let Some(head) = callee {
+            calls.push((head, e));
         }
         let logical = match e.kind {
             E::Binary(op, ..) if op.node == hir::BinOpKind::And => Some(Logical::And),
@@ -407,5 +413,5 @@ fn visit<'tcx>(
     ensure!(loads.is_empty(), "missing copy through a pointer");
     ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");
-    Ok(())
+    Ok(calls)
 }

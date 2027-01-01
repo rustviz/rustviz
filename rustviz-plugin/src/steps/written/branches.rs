@@ -383,6 +383,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // The adjustments, modes and supplier of a pointer are
         // checked on the straight piece that creates it. A block
         // passes its position to its tail.
+        Form::Lend { value, .. } => expression(value, position.operand()),
         Form::Block(block) => scope(block, position),
         Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
             Ok(Cost::ONE)

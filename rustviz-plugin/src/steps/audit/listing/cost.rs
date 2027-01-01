@@ -74,6 +74,10 @@ impl Rows {
             {
                 self.add(p.token.first, 1)
             }
+            Form::Lend { value, .. } => {
+                self.term(value, false);
+                self.add(value.site.last, 1);
+            }
             Form::Load(p) | Form::Share(p) => self.add(p.token.first, 1),
             Form::Borrow {
                 source,

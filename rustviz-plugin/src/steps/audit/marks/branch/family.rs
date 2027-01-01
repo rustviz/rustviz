@@ -28,8 +28,9 @@ pub(in crate::steps::audit) struct Fork {
     pub columns: BTreeSet<Slot>,
     /// If present this column begins separately on each arm.
     pub fresh: Option<Slot>,
-    /// The tested temporary of an if let ends separately on both ways.
-    pub spent: Option<Slot>,
+    /// A tested value and any earlier argument temporaries can
+    /// end on both ways at the same brace.
+    pub spent: BTreeSet<Slot>,
 }
 
 #[derive(Default)]
@@ -130,19 +131,21 @@ impl Dot {
                         },
                     "wrong test result"
                 );
-            } else if matches!(word.claim, Claim::TemporaryEnd(..)) {
+            } else if let Claim::TemporaryEnd(ref kind, _) = word.claim {
                 ensure!(
                     word.claim == common.claim
                         && change.after.is_none()
-                        && change.destruction == Some(change.order)
-                        && matches!(
-                            visit.history.events[change.order].action,
+                        && change.destruction == drops(kind).then_some(change.order)
+                        && match visit.history.events[change.order].action {
                             Action::Drop {
                                 cause: history::Cause::Discard,
                                 ..
-                            }
-                        ),
-                    "wrong end of discarded result"
+                            } => change.destruction.is_some(),
+                            Action::EndTemporary { dropped, .. } =>
+                                dropped == change.destruction.is_some(),
+                            _ => false,
+                        },
+                    "wrong temporary end"
                 );
             } else if visit.c.columns[s].result() {
                 let installed = matches!(word.claim, Claim::Install { .. });
@@ -323,7 +326,9 @@ pub(in crate::steps::audit) fn forks(
                 spent: tests
                     .iter()
                     .find(|p| p.choice == t.fork.extent && p.split)
-                    .and_then(|p| p.slot),
+                    .and_then(|p| p.slot)
+                    .into_iter()
+                    .collect(),
             });
             ensure!(
                 fork.syntax == t.fork && fork.ways & bit == 0,
@@ -373,7 +378,20 @@ pub(in crate::steps::audit) fn forks(
                         }
                 });
                 if s >= first {
-                    if fork.spent == Some(s) {
+                    if col.changes.first().is_some_and(|d| d.order < t.start)
+                        && col.changes.last().is_some_and(|d| {
+                            inside(&d.order)
+                                && d.after.is_none()
+                                && matches!(h.events[d.order].action, Action::EndTemporary { .. })
+                        })
+                    {
+                        ensure!(
+                            matches!(t.fork.arms[0].label, history::Label::Let { .. }),
+                            "temporary ends on unrelated arms"
+                        );
+                        fork.spent.insert(s);
+                        fork.columns.insert(s);
+                    } else if fork.spent.contains(&s) {
                         ensure!(
                             col.changes.len() == 2
                                 && col.changes[1].destruction.is_some_and(|i| inside(&i)),
@@ -471,7 +489,7 @@ impl<'a> Family<'a> {
         let empty: Vec<_> = family
             .forks
             .values()
-            .filter(|b| b.columns.iter().all(|s| Some(*s) == b.spent))
+            .filter(|b| b.columns.is_subset(&b.spent))
             .map(|b| b.syntax.clone())
             .collect();
         for (&key, fork) in &mut family.forks {

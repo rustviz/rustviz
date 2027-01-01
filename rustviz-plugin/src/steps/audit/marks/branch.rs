@@ -86,7 +86,7 @@ impl Mark<'_> {
         let (upper, lower) = if fork.fresh == Some(s) {
             let [join] = children(self.el)?;
             (None, Some(join))
-        } else if fork.spent == Some(s) {
+        } else if fork.spent.contains(&s) {
             let [open] = children(self.el)?;
             (Some(open), None)
         } else {
@@ -463,7 +463,7 @@ impl<'a> Ink<'a> {
             for &s in &fork.columns {
                 let ring = self.rings.get(&(s, k)).context("missing rings")?;
                 ensure!(
-                    ring.b == (fork.spent != Some(s)).then_some(b)
+                    ring.b == (!fork.spent.contains(&s)).then_some(b)
                         && ring.a == a.filter(|_| fork.fresh != Some(s)),
                     "unaligned rings"
                 );

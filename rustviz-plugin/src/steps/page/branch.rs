@@ -58,6 +58,7 @@ pub(super) enum Stage {
     Split {
         fork: Fork,
         slots: Vec<Slot>,
+        bare: bool,
         arms: Vec<Trail>,
     },
 }
@@ -66,19 +67,20 @@ impl Trail {
     /// A column with a join already presents all the alternatives.
     /// A test with no such column needs a bare fork. Keep it connected
     /// through any intermediate choice on the way to another bare fork.
-    fn control(&mut self, plan: &Plan, slot: Slot, incoming: bool) -> usize {
+    fn control(&mut self, slot: Slot, incoming: bool) -> usize {
         let mut width = 0;
         for stage in &mut self.stages {
-            let Stage::Split { fork, slots, arms } = stage else {
+            let Stage::Split {
+                slots, bare, arms, ..
+            } = stage
+            else {
                 continue;
             };
-            // A tested temporary can end on *both* outgoing legs.
-            let spent = plan.tested.get(&fork.extent.start).and_then(|t| t.slot);
-            let bare = slots.iter().all(|&s| Some(s) == spent);
+            let bare = *bare;
             let mut parallel = 0;
             let mut widest = 0;
             for arm in arms {
-                let n = arm.control(plan, slot, incoming || bare);
+                let n = arm.control(slot, incoming || bare);
                 parallel += n.max(1);
                 widest = widest.max(n);
             }
@@ -212,6 +214,18 @@ fn steps(
                         _ => op,
                     };
                     match source {
+                        Action::Lend { site, .. } => Fact::LentAt(site.end),
+                        Action::EndTemporary { value, end, .. } => {
+                            let Action::Lend { site, .. } = h.events[*value + 1].action else {
+                                unreachable!("temporary without an owner")
+                            };
+                            let leg = h
+                                .turns
+                                .iter()
+                                .find(|t| *value < t.start && (t.start..t.end).contains(&k))
+                                .map(|t| t.arm);
+                            Fact::EndAt(site.end, *end, leg)
+                        }
                         Action::Store { target, .. } => Fact::StoreAt(target.token.start),
                         Action::Write { target, .. }
                             if matches!(w.claim, Claim::SavedCopy { .. }) =>
@@ -364,6 +378,9 @@ pub(super) struct Plan {
     // A mark joined to another one requires a clear interval
     // on every visit, including any release after an input.
     ends: BTreeSet<usize>,
+    // Completion in the source determines numbering, even on
+    // a visit that never starts evaluation of the producer.
+    pub temporaries: BTreeMap<usize, (Site, Kind, bool)>,
     pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<usize, ResultSlot>,
     pub tested: BTreeMap<usize, TestSlot>,
@@ -390,6 +407,13 @@ impl Plan {
             stem: releases::stem(paths),
             ..Self::default()
         };
+        for (site, kind) in &f.discards {
+            if kind.needs_drop() {
+                result
+                    .temporaries
+                    .insert(site.end, (*site, kind.clone(), false));
+            }
+        }
         let mut sites = BTreeMap::new();
         let mut tests = BTreeMap::new();
         // Being occupied on entry and receiving a first value inside
@@ -400,6 +424,12 @@ impl Plan {
             let h = &path.value;
             result.calculated_inputs(h);
             for (id, e) in h.events.iter().enumerate() {
+                if let Action::Lend { value, site, .. } = e.action {
+                    let kind = h.supplied(f, value).expect("temporary production");
+                    result
+                        .temporaries
+                        .insert(site.end, (site, kind.clone(), true));
+                }
                 if let Action::Store { target: source, .. } | Action::Load { source, .. } = e.action
                 {
                     result
@@ -928,6 +958,7 @@ impl Fold {
                 }
                 Some(Next::Open(fork, _)) => {
                     let fork = fork.clone();
+                    let prior = visits[0].strokes.clone();
                     let mut branches: Vec<Vec<&mut Visit<'_>>> =
                         (0..fork.arms.len()).map(|_| Vec::new()).collect();
                     for v in &mut *visits {
@@ -946,13 +977,14 @@ impl Fold {
                             let before = if let Some(b) = f.bindings.get(s) {
                                 b.token.start < fork.extent.start
                             } else {
-                                // A discarded result is received after its
-                                // operands, and ends in the same statement.
-                                // Only saved or tested results can span a fork.
-                                self.plan
-                                    .columns
-                                    .get(s - f.bindings.len())
-                                    .is_some_and(|p| p.choice.start <= fork.extent.start)
+                                // Every live anonymous owner also
+                                // participates if touched on an arm.
+                                prior[s].is_some()
+                                    || self
+                                        .plan
+                                        .columns
+                                        .get(s - f.bindings.len())
+                                        .is_some_and(|p| p.choice.start <= fork.extent.start)
                             };
                             if before {
                                 split.insert(s);
@@ -999,8 +1031,14 @@ impl Fold {
                         let width = out.widths.entry(slot).or_default();
                         *width = (*width).max(sum);
                     }
+                    // If all the split columns end on the legs,
+                    // there is still a join to show.
+                    let bare = split.iter().all(|&s| {
+                        prior[s].is_some() && visits.iter().all(|v| v.strokes[s].is_none())
+                    });
                     out.stages.push(Stage::Split {
                         fork,
+                        bare,
                         slots: split.into_iter().collect(),
                         arms,
                     });
@@ -1072,7 +1110,7 @@ pub(super) fn describe(
     }
     let mut b = common.unwrap();
     let mut root = fold.trail(&mut visits.iter_mut().collect::<Vec<_>>(), f, file);
-    root.control(&fold.plan, b.columns.len(), false);
+    root.control(b.columns.len(), false);
     debug_assert!(visits.iter().all(|v| v.steps.is_empty()));
     b.tokens = tokens.into_values().collect();
     b.calls = calls;

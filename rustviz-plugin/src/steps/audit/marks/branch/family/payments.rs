@@ -192,7 +192,7 @@ impl Family<'_> {
 impl Family<'_> {
     pub(super) fn calls(&mut self) -> Result<()> {
         use crate::steps::words::Readers;
-        let mut groups = BTreeMap::<usize, Vec<(usize, Id, Slot)>>::new();
+        let mut groups = BTreeMap::<(usize, usize), Vec<(usize, Id, Slot)>>::new();
         for (v, visit) in self.visits.iter().enumerate() {
             for (&id, t) in &visit.c.transfers {
                 if !matches!(t.word.claim, Claim::CallBorrow { .. }) {
@@ -213,7 +213,7 @@ impl Family<'_> {
                     "borrow on wrong dot"
                 );
                 groups
-                    .entry(t.word.sites[0].start)
+                    .entry((t.word.sites[0].start, t.word.sites[0].end))
                     .or_default()
                     .push((v, id, s));
             }

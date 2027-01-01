@@ -180,11 +180,88 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    pub(super) fn produced(&self, e: &hir::Expr<'tcx>) -> bool {
+        e.span.from_expansion()
+            || match e.kind {
+                E::Call(..) | E::MethodCall(..) | E::Tup(..) | E::Struct(..) | E::Binary(..) => {
+                    true
+                }
+                E::Path(ref q) => matches!(
+                    self.types.qpath_res(q, e.hir_id),
+                    Res::Def(DefKind::Ctor(..), _)
+                ),
+                _ => false,
+            }
+    }
+
+    // The written & belongs to the outer operand. Its target still
+    // supplies the temporary and the date of that temporary's loan.
+    pub(super) fn borrowed_argument(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let E::AddrOf(hir::BorrowKind::Ref, m, x) = e.kind else {
+            return self.expr(e, Use::Argument);
+        };
+        if !self.produced(x) || !self.types.expr_adjustments(x).is_empty() {
+            return self.expr(e, Use::Argument);
+        }
+        source(self.cx, e.hir_id, e.span)?;
+        let ty = kind(
+            self.cx,
+            self.file,
+            self.types.hir_owner.def_id,
+            self.types.expr_ty_adjusted(e),
+            e.span,
+        )?;
+        if m.is_mut() {
+            return Err((Adjustment, e.span));
+        }
+        if !self.types.expr_adjustments(e).is_empty() {
+            let (target, borrow) = self.autoref(e)?;
+            if target != self.types.expr_ty(x) || !m.is_mut() && borrow != BorrowKind::Shared {
+                return Err((Adjustment, e.span));
+            }
+        }
+        self.lend_temporary(x, ty, BorrowKind::Shared, None)
+    }
+
+    pub(super) fn lend_temporary(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        ty: Kind,
+        mode: BorrowKind,
+        forward: Option<Forwarding>,
+    ) -> Check<Expr> {
+        let value = self.expr(e, Use::Receiver)?;
+        if !value.ty.marked_result()
+            || !matches!(
+                value.form,
+                Form::Build { .. } | Form::Call { .. } | Form::Format { .. }
+            )
+        {
+            return Err((Adjustment, e.span));
+        }
+        *self.transfers.entry(value.site.last).or_default() += 1;
+        Ok(Expr {
+            site: value.site,
+            ungrouped: value.ungrouped,
+            ty,
+            form: Form::Lend {
+                value: Box::new(value),
+                forward,
+                access: Access {
+                    kind: mode,
+                    through: false,
+                },
+            },
+        })
+    }
+
     pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
         };
-        source(self.cx, receiver.hir_id, receiver.span)?;
+        if !receiver.span.from_expansion() {
+            source(self.cx, receiver.hir_id, receiver.span)?;
+        }
         let (base, mode) = self.autoref(receiver)?;
         let id = self
             .types
@@ -235,8 +312,20 @@ impl<'tcx> Reader<'_, 'tcx> {
         // The receiver is the first argument. A written address
         // gets the same inner borrow and outer adjustment as it
         // would in the argument list of an ordinary function.
-        let first = if matches!(receiver.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-            self.expr(receiver, Use::Argument)?
+        let first = if self.produced(receiver)
+            && mode == BorrowKind::Shared
+            && !self.types.expr_ty(receiver).is_ref()
+        {
+            let ty = kind(
+                self.cx,
+                self.file,
+                self.types.hir_owner.def_id,
+                self.types.expr_ty_adjusted(receiver),
+                receiver.span,
+            )?;
+            self.lend_temporary(receiver, ty, mode, None)?
+        } else if matches!(receiver.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+            self.borrowed_argument(receiver)?
         } else {
             let source = if matches!(receiver.kind, E::Unary(hir::UnOp::Deref, _)) {
                 self.dereference(receiver, mode != BorrowKind::Shared)?
@@ -251,7 +340,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         let mut args = vec![first];
         for a in rest {
-            args.push(self.expr(a, Use::Argument)?);
+            args.push(self.borrowed_argument(a)?);
         }
         let path = self.file.written(segment.ident.span)?;
         self.charge(path);

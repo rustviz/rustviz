@@ -147,6 +147,9 @@ struct Machine<'a, 'tcx> {
     turns: Vec<Turn>,
     visits: Vec<control::Visit>,
     booleans: boolean::Results,
+    // A dormant Boolean or unit may be initialized before
+    // destruction, while the fresh name is still inaccessible.
+    early_writes: BTreeMap<Id, usize>,
     open: Vec<usize>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
@@ -685,6 +688,38 @@ impl<'tcx> Machine<'_, 'tcx> {
         span: Span,
     ) -> Check<Value> {
         let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
+        let here = self.path.last().ok_or(Error::Operand)?;
+        if let Some(&(producer, site)) = self.program.temporaries.borrows.get(here) {
+            let Some(Value {
+                input: Input::From(k),
+                ..
+            }) = &self.scratch[place.local.index()]
+            else {
+                return Err(Error::Operand);
+            };
+            if *k + 1 != self.events.len()
+                || self.parts[*k] != site.end
+                || self.path.get(self.points[*k] - 1) != Some(&producer)
+                || !matches!(self.events[*k].action, Call { .. } | Build { .. })
+            {
+                return Err(Error::Operand);
+            }
+            let id = self.record(
+                site.end,
+                site.last,
+                Lend {
+                    value: *k,
+                    site,
+                    access,
+                },
+            );
+            return Ok(Value {
+                text: None,
+                constant: None,
+                input: Input::From(id),
+                row: Some(site.last),
+            });
+        }
         let outer = site(self.file, span)?;
         let mut share = false;
         if access.through {
@@ -856,6 +891,54 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             S::Nop => {}
             _ => return Err(Error::Operand),
+        }
+        Ok(())
+    }
+
+    fn end_temporary(&mut self, loc: mir::Location, l: mir::Local, site: Site) -> Check<()> {
+        let temp = self.scratch[l.index()].take().ok_or(Error::Ownership)?;
+        let Input::From(value) = temp.input else {
+            return Err(Error::Operand);
+        };
+        let dropped = self.body.terminator_loc(loc.block) == loc;
+        if dropped && self.retained.pop_front() != Some(loc.block) {
+            return Err(Error::RuntimeDrop);
+        }
+        let id = self.record(
+            site.end,
+            site.last,
+            EndTemporary {
+                value,
+                dropped,
+                end: site.end,
+            },
+        );
+        if id > 0
+            && self.parts[id - 1] >= site.end
+            && self.file.text.as_bytes().get(self.parts[id - 1]) == Some(&b'}')
+        {
+            // Rustc can write unit on the call edge. A semicolon
+            // can intercept it up to the brace. Only an unobservable
+            // unit receipt may wait through this destruction.
+            match self.events[id - 1].action {
+                Return { .. } if self.outline.unit_at_brace => {}
+                Write { target, .. }
+                    if self.outline.vars[target.slot].kind == Kind::UNIT
+                        && target.token == self.outline.vars[target.slot].token
+                        && self.named[target.slot] == Some(id - 1) =>
+                {
+                    self.named[target.slot] = Some(id);
+                    let init = self
+                        .early_writes
+                        .remove(&(id - 1))
+                        .unwrap_or(self.points[id - 1]);
+                    self.early_writes.insert(id, init);
+                }
+                _ => return Ok(()),
+            }
+            self.events.swap(id - 1, id);
+            self.parts.swap(id - 1, id);
+            self.points[id - 1] = self.points[id];
         }
         Ok(())
     }
@@ -1034,6 +1117,30 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    fn walk_statement(&mut self, loc: mir::Location, s: &mir::Statement<'tcx>) -> Check<()> {
+        self.path.push(loc);
+        if let S::StorageDead(l) = s.kind {
+            if self.dead.insert(l, self.path.len()).is_some() {
+                return Err(Error::Order);
+            }
+        }
+        if let Some(&(owner, end)) = self.program.temporaries.ends.get(&loc) {
+            self.end_temporary(loc, owner, end)?;
+            return Ok(());
+        }
+        if self.program.controls.contains(&loc) {
+            return Ok(());
+        }
+        if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
+            self.formatting(loc, index, role)?;
+        } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
+            self.arithmetic(loc, step)?;
+        } else {
+            self.statement(s)?;
+        }
+        Ok(())
+    }
+
     fn trace(&mut self) -> Check<History> {
         for slot in 0..self.body.arg_count {
             let row = self.outline.vars[slot].token.first;
@@ -1043,6 +1150,7 @@ impl<'tcx> Machine<'_, 'tcx> {
 
         let body = self.body;
         let mut bb = mir::START_BLOCK;
+        let mut prefix = 0;
         let mut seen = BTreeSet::new();
         loop {
             self.arrive(bb)?;
@@ -1050,27 +1158,17 @@ impl<'tcx> Machine<'_, 'tcx> {
             if block.is_cleanup || !seen.insert(bb) {
                 return Err(Error::Order);
             }
-            for (statement_index, s) in block.statements.iter().enumerate() {
+            for (statement_index, s) in block
+                .statements
+                .iter()
+                .enumerate()
+                .skip(std::mem::take(&mut prefix))
+            {
                 let loc = mir::Location {
                     block: bb,
                     statement_index,
                 };
-                self.path.push(loc);
-                if let S::StorageDead(l) = s.kind {
-                    if self.dead.insert(l, self.path.len()).is_some() {
-                        return Err(Error::Order);
-                    }
-                }
-                if self.program.controls.contains(&loc) {
-                    continue;
-                }
-                if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
-                    self.formatting(loc, index, role)?;
-                } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
-                    self.arithmetic(loc, step)?;
-                } else {
-                    self.statement(s)?;
-                }
+                self.walk_statement(loc, s)?;
             }
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
@@ -1119,7 +1217,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                     real_target: target,
                     ..
                 } => *target,
-                T::SwitchInt { discr, targets } => self.depart(bb, discr, targets)?,
+                T::SwitchInt { discr, targets } => {
+                    let next = self.depart(bb, discr, targets)?;
+                    prefix = next.statement_index;
+                    next.block
+                }
                 T::Assert { target, .. }
                     if matches!(
                         self.program.arithmetic.steps.get(&body.terminator_loc(bb)),
@@ -1134,7 +1236,11 @@ impl<'tcx> Machine<'_, 'tcx> {
                     replace,
                     ..
                 } => {
-                    self.destruction(bb, *place, *replace)?;
+                    if let Some(&(owner, end)) = self.program.temporaries.ends.get(&loc) {
+                        self.end_temporary(loc, owner, end)?;
+                    } else {
+                        self.destruction(bb, *place, *replace)?;
+                    }
                     *target
                 }
                 T::Call {
@@ -1417,6 +1523,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             turns: vec![],
             visits: vec![],
             booleans: boolean::Results::default(),
+            early_writes: BTreeMap::new(),
             open: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),

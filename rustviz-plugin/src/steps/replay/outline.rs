@@ -108,6 +108,7 @@ pub(super) struct Outline {
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
     pub tail: Option<Receipt>,
+    pub unit_at_brace: bool,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
@@ -934,7 +935,11 @@ impl Outline {
         let mut places = HashSet::new();
         for address in syntax.addresses {
             places.insert(address.hir_id);
-            borrows.push_back(place(address)?.place);
+            if matches!(address.kind, E::Path(..) | E::Unary(hir::UnOp::Deref, _))
+                && !address.span.from_expansion()
+            {
+                borrows.push_back(place(address)?.place);
+            }
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
@@ -1213,6 +1218,7 @@ impl Outline {
             blocks,
             intervals,
             tail,
+            unit_at_brace: b.return_ty().is_unit() && tail.is_some_and(|t| t.brace.is_some()),
             vars,
             borrows,
             loads,

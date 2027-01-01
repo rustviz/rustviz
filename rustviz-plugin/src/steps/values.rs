@@ -94,6 +94,7 @@ struct Frame<'a> {
     events: Vec<Event>,
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
+    temporaries: Vec<(Id, bool)>,
 }
 
 impl Frame<'_> {
@@ -412,6 +413,47 @@ impl Frame<'_> {
         })
     }
 
+    fn lend(&mut self, e: &Expr, access: Access) -> Check<Pending> {
+        let entry = self.temporaries.len();
+        let Input::From(value) = self.eval(e)?.input else {
+            return Err(Error::MissingResult);
+        };
+        // Storage death is scheduled on entry. Only a completed
+        // value can schedule its destructor on top of inner ends.
+        if e.ty.needs_drop() {
+            self.temporaries.push((value, true));
+        } else {
+            self.temporaries.insert(entry, (value, false));
+        }
+        let id = self.emit(
+            e.site.last,
+            Lend {
+                value,
+                site: e.site,
+                access,
+            },
+        );
+        Ok(Pending {
+            arm_value: None,
+            input: Input::From(id),
+            row: Some(e.site.last),
+        })
+    }
+
+    fn finish_temporaries(&mut self, base: usize, site: super::file::Site) {
+        while self.temporaries.len() > base {
+            let (value, dropped) = self.temporaries.pop().unwrap();
+            self.emit(
+                site.last,
+                EndTemporary {
+                    value,
+                    dropped,
+                    end: site.end,
+                },
+            );
+        }
+    }
+
     fn eval(&mut self, e: &Expr) -> Check<Pending> {
         self.expression(e, None)
     }
@@ -443,6 +485,20 @@ impl Frame<'_> {
                     input: Input::From(k),
                     row: Some(row),
                 })
+            }
+            Form::Lend {
+                value,
+                access,
+                forward,
+            } => {
+                let pending = self.lend(value, *access)?;
+                if let Some(step) = forward {
+                    let Input::From(id) = pending.input else {
+                        return Err(Error::Carrier);
+                    };
+                    self.forward(id, *step);
+                }
+                Ok(pending)
             }
             Form::Borrow {
                 source: place,
@@ -709,12 +765,23 @@ impl Frame<'_> {
         else {
             return Err(Error::Choices);
         };
+        let owners = self.temporaries.len();
         let input = match (&test.form, test.ty.marked_result()) {
             (Form::Read(place), true) => self.read(*place, Mode::Discriminant)?,
             (Form::Call { .. }, true) => self.expression(test, Some(test.ungrouped.last))?,
             _ => self.eval(test)?,
         }
         .input;
+        if matches!(arms[0].label, Label::Then | Label::Right(_)) {
+            self.finish_temporaries(
+                owners,
+                if matches!(arms[0].label, Label::Then) {
+                    *dispatch
+                } else {
+                    test.site
+                },
+            );
+        }
         let index = self.turns.len();
         let fixed = self.determined(arms[0].label, test, *reversed, &input);
         let arm = fixed
@@ -747,6 +814,9 @@ impl Frame<'_> {
                 .as_ref()
                 .map(|body| self.eval(body))
                 .transpose()?;
+            if let Some(body) = &selected.body {
+                self.finish_temporaries(owners, body.site);
+            }
             self.turns[index].end = self.events.len();
             return self.boolean(e, op, right, dest);
         }
@@ -788,6 +858,18 @@ impl Frame<'_> {
         if let Some((row, d)) = before {
             self.emit(row, d);
         }
+        // A failed if let leaves the scope of its subject before
+        // evaluating the alternative, including all earlier
+        // arguments of the call providing the tested enum.
+        let success = if matches!(arms[0].label, Label::Let { .. }) {
+            Some(arms[0].body.as_ref().ok_or(Error::Choices)?.site)
+        } else {
+            None
+        };
+        if let Some(site) = success.filter(|_| arm == 1) {
+            self.finish_temporaries(owners, site);
+        }
+        let inside = self.temporaries.len();
         dest.through_choice = e.ty != Kind::UNIT;
         let (dest, after_join) = dest.deferred(*outgoing);
         let mut pending = match &selected.body {
@@ -804,8 +886,15 @@ impl Frame<'_> {
                 }
             },
         };
+        if let Some(body) = &selected.body {
+            // A direct match arm, too, has a destruction scope.
+            self.finish_temporaries(inside, body.site);
+        }
         if let Some((row, d)) = after {
             self.emit(row, d);
+        }
+        if let Some(site) = success.filter(|_| arm == 0) {
+            self.finish_temporaries(owners, site);
         }
         self.turns[index].end = self.events.len();
         if let Some((row, d)) = joined {
@@ -911,7 +1000,9 @@ impl Frame<'_> {
         let mut last = body.block.first;
         for s in &body.statements {
             self.gap(last, s.site.first);
+            let owners = self.temporaries.len();
             self.statement(&s.action, s.complete)?;
+            self.finish_temporaries(owners, s.complete);
             last = s.complete.last;
         }
         let end = body.block.last;
@@ -923,6 +1014,7 @@ impl Frame<'_> {
         // An adjusted block fills a private place. Only the
         // reborrow reaches its destination.
         let (inner, after_close) = dest.deferred(body.outgoing);
+        let owners = self.temporaries.len();
         let mut pending = if let Some(
             e @ Expr {
                 form: Form::Choose { .. } | Form::Mention { .. } | Form::Block(_),
@@ -932,6 +1024,7 @@ impl Frame<'_> {
         {
             let pending = self.arm(e, inner)?;
             if after {
+                self.finish_temporaries(owners, body.tail_extent().unwrap_or(e.site));
                 self.gap(last, end);
             }
             pending
@@ -948,6 +1041,9 @@ impl Frame<'_> {
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
             if after {
+                if let Some(extent) = body.tail_extent() {
+                    self.finish_temporaries(owners, extent);
+                }
                 self.gap(last, end);
             }
             if unit_end.is_some() && result.input == Input::Constant {
@@ -955,6 +1051,9 @@ impl Frame<'_> {
             }
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
+        if let Some(e) = &body.tail {
+            self.finish_temporaries(owners, body.tail_extent().unwrap_or(e.site));
+        }
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
@@ -992,6 +1091,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        temporaries: vec![],
         forwarded: Default::default(),
         closes: vec![],
     };
@@ -1138,6 +1238,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 Enter { .. }
                 | Retire { .. }
                 | Empty { .. }
+                | Lend { .. }
+                | EndTemporary { .. }
                 | Compute { .. }
                 | Build { .. }
                 | Save { .. }

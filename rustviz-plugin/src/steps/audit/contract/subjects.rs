@@ -176,7 +176,24 @@ impl Tested {
         // even with no written else. A match requires one common end.
         let (at, boundary, leg) = if self.split {
             ensure!(t.start < t.end && t.arm < 2, "missing private drop");
-            let at = if t.arm == 0 { t.end - 1 } else { t.start };
+            let at = if t.arm == 0 {
+                let drop = (t.start..t.end)
+                    .find(|&k| {
+                        matches!(
+                            h.events[k].action,Action::Drop {value,..} if value == i
+                        )
+                    })
+                    .context("surviving subject")?;
+                ensure!(
+                    h.events[drop + 1..t.end]
+                        .iter()
+                        .all(|e| matches!(e.action,Action::EndTemporary {value,..} if value < i)),
+                    "late action in success block"
+                );
+                drop
+            } else {
+                t.start
+            };
             (
                 at,
                 t.fork.arms[0].body.context("missing success block")?,

@@ -14,6 +14,7 @@ pub(super) enum At {
     Read(Place),
     Load(Place),
     Address(Place),
+    Lend(Site),
     Compute(Site),
     Complete,
     Call(Site),
@@ -38,6 +39,7 @@ impl At {
             Read { source, .. } => Self::Read(source),
             Load { source, .. } => Self::Load(source),
             Borrow { source, .. } => Self::Address(source),
+            Lend { site, .. } => Self::Lend(site),
             Compute { site, .. } => Self::Compute(site),
             Complete { .. } => Self::Complete,
             Call { path, .. } => Self::Call(path),
@@ -59,7 +61,7 @@ impl At {
             },
             // These depend on occupancy and scope. The contract
             // accounts for them separately.
-            Retire { .. } | Drop { .. } | DropThrough { .. } => return None,
+            Retire { .. } | Drop { .. } | DropThrough { .. } | EndTemporary { .. } => return None,
         })
     }
 }

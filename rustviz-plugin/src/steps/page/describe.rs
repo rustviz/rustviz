@@ -601,20 +601,16 @@ pub(super) fn body(
         });
         b.intervals.push(vec![]);
     }
-    // Number every discarded temporary in written order. Take the
-    // subsequence in entered blocks only when connecting producers.
+    // Only the discards of entered statements appear in the
+    // destruction stream. A loan uses its own producer's end.
     let statements: std::collections::BTreeSet<_> = h
         .closes
         .iter()
         .flat_map(|c| c.statements.iter().map(|s| s.end))
         .collect();
     let mut here = vec![];
-    for (i, (statement, kind)) in f
-        .discards
-        .iter()
-        .filter(|(_, t)| t.needs_drop())
-        .enumerate()
-    {
+    let mut lent = BTreeMap::new();
+    for (i, (statement, kind, loan)) in plan.temporaries.values().enumerate() {
         let slot = b.columns.len();
         b.columns.push(Column {
             label: temporary(kind, i + 1),
@@ -626,7 +622,9 @@ pub(super) fn body(
             unsettled: vec![(0, usize::MAX)],
         });
         b.intervals.push(vec![]);
-        if statements.contains(&statement.end) {
+        if *loan {
+            lent.insert(statement.end, slot);
+        } else if statements.contains(&statement.end) {
             here.push((slot, *statement));
         }
     }
@@ -730,6 +728,12 @@ pub(super) fn body(
                 cause: Cause::Exit(slot),
                 ..
             } => dropped[*slot] = Some(id),
+            Lend { value, site, .. } => {
+                to[*value] = Destination::Temporary {
+                    slot: lent[&site.end],
+                    statement: *site,
+                };
+            }
             Drop {
                 value,
                 cause: Cause::Discard,
@@ -803,6 +807,7 @@ impl Book<'_> {
             slot,
             install: None,
             through: false,
+            separate: false,
             words: vec![word],
             drop: None,
             after: Some(after),
@@ -1722,6 +1727,7 @@ impl Book<'_> {
                         slot,
                         install: None,
                         through: false,
+                        separate: false,
                         words: std::iter::once(Word::new(
                             Fact::End(slot),
                             claim,
@@ -1795,6 +1801,41 @@ impl Book<'_> {
                     self.named(s, word, after)
                 }
                 Inspect { .. } | Retire { .. } | Complete { .. } => continue,
+                Lend {
+                    value,
+                    site,
+                    access,
+                } => {
+                    let Destination::Temporary { slot, .. } = self.to[*value] else {
+                        unreachable!()
+                    };
+                    let Destination::Argument(call) = self.to[id] else {
+                        unreachable!()
+                    };
+                    let (name, path) = &self.body.calls[&call];
+                    let claim = Claim::CallBorrow {
+                        access: *access,
+                        owner: self.body.columns[slot].label.clone(),
+                        call: name.clone(),
+                        readers: None,
+                        closes: false,
+                        weakened: false,
+                        joined: false,
+                        still: None,
+                    };
+                    let word = Word::new(fact, claim, *site).also(*path);
+                    let mut dot = self.named(slot, word.clone(), Brush::Double);
+                    dot.separate = true;
+                    self.transfer(
+                        row,
+                        Port::Column(slot),
+                        Port::Function(call),
+                        false,
+                        word,
+                        vec![dot],
+                    );
+                    continue;
+                }
                 Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
@@ -1887,7 +1928,34 @@ impl Book<'_> {
                     );
                     continue;
                 }
+                Write {
+                    target,
+                    input: Input::From(k),
+                } if *k + 1 < id
+                    && f.bindings[target.slot].ty == Kind::UNIT
+                    && matches!(h.events[*k].action, Call { .. }) =>
+                {
+                    let (_, path) = &self.body.calls[k];
+                    let name = f.bindings[target.slot].label.clone();
+                    let word = Word::new(fact, Claim::Assigned(name, Kind::UNIT), *path)
+                        .also(target.token);
+                    let dot = self.receipt(id, *target, word.clone());
+                    self.transfer(
+                        row,
+                        Port::Function(*k),
+                        Port::Column(target.slot),
+                        false,
+                        word,
+                        vec![dot],
+                    );
+                    continue;
+                }
                 Call { path, result, .. } => {
+                    if *result == Kind::UNIT
+                        && matches!(self.to[id],Destination::Store(w,_) if id+1<w)
+                    {
+                        continue;
+                    }
                     self.supply(id, Port::Function(id), *path, result);
                     continue;
                 }
@@ -1967,6 +2035,7 @@ impl Book<'_> {
                         slot: s,
                         install: None,
                         through: false,
+                        separate: false,
                         words: vec![word.clone()],
                         drop: None,
                         after: None,
@@ -2017,6 +2086,7 @@ impl Book<'_> {
                         slot: p.slot.expect("tested value with a drop"),
                         install: None,
                         through: false,
+                        separate: false,
                         words: vec![word],
                         drop: Some(id),
                         after: None,
@@ -2025,7 +2095,8 @@ impl Book<'_> {
                 Drop {
                     value,
                     cause: Cause::Discard,
-                } => {
+                }
+                | EndTemporary { value, .. } => {
                     let Destination::Temporary { slot, statement } = self.to[*value] else {
                         unreachable!("discard has a column")
                     };
@@ -2033,13 +2104,21 @@ impl Book<'_> {
                         h.supplied(f, *value).unwrap().clone(),
                         slot - f.bindings.len() - self.plan.columns.len() + 1,
                     );
-                    let token = last_byte(statement);
+                    let (token, dropped) = match e.action {
+                        EndTemporary { end, dropped, .. } => {
+                            let (start, _) =
+                                self.file.text[..end].char_indices().next_back().unwrap();
+                            (self.file.range(start, end).unwrap(), dropped)
+                        }
+                        _ => (last_byte(statement), true),
+                    };
                     Dot {
                         slot,
                         install: None,
                         through: false,
+                        separate: matches!(e.action, EndTemporary { .. }),
                         words: vec![Word::new(fact, end, token)],
-                        drop: Some(id),
+                        drop: dropped.then_some(id),
                         after: None,
                     }
                 }

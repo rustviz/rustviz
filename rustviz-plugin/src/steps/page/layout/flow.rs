@@ -403,7 +403,9 @@ impl Drawing<'_> {
             match step {
                 Stage::Point(m, support) => self.point(m, trail.ways, support),
                 Stage::Return { stem, tips } => self.either(stem, *tips, trail.ways),
-                Stage::Split { fork, slots, arms } => self.split(fork, slots, arms, trail.ways),
+                Stage::Split {
+                    fork, slots, arms, ..
+                } => self.split(fork, slots, arms, trail.ways),
             }
         }
     }
@@ -521,7 +523,7 @@ impl Drawing<'_> {
             let Some(first) = ends.first() else {
                 // No value survives to join. A companion column
                 // still carries all the ways to the lower ring.
-                debug_assert_eq!(j.before, Some(Brush::Waiting));
+                debug_assert!(matches!(j.before, Some(Brush::Waiting | Brush::Double)));
                 self.x[s] = j.x;
                 self.links.splits.push((top, bottom, j));
                 continue;

@@ -225,7 +225,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     local: p.local.index(),
                     region,
                 });
-                if *input == Input::Constant && c.origin == Origin::Literal {
+                if *input == Input::Constant && c.origin == Some(Origin::Literal) {
                     continue;
                 }
                 let Input::From(operand) = *input else {
@@ -235,7 +235,31 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(i, "argument order"));
                 }
                 match h.events[operand].action {
-                    Borrow { .. } if c.origin == Origin::Issue(operand) => {}
+                    Borrow { .. } if c.origin == Some(Origin::Issue(operand)) => {}
+                    Lend { .. }
+                        if c.origin.is_none()
+                            && c.root.is_none()
+                            && self.evidence.temporaries.get(&operand).is_some_and(|w| {
+                                c.trail.iter().copied().eq(std::iter::once(w.index).chain(
+                                    self.evidence
+                                        .forwarded
+                                        .get(&operand)
+                                        .into_iter()
+                                        .flatten()
+                                        .map(|p| p.index),
+                                ))
+                            }) =>
+                    {
+                        if self
+                            .saved
+                            .insert(p.local, Holder::Argument { operand, call })
+                            .is_some()
+                        {
+                            return Err(bad(i, "two users of a temporary"));
+                        }
+                        self.evidence.arguments.insert(operand, p.local.index());
+                        continue;
+                    }
                     Read {
                         source,
                         mode: Mode::Copy | Mode::Share,
@@ -244,7 +268,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .shared
                         .references
                         .get(&receipt)
-                        .is_some_and(|r| r.origin == c.origin && r.slot == source.slot) => {}
+                        .is_some_and(|r| Some(r.origin) == c.origin && r.slot == source.slot) => {}
                     _ => return Err(bad(i, "argument supplier")),
                 }
                 if let Some(indices) = self.origins.get(&p.local) {
@@ -257,7 +281,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Err(bad(i, "reused operand"));
                     }
                 }
-                let Origin::Issue(issue) = c.origin else {
+                let Some(Origin::Issue(issue)) = c.origin else {
                     continue;
                 };
                 if h.shared

@@ -38,6 +38,7 @@ pub(super) fn check<'tcx>(
     p: Place<'tcx>,
     at: Span,
     receivers: &mut BTreeMap<mir::Local, Receiver>,
+    temporary: bool,
 ) -> Check<()> {
     let mode = access(kind, p, at)?;
     let decl = &b.local_decls[p.local];
@@ -55,18 +56,18 @@ pub(super) fn check<'tcx>(
         if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
             return Err((Projection, at));
         }
-    } else if !named || decl.ty.is_ref() || target != decl.ty {
+    } else if !(named || temporary) || decl.ty.is_ref() || target != decl.ty {
         return Err((UnsupportedValue, at));
     }
     let address = receivers
         .get(&p.local)
         .is_some_and(|r| r.direct && r.mode != BorrowKind::Reserved);
-    if (named || address) && !b.local_decls[dst].is_user_variable() {
+    if (named || address || temporary) && !b.local_decls[dst].is_user_variable() {
         receivers.insert(
             dst,
             Receiver {
                 mode: mode.kind,
-                direct: named,
+                direct: named || temporary,
             },
         );
     }

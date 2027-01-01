@@ -550,6 +550,12 @@ impl Contract {
                 );
                 (Slot(source.slot), source.token, by_move)
             }
+            Action::Lend { value, site, .. } => {
+                let Slot(s) = self.transfers.get(&value).context("unowned temporary")?.to else {
+                    bail!("temporary without a column")
+                };
+                (Slot(s), site, false)
+            }
             Action::Borrow { source, .. }
             | Action::Load {
                 source,
@@ -607,6 +613,30 @@ impl Contract {
             Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
         } else {
             match (from, moves) {
+                (Slot(_), false) if matches!(e.action, Action::Lend { .. }) => {
+                    let Call(call) = dest else {
+                        bail!("temporary lent without consumer")
+                    };
+                    let Action::Lend { access, .. } = e.action else {
+                        unreachable!()
+                    };
+                    ensure!(
+                        access == history::Access::SHARED
+                            && id + 1 < call
+                            && matches!(h.events[call - 1].action, Action::Complete { call:k } if k==call),
+                        "wrong temporary consumer"
+                    );
+                    Claim::CallBorrow {
+                        owner: who,
+                        call: self.name(dest).into(),
+                        access,
+                        readers: None,
+                        closes: false,
+                        weakened: false,
+                        joined: false,
+                        still: None,
+                    }
+                }
                 (Slot(_), true) => Claim::Move(who, target),
                 (Slot(_), false) if matches!(e.action, Action::Borrow { .. }) => match dest {
                     Slot(slot) => {
@@ -730,7 +760,28 @@ impl Contract {
                 _ => bail!("unexpected producer"),
             }
         };
-        let word = Sentence::event(id, claim, origin)
+        let payment = match to {
+            Destination::Binding(write, _, _)
+                if id + 1 < write
+                    && matches!(
+                        e.action,
+                        Action::Call {
+                            result: Kind::UNIT,
+                            ..
+                        }
+                    ) =>
+            {
+                ensure!(
+                    h.events[id + 1..write]
+                        .iter()
+                        .all(|e| matches!(e.action, Action::EndTemporary { .. })),
+                    "unexpected delay in unit delivery"
+                );
+                write
+            }
+            _ => id,
+        };
+        let word = Sentence::event(payment, claim, origin)
             .to(token)
             .with_sites(source.map_or(&[], |p| p.1.as_slice()))
             .with_sites(indirect.map_or(&[], |p| p.1.as_slice()));
@@ -827,7 +878,7 @@ impl Contract {
             _ => {}
         }
         self.transfers.insert(
-            id,
+            payment,
             Transfer {
                 row,
                 from,
@@ -1113,13 +1164,30 @@ impl Contract {
         // Basis has verified the ordered union. A visit with no
         // operation at a particular semicolon has the same column
         // as all other visits, with no changes.
-        let mut temporary = BTreeMap::new();
-        for (at, kind) in &f.discards {
-            if !drops(kind) {
-                continue;
+        let mut owners = vec![];
+        for visit in &member.visits {
+            for e in visit.events {
+                if let Lend { value, site, .. } = e.action {
+                    let kind = supply(f, visit.events, value)?;
+                    ensure!(whole(kind), "non-owner temporary");
+                    owners.push((site, kind));
+                }
             }
+            for (s, kind) in &visit.discards {
+                if drops(kind) {
+                    owners.push((*s, kind));
+                }
+            }
+        }
+        owners.sort_by_key(|(s, _)| s.end);
+        owners.dedup();
+        let mut temporary = BTreeMap::new();
+        for (at, kind) in owners {
             let n = temporary.len() + 1;
-            temporary.insert(at.end, (n, c.columns.len()));
+            ensure!(
+                temporary.insert(at.end, (n, c.columns.len())).is_none(),
+                "ambiguous temporary"
+            );
             c.columns.push(Column {
                 kind: kind.clone(),
                 label: speech::temporary(kind, n),
@@ -1137,6 +1205,9 @@ impl Contract {
         let mut replacement: Option<(Slot, Id)> = None;
         for (i, e) in h.events.iter().enumerate() {
             let mut row = e.row;
+            if matches!(e.action, Lend { .. } | EndTemporary { .. }) {
+                c.groups.insert(Fact::Event(i), Fact::Event(i));
+            }
             if let Some(leaf) = e.arm_value {
                 // Through a choice the supplier can precede both
                 // a closing group and destruction of arm locals.
@@ -1470,6 +1541,37 @@ impl Contract {
                     replacement.replace((target.slot, i)).is_none(),
                     "two outstanding replacement drops"
                 ),
+                Lend { value, site, .. } => {
+                    let &(_, column) = temporary.get(&site.end).context("unseen temporary")?;
+                    c.use_input(h, *value, Destination::Discard(column), &mut seen)?;
+                }
+                EndTemporary {
+                    value,
+                    end,
+                    dropped,
+                } => {
+                    let Subject::Slot(s) = c.transfers.get(value).context("missing owner")?.to
+                    else {
+                        bail!("wrong temporary closing")
+                    };
+                    let n = s + 1 + temporary.len() - c.columns.len();
+                    let kind = supply(f, h.events, *value)?;
+                    let len = file
+                        .text
+                        .get(..*end)
+                        .and_then(|s| s.chars().last())
+                        .context("missing closing character")?
+                        .len_utf8();
+                    let token = file
+                        .range(*end - len, *end)
+                        .context("temporary scope end")?;
+                    ensure!(
+                        drops(kind) == *dropped && row == token.last,
+                        "wrong temporary destruction"
+                    );
+                    let word = Sentence::event(i, Claim::TemporaryEnd(kind.clone(), n), token);
+                    c.columns[s].close(i, row, vec![word], dropped.then_some(i));
+                }
                 Drop { value, cause } => match *cause {
                     Cause::Replace(s) => ensure!(
                         drops(&f.bindings[s].ty) && replacement.replace((s, i)).is_none(),
@@ -1687,7 +1789,7 @@ impl Contract {
                     ..
                 } if scalar(result) => c.load(h, id, ReadFor::Unused, None)?,
                 Load { .. } => bail!("indirect read without a consumer"),
-                Borrow { .. } => bail!("borrow without a consumer"),
+                Borrow { .. } | Lend { .. } => bail!("borrow without a consumer"),
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),
                 Save { .. } => bail!("result without a consumer"),

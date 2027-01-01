@@ -18,6 +18,10 @@ pub(super) enum Fact {
     At(usize),
     /// The delivered calculation can start at its first operand.
     Calculated(usize, usize),
+    // A receiver and its producer can start at the same byte.
+    // Several loans can have a common destruction site.
+    LentAt(usize),
+    EndAt(usize, usize, Option<usize>),
     /// Installation after a saved copy or through a pointer.
     /// A compound update has two actions on its one written name.
     StoreAt(usize),
@@ -122,6 +126,8 @@ pub(super) struct Dot {
     // This dot is an access to the contents, not a transfer of
     // the pointer kept in this column.
     pub through: bool,
+    // Lending a temporary and ending its storage have separate heights.
+    pub separate: bool,
     pub words: Vec<Word>,
     pub drop: Option<Id>,
     pub after: Option<Brush>,

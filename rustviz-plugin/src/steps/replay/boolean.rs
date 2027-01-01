@@ -13,10 +13,6 @@ struct Pending {
 #[derive(Default)]
 pub(super) struct Results {
     active: BTreeMap<usize, Pending>,
-    // A fresh name can be initialized inside the operand, before
-    // it comes into scope. Retain the physical instruction for the
-    // initialization census even when the result waits for drops.
-    pub installed: BTreeMap<Id, usize>,
 }
 
 impl<'tcx> Machine<'_, 'tcx> {
@@ -62,7 +58,77 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(self.calculated(site, row, Operator::Logical(op), right))
     }
 
-    pub(super) fn tested_boolean(&mut self, test: Site, mut value: Option<Value>) -> Check<Input> {
+    // rustc can finish a terminating condition on either exit
+    // of the switch. Consume its actual drops before recording a
+    // consequence of the operand. Preserve every physical location,
+    // in particular the switch itself, for the dataflow checks.
+    fn finish_operand(&mut self, next: &mut mir::Location) -> Check<()> {
+        let body = self.body;
+        if self.program.temporaries.ends.is_empty() {
+            return Ok(());
+        }
+        loop {
+            let block = next.block;
+            let bb = &body[block];
+            if bb.is_cleanup {
+                return Err(Error::Order);
+            }
+            // A no-glue end can occur in a prefix of a block that
+            // already contains the first assignment of the arm.
+            let mut through = 0;
+            let mut private = true;
+            for (i, s) in bb.statements.iter().enumerate() {
+                if !matches!(s.kind, S::StorageDead(l) if self.outline.named(l).is_none()) {
+                    private = false;
+                    break;
+                }
+                let loc = mir::Location {
+                    block,
+                    statement_index: i,
+                };
+                if self.program.temporaries.ends.contains_key(&loc) {
+                    through = i + 1;
+                }
+            }
+            let loc = body.terminator_loc(block);
+            let drop = self
+                .program
+                .temporaries
+                .ends
+                .get(&loc)
+                .copied()
+                .filter(|_| private);
+            if drop.is_some() {
+                through = bb.statements.len();
+            }
+            for (i, s) in bb.statements[..through].iter().enumerate() {
+                self.walk_statement(
+                    mir::Location {
+                        block,
+                        statement_index: i,
+                    },
+                    s,
+                )?;
+            }
+            let Some((owner, end)) = drop else {
+                next.statement_index = through;
+                return Ok(());
+            };
+            let T::Drop { target, .. } = bb.terminator().kind else {
+                return Err(Error::RuntimeDrop);
+            };
+            self.path.push(loc);
+            self.end_temporary(loc, owner, end)?;
+            next.block = target;
+        }
+    }
+
+    pub(super) fn tested_boolean(
+        &mut self,
+        test: Site,
+        mut value: Option<Value>,
+        mut edge: Option<&mut mir::Location>,
+    ) -> Check<Input> {
         let steps = self
             .outline
             .boolean
@@ -71,13 +137,21 @@ impl<'tcx> Machine<'_, 'tcx> {
             .ok_or(Error::Choices)?;
         for step in steps {
             value = Some(match step {
-                Finish::Right(key) => self.finish_boolean(key, value)?,
+                Finish::Right(key) => {
+                    if let Some(next) = edge.take() {
+                        self.finish_operand(next)?;
+                    }
+                    self.finish_boolean(key, value)?
+                }
                 Finish::Not(site, last) => {
                     let arg = value.ok_or(Error::Operand)?;
                     let row = last.or(arg.row).ok_or(Error::Operand)?;
                     self.calculated(site, row, Operator::Not, Some(arg))
                 }
             });
+        }
+        if let Some(next) = edge {
+            self.finish_operand(next)?;
         }
         Ok(value.ok_or(Error::Operand)?.input)
     }
@@ -133,7 +207,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if self.outline.vars[slot].uninitialized || self.named[slot].is_some() {
                     return Err(Error::Destination);
                 }
-                self.booleans.installed.insert(self.events.len(), step);
+                self.early_writes.insert(self.events.len(), step);
             }
         }
         self.receive(p, value, span)

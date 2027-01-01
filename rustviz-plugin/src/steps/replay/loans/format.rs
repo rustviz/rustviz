@@ -397,7 +397,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             }));
                             self.last_operand.record(call, k, all);
                         }
-                        if let Origin::Issue(inner) = c.origin {
+                        if let Some(Origin::Issue(inner)) = c.origin {
                             through = Some(inner);
                         }
                     }

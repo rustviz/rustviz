@@ -465,6 +465,7 @@ mod tests {
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),
+                temporaries: Default::default(),
                 roots: vec![lowered::Root {
                     name: "n".into(),
                     token: site,

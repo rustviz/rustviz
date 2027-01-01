@@ -230,6 +230,27 @@ impl Scan<'_> {
                 }
                 id
             }
+            Form::Lend {
+                value,
+                access,
+                forward,
+            } => {
+                let owner = self
+                    .expression(value)?
+                    .context("missing owner of temporary")?;
+                let id = self.need(At::Lend(value.site))?;
+                let borrowed = &self.basis.events[id];
+                ensure!(
+                    owner + 1 == id
+                        && matches!(borrowed.action,Action::Lend{value,access:kind,..} if value==owner && kind==*access)
+                        && borrowed.row == value.site.last,
+                    "wrong temporary operand"
+                );
+                if let Some(step) = forward {
+                    self.adjust(Some(id), *step, id + 1)?;
+                }
+                id
+            }
             Form::Read(p) | Form::Share(p) => self.need(At::Read(*p))?,
             Form::Load(p) => self.need(At::Load(*p))?,
             Form::Build { fields, .. } => {

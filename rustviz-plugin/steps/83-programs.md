@@ -59,3 +59,16 @@ first failure of the source or instruction reader. For example
 answer already needs trim and garden already reads fields in the
 test. Changing just the operation named by the notice need not
 admit the rest of such a function.
+
+## With the loan of an unnamed result
+
+Before rerunning these files I expect one change. In spare_label,
+the compiler borrows a temporary String returned by label. The
+measurement, the end of the loan and the destruction are all on
+the first way of the first split. No other stopped program needs
+only this extension. My prediction is twelve complete drawings.
+
+All twenty ran again. Twelve drew completely. Only spare_label
+changed status, as predicted. Menu still needs the conversion
+at `&side` on line 14. The commonest specific notice is still
+comparison of text.

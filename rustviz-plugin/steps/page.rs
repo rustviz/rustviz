@@ -12,6 +12,7 @@ mod key;
 mod notices;
 mod short_circuit;
 mod stops;
+mod temporary_loans;
 
 pub(super) fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

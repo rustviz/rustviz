@@ -239,6 +239,8 @@ impl Basis<'_> {
                     input: _,
                     result: _,
                 }
+                | Lend { .. }
+                | EndTemporary { .. }
                 | Unused { value: _ }
                 | Return { input: _ }
                 | Drop {

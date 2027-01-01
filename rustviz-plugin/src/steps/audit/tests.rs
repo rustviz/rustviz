@@ -3575,6 +3575,7 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
 
 mod paths;
 mod short_circuit;
+mod temporary_loans;
 
 #[test]
 fn a_true_obstacle_belongs_to_one_occurrence() {

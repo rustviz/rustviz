@@ -195,6 +195,12 @@ pub(super) struct Alternative {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Lend {
+        value: Box<Expr>,
+        access: Access,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        forward: Option<Forwarding>,
+    },
     Mention {
         source: Place,
         pattern: Site,
@@ -581,6 +587,7 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
     Finish,
+    Receiver,
     Argument,
     Arithmetic,
 }
@@ -842,7 +849,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .map(|arg| self.borrowed_argument(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -854,7 +861,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.container(e, f, args, id)?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .map(|arg| self.borrowed_argument(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -1234,7 +1241,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             None
         };
-        let site = if outgoing.is_some() {
+        let site = if outgoing.is_some() || usage == Use::Receiver {
+            source(self.cx, e.hir_id, e.span)?;
             self.file.written(e.span)?
         } else {
             self.plain(e)?

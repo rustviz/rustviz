@@ -137,3 +137,54 @@ The premises about the compiler concern its translation of
 these source forms on the pin. For an observed path the
 ordered uses, facts and ordinary drops are checks, not guesses
 from the receiver's type.
+
+## Checks to make before trying the examples
+
+On the pin I expect all four files to compile. I expect one
+String only on the longer way of [one_side](81/temporary_string.rs),
+two columns with ends in reverse order in two_strings, and one
+end paid on both outcomes of the right-side test. The left-side
+String ends before either decision. In [ticket](81/ticket.rs)
+the Ticket has no glue and has no triangle, while Book has one.
+In [book_title](81/book_title.rs) the first address should
+survive a skipped operand in a following argument. The insertion
+after read can intercept unit. Both Strings of its first
+argument have already gone by then. Finally, [which_end](81/which_end.rs)
+uses the same first argument in two tests. Expect it to end
+after the Option, on **each** leg for if let and once on the
+common stretch for match. The String inside the short circuit
+always has an earlier end when it is produced.
+
+### Three details exposed by the checks
+
+* If the argument to a tested call is itself lent, the drop
+  of the tested result comes first. The earlier arguments
+  then end, in reverse order, at the very same character.
+  In an if let this character is in the first block even on
+  failure. Distinguish the two ends by the selected arm. The
+  old fork can have several columns ending on the two legs.
+  A lower ring is still due in the diagram, even if every
+  participating owner ends.
+* In a unit tail, an added statement can supply a semicolon
+  after the call. As in 20-receivers, keep the loan and the
+  return of the argument at the call, the end of the owner
+  at the tail, then the outward **unit receipt** at the closing
+  brace. Check that the destination is fresh or the return
+  place and that only these destructions intervene. Include
+  that initialization at its physical date in the compiler
+  census alongside early writes from [80](80-short.md).
+* A method can borrow a name to produce another receiver,
+  as in `name.clone().len()`. The two loans have the same
+  first byte. Use the complete operand range when checking
+  all the visits to a call. The end of that range identifies
+  the corresponding temporary on this visit and across visits.
+
+All four files compiled and drew in full. I counted an extra
+destruction in the first or third walk through in_a_test.
+The page and the compiler both require it. The successful
+block has its own named String. The four files also distinguish
+storage death with no triangle in Ticket from destruction in Book.
+The test that swaps the two destructions in **both** histories
+leaves their line, the common scope and the two types unchanged.
+Recovering the argument positions and destruction scopes from HIR
+is what still detects it.
