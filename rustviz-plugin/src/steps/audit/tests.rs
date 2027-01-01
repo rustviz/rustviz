@@ -1177,7 +1177,7 @@ fn a_common_change_to_both_projection_and_page_is_still_wrong() {
             .to_string()
             .contains("author inventory"));
         file.listing.author.owners.remove(&item);
-        file.listing.author.ends.remove(&46);
+        file.listing.author.cuts.remove(&46);
         assert!(verify(&file).unwrap_err().to_string().contains("directive"));
     });
 }
@@ -2081,10 +2081,9 @@ fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let helper = records.iter().find(|r| r.name == "helper").unwrap();
         let line = helper.heading.first;
-        let first = file.lines[line - 1];
         let plan = &mut file.listing.author;
         assert!(plan.refused_hides.remove(&line));
-        plan.ends.insert(line, first);
+        plan.cuts.insert(line, crate::steps::author::Cut::Hidden);
         plan.owners
             .insert(helper.owner, Decision::Author { line, hidden: true });
         let page = page::render(&file, &records);
@@ -2094,7 +2093,29 @@ fn the_artist_cannot_grant_itself_a_hide_or_restore_a_hidden_row() {
     with_compiler("4/neighbors", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        assert!(file.listing.author.ends.remove(&4).is_some());
+        // Remove a real blank or renumber the next function to
+        // close the gap. Both change the original addresses.
+        for line in ["2", "6"] {
+            let mut page = page::render(&file, &records);
+            let part = Document::parse(&page.code_panel)
+                .unwrap()
+                .descendants()
+                .find(|n| n.attribute("data-rv-line") == Some(line))
+                .unwrap()
+                .range();
+            if line == "2" {
+                page.code_panel.replace_range(part, "");
+            } else {
+                let changed = page.code_panel[part.clone()]
+                    .replace("code:L6", "code:L3")
+                    .replace(r#"line="6""#, r#"line="3""#)
+                    .replace("> 6  <", "> 3  <");
+                page.code_panel.replace_range(part, &changed);
+            }
+            Document::parse(&page.code_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err());
+        }
+        assert!(file.listing.author.cuts.remove(&4).is_some());
         let page = page::render(&file, &records);
         assert!(page.code_panel.contains("&lt;&amp;&gt;"));
         assert!(publish(tcx, &file, &records, page).is_err());

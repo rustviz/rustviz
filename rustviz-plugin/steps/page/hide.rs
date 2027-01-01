@@ -40,9 +40,13 @@ fn borrow() {
 "##;
     let hidden = page(source, &[]);
     let skip = page(&source.replace("hide", "skip"), &[]);
-    for key in ["timeline_panel", "height", "notes", "author_warnings"] {
+    for key in ["notes", "author_warnings"] {
         assert!(hidden[key] == skip[key], "{key}");
     }
+    assert_eq!(
+        hidden["height"].as_u64().unwrap() + 5 * 36,
+        skip["height"].as_u64().unwrap()
+    );
     assert!(hidden["author_warnings"].is_null());
     assert!(hidden["timeline_panel"]
         .as_str()
@@ -58,6 +62,9 @@ fn borrow() {
     let code = Document::parse(hidden["code_panel"].as_str().unwrap()).unwrap();
     let mut rows = code.descendants().filter(|n| n.has_tag_name("text"));
     for (i, raw) in source.split('\n').enumerate() {
+        if (3..=7).contains(&(i + 1)) {
+            continue;
+        }
         let row = rows.next().unwrap();
         assert_eq!(row.attribute("data-rv-line").unwrap(), (i + 1).to_string());
         let text: String = row
@@ -69,9 +76,30 @@ fn borrow() {
             .filter(|n| n.is_text())
             .filter_map(|n| n.text())
             .collect();
-        assert_eq!(text, if (3..=7).contains(&(i + 1)) { "" } else { raw });
+        assert_eq!(text, raw);
     }
     assert!(rows.next().is_none());
+}
+
+#[test]
+fn omit_only_the_requested_rows_even_at_the_ends() {
+    let lines = |source: &str| {
+        let reply = page(source, &[]);
+        let doc = Document::parse(reply["code_panel"].as_str().unwrap()).unwrap();
+        let numbers = doc
+            .descendants()
+            .filter_map(|row| row.attribute("data-rv-line"))
+            .map(|n| n.parse::<usize>().unwrap())
+            .collect::<Vec<_>>();
+        (numbers, reply["height"].as_u64().unwrap())
+    };
+    // A directive at column zero and an ordinary blank row both stay.
+    let source = "fn lend() {} // rustviz: hide\n\n// rustviz: skip\nfn read() {}\n\nfn keep() { // rustviz: hide\n\n}";
+    let (rows, height) = lines(source);
+    assert_eq!(rows, [2, 3, 4, 5]);
+    assert_eq!(height, lines("\n\nfn read() {}\n").1);
+    assert_eq!(lines("fn lend() {} // rustviz: hide"), (vec![], 50));
+    assert_eq!(lines("fn lend() {} // rustviz: hide\n"), (vec![2], 58));
 }
 
 // A refusal changes only the advice to the author. An unknown

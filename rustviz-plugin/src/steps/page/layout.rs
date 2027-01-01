@@ -761,7 +761,14 @@ pub(super) fn place(file: &File, bodies: Vec<Body>) -> anyhow::Result<Scene> {
         plans.push(plan);
     }
     let mut previous: Option<(usize, usize)> = None;
-    for row in rows.iter_mut().skip(1) {
+    for (n, row) in rows.iter_mut().enumerate().skip(1) {
+        if file.author.hidden(n) {
+            anyhow::ensure!(row.bands.is_empty() && !row.header, "mark on hidden row");
+            // Keep last monotone for searches by height. There is no
+            // baseline or pitch for this row.
+            row.last = previous.map_or(0, |(last, _)| last);
+            continue;
+        }
         // Centre the text among its marks. The gap between the nearest
         // tracks must exceed the difference in half-heights or a mark
         // can lie closer to the neighbouring line. Reserve half a pitch

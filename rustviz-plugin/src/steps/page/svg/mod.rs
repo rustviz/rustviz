@@ -133,7 +133,7 @@ impl<'a> Index<'a> {
             let hi = site
                 .end
                 .min(end)
-                .min(*self.file.author.ends.get(&line).unwrap_or(&end));
+                .min(self.file.author.limit(line, start).unwrap_or(end));
             if lo < hi {
                 let base = self.offset(start);
                 ranges.push([line, self.offset(lo) - base, self.offset(hi) - base]);

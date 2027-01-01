@@ -48,12 +48,7 @@ impl Grid {
             .enumerate()
             .map(|(i, raw)| {
                 let start = file.lines[i];
-                let end = file
-                    .author
-                    .ends
-                    .get(&(i + 1))
-                    .copied()
-                    .unwrap_or(start + raw.len());
+                let end = file.author.limit(i + 1, start).unwrap_or(start + raw.len());
                 Row {
                     start,
                     end,
@@ -107,6 +102,10 @@ impl Grid {
             );
         }
         for (i, r) in self.rows.iter().enumerate() {
+            if r.count == 0 {
+                ensure!(r.tracks.is_empty(), "track on hidden row");
+                continue;
+            }
             ensure!(
                 r.count == r.tracks.len().max(1) as Px
                     && r.tracks.keys().next().is_none_or(|&p| p == r.first)
@@ -426,6 +425,14 @@ pub(super) fn inspect(
     let mut expected_width = 160;
     let mut previous: Option<&Row> = None;
     for (i, row) in grid.rows.iter_mut().enumerate() {
+        if file.author.hidden(i + 1) {
+            ensure!(!headers.contains(&(i + 1)), "heading on hidden row");
+            // An empty interval cannot receive a track. Lower bounds
+            // on last still find the original, printed row.
+            row.last = previous.map_or(0, |p| p.last);
+            row.first = row.last + 1;
+            continue;
+        }
         let start = row.start;
         let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;

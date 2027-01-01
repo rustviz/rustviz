@@ -109,7 +109,7 @@ pub(super) fn write(
     };
     // Standalone hosts know the author's actual filename. For
     // Cargo, stage diagnostics with the one target that may answer.
-    if !args.snippet && text.starts_with('{') && !file.author.ends.is_empty() {
+    if !args.snippet && text.starts_with('{') && !file.author.cuts.is_empty() {
         #[derive(serde::Deserialize)]
         struct Feedback {
             #[serde(default)]

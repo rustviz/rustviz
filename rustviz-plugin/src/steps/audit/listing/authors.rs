@@ -1,6 +1,7 @@
 //! Re-read each directive, the retained prefix and the declarations
-//! whose drawings it covers. All rows, even empty ones, remain due.
+//! whose drawings it covers. Only whole hidden items can lose rows.
 use super::*;
+use crate::steps::author::Cut;
 use rustc_hir::Node;
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
 
@@ -10,7 +11,7 @@ pub(super) fn inspect(
     locate: impl Fn(Span) -> Option<Site>,
     records: &[Record],
 ) -> Result<()> {
-    let mut ends = BTreeMap::new();
+    let mut cuts = BTreeMap::new();
     let mut skips = BTreeSet::new();
     let mut hides = BTreeSet::new();
     if file.text.contains("rustviz") {
@@ -23,7 +24,7 @@ pub(super) fn inspect(
             if let TokenKind::LineComment { doc_style: None } = t.kind {
                 if let Some((left, command)) = token[2..].split_once(':') {
                     if left.trim() == "rustviz" {
-                        ends.insert(line, start);
+                        cuts.insert(line, Cut::Comment(start));
                         match command.split_whitespace().next() {
                             Some("skip") => {
                                 skips.insert(line);
@@ -69,7 +70,10 @@ pub(super) fn inspect(
                 // when the first row is also the last.
                 let first = file.lines[s.first - 1];
                 let last = if s.last == s.first {
-                    ends[&s.first]
+                    let Some(&Cut::Comment(at)) = cuts.get(&s.first) else {
+                        bail!("missing directive on helper")
+                    };
+                    at
                 } else {
                     s.end
                         + file.text[s.end..]
@@ -78,7 +82,7 @@ pub(super) fn inspect(
                 };
                 if file.text[first..last].trim() == file.snippet(s) {
                     for row in s.first..=s.last {
-                        ends.insert(row, file.lines[row - 1]);
+                        cuts.insert(row, Cut::Hidden);
                     }
                     choices.insert(
                         r.owner,
@@ -97,7 +101,7 @@ pub(super) fn inspect(
         }
     }
     ensure!(
-        ends == plan.ends && skips == plan.skip,
+        cuts == plan.cuts && skips == plan.skip,
         "wrong directive or source prefix"
     );
     ensure!(hides == plan.refused_hides, "wrong hide warnings");

@@ -176,13 +176,18 @@ fn hidden_rows(
     for item in file.items {
         let syn::Item::Fn(f) = item else { continue };
         let line = f.span().start().line;
-        let Some(heading) = expected.remove(&line) else { continue };
+        let Some(heading) = expected.remove(&line) else {
+            continue;
+        };
         // Raw identifiers and Unicode names need not print as written.
         assert_eq!(heading.first, line);
         assert_eq!(heading.start, start + f.span().byte_range().start);
         assert!(f.attrs.is_empty() && f.sig.constness.is_none() && f.sig.asyncness.is_none());
         let comment = &lines[line - 1][directives[&line]..];
-        assert_eq!(comment.split_once(':').unwrap().1.split_whitespace().next(), Some("hide"));
+        assert_eq!(
+            comment.split_once(':').unwrap().1.split_whitespace().next(),
+            Some("hide")
+        );
         let last = f.block.brace_token.span.close().end().line;
         for row in line..=last {
             assert!(hidden.insert(row));
@@ -198,7 +203,7 @@ struct Source<'a> {
     text: &'a str,
     physical: Vec<usize>,
     visible: Vec<String>,
-    baselines: Vec<usize>,
+    baselines: BTreeMap<usize, usize>,
 }
 
 impl<'a> Source<'a> {
@@ -208,16 +213,21 @@ impl<'a> Source<'a> {
         let mut visible = vec![];
         let directives = directives(text);
         let hidden = hidden_rows(text, &directives, inventory);
-        let mut original = text.split('\n');
-        let mut baselines = vec![];
-        for row in code.descendants().filter(|n| n.has_tag_name("text")) {
-            let i = visible.len() + 1;
+        let mut printed = code.descendants().filter(|n| n.has_tag_name("text"));
+        let mut baselines = BTreeMap::new();
+        for (index, raw) in text.split('\n').enumerate() {
+            let i = index + 1;
+            if hidden.contains(&i) {
+                visible.push(String::new());
+                continue;
+            }
+            let row = printed.next().expect("missing source row");
             assert_eq!(number(row, "data-rv-line"), i);
             assert_eq!(row.attribute("data-rv-id").unwrap(), format!("code:L{i}"));
             assert_eq!(row.attribute("data-rv-kind"), Some("code_line"));
             let y = number(row, "y");
-            assert!(baselines.last().is_none_or(|&prev| y > prev));
-            baselines.push(y);
+            assert!(baselines.last_key_value().is_none_or(|(_, &prev)| y > prev));
+            baselines.insert(i, y);
             let gutter = row.first_element_child().unwrap();
             assert_eq!(gutter.attribute("class"), Some("line-number"));
             assert_eq!(gutter.text().unwrap().trim(), i.to_string());
@@ -228,16 +238,11 @@ impl<'a> Source<'a> {
                 .filter(Node::is_text)
                 .filter_map(|n| n.text())
                 .collect();
-            let raw = original.next().expect("extra source line");
-            let prefix = if hidden.contains(&i) {
-                ""
-            } else {
-                directives.get(&i).map_or(raw, |&end| &raw[..end])
-            };
+            let prefix = directives.get(&i).map_or(raw, |&end| &raw[..end]);
             assert_eq!(line, displayed(prefix), "source row {i}");
             visible.push(line);
         }
-        assert!(original.next().is_none(), "truncated source");
+        assert!(printed.next().is_none(), "extra source row");
         Self {
             text,
             physical,
@@ -702,16 +707,18 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 .next()
                 .unwrap();
             let y: usize = end.parse().unwrap();
-            let row = (0..source.baselines.len())
-                .min_by_key(|&i| y.abs_diff(source.baselines[i]))
+            let (&row, _) = source
+                .baselines
+                .iter()
+                .min_by_key(|&(_, &z)| y.abs_diff(z))
                 .unwrap();
             let unfinished = group.children().any(|m| {
                 m.attribute("data-rv-kind") == Some("scope")
                     && m.attribute("data-rv-var") == Some(slot)
                     && m.attribute("data-rv-line-end")
-                        .is_some_and(|last| row + 1 < last.parse().unwrap())
+                        .is_some_and(|last| row < last.parse().unwrap())
             });
-            assert!(!unfinished, "full ink for {name} on L{}", row + 1);
+            assert!(!unfinished, "full ink for {name} on L{row}");
         }
         if matches!(kind, "line" | "scope" | "connector") {
             assert!(!mark.has_attribute("pointer-events"));
@@ -751,7 +758,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let details = caption(mark, source);
         let a = number(mark, "data-rv-line");
         let b = number(mark, "data-rv-line-end");
-        assert!(a > 0 && a <= b && b <= source.visible.len());
+        assert!(a <= b && source.baselines.contains_key(&a) && source.baselines.contains_key(&b));
         match kind {
             "header" => {
                 assert_eq!((a, b), (f.heading.first, f.heading.first));
@@ -792,11 +799,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 // Independently read the nearest printed line. Use the
                 // actual baseline, without trusting the track metadata.
                 let y = number(mark.first_element_child().unwrap(), "cy");
-                let d = y.abs_diff(source.baselines[a - 1]);
-                if a > 1 {
-                    assert!(d < y.abs_diff(source.baselines[a - 2]));
+                let d = y.abs_diff(source.baselines[&a]);
+                if let Some((_, &prev)) = source.baselines.range(..a).next_back() {
+                    assert!(d < y.abs_diff(prev));
                 }
-                if let Some(&next) = source.baselines.get(a) {
+                if let Some((_, &next)) = source.baselines.range(a + 1..).next() {
                     assert!(d < y.abs_diff(next));
                 }
                 let triangle = mark
@@ -818,12 +825,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let hit = mark.first_element_child().unwrap();
                 assert!(hit.has_tag_name("rect"));
                 let y = number(hit, "y") + number(hit, "height") / 2;
-                let nearest = y.abs_diff(source.baselines[a - 1]);
+                let nearest = y.abs_diff(source.baselines[&a]);
                 assert!(source
                     .baselines
                     .iter()
-                    .enumerate()
-                    .all(|(i, z)| i + 1 == a || y.abs_diff(*z) > nearest));
+                    .all(|(&i, z)| i == a || y.abs_diff(*z) > nearest));
             }
             "connector" => {
                 let [message] = &details.items[..] else {
@@ -1162,7 +1168,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
         }
     }
     assert!(groups.next().is_none(), "extra timeline");
-    assert_eq!(ids.len(), source.visible.len() + r.marks);
+    assert_eq!(ids.len(), source.baselines.len() + r.marks);
     assert_eq!(reasons.len(), rv.notes().len());
     for ((kind, names), note) in reasons.into_iter().zip(rv.notes()) {
         let reason = match kind {

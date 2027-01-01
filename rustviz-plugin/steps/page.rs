@@ -180,7 +180,7 @@ fn two_unit_writes_have_distinct_evidence_and_utf16_ranges_ignore_the_gutter() {
 }
 
 #[test]
-fn a_hidden_helper_keeps_the_rows_and_all_original_dates() {
+fn a_hidden_helper_keeps_all_original_dates() {
     let page = draw("4/neighbors");
     assert_eq!(
         page["notes"],

@@ -74,9 +74,8 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
             if !part.is_empty()
                 && file
                     .author
-                    .ends
-                    .get(&(line + 1))
-                    .is_none_or(|&end| offset < end)
+                    .limit(line + 1, file.lines[line])
+                    .is_none_or(|end| offset < end)
             {
                 // Only a whitespace token can indent a row. A literal
                 // or comment can continue with significant spaces.
@@ -94,7 +93,10 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
     let mut code = String::from(r#"<g id="code">"#);
     for (i, (raw, text)) in file.text.split('\n').zip(contents).enumerate() {
         let n = i + 1;
-        let row = &scene.rows[i + 1];
+        if file.author.hidden(n) {
+            continue;
+        }
+        let row = &scene.rows[n];
         let tracks = row.tracks();
         let spread = if tracks > 1 {
             format!(r#" data-rv-spread="{}""#, row.last - row.first)
@@ -102,8 +104,8 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
             String::new()
         };
         let y = usize::midpoint(row.first, row.last) + 5;
-        let raw = match file.author.ends.get(&(i + 1)) {
-            Some(&end) => &file.text[file.lines[i]..end],
+        let raw = match file.author.limit(n, file.lines[i]) {
+            Some(end) => &file.text[file.lines[i]..end],
             None => raw,
         };
         let cells = raw.width() + 4 * raw.matches('\t').count() + digits + 3;

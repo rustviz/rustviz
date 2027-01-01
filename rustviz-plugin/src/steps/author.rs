@@ -8,11 +8,17 @@ use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind};
 use rustc_span::ExpnId;
 use std::collections::{BTreeMap, BTreeSet};
 
+// Even a directive at column zero keeps its row. Only the rows of
+// an approved helper leave the page.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Cut {
+    Comment(usize),
+    Hidden,
+}
+
 #[derive(Default)]
 pub(super) struct Plan {
-    // End byte of each shortened row. A directive ends its row at
-    // the first slash. A hidden row keeps only its line break.
-    pub ends: BTreeMap<usize, usize>,
+    pub cuts: BTreeMap<usize, Cut>,
     pub owners: BTreeMap<u32, Decision>,
     pub skip: BTreeSet<usize>,
     pub refused_hides: BTreeSet<usize>,
@@ -20,6 +26,17 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    pub fn hidden(&self, row: usize) -> bool {
+        self.cuts.get(&row) == Some(&Cut::Hidden)
+    }
+
+    pub fn limit(&self, row: usize, start: usize) -> Option<usize> {
+        self.cuts.get(&row).map(|cut| match *cut {
+            Cut::Comment(at) => at,
+            Cut::Hidden => start,
+        })
+    }
+
     pub fn warnings(
         &self,
         requests: impl Iterator<Item = (usize, bool)>,
@@ -60,7 +77,7 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
                 continue;
             };
             let line = file.range(start, at).unwrap().first;
-            plan.ends.insert(line, start);
+            plan.cuts.insert(line, Cut::Comment(start));
             let issue = match note.split_whitespace().next() {
                 Some("hide") => {
                     plan.refused_hides.insert(line);
@@ -96,7 +113,7 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
             } else if helpers.contains(&id) && plan.refused_hides.contains(&s.first) {
                 let start = file.lines[s.first - 1];
                 let end = if s.first == s.last {
-                    plan.ends[&s.first]
+                    plan.limit(s.first, start).unwrap()
                 } else {
                     file.lines.get(s.last).copied().unwrap_or(file.text.len())
                 };
@@ -108,7 +125,7 @@ pub(super) fn plan(tcx: TyCtxt<'_>, file: &File, owners: &[(LocalDefId, Site)]) 
                         .is_some_and(|t| t.trim().is_empty())
                 {
                     for row in s.first..=s.last {
-                        plan.ends.insert(row, file.lines[row - 1]);
+                        plan.cuts.insert(row, Cut::Hidden);
                     }
                     plan.owners.insert(
                         id.local_def_index.as_u32(),
@@ -154,7 +171,10 @@ fn an_ineffective_hide_keeps_the_code_and_never_requests_a_skip() {
         let view = plan(tcx, &file, &[]);
         for (line, prefix) in [(8, "fn take(s: String) { "), (41, "fn prefix() { ")] {
             assert_eq!(view.skip.contains(&line), line == 41);
-            assert_eq!(&file.text[file.lines[line - 1]..view.ends[&line]], prefix);
+            assert_eq!(
+                &file.text[file.lines[line - 1]..view.limit(line, file.lines[line - 1]).unwrap()],
+                prefix
+            );
         }
     });
 }
