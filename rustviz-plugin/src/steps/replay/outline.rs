@@ -14,7 +14,7 @@ use crate::steps::{
 use rustc_hir::{
     self as hir,
     def::Res,
-    def_id::LocalDefId,
+    def_id::{DefId, LocalDefId},
     intravisit::{self, Visitor},
     ExprKind as E, StmtKind as S,
 };
@@ -53,6 +53,7 @@ pub(super) struct Store {
 }
 
 pub(super) struct Call {
+    pub method: Option<DefId>,
     pub finish: usize,
     pub point: usize,
     pub wait: usize,
@@ -617,6 +618,7 @@ impl Outline {
                         .insert(
                             op.path.start,
                             Call {
+                                method: None,
                                 point: outer.end,
                                 finish: outer.last,
                                 wait,
@@ -628,7 +630,7 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args, finish) = match e.kind {
+            let (callee, args, finish, method) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -636,10 +638,19 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?),
+                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?, None),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
-                E::MethodCall(s, _, args, inputs) => (s.ident.span, args, site(file, inputs)?.last),
+                E::MethodCall(s, _, args, inputs) => (
+                    s.ident.span,
+                    args,
+                    site(file, inputs)?.last,
+                    Some(
+                        types
+                            .type_dependent_def_id(e.hir_id)
+                            .ok_or(Error::Operand)?,
+                    ),
+                ),
                 _ => return Err(Error::Operand),
             };
             let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
@@ -658,6 +669,7 @@ impl Outline {
                 .insert(
                     path.start,
                     Call {
+                        method,
                         point,
                         wait,
                         finish,

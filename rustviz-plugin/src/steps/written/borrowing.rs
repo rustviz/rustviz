@@ -185,7 +185,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
-    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind) -> Check<Form> {
+    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: &Kind) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
         };
@@ -195,43 +195,39 @@ impl<'tcx> Reader<'_, 'tcx> {
             .types
             .type_dependent_def_id(e.hir_id)
             .ok_or((Call, e.span))?;
-        let ty::Adt(adt, _) = *base.kind() else {
-            return Err((Type, receiver.span));
-        };
-        let string = self.cx.is_lang_item(adt.did(), hir::LangItem::String);
-        let vector = self.cx.is_diagnostic_item(rustc_span::sym::Vec, adt.did());
-        let length = Kind::Value(Ground::Usize);
-        let expected = if self.cx.lang_items().clone_fn() == Some(id) {
-            string && rest.is_empty() && result == Kind::STRING && mode == BorrowKind::Shared
-        } else {
-            let imp = self.cx.inherent_impl_of_assoc(id).ok_or((Call, e.span))?;
-            let actual = self
-                .cx
-                .type_of(imp)
-                .instantiate(self.cx, self.types.node_args(e.hir_id))
-                .skip_norm_wip();
-            if actual != base {
-                return Err((Call, e.span));
-            }
-            match self.cx.item_name(id).as_str() {
-                "len" => {
-                    (string || vector)
-                        && rest.is_empty()
-                        && result == length
-                        && mode == BorrowKind::Shared
-                }
-                operation @ ("push" | "push_str") => {
-                    (string || vector && operation == "push")
-                        && rest.len() == 1
-                        && result == Kind::UNIT
-                        && mode == BorrowKind::Reserved
-                }
-                _ => false,
-            }
-        };
-        if !expected {
+        let tcx = self.cx;
+        let params = self.types.node_args(e.hir_id);
+        if result.is_reference()
+            || mode == BorrowKind::Mutable
+            || segment.args.is_some()
+            || tcx.def_kind(id) != DefKind::AssocFn
+            || !tcx.associated_item(id).is_method()
+            || !tcx.generics_of(id).own_params.is_empty()
+            || params.iter().any(|a| a.as_type().is_none())
+        {
             return Err((Call, e.span));
         }
+        // A method taking `self` for Self = &T can get the very
+        // same autoref as a method taking `&self` for Self = T.
+        let owner = if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
+            tcx.type_of(imp).instantiate(tcx, params).skip_norm_wip()
+        } else if tcx.trait_of_assoc(id).is_some() && params.len() == 1 {
+            params[0].expect_ty()
+        } else {
+            return Err((Call, e.span));
+        };
+        let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+        if owner != base || !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
+            return Err((Call, e.span));
+        }
+        let sig = tcx.instantiate_bound_regions_with_erased(bound);
+        let supplied = std::iter::once(receiver)
+            .chain(rest)
+            .map(|arg| tcx.erase_and_anonymize_regions(self.types.expr_ty_adjusted(arg)));
+        if sig.output() != self.types.expr_ty(e) || !sig.inputs().iter().copied().eq(supplied) {
+            return Err((Call, e.span));
+        }
+
         // The receiver is the first argument. A written address
         // gets the same inner borrow and outer adjustment as it
         // would in the argument list of an ordinary function.

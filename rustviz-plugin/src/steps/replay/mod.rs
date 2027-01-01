@@ -919,6 +919,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .calls
                         .remove(&path.start)
                         .ok_or(Error::Operand)?;
+                    // A printed method name alone cannot identify a trait
+                    // item. Require the FnDef selected at this exact site.
+                    let method = self.tcx.def_kind(id) == rustc_hir::def::DefKind::AssocFn
+                        && self.tcx.associated_item(id).is_method();
+                    if call.method != method.then_some(id) {
+                        return Err(Error::Operand);
+                    }
                     let part = call.point;
                     let mut inputs = Vec::new();
                     let mut row = path.first.max(call.wait);

@@ -281,12 +281,28 @@ fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
     if tcx.generics_of(id).count() != 0 {
         return Err((Generic, at));
     }
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
-    if !sig.is_fn_trait_compatible() || tcx.is_const_fn(id) {
+    if tcx.is_const_fn(id) {
+        return Err((Header, at));
+    }
+    interface(
+        tcx,
+        file,
+        tcx.fn_sig(id).instantiate_identity().skip_norm_wip(),
+        at,
+    )
+}
+
+// Free functions and methods have the same restriction on what the
+// caller must keep alive. A reference can occur only at an input's
+// root, bound independently of every other position.
+fn interface<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    bound: ty::PolyFnSig<'tcx>,
+    at: Span,
+) -> Check<()> {
+    let sig = bound.skip_binder();
+    if !sig.is_fn_trait_compatible() {
         return Err((Header, at));
     }
     let mut lifetimes = BTreeSet::new();
@@ -305,6 +321,9 @@ fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
                 return Err((Call, at));
             }
         }
+    }
+    if lifetimes.len() != bound.bound_vars().len() {
+        return Err((Generic, at));
     }
     if matches!(
         classify(tcx, file, sig.output(), at)?,
@@ -679,7 +698,7 @@ fn instructions<'tcx>(
             let result = b.local_decls[destination.local].ty;
             if (params.is_empty() && signature(tcx, file, id, at).is_ok())
                 || container(tcx, b, id, params, args, result)
-                || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
+                || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
             {
                 for arg in args.iter() {
                     operand(tcx, file, b, &arg.node, arg.span)?;

@@ -1686,7 +1686,7 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
             ("replace", "Inside"),
             ("compare", "Inside"),
             ("reference", "Inside"),
-            ("number", "Outside")
+            ("number", "Inside")
         ]
     );
     let replace = &methods[3]["values"]["Ok"];
@@ -1702,6 +1702,11 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
+    // The method rule includes Clone on a scalar. Its receiver
+    // is borrowed just as for String, even though the result copies.
+    let scalar = &methods[6]["values"]["Ok"];
+    assert_eq!(scalar["shared"]["loans"].as_object().unwrap().len(), 1);
+    assert_eq!(scalar["shared"]["ends"].as_array().unwrap().len(), 1);
     let reader = &methods[5]["values"]["Ok"];
     assert_eq!(reader["events"][1]["mode"], "Share");
     assert_eq!(reader["shared"]["loans"], json!({}));

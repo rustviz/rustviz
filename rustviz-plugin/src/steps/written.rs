@@ -440,6 +440,24 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     }
 }
 
+// Each reference input consumes a different lifetime of this
+// binder. Check before comparing adjusted types with regions erased.
+// The value rules separately exclude references inside the inputs.
+fn independent_inputs(sig: ty::PolyFnSig<'_>) -> bool {
+    let mut seen = BTreeSet::new();
+    for &t in sig.skip_binder().inputs() {
+        if let ty::Ref(r, _, _) = *t.kind() {
+            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound) = r.kind() else {
+                return false;
+            };
+            if !seen.insert(bound.var) {
+                return false;
+            }
+        }
+    }
+    seen.len() == sig.bound_vars().len()
+}
+
 // A caller needs the callee's interface, even when its body uses
 // operations outside this lesson. Do not recursively check callees.
 fn signature(
@@ -494,30 +512,17 @@ fn signature(
     if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_fn_decl(sig.decl) {
         return Err((Type, at));
     }
-    let signature = tcx
-        .fn_sig(d)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
-    let mut regions = BTreeSet::new();
+    let bound = tcx.fn_sig(d).instantiate_identity().skip_norm_wip();
+    let signature = bound.skip_binder();
     if signature.inputs().len() != sig.decl.inputs.len() {
         return Err((Header, sig.span));
     }
     for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
         if kind(tcx, file, d, t, sig.span)?.is_reference() {
             reference_type(syntax)?;
-            let ty::Ref(r, _, _) = *t.kind() else {
-                return Err((Type, syntax.span));
-            };
-            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound) = r.kind() else {
-                return Err((Generic, syntax.span));
-            };
-            if !regions.insert(bound.var) {
-                return Err((Generic, syntax.span));
-            }
         }
     }
-    if regions.len() != generics.params.len() {
+    if bound.bound_vars().len() != generics.params.len() || !independent_inputs(bound) {
         return Err((Generic, sig.span));
     }
     let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
@@ -1204,7 +1209,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 Form::Assign { value, target }
             }
             E::Call(f, args) => self.call(e, f, args, ty.clone(), ungrouped)?,
-            E::MethodCall(..) => self.method(e, ty.clone())?,
+            E::MethodCall(..) => self.method(e, &ty)?,
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
             E::If(..) => return Err((If, e.span)),

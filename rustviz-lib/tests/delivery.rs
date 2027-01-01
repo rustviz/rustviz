@@ -468,7 +468,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "methods",
             include_str!("../../rustviz-plugin/steps/11/methods.rs"),
-            (6, 0, 1),
+            (7, 0, 0),
         ),
         (
             "returns",
@@ -779,6 +779,36 @@ fn moves_and_omissions_reach_the_library() {
             "braces",
             include_str!("../../rustviz-plugin/steps/19/braces.rs"),
             (6, 0, 0),
+        ),
+        (
+            "clear",
+            include_str!("../../rustviz-plugin/steps/methods/clear.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "editing",
+            include_str!("../../rustviz-plugin/steps/methods/editing.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "waiting_methods",
+            include_str!("../../rustviz-plugin/steps/methods/waiting_methods.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "pop",
+            include_str!("../../rustviz-plugin/steps/methods/pop.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "interfaces",
+            include_str!("../../rustviz-plugin/steps/methods/interfaces.rs"),
+            (4, 0, 2),
+        ),
+        (
+            "method_limits",
+            include_str!("../../rustviz-plugin/steps/methods/method_limits.rs"),
+            (2, 0, 15),
         ),
         (
             "tokens",

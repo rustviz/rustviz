@@ -75,6 +75,7 @@ pub(super) fn check<'tcx>(
 
 pub(super) fn method<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     b: &Body<'tcx>,
     id: DefId,
     params: ty::GenericArgsRef<'tcx>,
@@ -82,7 +83,10 @@ pub(super) fn method<'tcx>(
     dest: Ty<'tcx>,
     receivers: &mut BTreeMap<mir::Local, Receiver>,
 ) -> bool {
-    if id.is_local() || tcx.def_kind(id) != DefKind::AssocFn {
+    if tcx.def_kind(id) != DefKind::AssocFn
+        || !tcx.associated_item(id).is_method()
+        || !tcx.generics_of(id).own_params.is_empty()
+    {
         return false;
     }
     let Some(first) = args.first() else {
@@ -100,14 +104,30 @@ pub(super) fn method<'tcx>(
     let ty::Ref(_, base, mutable) = *b.local_decls[local].ty.kind() else {
         return false;
     };
-    let ty::Adt(adt, actual) = *base.kind() else {
-        return false;
+    let expected = if mutable.is_mut() {
+        BorrowKind::Reserved
+    } else {
+        BorrowKind::Shared
     };
-    let sig = tcx
-        .fn_sig(id)
-        .instantiate(tcx, params)
-        .skip_norm_wip()
-        .skip_binder();
+    if receiver.mode != expected {
+        return false;
+    }
+
+    // Recover Self from the actual FnDef. In particular, moving
+    // a freshly made pointer to a by-value method is insufficient.
+    let parent = tcx.parent(id);
+    match tcx.def_kind(parent) {
+        DefKind::Impl { of_trait: false }
+            if params.iter().all(|a| a.as_type().is_some())
+                && tcx.type_of(parent).instantiate(tcx, params).skip_norm_wip() == base => {}
+        DefKind::Trait if params.len() == 1 && params[0].as_type() == Some(base) => {}
+        _ => return false,
+    }
+    let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+    if interface(tcx, file, bound, first.span).is_err() {
+        return false;
+    }
+    let sig = bound.skip_binder();
     if sig.output() != dest
         || sig.inputs().len() != args.len()
         || !sig.inputs().iter().zip(args).all(|(&formal, arg)| {
@@ -120,41 +140,5 @@ pub(super) fn method<'tcx>(
     {
         return false;
     }
-    let string = Some(adt.did()) == tcx.lang_items().string() && actual.is_empty();
-    let vector = tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && actual.len() == 2;
-    let mode = receiver.mode;
-    let shared = !mutable.is_mut() && mode == BorrowKind::Shared;
-    let reserved = mutable.is_mut() && mode == BorrowKind::Reserved;
-    let ok = if Some(id) == tcx.lang_items().clone_fn() {
-        string
-            && shared
-            && args.len() == 1
-            && params.len() == 1
-            && params[0].as_type() == Some(base)
-            && dest == base
-    } else if let Some(imp) = tcx.inherent_impl_of_assoc(id) {
-        if params != actual || tcx.type_of(imp).instantiate(tcx, params).skip_norm_wip() != base {
-            return false;
-        }
-        match sig.inputs() {
-            [_] => {
-                (string || vector)
-                    && shared
-                    && tcx.item_name(id) == rustc_span::sym::len
-                    && dest == tcx.types.usize
-            }
-            [_, extra] if reserved && dest.is_unit() => {
-                (string
-                    && tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_push_str"), id)
-                    && matches!(extra.kind(),ty::Ref(_,t,mir::Mutability::Not) if t.is_str()))
-                    || (tcx.item_name(id).as_str() == "push"
-                        && ((string && *extra == tcx.types.char)
-                            || (vector && actual[0].as_type() == Some(*extra))))
-            }
-            _ => false,
-        }
-    } else {
-        false
-    };
-    ok && receivers.remove(&local) == Some(receiver)
+    receivers.remove(&local) == Some(receiver)
 }
