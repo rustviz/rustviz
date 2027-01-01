@@ -1037,6 +1037,12 @@ fn accounting(
             assert!(!gap(r, "u", 29) && gap(r, "u", 31));
             assert!(!gap(r, "n", 40) && gap(r, "n", 41));
         }
+        "after_the_ring" => {
+            assert!(!gap(r, "price", 13));
+            for row in [8, 18, 25, 32] {
+                assert!(gap(r, "price", row));
+            }
+        }
         "separate_functions" => {
             assert!(gap(r, "p", 5) && gap(r, "p", 32));
         }
@@ -1620,6 +1626,11 @@ fn moves_and_omissions_reach_the_library() {
             "passing_it_on",
             include_str!("../../rustviz-plugin/steps/36/passing_it_on.rs"),
             (6, 0, 0),
+        ),
+        (
+            "after_the_ring",
+            include_str!("../../rustviz-plugin/steps/38/after_the_ring.rs"),
+            (5, 0, 0),
         ),
         (
             "separate_functions",
@@ -2302,6 +2313,11 @@ fn moves_and_omissions_reach_the_library() {
             (23, 0, 0),
         ),
         (
+            "stops",
+            include_str!("../../rustviz-plugin/steps/15/stops.rs"),
+            (8, 0, 0),
+        ),
+        (
             "parentheses",
             include_str!("../../rustviz-plugin/steps/15/parentheses.rs"),
             (4, 0, 0),
@@ -2490,6 +2506,11 @@ fn moves_and_omissions_reach_the_library() {
             "last_write",
             include_str!("../../rustviz-plugin/steps/18/last_write.rs"),
             (9, 0, 0),
+        ),
+        (
+            "store_tracks",
+            include_str!("../../rustviz-plugin/steps/18/store_tracks.rs"),
+            (3, 0, 0),
         ),
         (
             "final_return",

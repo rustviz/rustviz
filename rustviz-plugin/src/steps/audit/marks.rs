@@ -1,12 +1,14 @@
 //! Consume the exact set of visible marks. Check the actual ink
 //! for each one, including connectors without hovers.
 mod branch;
+mod connections;
 use super::*;
 use super::{
     captions::{Caption, Fact},
     tracks::{Bounds, Geometry},
 };
 pub(super) use branch::{forks, Fork};
+use connections::{Declaration, Role};
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone)]
@@ -259,57 +261,47 @@ fn strokes(
     col: &Column,
     strokes: Vec<Mark<'_>>,
 ) -> Result<()> {
-    // Partition vertically at the union of the observed dot centers
-    // and the required gap boundaries. The last dot before a segment
-    // determines its shape independently of any insertion answer.
-    // A loss at another column divides the rows that may justify
-    // full ink just as a dot or a joint loan end does. A spelling
-    // change or an answer endpoint only divides the drawing.
+    // A stop can come from another column. Keep the whole set
+    // apart from the cuts needed just to fit the answers.
     let mut stops: BTreeSet<Px> = states.keys().copied().collect();
     let (&first, &last) = (stops.first().unwrap(), stops.last().unwrap());
-    if let Some(y) = invalid.filter(|&y| first < y && y < last) {
-        stops.insert(y);
-    }
-    let mut boundaries = stops.clone();
-    // Turn the union of the later lexical intervals into an
-    // independent mask. A move or an empty declaration still has
-    // short dashes while the spelling selects a different binding.
-    let mut cover = BTreeMap::new();
-    for &(from, to) in &col.shadows {
-        let a = grid.last(from);
-        if let Some(last) = to {
-            let b = grid.first(last);
-            if b <= a {
-                continue;
-            }
-            *cover.entry(b).or_insert(0isize) -= 1;
-        }
-        *cover.entry(a).or_insert(0isize) += 1;
-    }
-    let mut count = 0;
-    let mut hidden = BTreeMap::new();
-    for (y, delta) in cover {
-        let start = count == 0;
-        count += delta;
-        ensure!(count >= 0, "scope restoration without hiding");
-        if start != (count == 0) {
-            if first < y && y < last {
-                boundaries.insert(y);
-            }
-            hidden.insert(y, count > 0);
-        }
-    }
-    // A let can put an event above its semicolon. No part up
-    // to that row can carry an answer for this binding.
-    let scope = col
-        .scope
-        .as_ref()
-        .map(|(site, word)| (grid.first(site.last), site, word));
-    if let Some((y, _, _)) = scope {
+    let mut stop = |y| {
         if first < y && y < last {
-            boundaries.insert(y);
+            stops.insert(y);
+        }
+    };
+    if let Some(y) = invalid {
+        stop(y);
+    }
+    // Count all later declarations of this spelling. If one spans
+    // the entire row, the older binding stays hidden. Otherwise its
+    // selection changes somewhere on that row, possibly twice.
+    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
+    for &(from, to) in &col.shadows {
+        let (_, entering) = cover.entry(from).or_default();
+        if to != Some(from) {
+            *entering += 1;
+            if let Some(end) = to {
+                cover.entry(end).or_default().0 += 1;
+            }
         }
     }
+    let mut count = 0usize;
+    let mut hidden = BTreeMap::new();
+    for (row, (leaving, entering)) in cover {
+        count = count
+            .checked_sub(leaving)
+            .context("scope restoration without hiding")?;
+        if count == 0 {
+            stop(grid.first(row));
+            stop(grid.last(row));
+            hidden.insert(grid.first(row), false);
+            hidden.insert(grid.last(row), entering != 0);
+        }
+        count += entering;
+    }
+    let declaration = Declaration::at(grid, col, first);
+    let mut boundaries = stops.clone();
     let mut starts = BTreeMap::new();
     for g in &col.intervals {
         let a = grid.last(g.first - 1);
@@ -320,45 +312,8 @@ fn strokes(
         );
         boundaries.extend([a, b]);
     }
-    // Elsewhere ask at each row that starts between the two stops
-    // around this part. The line keeps its ink if each change shown
-    // above has happened there and no other has. The piece below a
-    // dot belongs to the next row. No row starts between two stops
-    // on the same one.
-    let mut settled = BTreeSet::new();
-    let cuts: Vec<_> = boundaries.iter().copied().collect();
-    for w in cuts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if starts.contains_key(&a) || scope.is_some_and(|(end, _, _)| a < end) {
-            continue;
-        }
-        let above = grid.row(*stops.range(..=a).next_back().unwrap());
-        let below = grid.row(*stops.range(b..).next().unwrap());
-        let (mut from, mut previous) = (a, None);
-        for row in above + 1..=below {
-            let to = if row == below {
-                b
-            } else {
-                grid.last(row).min(b)
-            };
-            if to <= from {
-                continue;
-            }
-            let known = !col
-                .unsettled
-                .iter()
-                .any(|&(mark, change)| (mark + 1..=change).contains(&row));
-            if previous.replace(known) != Some(known) {
-                boundaries.insert(from);
-                if known {
-                    settled.insert(from);
-                }
-            }
-            from = to;
-        }
-    }
     let mut lines = strokes.into_iter();
-    for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
+    let mut read = |a, b, role: Role<'_, Interval>| {
         let state = states
             .range(..=a)
             .next_back()
@@ -370,33 +325,50 @@ fn strokes(
             _ => state,
         };
         let mut mark = lines.next().context("missing stroke")?;
-        let pending = scope.filter(|&(end, _, _)| a < end);
-        let full = starts.contains_key(&a) || settled.contains(&a);
-        if let Some((end, g)) = starts.remove(&a) {
-            ensure!(
-                mark.kind == "line" && pending.is_none(),
-                "wrong insertion interval"
-            );
-            ensure!(end == b && state == g.state(), "gap crosses a change");
-            mark.dates(g.first - 1, g.last)?;
-            mark.caption()?.verify(grid, [&g.word])?;
-        } else if settled.contains(&a) {
-            ensure!(mark.kind == "connector", "unexpected hover");
-            mark.tag.expect("pointer-events", "none")?;
-        } else {
-            if let Some((end, decl, word)) = pending {
-                ensure!(
-                    mark.kind == "scope" && b <= end,
-                    "missing scope explanation"
-                );
+        let full = match role {
+            Role::Answer(g) => {
+                ensure!(mark.kind == "line", "wrong insertion interval");
+                ensure!(state == g.state(), "wrong state at gap");
+                mark.dates(g.first - 1, g.last)?;
+                mark.caption()?.verify(grid, [&g.word])?;
+                true
+            }
+            Role::Scope(decl, word) => {
+                ensure!(mark.kind == "scope", "missing scope explanation");
                 mark.dates(decl.first, decl.last)?;
                 mark.caption()?.verify(grid, [word])?;
-            } else {
+                false
+            }
+            Role::Link(full) => {
                 ensure!(mark.kind == "connector", "unexpected hover");
                 mark.tag.expect("pointer-events", "none")?;
+                full
             }
+        };
+        stroke(mark, x, a, b, state, full)
+    };
+    for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
+        if let Some((end, g)) = starts.remove(&a) {
+            ensure!(
+                end == b && declaration.is_none_or(|d| d.last <= a),
+                "gap crosses a change"
+            );
+            read(a, b, Role::Answer(g))?;
+        } else {
+            let top = *stops
+                .range(..=a)
+                .next_back()
+                .context("line above lifetime")?;
+            let bottom = *stops.range(b..).next().context("line below lifetime")?;
+            connections::read(
+                grid,
+                top..bottom,
+                a..b,
+                declaration,
+                |row| connections::settled(col, row),
+                &mut read,
+            )?;
         }
-        stroke(mark, x, a, b, state, full)?;
     }
     ensure!(
         lines.next().is_none() && starts.is_empty(),

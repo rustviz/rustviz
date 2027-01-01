@@ -41,12 +41,16 @@ break and the first track below the last break. They bound a
 nonempty vertical interval. No event changes the column in its
 interior. Two such intervals can meet only at an endpoint.
 
-Form a set of cuts from the observed dot centers and all required
-interval endpoints. Include the changes of visibility, invalidations
-and joint loan ends that can change the shape on this column. For
-a declaration spanning rows, also cut at the first track of its final
-row if strictly between the first and last dots. Where neither an
-answer nor an unfinished `let` covers the line, cut wherever it
+A **stop** on a column is a dot there or a change that reaches
+the column from elsewhere. A reference can lose its target at a
+dot in another column. A joint loan end can fall at the last
+input of a call. Both give the exact track. A change of spelling
+has only a row, so take its first and last tracks. This includes
+the end of a `let` whose receipt was drawn earlier.
+
+Cut at every stop and every answer endpoint. An endpoint alone
+does not change the state. Where neither an answer nor an
+unfinished `let` covers the line, cut also wherever it
 stops or starts being settled, as defined below. Each two successive
 cuts bound one required segment. The writer merges ordered dates.
 The [reader](../src/steps/audit/marks.rs) takes the union, including
@@ -119,12 +123,28 @@ Inside a statement you can still add an expression. So ask at every
 row, whatever is on it. A state is settled above a row if the changes
 drawn above that row are exactly those that have happened before its
 first token. A row that starts inside a comment or a string has the
-moment of the next token, since neither changes anything. A stop
-is a dot or a change of access at a dot in another column. The
-piece below a stop belongs to the next row. No row starts between
-two stops on one row, so that piece stays faded. This includes
-the piece above the last input of a joint return when that input is
-in another column. In `repeated` on the [joins](15/joins.rs) page the
+moment of the next token, since neither changes anything.
+
+Between consecutive stops on rows `a` and `b`, the candidate rows
+are exactly `a + 1` through `b`. Start just below the upper stop.
+End each row's piece at its last track, clipped at the lower stop.
+If `a = b` no row starts there and the join stays faded. Cutting out
+an answer does not restart the count. The writer follows successive
+changes and skips to the next change of ink. The reader finds both
+neighbours of each piece among all stops and tests each candidate row.
+
+In [nested](15/stops.rs) the triangle for the old book is on the
+first track of line 6. The transfer crosses `done`, forcing the dot
+of `done` down one track. The first candidate for `old` after the triangle
+is line 7. It is too early, since `(title, { let _ = &old; }).0`
+still works inside the parentheses. After the assignment the use
+fails with E0506. In `whole` even the replacement is assembled
+over several rows. Conversely in `immediate` the last dot of `old`
+and the loss are on one row. No row supports a read between them.
+In `passing` the move has taken place before the next argument and
+the dashes have full ink. The [test](page/stops.rs) checks both
+ends of each affected stroke.
+In `repeated` on the [joins](15/joins.rs) page the
 borrow of `price` ends at the second dot of `day`. The same rule
 applies **after** a change at a distance. In
 [through](36/which_write.rs) the loss on `old` is a stop at the
@@ -132,6 +152,11 @@ first dot of `p` on line 19. Above that row `old` was still usable.
 That observation cannot justify the dashes below the stop. Apply
 the assignment exception below from that height, even across the
 second track on 19.
+
+The [row check](../src/steps/audit/marks/connections.rs) also
+serves [legs and joins](38-ink.md). It starts from the measured
+lines. On a declaration with any line above the final row it
+includes both stops of that row, even below the lower ring.
 
 Reads, borrows, moves, constructions and returns of loans have their
 dots on the row where they happen. An operand that takes several rows

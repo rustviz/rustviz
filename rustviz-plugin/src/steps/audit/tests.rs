@@ -2481,9 +2481,8 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
 
 #[test]
 fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
-    // Both examples have each kind of line. The second one has the
-    // joins that must stay faded beside those that must not.
-    for name in ["15/lines", "15/joins"] {
+    // Change every stroke, including those wholly within a row.
+    for name in ["15/lines", "15/joins", "15/stops"] {
         ink(name);
     }
 }
@@ -3242,6 +3241,62 @@ fn the_end_of_another_borrow_does_not_settle_an_assignment() {
         Document::parse(&changed.timeline_panel).unwrap();
         let err = publish(tcx, &file, &records, changed).unwrap_err();
         assert!(format!("{err:#}").contains("lines of column"), "{err:#}");
+        publish(tcx, &file, &records, good).unwrap();
+    });
+}
+
+#[test]
+fn a_name_changes_on_the_leg_and_below_the_ring() {
+    with_compiler("38/after_the_ring", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        let xml = &good.timeline_panel;
+        let doc = Document::parse(xml).unwrap();
+        let mut common = (0, 0);
+        let mut arm = false;
+        for e in doc.descendants() {
+            let Some(kind @ ("rail" | "connector")) = e.attribute("data-rv-kind") else {
+                continue;
+            };
+            if e.attribute("data-rv-label") != Some("price")
+                || e.attribute("data-rv-state") == Some("result")
+            {
+                continue;
+            }
+            let group = &xml[e.range()];
+            let pale = r#"opacity="0.32""#;
+            let full = if group.contains("stroke-dasharray") {
+                arm |= kind == "rail" && e.has_attribute("opacity");
+                r#"data-rv-state="full_privilege_uninit""#
+            } else {
+                if kind == "connector" {
+                    if e.has_attribute("opacity") {
+                        common.0 += 1;
+                    } else {
+                        common.1 += 1;
+                    }
+                }
+                r#"data-rv-state="partial_privilege""#
+            };
+            // Keep the shape and all the insertion answers. Change
+            // only whether this part of the stroke offers a state.
+            let (from, to, error) = if e.has_attribute("opacity") {
+                (pale, full, "missing opacity")
+            } else {
+                (full, pale, "missing data-rv-state")
+            };
+            assert!(group.contains(from), "{group}");
+            let mut p = draft();
+            p.timeline_panel
+                .replace_range(e.range(), &group.replacen(from, to, 1));
+            Document::parse(&p.timeline_panel).unwrap();
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(format!("{err:#}").contains(error), "{err:#}");
+        }
+        assert!(arm);
+        assert_eq!(common, (2, 1));
         publish(tcx, &file, &records, good).unwrap();
     });
 }

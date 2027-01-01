@@ -66,9 +66,18 @@ pub(super) enum Purpose {
 // Between changes the next row can start before the action
 // marked above it. Take the union of those intervals, including
 // rows belonging to another alternative on a parallel leg.
-struct Connections(Vec<(usize, usize)>);
+struct Connections {
+    delayed: Vec<(usize, usize)>,
+    // First and last track of the row that selects this name.
+    declaration: Option<(usize, usize)>,
+}
+
 impl Connections {
-    fn new(rows: &[Row], mut spans: Vec<(usize, usize)>) -> Self {
+    fn new(
+        rows: &[Row],
+        mut spans: Vec<(usize, usize)>,
+        declaration: Option<(usize, usize)>,
+    ) -> Self {
         spans.sort_unstable();
         let mut joined: Vec<(usize, usize)> = vec![];
         for (mark, change) in spans {
@@ -79,28 +88,40 @@ impl Connections {
                 _ => joined.push((a, b)),
             }
         }
-        Self(joined)
+        Self {
+            delayed: joined,
+            declaration,
+        }
     }
 
-    // The piece below a mark belongs to the next row. Between
-    // two marks on one row, or before the last input of a joint
-    // return, there is no such row.
+    // From the last track of the row of the upper stop to the
+    // lower stop, sample rows a+1 through b. A cut to make room
+    // for an answer limits the stroke, never the candidate rows.
     fn next(
         &self,
         start: usize,
-        end: usize,
-        scope: usize,
-        above: Option<usize>,
+        limit: usize,
+        mut above: usize,
+        mut below: usize,
     ) -> (usize, Purpose) {
-        if start < scope {
-            return (end.min(scope), Purpose::Scope);
+        if let Some((first, last)) = self.declaration {
+            if start < first {
+                return (limit.min(below).min(first), Purpose::Scope);
+            }
+            // The semicolon has no track. Its two stops are on
+            // the same row, even when a lower ring lies between.
+            above = above.max(last);
+            if start < last {
+                below = below.min(last);
+            }
         }
-        let Some(last) = above else {
+        let end = limit.min(below);
+        if below <= above {
             return (end, Purpose::Unsettled);
-        };
-        let at = start.max(last);
-        let next = self.0.partition_point(|&(_, b)| b <= at);
-        match self.0.get(next) {
+        }
+        let at = start.max(above);
+        let next = self.delayed.partition_point(|&(_, b)| b <= at);
+        match self.delayed.get(next) {
             Some(&(from, to)) if from <= at => (end.min(to), Purpose::Unsettled),
             next => (
                 next.map_or(end, |&(from, _)| end.min(from)),
@@ -488,6 +509,23 @@ impl Plan {
 }
 
 impl Figure {
+    // A declaration can first appear on more than one leg. A
+    // single early appearance suffices to put its final row on
+    // the column, including the continuation below a join.
+    fn declarations(&self, rows: &[Row]) -> Vec<Option<(usize, usize)>> {
+        let mut dates = vec![None; self.body.columns.len()];
+        for dot in &self.dots {
+            let s = dot.item.slot;
+            if let Some((site, _)) = &self.body.columns[s].scope {
+                if dot.row < site.last {
+                    let row = &rows[site.last];
+                    dates[s] = Some((row.first, row.last));
+                }
+            }
+        }
+        dates
+    }
+
     // Independently for each column, merge the sorted dots with the
     // disjoint insertion intervals. The line has full ink there and
     // above any other row where the changes drawn so far are just
@@ -499,29 +537,36 @@ impl Figure {
             .into_iter()
             .map(|v| v.into_iter().peekable())
             .collect();
-        // A change of spelling need not have a dot on the older
-        // column. Start just below the declaring row and restore at
-        // the closing row. No edit fits between two tracks of one row.
+        let declarations = self.declarations(rows);
+        let mut dates = BTreeMap::new();
+        for dot in &self.dots {
+            for fact in dot.item.dates() {
+                dates.insert(fact, dot.y);
+            }
+        }
+        // A semicolon or brace can change the selected binding without
+        // a dot on this column. Only its row is known. Stop on both
+        // edges, even if the spelling is lost and regained on one row.
         let mut switches: Vec<_> = self
             .body
             .columns
             .iter_mut()
             .map(|col| {
                 let mut changes = BTreeMap::new();
-                col.hidden.sort_unstable();
+                let mut switch = |row: usize, hide| {
+                    changes.insert(rows[row].first, false);
+                    changes.insert(rows[row].last, hide);
+                };
+                // On one row a temporary shadow ends before a
+                // permanent one starts.
+                col.hidden
+                    .sort_unstable_by_key(|&(start, end)| (start, end.unwrap_or(usize::MAX)));
                 for &(start, end) in &col.hidden {
-                    let a = rows[start].last;
+                    switch(start, true);
                     if let Some(row) = end {
-                        let b = rows[row].first;
-                        if a >= b {
-                            continue;
-                        }
-                        changes.insert(b, false);
+                        switch(row, false);
                     }
-                    changes.insert(a, true);
                 }
-                let mut previous = false;
-                changes.retain(|_, now| std::mem::replace(&mut previous, *now) != *now);
                 changes.into_iter().peekable()
             })
             .collect();
@@ -529,14 +574,9 @@ impl Figure {
             .body
             .columns
             .iter_mut()
-            .map(|col| Connections::new(rows, std::mem::take(&mut col.unsettled)))
+            .zip(declarations)
+            .map(|(col, decl)| Connections::new(rows, std::mem::take(&mut col.unsettled), decl))
             .collect();
-        let mut dates = BTreeMap::new();
-        for dot in &self.dots {
-            for fact in dot.item.dates() {
-                dates.insert(fact, (dot.y, dot.row));
-            }
-        }
         // Repeated inputs can force the last argument lower than
         // the direct borrow, even on another column.
         let mut returns = vec![std::collections::BTreeSet::new(); self.x.len()];
@@ -546,59 +586,56 @@ impl Figure {
             }
         }
         let mut hidden = vec![false; self.x.len()];
-        let mut cursor: Vec<Option<(usize, usize, Brush)>> = vec![None; self.x.len()];
+        let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
-            if let Some((mut start, above, brush)) = cursor[slot] {
+            if let Some((mut start, brush)) = cursor[slot] {
+                let mut above = start;
                 let wait = returns[slot]
                     .range((Excluded(start), Excluded(dot.y)))
                     .next()
                     .copied();
                 // A loss changes this line at a dot in a different
                 // column. Its row bounds the two spans as well.
-                let (invalid, change) = self.body.columns[slot]
+                let invalid = self.body.columns[slot]
                     .invalid
-                    .map(|fact| dates[&fact])
-                    .unwrap_or((usize::MAX, dot.row));
-                let scope_end = self.body.columns[slot]
-                    .scope
-                    .as_ref()
-                    .map_or(0, |(decl, _)| rows[decl.last].first);
+                    .map_or(usize::MAX, |fact| dates[&fact]);
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
-                        while let Some((_, hide)) = points.next_if(|&(at, _)| at <= start) {
+                        while let Some((y, hide)) = points.next_if(|&(at, _)| at <= start) {
+                            above = above.max(y);
                             hidden[slot] = hide;
                         }
-                        let mut bottom = points.peek().map_or(end, |&(at, _)| at.min(end));
-                        let waiting = wait.filter(|&y| start < y && brush == Brush::Full);
+                        // Look for changes on both sides. The end of an
+                        // answer can cut the stroke without changing it.
+                        let mut below = points.peek().map_or(dot.y, |&(at, _)| at.min(dot.y));
+                        if let Some(y) = wait.filter(|&y| y <= start) {
+                            above = above.max(y);
+                        }
                         let paint = if invalid <= start {
+                            above = above.max(invalid);
                             Brush::Missing
                         } else {
-                            bottom = bottom.min(invalid);
+                            below = below.min(invalid);
                             if hidden[slot] && brush != Brush::Missing {
                                 Brush::Hidden
-                            } else if let Some(y) = waiting {
-                                bottom = bottom.min(y);
+                            } else if let Some(y) =
+                                wait.filter(|&y| start < y && brush == Brush::Full)
+                            {
+                                below = below.min(y);
                                 Brush::Double
                             } else {
                                 brush
                             }
                         };
-                        let purpose = if let Some(g) = gap.take() {
+                        let (bottom, purpose) = if let Some(g) = gap.take() {
+                            let bottom = end.min(below);
                             debug_assert_eq!((g.brush, end), (paint, bottom));
-                            Purpose::Answer(g)
+                            (bottom, Purpose::Answer(g))
                         } else {
-                            let (from, to) = if invalid <= start {
-                                (above.max(change), dot.row)
-                            } else {
-                                (above, dot.row.min(change))
-                            };
-                            let sample =
-                                (from < to && waiting.is_none()).then_some(rows[from].last);
-                            let (to, purpose) = doubts[slot].next(start, bottom, scope_end, sample);
-                            bottom = to;
-                            purpose
+                            let last = rows[rows.partition_point(|r| r.last < above)].last;
+                            doubts[slot].next(start, end, last, below)
                         };
                         self.lines.push(Stroke {
                             x: self.x[slot],
@@ -624,7 +661,7 @@ impl Figure {
                 }
                 stroke(dot.y, None);
             }
-            cursor[slot] = dot.item.after.map(|b| (dot.y, dot.row, b));
+            cursor[slot] = dot.item.after.map(|b| (dot.y, b));
         }
         debug_assert!(next.iter_mut().all(|g| g.peek().is_none()));
     }

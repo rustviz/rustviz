@@ -118,22 +118,17 @@ impl Ring {
     }
 }
 
-enum Role<'a> {
-    Answer(&'a Gap),
-    Scope(Site, &'a Sentence),
-    Link(bool),
-}
-
 // Read each row below a stop, until the next stop. The question
 // is about exactly these visits, including all earlier arrivals.
 struct Rows<'a, 'h> {
     grid: &'a Grid,
     family: &'a Family<'h>,
     code: BTreeMap<usize, BTreeSet<Ways>>,
+    declarations: Vec<Option<Declaration<'a>>>,
 }
 
 impl<'a, 'h> Rows<'a, 'h> {
-    fn new(grid: &'a Grid, family: &'a Family<'h>) -> Self {
+    fn new(grid: &'a Grid, family: &'a Family<'h>, lines: &BTreeMap<Edge, Paint>) -> Self {
         let mut code = BTreeMap::<_, BTreeSet<_>>::new();
         for fork in family.forks.values() {
             for (arm, &mask) in fork.syntax.arms.iter().zip(&fork.choices) {
@@ -150,7 +145,24 @@ impl<'a, 'h> Rows<'a, 'h> {
                 }
             }
         }
-        Self { grid, family, code }
+        // Measure the earliest incident vertical over all arrivals.
+        // A first dot in just one arm can precede the semicolon.
+        let columns = &family.visits[0].c.columns;
+        let mut first = vec![Px::MAX; columns.len() + 1];
+        for e in lines.keys() {
+            first[e.slot] = first[e.slot].min(e.a);
+        }
+        let declarations = columns
+            .iter()
+            .zip(first)
+            .map(|(col, y)| Declaration::at(grid, col, y))
+            .collect();
+        Self {
+            grid,
+            family,
+            code,
+            declarations,
+        }
     }
 
     fn settled(&self, s: Slot, ways: Ways, row: usize) -> bool {
@@ -166,12 +178,7 @@ impl<'a, 'h> Rows<'a, 'h> {
             .iter()
             .enumerate()
             .filter(|(i, _)| ways & (1 << i) != 0)
-            .all(|(_, v)| {
-                v.c.columns[s]
-                    .unsettled
-                    .iter()
-                    .all(|&(mark, change)| row <= mark || row > change)
-            })
+            .all(|(_, v)| connections::settled(&v.c.columns[s], row))
     }
 
     // A knee can come 16 pixels past the last track of a row.
@@ -183,9 +190,9 @@ impl<'a, 'h> Rows<'a, 'h> {
         e: Edge,
         ways: Ways,
         state: Access,
-        mut a: Px,
+        a: Px,
         b: Px,
-        add: &mut impl FnMut(Px, Px, Ways, Role<'a>) -> Result<()>,
+        add: &mut impl FnMut(Px, Px, Ways, Role<'a, Gap>) -> Result<()>,
     ) -> Result<()> {
         if a == b {
             return Ok(());
@@ -193,35 +200,14 @@ impl<'a, 'h> Rows<'a, 'h> {
         if matches!(state, Access::Waiting | Access::Control) {
             return add(a, b, ways, Role::Link(true));
         }
-        let col = &self.family.visits[0].c.columns[e.slot];
-        if let Some((site, word)) = &col.scope {
-            let limit = self.grid.first(site.last).min(b);
-            if a < limit {
-                add(a, limit, ways, Role::Scope(*site, word))?;
-                a = limit;
-            }
-        }
-        if a == b {
-            return Ok(());
-        }
-        let above = self.grid.row(e.a - 16);
-        let below = self.grid.row(e.b);
-        let mut known = None;
-        let mut start = a;
-        for row in (above + 1).max(self.grid.row(a + 1))..=below {
-            let clear = self.settled(e.slot, ways, row);
-            if let Some(prior) = known.replace(clear) {
-                if prior != clear {
-                    add(start, a, ways, Role::Link(prior))?;
-                    start = a;
-                }
-            }
-            if row == below || self.grid.last(row) >= b {
-                break;
-            }
-            a = self.grid.last(row);
-        }
-        add(start, b, ways, Role::Link(known.unwrap_or(false)))
+        connections::read(
+            self.grid,
+            e.a - 16..e.b,
+            a..b,
+            self.declarations[e.slot],
+            |row| self.settled(e.slot, ways, row),
+            |from, to, role| add(from, to, ways, role),
+        )
     }
 }
 
@@ -441,7 +427,7 @@ impl Lines {
             let e = self.gap(grid, s, g)?;
             parts.entry(e).or_default().push(g);
         }
-        let rows = Rows::new(grid, family);
+        let rows = Rows::new(grid, family, &self.straight);
         let mut pieces = BTreeMap::new();
         for (e, p) in self.straight {
             for (_, positions) in signs.range(e.a..=e.b) {
@@ -466,6 +452,10 @@ impl Lines {
                 let start = e.a.max(grid.last(g.first - 1));
                 let end = e.b.min(grid.first(g.last));
                 ensure!(start >= a, "overlapping gap");
+                ensure!(
+                    rows.declarations[e.slot].is_none_or(|d| d.last <= start),
+                    "answer before declaration"
+                );
                 rows.links(e, p.ways, state, a, start, &mut add)?;
                 add(start, end, g.ways, Role::Answer(g))?;
                 a = end;

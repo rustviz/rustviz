@@ -443,6 +443,9 @@ The [combined rule](rustviz-plugin/steps/36-with-19.md) applies
 per function. For example, a call may take a mutable borrow inside
 a choice. A local mutable reference and a choice in the same
 function are still outside.
+In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
+compare the line of `price` under the lower ring. The two declarations
+[end on different rows](rustviz-plugin/steps/38-ink.md).
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

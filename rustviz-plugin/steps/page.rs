@@ -8,6 +8,7 @@ mod both;
 mod choices;
 mod grouping;
 mod inside;
+mod stops;
 
 fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

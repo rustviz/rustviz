@@ -462,6 +462,17 @@ and on its own cannot change the line of r. In `waiting` the
 change on r comes from the end of a loan through it, despite
 the fixed binding.
 
+In [through](18/store_tracks.rs) the triangle on line 8 is a
+stop for `old`, even though the dot is on p. The end of the loan
+on the next track does not start a new source row. The first row
+that could justify dashes below the triangle is line 9. Even
+there `(title(), { let _ = &old; }).0` works as the right operand.
+After the semicolon the same use fails with E0506. In `update`
+there is no triangle. The second star on line 16 dates the
+conflict. The [test](page/stops.rs) checks the full stroke
+above each stop and the faded dashes from there to the end
+of the statement, including the first track interval.
+
 In `read_first` the copy through r has already taken place
 above line 40. The outer parenthesis merely closes a group.
 In `read_later` compare lines 46 and 47. At the first break

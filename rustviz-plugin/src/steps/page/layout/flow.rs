@@ -65,6 +65,7 @@ pub(super) struct Links {
 
 impl Links {
     pub(super) fn draw(self, fig: &mut Figure, rows: &[Row]) {
+        let declarations = fig.declarations(rows);
         let branches = fig.body.branches.as_ref().unwrap();
         for (t, x, ways, item) in self.stems {
             fig.stems.push(At {
@@ -120,23 +121,20 @@ impl Links {
                             .filter(|(_, w)| w & pen.ways == 0)
                             .map(|&(row, _)| (row - 1, row)),
                     );
-                    Connections::new(rows, spans)
+                    Connections::new(rows, spans, declarations[slot])
                 })
             });
-            let scope = fig
-                .body
-                .columns
-                .get(slot)
-                .and_then(|c| c.scope.as_ref())
-                .map_or(0, |(decl, _)| rows[decl.last].first);
-            let above = (pen.when.row < end.row).then_some(rows[pen.when.row].last);
+            // The slants shorten this vertical, but its two stops
+            // are still on the rows of the actual rings.
+            let above = rows[pen.when.row].last;
+            let below = end.y(rows);
             let mut cursor = a;
             let mut draw = |until: usize, ways: Ways, mut gap: Option<Interval>| {
                 while cursor < until {
                     let (to, purpose) = if let Some(g) = gap.take() {
                         (until, Purpose::Answer(g))
                     } else if let Some(c) = calendar.as_ref() {
-                        c.next(cursor, until, scope, above)
+                        c.next(cursor, until, above, below)
                     } else {
                         (until, Purpose::Settled)
                     };
