@@ -23,6 +23,21 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
                 b.positions.remove(i);
             }
         }
+        // The instruction reader must reject the altered proposal
+        // on its own too, even before looking at a page.
+        use crate::steps::replay;
+        let result = replay::check(
+            tcx,
+            &file,
+            record.def,
+            record.written.as_ref().ok().unwrap(),
+            proposed,
+            record.lowered.as_ref().ok().unwrap(),
+        );
+        assert!(
+            matches!(result, Err(replay::Error::Different { .. })),
+            "{function}"
+        );
         let error = Member::derive(&file, &grid, record)
             .err()
             .expect("accepted shared mistake");
@@ -744,4 +759,104 @@ fn continuation_by_lifetime_alone_does_not_promise_a_value_use() {
     ] {
         refuse_phrases(file, &[(from, to)]);
     }
+}
+
+#[test]
+fn an_objection_to_the_new_use_can_belong_to_a_different_arm() {
+    // At L14 the only local supplier of r is the borrow of b.
+    // The intervening replacement of a on L16 is on visit 2.
+    refused(
+        "67/the_other_arm",
+        "answer",
+        |v, h| {
+            if v == 1 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 14).unwrap();
+                let a = &mut g.slots[6];
+                assert_eq!(a.interference.take().unwrap().visit, 2);
+                a.read = true;
+            }
+            None
+        },
+        "wrong permissions at break on L14",
+    );
+    // Keep the refusal and alter only the identity of the witness.
+    // The earlier issue exists even on the proposed, wrong visit.
+    refused(
+        "67/the_other_arm",
+        "answer",
+        |_, h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 19).unwrap();
+            let hit = g.slots[6].interference.as_mut().unwrap();
+            assert_eq!((hit.visit, hit.issue, hit.from), (2, 5, 3));
+            hit.visit = 0;
+            None
+        },
+        "wrong permissions at break on L19",
+    );
+    refused(
+        "67/two_directions",
+        "opposite",
+        |_, h| {
+            let g = h.gaps.iter_mut().find(|g| g.first == 14).unwrap();
+            let left = g.slots[3].interference.take().unwrap();
+            let right = g.slots[4].interference.take().unwrap();
+            assert!(left.conflict.is_none() && right.conflict.is_none());
+            assert_eq!(left.issue, right.issue);
+            assert_ne!(left.visit, right.visit);
+            g.slots[3].interference = Some(right);
+            g.slots[4].interference = Some(left);
+            None
+        },
+        "wrong permissions at break on L14",
+    );
+}
+
+#[test]
+fn the_uninstalled_slot_can_require_a_lifetime_but_cannot_have_the_address() {
+    use history::Holder;
+    refused(
+        "67/carried_out",
+        "only_a_mention",
+        |v, h| {
+            if v == 1 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 34).unwrap();
+                assert_eq!(g.slots[3].state, State::Empty);
+                let d = &mut g.slots[1].demands[0];
+                assert!(matches!(
+                    d.by,
+                    Holder::Lifetime {
+                        slot: 3,
+                        receipt: None,
+                        ..
+                    }
+                ));
+                d.by = Holder::Named {
+                    slot: 2,
+                    receipt: 3,
+                };
+            }
+            None
+        },
+        "wrong permissions at break on L34",
+    );
+    refused(
+        "67/carried_out",
+        "only_a_mention",
+        |v, h| {
+            if v == 1 {
+                // Pay at the last *use of p* instead of the last demand.
+                let End::Use(u) = &mut h.shared.ends[0].point else {
+                    panic!()
+                };
+                assert_eq!(u.after, 8);
+                u.after = 7;
+                u.by = Holder::Named {
+                    slot: 2,
+                    receipt: 3,
+                };
+            }
+            None
+        },
+        "wrong last demand",
+    );
 }

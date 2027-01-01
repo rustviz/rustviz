@@ -217,9 +217,24 @@ fn size(
         .saturating_mul(paths)
         .saturating_add(input.subset_base.len());
     let (locations, counts) = counts(b);
-    // A local mutable pointer has one installation. At each row
-    // or instruction a carrier can visit each such base at most
-    // once. Charge even private pointers for the carrier count.
+    // A single supplier gives at most one chain. Across a choice
+    // each additional definition can add another incoming path
+    // even when the entire graph consists of shared references.
+    // Count these branches before following any chain.
+    let mut received = b.args_iter().collect::<BTreeSet<_>>();
+    let mut additional = 0usize;
+    for block in b.basic_blocks.iter() {
+        for stmt in &block.statements {
+            if let S::Assign(a) = &stmt.kind {
+                if let Some(target) = a.0.as_local() {
+                    if b.local_decls[target].ty.is_ref() && !received.insert(target) {
+                        additional = additional.saturating_add(1);
+                    }
+                }
+            }
+        }
+    }
+    // Include the mutable part of all chains, as in 19.
     let mut bases = 0usize;
     let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
@@ -267,6 +282,7 @@ fn size(
             path_cells,
             ancestry_cells: bases
                 .saturating_add(middle)
+                .saturating_add(additional)
                 .saturating_mul(carriers)
                 .saturating_mul(locations.max(rows)),
             loan_cells: facts
