@@ -106,10 +106,10 @@ impl Mark<'_> {
         let a = upper.map(ring).transpose()?;
         let b = lower.map(ring).transpose()?;
         if let Some(y) = a {
-            grid.use_track(fork.syntax.test.last, y)?;
+            grid.use_track(fork.syntax.test.last, y, 6, 6)?;
         }
         if let Some(y) = b {
-            grid.use_track(fork.syntax.join, y)?;
+            grid.use_track(fork.syntax.join, y, 6, 6)?;
         }
         Ok((
             k,
@@ -145,6 +145,7 @@ struct Ink<'a> {
     arrows: Vec<(Ways, Mark<'a>)>,
     glyphs: Vec<(Ways, Mark<'a>)>,
     signs: BTreeMap<Px, Vec<Px>>,
+    pending: BTreeMap<Px, BTreeSet<Px>>,
     joint: Option<(Px, Px)>,
 }
 
@@ -214,7 +215,14 @@ impl<'a> Ink<'a> {
         let waiting = waits.next().context("dot without a way")?;
         ensure!(waits.all(|w| w == waiting), "dot with different roles");
         let y = dot(m.el, x, destruction, waiting, false)?;
-        grid.use_track(row, y)?;
+        grid.use_track(row, y, 6, 6)?;
+        if family.visits[0].c.columns[s]
+            .scope
+            .as_ref()
+            .is_some_and(|(d, _)| row < d.last)
+        {
+            self.pending.entry(x).or_default().insert(y);
+        }
         let role = match (&words[0].claim, fact) {
             (Claim::Parameter(..), _) => Use::Entry,
             (_, Fact::End(_)) => Use::End(f.bindings[s].scope.end),
@@ -290,7 +298,8 @@ impl<'a> Ink<'a> {
                     ("stroke-dasharray", "5 3"),
                 ],
             )?;
-            grid.use_track(pair.row, y)?;
+            grid.fixed_pitch.insert(pair.row);
+            grid.use_track(pair.row, y, 6, 6)?;
             self.reserve(y, Use::Transfer, ways)?;
             return Ok(());
         }
@@ -453,7 +462,7 @@ impl<'a> Ink<'a> {
                     .into_iter()
                     .chain([(bottom, b - 36 * i)])
                 {
-                    grid.use_track(row, y)?;
+                    grid.use_track(row, y, 6, 6)?;
                     ensure!(
                         self.marks.insert(y, (Use::Shoulder, fork.ways)).is_none(),
                         "occupied slope"
@@ -614,8 +623,15 @@ pub(super) fn read(
     ensure!(family.dots.is_empty(), "missing branch dot");
     area = ink.lanes(grid, &family, &mut centers, area)?;
     ink.paired(&mut family, &centers)?;
-    // Check the whole row of 20 by 26 hit rectangles, before
-    // selecting visits. Different tracks are at least 36 apart.
+    // Adjacent pending dots on one physical lane must leave
+    // space for the scope answer. Grid::complete consults these
+    // pairs only for consecutive tracks within a single row.
+    for ys in ink.pending.values() {
+        grid.scope_pairs
+            .extend(ys.iter().copied().zip(ys.iter().skip(1).copied()));
+    }
+    // Check the whole row of 20 by 26 hit rectangles before
+    // selecting visits. Vertical clearance uses all visits too.
     for xs in ink.signs.values_mut() {
         xs.sort_unstable();
         ensure!(

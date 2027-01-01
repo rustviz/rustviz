@@ -16,7 +16,8 @@ struct Tick {
 
 impl Tick {
     fn y(self, rows: &[Row]) -> usize {
-        rows[self.row].first + self.track * PITCH
+        let row = &rows[self.row];
+        row.first + row.bands[self.track].offset
     }
 }
 
@@ -201,7 +202,6 @@ impl Drawing<'_> {
         let tracks = self.bands.entry(row).or_default();
         let index = tracks.len();
         tracks.push(track);
-        self.rows[row].tracks = self.rows[row].tracks.max(tracks.len());
         Tick { row, track: index }
     }
 
