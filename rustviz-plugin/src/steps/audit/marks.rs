@@ -226,53 +226,58 @@ fn strokes(
     col: &Column,
     strokes: Vec<Mark<'_>>,
 ) -> Result<()> {
-    // Partition vertically at the union of the observed dot centers
-    // and the required gap boundaries. The last dot before a segment
-    // determines its shape independently of any insertion answer.
-    let mut boundaries: BTreeSet<Px> = states.keys().copied().collect();
-    // Turn the union of the later lexical intervals into an
-    // independent mask. A move or an empty declaration still has
-    // short dashes while the spelling selects a different binding.
-    let mut cover = BTreeMap::new();
+    // A stop can come from another column. Keep the whole set
+    // apart from the cuts needed just to fit the answers.
+    let mut stops: BTreeSet<Px> = states.keys().copied().collect();
+    let (&first, &last) = (stops.first().unwrap(), stops.last().unwrap());
+    let mut stop = |y| {
+        if first < y && y < last {
+            stops.insert(y);
+        }
+    };
+    if let Some(y) = invalid {
+        stop(y);
+    }
+    // Count all later declarations of this spelling. If one spans
+    // the entire row, the older binding stays hidden. Otherwise its
+    // selection changes somewhere on that row, possibly twice.
+    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
     for &(from, to) in &col.shadows {
-        let a = grid.last(from);
-        if let Some(last) = to {
-            let b = grid.first(last);
-            if b <= a {
-                continue;
+        let (_, entering) = cover.entry(from).or_default();
+        if to != Some(from) {
+            *entering += 1;
+            if let Some(end) = to {
+                cover.entry(end).or_default().0 += 1;
             }
-            *cover.entry(b).or_insert(0isize) -= 1;
         }
-        *cover.entry(a).or_insert(0isize) += 1;
     }
-    let mut count = 0;
+    let mut count = 0usize;
     let mut hidden = BTreeMap::new();
-    let (&first, &last) = (boundaries.first().unwrap(), boundaries.last().unwrap());
-    if let Some(y) = invalid.filter(|&y| first < y && y < last) {
-        boundaries.insert(y);
-    }
-    for (y, delta) in cover {
-        let start = count == 0;
-        count += delta;
-        ensure!(count >= 0, "scope restoration without hiding");
-        if start != (count == 0) {
-            if first < y && y < last {
-                boundaries.insert(y);
-            }
-            hidden.insert(y, count > 0);
+    for (row, (leaving, entering)) in cover {
+        count = count
+            .checked_sub(leaving)
+            .context("scope restoration without hiding")?;
+        if count == 0 {
+            stop(grid.first(row));
+            stop(grid.last(row));
+            hidden.insert(grid.first(row), false);
+            hidden.insert(grid.last(row), entering != 0);
         }
+        count += entering;
     }
-    // A let can put an event above its semicolon. No part up
-    // to that row can carry an answer for this binding.
+    // A let can put an event above its semicolon. Its explanation
+    // reaches the first track. Its name is certain by the last.
     let scope = col
         .scope
         .as_ref()
         .map(|(site, word)| (grid.first(site.last), site, word));
-    if let Some((y, _, _)) = scope {
-        if first < y && y < last {
-            boundaries.insert(y);
+    if let Some((y, site, _)) = scope {
+        if first < y {
+            stop(y);
+            stop(grid.last(site.last));
         }
     }
+    let mut boundaries = stops.clone();
     let mut starts = BTreeMap::new();
     for g in &col.intervals {
         let a = grid.last(g.first - 1);
@@ -283,11 +288,9 @@ fn strokes(
         );
         boundaries.extend([a, b]);
     }
-    // Elsewhere ask at each row that starts between the two dots
-    // around this part. The line keeps its ink if each change shown
-    // above has happened there and no other has. The piece below a
-    // dot belongs to the next row. No row starts between two dots
-    // on the same one.
+    // Test each row between the surrounding stops. The part after
+    // a stop belongs to the next row. Two stops on one row enclose
+    // no row start, so there can be no settled ink between them.
     let mut settled = BTreeSet::new();
     let cuts: Vec<_> = boundaries.iter().copied().collect();
     for w in cuts.windows(2) {
@@ -295,8 +298,8 @@ fn strokes(
         if starts.contains_key(&a) || scope.is_some_and(|(end, _, _)| a < end) {
             continue;
         }
-        let above = grid.row(*states.range(..=a).next_back().unwrap().0);
-        let below = grid.row(*states.range(b..).next().unwrap().0);
+        let above = grid.row(*stops.range(..=a).next_back().unwrap());
+        let below = grid.row(*stops.range(b..).next().unwrap());
         let (mut from, mut previous) = (a, None);
         for row in above + 1..=below {
             let to = if row == below {

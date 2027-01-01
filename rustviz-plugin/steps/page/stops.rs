@@ -1,0 +1,163 @@
+//! A state can change at a track without a dot in this column.
+//! Inspect the whole stroke, including the part above the next row.
+use super::super::{check_compiler, compiler_errors};
+use super::{at, center, draw, ends, faded, last_tracks, marks, Document};
+
+fn pale(
+    doc: &Document<'_>,
+    name: &str,
+    from: usize,
+    to: usize,
+    widths: &[&str],
+    dash: Option<&str>,
+) {
+    let join = marks(doc, "connector")
+        .find(|&m| m.attribute("data-rv-label") == Some(name) && ends(m) == (from, to))
+        .unwrap_or_else(|| panic!("missing {name} from {from} to {to}"));
+    assert_eq!(faded(join), widths);
+    for path in join.children().filter(|p| p.is_element()) {
+        assert_eq!(path.attribute("stroke-dasharray"), dash);
+    }
+}
+
+#[test]
+fn a_loss_is_a_stop_on_both_sides() {
+    let page = draw("15/stops");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
+    // The triangle and the assignment to done are on different tracks.
+    // The dashes stay pale from the triangle to the semicolon.
+    for (row, end) in [(6, 7), (14, 15)] {
+        let drop = marks(&doc, "dot")
+            .find(|&m| at(m, &row.to_string(), "book"))
+            .unwrap();
+        assert_eq!(drop.attribute("data-rv-drop"), Some("true"));
+        assert_eq!(center(drop) + 36, last[row]);
+        pale(
+            &doc,
+            "old",
+            center(drop),
+            last[end],
+            &["1.6", "1.6"],
+            Some("4 3"),
+        );
+    }
+    // Conversely, between the last dot of old and the assignment
+    // nothing promises a read. A move takes effect at once.
+    pale(&doc, "old", last[19] - 36, last[19], &["1.6", "1.6"], None);
+    let moved = marks(&doc, "line").find(|&m| at(m, "26", "old")).unwrap();
+    assert_eq!(
+        moved.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+
+    let src = include_str!("../15/stops.rs");
+    let inside = src
+        .replace("        title\n", "        (title, { let _ = &old; }).0\n")
+        .replace(
+            "        title,\n    )",
+            "        (title,), { let _ = &old; }\n    ).0",
+        );
+    assert_eq!(inside.matches("&old").count(), 2);
+    check_compiler(&inside, &[]);
+    let after = src
+        .replace("    ));", "    )); let _ = &old;")
+        .replace("    )), 1);", "    )), 1); let _ = &old;")
+        .replace("two(book, {", "two(book, { let _ = &old;");
+    check_compiler(
+        &after,
+        &[("E0506", 5, 4), ("E0506", 12, 11), ("E0505", 26, 25)],
+    );
+}
+
+#[test]
+fn a_change_of_name_has_a_row_but_no_track_of_its_own() {
+    let page = draw("15/stops");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
+    // Hiding, restoration, completion of a let and two changes
+    // on one row. Check the answer on either side independently.
+    for (row, name, tracks) in [(34, "price₁", 3), (35, "price₁", 4), (44, "price₁", 4)] {
+        pale(
+            &doc,
+            name,
+            last[row] - 36 * (tracks - 1),
+            last[row],
+            &["5"],
+            None,
+        );
+    }
+    pale(
+        &doc,
+        "price",
+        last[40] - 36,
+        last[40],
+        &["1.6", "1.6"],
+        Some("4 3"),
+    );
+    for (row, state) in [
+        ("33", "full_privilege"),
+        ("34", "hidden"),
+        ("35", "full_privilege"),
+        ("44", "hidden"),
+    ] {
+        let line = marks(&doc, "line").find(|&m| at(m, row, "price₁")).unwrap();
+        assert_eq!(line.attribute("data-rv-state"), Some(state));
+    }
+    let src = include_str!("../15/stops.rs");
+    let before = src.replace("day; } let next", "day; let _ = &mut price; } let next");
+    let after = src.replace("day; } let next", "day; } let _ = &mut price; let next");
+    assert_ne!(src, after);
+    let errors = compiler_errors(&before);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["code"]["code"], "E0596");
+    check_compiler(&after, &[]);
+}
+
+#[test]
+fn the_triangle_and_the_store_are_stops_for_old() {
+    let page = draw("18/store_tracks");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
+    for row in [8, 16] {
+        // The final dot of p returns its borrow on this same row.
+        // The preceding dot is the first conflict for old.
+        let dots: Vec<_> = marks(&doc, "dot")
+            .filter(|&m| at(m, &row.to_string(), "p"))
+            .collect();
+        let &[.., change, end] = dots.as_slice() else {
+            panic!("missing store or end")
+        };
+        assert_eq!(center(end), last[row]);
+        assert_eq!(center(change) + 36, center(end));
+        assert_eq!(change.has_attribute("data-rv-drop"), row == 8);
+        assert!(
+            marks(&doc, "connector").any(|m| m.attribute("data-rv-label") == Some("old")
+                && ends(m) == (last[row - 1], center(change))
+                && m.attribute("data-rv-state") == Some("partial_privilege"))
+        );
+        pale(
+            &doc,
+            "old",
+            center(change),
+            last[row + 1],
+            &["1.6", "1.6"],
+            Some("4 3"),
+        );
+        let after = marks(&doc, "line")
+            .find(|&m| at(m, &(row + 1).to_string(), "old"))
+            .unwrap();
+        assert_eq!(
+            after.attribute("data-rv-state"),
+            Some("full_privilege_uninit")
+        );
+    }
+    let src = include_str!("../18/store_tracks.rs");
+    let inside = src
+        .replace("        title()", "        (title(), { let _ = &old; }).0")
+        .replace("        1", "        (1, { let _ = &old; }).0");
+    assert_eq!(inside.matches("&old").count(), 2);
+    check_compiler(&inside, &[]);
+    let after = src.replace("    );", "    ); let _ = &old;");
+    check_compiler(&after, &[("E0506", 7, 6), ("E0506", 15, 14)]);
+}

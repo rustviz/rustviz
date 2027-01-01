@@ -1378,9 +1378,8 @@ fn the_field_and_the_entire_input_have_independent_source_witnesses() {
 
 #[test]
 fn full_ink_requires_a_known_state_and_every_known_state_requires_full_ink() {
-    // Both examples have each kind of line. The second one has the
-    // joins that must stay faded beside those that must not.
-    for name in ["15/lines", "15/joins"] {
+    // Change every stroke, including those wholly within a row.
+    for name in ["15/lines", "15/joins", "15/stops"] {
         ink(name);
     }
 }
