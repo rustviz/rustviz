@@ -274,3 +274,28 @@ about it. The compiler reading and the record of forwarded
 addresses compare the intervening private step. The page
 check recovers that step from the typed input, checks the
 address of b and the complete duration of its restrictions.
+
+## Why can last keep b borrowed?
+
+In take_one, last got its value before the borrow of b. A
+statement about what last contains would require knowledge
+the caller does not have. A reason from the type is available.
+
+For a single shared obligation held by an older receipt, trace
+the two calls. The first takes a mutable borrow of a vector and
+returns a value with its element lifetime. The second takes a
+mutable borrow of the *same receipt* and accepts the later
+reference at that lifetime. The element position of a mutable
+receiver is invariant. The two calls tie their respective
+input or output to that position. Require one such position,
+a checked vector construction, an actual dependency on the
+second loan and a later use by the older receipt.
+
+Then add “because Rust uses one lifetime for the elements of
+books” and link books. The page reader can start instead with
+the loan of b, check the consuming argument, and work back to
+the delivery into last. Compare its receiver receipt, formal
+ties and links. Without that evidence keep the ordinary
+restriction and date. A later borrow of a different vector, a
+different receipt in the same slot, or just two methods named
+pop and push cannot license this reason.
