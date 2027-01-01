@@ -7,6 +7,8 @@ use super::{draw, Document, Node};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod forks;
+
 // A dashed shaft keeps the width of the original loan on the way
 // back. Neither width nor left versus right tells us which end this is.
 fn shaft<'a>(mark: Node<'a, 'a>) -> Node<'a, 'a> {
@@ -29,13 +31,15 @@ fn arrow(mark: Node<'_, '_>) -> &'static str {
             assert_eq!(mark.attribute("data-rv-var"), Some("caller"));
             "from-caller"
         }
-        ("move", "4", None) | ("copy", "2", None)
+        ("move", "4", None) | ("copy" | "slice", "2", None)
             if mark.attribute("data-rv-to") == Some("caller") =>
         {
             "to-caller"
         }
         ("move", "4", None) => "move",
-        ("copy", "2", None) => "copy",
+        // A conversion makes a new &str. The thin, solid arrow
+        // carries that Copy value. Its caption says how it arose.
+        ("copy" | "slice", "2", None) => "copy",
         other => panic!("unrecognized arrow {other:?}"),
     }
 }
@@ -51,6 +55,16 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
     match (mark.attribute("data-rv-drop"), parts.as_slice()) {
         (None, ["circle"]) => "dot",
         (Some("true"), ["circle", "polygon"]) => "drop",
+        (Some("may"), ["circle", "polygon"]) => {
+            let triangle = mark.last_element_child().unwrap();
+            assert_eq!(triangle.attribute("class"), Some("possible"));
+            assert_eq!(triangle.attribute("fill"), Some("none"));
+            let visits = forks::ways(mark);
+            let drops =
+                u64::from_str_radix(mark.attribute("data-rv-drop-ways").unwrap(), 16).unwrap();
+            assert!(drops != 0 && drops != visits && drops & visits == drops);
+            "possible"
+        }
         (None, ["circle", "path"]) => "star",
         (Some("true"), ["circle", "polygon", "path"]) => "star-drop",
         other => panic!("unrecognized dot {other:?}"),
@@ -68,11 +82,25 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
         }
         // Where its state is settled a join looks like an answer. The
         // page check decides where. Only an answer promises a hover.
-        "connector" if !mark.has_attribute("opacity") => mark.attribute("data-rv-state").unwrap(),
-        "scope" | "connector" => {
+        "connector" | "rail" if !mark.has_attribute("opacity") => {
+            mark.attribute("data-rv-state").unwrap()
+        }
+        "scope" | "connector" | "rail" => {
             assert_eq!(mark.attribute("opacity"), Some("0.32"));
             assert!(!mark.has_attribute("data-rv-state"));
             "faded"
+        }
+        "leg" if mark.has_attribute("data-rv-control") => "control",
+        "leg" => "split",
+        "fork" => "ring",
+        "stem" => forks::end(mark),
+        "header"
+            if mark.first_element_child().unwrap().attribute("style")
+                == Some("font-style:italic") =>
+        {
+            let fact = &super::details(mark)["items"][0]["fact"];
+            assert!(fact["TestColumn"].is_u64() || fact["ResultColumn"].is_u64());
+            "result"
         }
         "dot" => dot(mark),
         "arrow" => arrow(mark),
@@ -152,7 +180,7 @@ fn check_crop(sample: Node<'_, '_>, mark: Node<'_, '_>) {
                     "short {name}"
                 );
             } else {
-                // Keep both arms of the caller's bend and the whole head.
+                // Keep both segments of the bend and the whole head.
                 assert!(path.len() == 6 && point(from, row) && point(path[2], path[3]));
                 assert!(match name {
                     "from-caller" => point(x + 9, y - 5) && point(x + 9, y + 5),
@@ -182,7 +210,7 @@ fn check_crop(sample: Node<'_, '_>, mark: Node<'_, '_>) {
 // identities and transparent pointer targets.
 fn ink(svg: &str, mark: Node<'_, '_>) -> String {
     let mut group = String::from("<g");
-    for attr in ["fill", "stroke", "opacity"] {
+    for attr in ["fill", "stroke", "stroke-width", "opacity"] {
         if let Some(value) = mark.attribute(attr) {
             group.push_str(&format!(r#" {attr}="{value}""#));
         }
@@ -192,14 +220,38 @@ fn ink(svg: &str, mark: Node<'_, '_>) -> String {
         .children()
         .filter(|n| n.attribute("class") != Some("hit"))
     {
-        group.push_str(&svg[node.range()]);
+        if node.has_tag_name("g") {
+            group.push_str(&ink(svg, node));
+        } else {
+            group.push_str(&svg[node.range()]);
+        }
     }
     group.push_str("</g>");
     group
 }
 
+fn borrowed_dot<'a>(mark: Node<'a, 'a>, slot: &str, y: usize) -> Node<'a, 'a> {
+    let endpoint = mark
+        .parent_element()
+        .unwrap()
+        .children()
+        .find(|m| {
+            m.attribute("data-rv-kind") == Some("dot")
+                && m.attribute("data-rv-var") == Some(slot)
+                && coord(m.first_element_child().unwrap(), "cy") == y
+        })
+        .expect("no dot for this borrow");
+    assert_eq!(dot(endpoint), "dot");
+    assert_eq!(super::details(endpoint), super::details(mark));
+    endpoint
+}
+
 fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
-    check_crop(sample, mark);
+    match sample.attribute("data-sample").unwrap() {
+        "split" | "ring" | "control" => return forks::column(svg, sample, mark),
+        "result" => return forks::result(svg, sample, mark),
+        _ => check_crop(sample, mark),
+    }
     let (port, outgoing) = match mark.attribute("data-rv-event") {
         Some("borrow") => ("data-rv-var", true),
         Some("end_borrow") => ("data-rv-to", false),
@@ -213,18 +265,7 @@ fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
     let [from, y, to, _] = path[..] else {
         panic!("expected a straight arrow")
     };
-    let endpoint = mark
-        .parent_element()
-        .unwrap()
-        .children()
-        .find(|m| {
-            m.attribute("data-rv-kind") == Some("dot")
-                && m.attribute("data-rv-var") == Some(slot)
-                && coord(m.first_element_child().unwrap(), "cy") == y
-        })
-        .expect("no dot for this borrow");
-    assert_eq!(dot(endpoint), "dot");
-    assert_eq!(super::details(endpoint), super::details(mark));
+    let endpoint = borrowed_dot(mark, slot, y);
     check_crop(sample, endpoint);
 
     // Call arrows point left both going out and coming back. Reflect
@@ -311,7 +352,15 @@ fn key_samples_match_rendered_marks() {
             .find(|m| {
                 m.has_attribute("data-rv-kind")
                     && kind(*m) == name
-                    && (name == "faded" || m.attribute("data-rv-kind") != Some("connector"))
+                    && match name {
+                        "split" | "control" => {
+                            m.attribute("data-rv-kind") == Some("leg")
+                                && m.has_attribute("data-rv-control") == (name == "control")
+                        }
+                        "result" => m.attribute("data-rv-kind") == Some("connector"),
+                        "faded" => true,
+                        _ => !matches!(m.attribute("data-rv-kind"), Some("connector" | "rail")),
+                    }
                     && sample
                         .attribute("data-label")
                         .is_none_or(|s| m.attribute("data-rv-label") == Some(s))
@@ -406,9 +455,21 @@ fn each_kind_has_its_own_visible_explanation() {
         }
         s
     };
-    assert!(!key
-        .descendants()
-        .any(|n| n.has_tag_name("template") || n.has_attribute("hidden")));
+    // Every visible word belongs to one of the fields below. A second
+    // caption between rows or in a term would escape the comparisons.
+    for node in panel.descendants().filter(Node::is_element) {
+        assert!(!node.has_tag_name("template") && !node.has_attribute("hidden"));
+        if !node.ancestors().skip(1).any(|n| n.has_tag_name("svg")) {
+            assert!(!node.has_attribute("style") && !node.has_attribute("aria-hidden"));
+        }
+        if matches!(node.tag_name().name(), "div" | "dl" | "dt" | "ul") {
+            assert!(node.children().filter(Node::is_text).all(|n| n
+                .text()
+                .unwrap()
+                .trim()
+                .is_empty()));
+        }
+    }
     assert_eq!(
         text(section("p")),
         "Each variable that's drawn has a column. Where you can add a statement, an unfaded line tells you what that one statement can do with the variable. Point at that line, a dot or an arrow, or tap it, to read what holds exactly there, and why."
@@ -421,7 +482,14 @@ fn each_kind_has_its_own_visible_explanation() {
         .filter(Node::is_element)
         .map(|n| n.tag_name().name())
         .collect();
-    assert_eq!(parts, ["div", "p", "dl", "strong", "ul"]);
+    assert_eq!(parts, ["div", "p", "p", "dl", "strong", "ul"]);
+    let follow = section("p").next_sibling_element().unwrap();
+    assert_eq!(follow.attribute("id"), Some("rv-drawing-key-follow"));
+    assert_eq!(
+        panel.attribute("aria-describedby"),
+        Some("rv-drawing-key-intro rv-drawing-key-follow")
+    );
+    assert_eq!(text(follow), "Click or tap a line of a fork to follow that way. Tap again to let go. A ring around a hollow triangle means every selected way drops a value there.");
     assert_eq!(
         text(section("div").first_element_child().unwrap()),
         "How to read a drawing."
@@ -443,6 +511,10 @@ fn each_kind_has_its_own_visible_explanation() {
             "Faded double line",
             "Faded dotted line",
             "Faded short dashes",
+            "Fork with two legs",
+            "Ring on a column",
+            "Grey fork with no name",
+            "Thin grey line from a dot",
             "Dot",
             "Thick arrow",
             "Thin arrow",
@@ -451,6 +523,7 @@ fn each_kind_has_its_own_visible_explanation() {
             "Thick dashed arrow back to a dot",
             "Thin dashed arrow back to a dot",
             "Dot with a triangle",
+            "Dot with a hollow triangle",
             "Star at a dot",
             "Star at a dot with a triangle",
             "Arrow coming in from above",
@@ -475,6 +548,10 @@ fn each_kind_has_its_own_visible_explanation() {
             "You may still be able to give it a new value."
         )),
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
+        ("split", "One line for each way through an if or match, left to right in code order. In an if without else, the right leg skips the block."),
+        ("ring", "The ways part or meet here."),
+        ("control", "A grey fork with no name shows the ways through the code. It carries no value."),
+        ("result", "A thin grey line from a dot carries the result of an expression."),
         ("dot", "Something happens here."),
         ("move", "A value moves, for example a String."),
         ("copy", "A value that can be copied, such as a number, is passed on."),
@@ -482,6 +559,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("borrow", "A variable, or what it points to, is borrowed immutably. The arrow leads away from it."),
         ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
         ("drop", "A value is dropped, for example a String."),
+        ("possible", "Dropped here on some of the ways, not on all."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
         ("fn", "A function call. One call can have several."),
@@ -491,11 +569,17 @@ fn each_kind_has_its_own_visible_explanation() {
         let term = rows.next().unwrap();
         let explanation = rows.next().unwrap();
         assert!(term.has_tag_name("dt") && explanation.has_tag_name("dd"));
+        assert_eq!(explanation.attributes().len(), 0);
         let illustrations: Vec<_> = term.children().filter(Node::is_element).map(|n| {
             assert!(n.has_tag_name("svg"));
+            assert_eq!(n.attribute("role"), Some("img"));
+            assert!(n.attributes().all(|a| matches!(a.name(),
+                "role" | "aria-label" | "viewBox" | "data-sample" | "data-example" | "data-label"
+            )));
             n.attribute("data-sample").unwrap()
         }).collect();
         assert_eq!(illustrations.join(" "), samples);
+        assert_eq!(term.attribute("class"), (samples == "end_borrow_mut end_borrow").then_some("rv-key-back"));
         if samples.starts_with("faded") {
             assert_eq!(term.attribute("aria-label"), Some("Faded line"));
         }
@@ -626,6 +710,85 @@ fn a_borrow_and_its_end_can_both_point_left() {
         let xy = numbers(shaft.attribute("points").unwrap());
         assert!(xy[0] > xy[xy.len() - 2]);
     }
+}
+
+#[test]
+fn the_triangle_counts_only_visits_to_its_own_dot() {
+    // Never initialized on one leg, moved on one leg, and replaced
+    // after a possible move. The hollow triangle covers all three.
+    for (example, row, dropped) in [
+        ("21/refill", "10", "1"),
+        ("21/perhaps", "9", "2"),
+        ("21/refill", "26", "2"),
+    ] {
+        let page = draw(example);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let mark = super::marks(&doc, "dot")
+            .find(|&n| super::at(n, row, "s"))
+            .unwrap();
+        assert_eq!(kind(mark), "possible");
+        assert_eq!(forks::ways(mark), 3);
+        assert_eq!(mark.attribute("data-rv-drop-ways"), Some(dropped));
+    }
+    // On an if let, only one of two endings is visited each time.
+    // Both triangles are filled. Compare the common end on a match.
+    for (example, row, visits) in [
+        ("32/two_endings", "8", vec![1, 2]),
+        ("32/one_ending", "11", vec![3]),
+    ] {
+        let page = draw(example);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let dots = super::marks(&doc, "dot")
+            .filter(|&n| super::at(n, row, "get result"))
+            .map(|n| {
+                assert_eq!(kind(n), "drop");
+                assert_eq!(
+                    n.attribute("data-rv-ways"),
+                    n.attribute("data-rv-drop-ways")
+                );
+                forks::ways(n)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(dots, visits);
+    }
+}
+
+#[test]
+fn the_result_can_wait_in_an_ordinary_column() {
+    let page = draw("29/first_receipt");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let header = super::marks(&doc, "header")
+        .find(|&n| super::at(n, "11", "s"))
+        .unwrap();
+    assert_eq!(kind(header), "header");
+    let slot = header.attribute("data-rv-var").unwrap();
+    let rails = super::marks(&doc, "rail")
+        .filter(|n| n.attribute("data-rv-var") == Some(slot))
+        .map(|n| (kind(n), forks::ways(n)))
+        .collect::<Vec<_>>();
+    // The right leg passes the first block before its own body.
+    // These dashes are pale even at the closing brace. Only the
+    // right leg carries a question above the next line.
+    let faded = super::marks(&doc, "rail")
+        .find(|n| n.attribute("data-rv-var") == Some(slot) && kind(*n) == "faded")
+        .unwrap();
+    assert_eq!(
+        faded
+            .descendants()
+            .filter(|n| n.attribute("stroke-dasharray") == Some("4 3"))
+            .count(),
+        2
+    );
+    assert!(super::marks(&doc, "line").any(|n| {
+        n.attribute("data-rv-var") == Some(slot)
+            && n.attribute("data-rv-line-end") == Some("17")
+            && kind(n) == "full_privilege_uninit"
+            && forks::ways(n) == 2
+    }));
+    assert_eq!(rails, [("faded", 2), ("result", 1), ("result", 2)]);
+    assert!(super::marks(&doc, "connector").any(|n| {
+        n.attribute("data-rv-var") == Some(slot) && kind(n) == "result" && forks::ways(n) == 3
+    }));
 }
 
 #[test]

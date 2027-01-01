@@ -103,7 +103,14 @@ pub(super) fn check<'tcx>(
                 && matches!(*borrow.target.kind(),ty::Ref(_,t,m) if t==deref.target && m.is_mut()==mutable),
             "wrong view reborrow"
         );
-        actual.insert(i, item);
+        if item == View::Text {
+            ensure!(
+                matches!(args[i],history::Input::From(k) if h.shared.slices.contains(&k)),
+                "missing string conversion"
+            );
+        } else {
+            actual.insert(i, item);
+        }
     }
     ensure!(&actual == views, "wrong call conversion");
     Ok(())

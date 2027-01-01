@@ -9,7 +9,9 @@ pub(super) fn positions<'tcx>(
     id: rustc_hir::def_id::DefId,
     params: ty::GenericArgsRef<'tcx>,
 ) -> Check<Vec<Vec<usize>>> {
-    if params.is_empty() {
+    // Early-bound lifetimes of a local function are accounted for
+    // by its declaration and constraints, not a generic type position.
+    if !params.iter().any(|a| a.as_type().is_some()) {
         return Ok(vec![]);
     }
     let bound = crate::steps::call_types::signature(tcx, id, params).ok_or(Error::Operand)?;

@@ -18,8 +18,16 @@ impl Walk<'_, '_> {
                 Enter { slot } => {
                     live.insert(slot, id);
                 }
-                Write { target, .. } if !self.outline.vars[target.slot].kind.is_reference() => {
-                    live.insert(target.slot, id);
+                Write { target, .. } => {
+                    let v = &self.outline.vars[target.slot];
+                    if !v.kind.is_reference()
+                        || self
+                            .carriers
+                            .get(&v.local)
+                            .is_some_and(|p| p.root == Some(target.slot))
+                    {
+                        live.insert(target.slot, id);
+                    }
                 }
                 Load {
                     source, receipt, ..

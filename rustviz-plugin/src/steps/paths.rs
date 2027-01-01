@@ -4,6 +4,10 @@
 use super::Site;
 use serde::{Serialize, Serializer};
 
+/// The source counts ordinary words before expanding them. The compiler
+/// independently bounds its unfolding, even for an excluded function.
+pub(super) const MAX_WAYS: usize = 64;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub(super) struct Choice {
     pub test: Site,
@@ -69,6 +73,19 @@ impl<T> Paths<T> {
             }
         }
         true
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Path<T>> {
+        self.0.iter()
+    }
+
+    /// Updating an answer must never change the choice tree.
+    pub fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut().map(|p| &mut p.value)
     }
 
     /// Produce a separate result for each path, preserving its key.
@@ -174,7 +191,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_payloads_still_owe_two_distinct_ways() {
+    fn equal_contents_still_owe_two_distinct_ways() {
         let a = family();
         let b = a.try_map(|p| Ok::<_, ()>(p.value + 1)).unwrap();
         assert!(a.single().is_none());
@@ -194,7 +211,7 @@ mod tests {
 
     #[test]
     fn the_keys_alone_must_form_a_whole_tree() {
-        let damage: &[fn(&mut Vec<Path<usize>>)] = &[
+        let edits: &[fn(&mut Vec<Path<usize>>)] = &[
             |v| v.clear(),
             |v| {
                 v.pop();
@@ -208,7 +225,7 @@ mod tests {
             |v| v[1].via.truncate(1),
             |v| v[2].via.push(edge(40, 0)),
         ];
-        for change in damage {
+        for change in edits {
             let mut a = family();
             change(&mut a.0);
             assert!(Paths::try_from(a.0).is_err());

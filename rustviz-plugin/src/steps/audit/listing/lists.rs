@@ -69,123 +69,127 @@ pub(super) fn inspect(
     let Some(Ok(proof)) = &record.proof else {
         return Ok(());
     };
-    let h = &proof
-        .single()
-        .context("list check needs a straight history")?
-        .observed;
-    let mut wanted = BTreeMap::new();
-    for event in &h.events {
-        if let Action::Build { site, shape, .. } = &event.action {
-            if matches!(
-                shape.constructor,
-                Constructor::List | Constructor::EmptyVector | Constructor::Repeat { .. }
-            ) {
-                ensure!(wanted.insert(site.start, event).is_none(), "duplicate list");
+    for path in proof.iter() {
+        let h = &path.value.observed;
+        let mut wanted = BTreeMap::new();
+        for event in &h.events {
+            if let Action::Build { site, shape, .. } = &event.action {
+                if matches!(
+                    shape.constructor,
+                    Constructor::List | Constructor::EmptyVector | Constructor::Repeat { .. }
+                ) {
+                    ensure!(wanted.insert(site.start, event).is_none(), "duplicate list");
+                }
             }
         }
-    }
-    let types = tcx.typeck(record.def);
-    let mut syntax = Invocations {
-        tcx,
-        types,
-        sites: Vec::new(),
-    };
-    syntax.visit_body(tcx.hir_body_owned_by(record.def));
-    for (e, arm) in syntax.sites {
-        let written =
-            locate(e.span.ctxt().outer_expn_data().call_site).context("unwritten vector")?;
-        let event = wanted.remove(&written.start).context("missing vector")?;
-        let Action::Build {
-            site,
-            shape,
-            fields,
-            result,
-        } = &event.action
-        else {
-            unreachable!()
+        let types = tcx.typeck(record.def);
+        let mut syntax = Invocations {
+            tcx,
+            types,
+            sites: Vec::new(),
         };
-        ensure!(
-            *site == written && event.row == written.last,
-            "wrong list date"
-        );
-        let text = fragment(file, written).context("missing invocation")?;
-        let mut end = written.start;
-        let bang = rustc_lexer::tokenize(text, rustc_lexer::FrontmatterAllowed::No).find(|token| {
-            end += token.len as usize;
-            token.kind == rustc_lexer::TokenKind::Bang
-        });
-        ensure!(
-            bang.is_some() && file.range(written.start, end) == Some(shape.head),
-            "wrong macro head"
-        );
-        let classify =
-            |arg: &hir::Expr<'_>| lowered::classify(tcx, file, types.expr_ty(arg), arg.span).ok();
-        ensure!(classify(e).as_ref() == Some(result), "wrong vector type");
-        let E::Call(_, args) = e.kind else {
-            unreachable!()
-        };
-        let inputs = match (arm, args, &shape.constructor) {
-            ("vec_new", [], Constructor::EmptyVector) => args,
-            ("box_assume_init_into_vec_unsafe", [inner], Constructor::List) => {
-                let E::Call(_, [_, array]) = inner.kind else {
-                    bail!("missing box write")
-                };
-                let E::Array(items) = array.kind else {
-                    bail!("missing vector inputs")
-                };
-                ensure!(!items.is_empty(), "empty packed list");
-                items
+        syntax.visit_body(tcx.hir_body_owned_by(record.def));
+        for (e, arm) in syntax.sites {
+            let written =
+                locate(e.span.ctxt().outer_expn_data().call_site).context("unwritten vector")?;
+            if !super::entered(h, written) {
+                continue;
             }
-            (
-                "vec_from_elem",
-                [value, length],
-                Constructor::Repeat {
-                    element,
-                    initialization,
-                },
-            ) => {
-                ensure!(
-                    classify(value).as_ref() == Some(element)
-                        && types.expr_ty(length) == tcx.types.usize,
-                    "wrong repeat types"
-                );
-                let body = crate::steps::vectors::repeat::selected(tcx, types.expr_ty(value))
-                    .context("missing repetition method")?;
-                check_loop(tcx, body, *initialization)?;
-                let observed = match &fields.get(1).context("missing length")?.element {
-                    Element::Produced(_) => None,
-                    Element::Constant {
-                        value:
-                            Constant {
-                                value:
-                                    Literal::Scalar {
-                                        ty: Kind::Value(Ground::Usize),
-                                        bits,
-                                    },
-                                ..
-                            },
-                        ..
-                    } => Some(u128::from_str_radix(bits, 16).context("invalid usize length")?),
-                    _ => bail!("unexpected length"),
-                };
-                ensure!(count(length) == observed, "wrong repeat length");
-                args
-            }
-            _ => bail!("wrong vector arm"),
-        };
-        ensure!(inputs.len() == fields.len(), "wrong list arity");
-        for (i, (arg, c)) in inputs.iter().zip(fields).enumerate() {
-            let field = &c.field;
+            let event = wanted.remove(&written.start).context("missing vector")?;
+            let Action::Build {
+                site,
+                shape,
+                fields,
+                result,
+            } = &event.action
+            else {
+                unreachable!()
+            };
             ensure!(
-                field.index == i
-                    && field.name.is_none()
-                    && field.label.is_none()
-                    && locate(arg.span.source_callsite()) == Some(field.expression),
-                "wrong vector input"
+                *site == written && event.row == written.last,
+                "wrong list date"
             );
+            let text = fragment(file, written).context("missing invocation")?;
+            let mut end = written.start;
+            let bang =
+                rustc_lexer::tokenize(text, rustc_lexer::FrontmatterAllowed::No).find(|token| {
+                    end += token.len as usize;
+                    token.kind == rustc_lexer::TokenKind::Bang
+                });
+            ensure!(
+                bang.is_some() && file.range(written.start, end) == Some(shape.head),
+                "wrong macro head"
+            );
+            let classify = |arg: &hir::Expr<'_>| {
+                lowered::classify(tcx, file, types.expr_ty(arg), arg.span).ok()
+            };
+            ensure!(classify(e).as_ref() == Some(result), "wrong vector type");
+            let E::Call(_, args) = e.kind else {
+                unreachable!()
+            };
+            let inputs = match (arm, args, &shape.constructor) {
+                ("vec_new", [], Constructor::EmptyVector) => args,
+                ("box_assume_init_into_vec_unsafe", [inner], Constructor::List) => {
+                    let E::Call(_, [_, array]) = inner.kind else {
+                        bail!("missing box write")
+                    };
+                    let E::Array(items) = array.kind else {
+                        bail!("missing vector inputs")
+                    };
+                    ensure!(!items.is_empty(), "empty packed list");
+                    items
+                }
+                (
+                    "vec_from_elem",
+                    [value, length],
+                    Constructor::Repeat {
+                        element,
+                        initialization,
+                    },
+                ) => {
+                    ensure!(
+                        classify(value).as_ref() == Some(element)
+                            && types.expr_ty(length) == tcx.types.usize,
+                        "wrong repeat types"
+                    );
+                    let body = crate::steps::vectors::repeat::selected(tcx, types.expr_ty(value))
+                        .context("missing repetition method")?;
+                    check_loop(tcx, body, *initialization)?;
+                    let observed = match &fields.get(1).context("missing length")?.element {
+                        Element::Produced(_) => None,
+                        Element::Constant {
+                            value:
+                                Constant {
+                                    value:
+                                        Literal::Scalar {
+                                            ty: Kind::Value(Ground::Usize),
+                                            bits,
+                                        },
+                                    ..
+                                },
+                            ..
+                        } => Some(u128::from_str_radix(bits, 16).context("invalid usize length")?),
+                        _ => bail!("unexpected length"),
+                    };
+                    ensure!(count(length) == observed, "wrong repeat length");
+                    args
+                }
+                _ => bail!("wrong vector arm"),
+            };
+            ensure!(inputs.len() == fields.len(), "wrong list arity");
+            for (i, (arg, c)) in inputs.iter().zip(fields).enumerate() {
+                let field = &c.field;
+                ensure!(
+                    field.index == i
+                        && field.name.is_none()
+                        && field.label.is_none()
+                        && locate(arg.span.source_callsite()) == Some(field.expression),
+                    "wrong vector input"
+                );
+            }
         }
+        ensure!(wanted.is_empty(), "extra vector");
     }
-    ensure!(wanted.is_empty(), "extra vector");
     Ok(())
 }
 

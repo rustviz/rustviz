@@ -54,3 +54,11 @@ draw. The five that use brackets remain outside this branch.
 In [borrowing_contents](20/borrowing_contents.rs) compare sort
 with pop. Both borrow the same vector. Only pop starts with a
 reservation on the vector itself.
+
+## After joining with 65-brackets
+
+The first_number and borrow_a_title programs both use an
+address returned by indexing. In price_label a range starts
+at byte one and runs to the end of a String. Those three now
+draw, bringing the same sample to eighteen. The two outstanding
+copies, in total_score and last_seat, supply arithmetic directly.

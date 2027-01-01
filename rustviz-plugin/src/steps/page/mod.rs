@@ -10,6 +10,7 @@ use super::{
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+mod branch;
 mod describe;
 mod layout;
 mod model;
@@ -35,6 +36,8 @@ pub(super) struct Entry<'a> {
     pub decision: Decision,
     pub drawn: bool,
     pub notice: Option<Notice>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_site: Option<Site>,
 }
 
 // Disjoint blocks can declare functions with the same printed
@@ -107,15 +110,30 @@ pub(super) fn offer<'a>(
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (
                 &r.written,
-                r.values
-                    .as_ref()
-                    .and_then(|v| v.as_ref().ok())
-                    .and_then(|p| p.single()),
+                r.values.as_ref().and_then(|v| v.as_ref().ok()),
                 &r.proof,
             ) {
                 (Ok(f), Some(h), Some(Ok(_))) => {
-                    let mut body = describe::body(file, r.owner, r.heading, f, h);
-                    project::excerpt(file, f, h, &mut body);
+                    let mut products = describe::construction::mounts(f, h);
+                    let body = match h.single() {
+                        Some(path) => {
+                            let mut b = describe::body(
+                                file,
+                                r.owner,
+                                r.heading,
+                                f,
+                                path,
+                                &branch::Plan::new(file, f, h),
+                                products.pop().unwrap(),
+                            );
+                            if let Some(mut request) = project::Request::new(file, f, &b) {
+                                request.observe(path, &b);
+                                request.apply(&mut b);
+                            }
+                            b
+                        }
+                        None => branch::describe(file, r.owner, r.heading, f, h, products),
+                    };
                     bodies.push(body);
                     None
                 }
@@ -135,6 +153,11 @@ pub(super) fn offer<'a>(
             decision,
             drawn: matches!(decision, Decision::Inside) && notice.is_none(),
             notice,
+            notice_site: if decision == Decision::Outside {
+                r.obstacle.map(|o| o.site)
+            } else {
+                None
+            },
         });
     }
     let notes = groups

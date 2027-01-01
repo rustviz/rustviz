@@ -12,7 +12,6 @@ pub(in crate::steps) struct Program {
     pub arguments: BTreeMap<Location, Views>,
     pub reborrows: BTreeSet<Location>,
     pub private: BTreeMap<Local, Local>,
-    pub storage: BTreeSet<Location>,
 }
 
 impl Program {
@@ -21,6 +20,7 @@ impl Program {
         b: &Body<'tcx>,
         path: &[Location],
         uses: &BTreeMap<Local, Vec<Location>>,
+        storage: &mut temporaries::Storage,
     ) -> Check<Self> {
         let mut out = Self::default();
         for &loc in path {
@@ -73,7 +73,8 @@ impl Program {
                 return Err(bad);
             }
             let view = match *target.kind() {
-                ty::Str if !mutable && Some(adt.did()) == tcx.lang_items().string() => View::Text,
+                // String slices have their own carrier and may survive the call.
+                ty::Str if !mutable && Some(adt.did()) == tcx.lang_items().string() => continue,
                 ty::Slice(item)
                     if tcx.is_diagnostic_item(sym::Vec, adt.did())
                         && same(tcx, arguments.type_at(0), item) =>
@@ -94,17 +95,7 @@ impl Program {
                     .map(|s| &s.kind)
             };
             let mut lifetime = |local: Local| -> Check<(Location, Location)> {
-                let &[live, set, use_at, dead] = uses.get(&local).ok_or(bad)?.as_slice() else {
-                    return Err(bad);
-                };
-                if local.index() <= b.arg_count
-                    || b.local_decls[local].is_user_variable()
-                    || !matches!(stmt(live),Some(S::StorageLive(l)) if *l==local)
-                    || !matches!(stmt(dead),Some(S::StorageDead(l)) if *l==local)
-                {
-                    return Err(bad);
-                }
-                out.storage.extend([live, dead]);
+                let (_, set, use_at) = storage.address(b, uses, local, at)?;
                 Ok((set, use_at))
             };
 

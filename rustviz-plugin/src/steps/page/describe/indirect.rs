@@ -19,7 +19,7 @@ pub(super) fn separate(h: &History, read: Id, write: Id, target: Place) -> bool 
         Store { .. } => source.slot == target.slot,
         _ => h.shared.contents[&read].root == target.slot,
     };
-    same || h.shared.ends_after(read)
+    same || h.ends_after(read)
 }
 
 impl Book<'_> {
@@ -53,6 +53,7 @@ impl Book<'_> {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
+            Destination::Test => (ReadFor::Test, None),
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
         };

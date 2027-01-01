@@ -238,3 +238,56 @@ fn show_titles(a: String, b: String) {
     println!("{} {:?} {}", "Titles", vec![&a, &b], 2);
     let books = vec![a, b];
 }
+
+fn first_number() {
+    let v = vec![1, 2, 3];
+    let first = &v[0];
+    println!("{first}");
+}
+
+fn borrow_a_title() {
+    let titles = vec![String::from("Summer"), String::from("Autumn")];
+    let i = 1;
+    let book = &titles[i];
+    println!("{book}");
+}
+
+fn price_label() {
+    let label = String::from("$12");
+    let price = &label[1..];
+    println!("{price}");
+}
+
+fn borrow_book(book: &String) -> &String {
+    book
+}
+
+fn returned_reference(book: String) {
+    let books = vec![borrow_book(&book)];
+    let count = books.len();
+    let sold = book;
+}
+
+fn choose_book(use_red: bool, red: String, blue: String) {
+    let books = if use_red { vec![red] } else { vec![blue] };
+    let first = &books[0];
+    println!("{first}");
+}
+
+fn show_list(show: bool, red: String, blue: String) {
+    let books = vec![&red, &blue];
+    if show {
+        println!("{books:?}");
+    }
+    let sold = vec![red, blue];
+}
+
+fn page_count(long: bool) -> usize {
+    if long { vec![1, 2, 3].len() } else { vec![4].len() }
+}
+
+fn print_a_list(show: bool, book: String) {
+    if show {
+        println!("{:?}", vec![book]);
+    }
+}

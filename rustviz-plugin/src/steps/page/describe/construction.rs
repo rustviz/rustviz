@@ -8,59 +8,88 @@ use crate::steps::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum Mount {
+pub(in crate::steps::page) enum Mount {
     Fresh(Id, Place),
     Number(usize),
 }
 
-pub(super) fn mounts(f: &Function, h: &History, to: &[Destination]) -> BTreeMap<Id, Mount> {
-    let mut numbered = vec![];
-    let mut out = BTreeMap::new();
-    for (i, event) in h.events.iter().enumerate() {
-        let Build {
-            site,
-            shape,
-            fields,
-            ..
-        } = &event.action
-        else {
-            continue;
-        };
-        // Work backwards over the uninterrupted deliveries. No
-        // intervening instruction, block (even empty) or edit.
-        if let Destination::Store(write, p) = to[i] {
-            let mut next = i;
-            let together = fields.iter().rev().all(|item| match item.element {
-                Element::Produced(k) if k + 1 == next => {
-                    next = k;
-                    true
-                }
-                Element::Constant { cut, .. } => cut == next,
-                _ => false,
-            });
-            if together
-                && write == i + 1
-                && p.token == f.bindings[p.slot].token
-                && !h
-                    .closes
-                    .iter()
-                    .any(|c| site.start <= c.block.start && c.block.end <= site.end)
-                && !h.gaps.iter().any(|g| next < g.cut && g.cut <= write)
-                && !h
-                    .shared
-                    .ends
-                    .iter()
-                    .any(|end| next <= end.after && end.after < i)
-            {
-                out.insert(i, Mount::Fresh(write, p));
+// A column can stand for an uninterrupted fresh construction only
+// if that is a complete account on *every* visit to this expression.
+fn fresh(
+    f: &Function,
+    h: &History,
+    i: Id,
+    site: Site,
+    fields: &[history::Contribution],
+) -> Option<Mount> {
+    let write = i + 1;
+    let Write {
+        target,
+        input: Input::From(k),
+    } = h.events.get(write)?.action
+    else {
+        return None;
+    };
+    if k != i || target.token != f.bindings[target.slot].token {
+        return None;
+    }
+    let mut next = i;
+    let together = fields.iter().rev().all(|item| match item.element {
+        Element::Produced(k) if k + 1 == next => {
+            next = k;
+            true
+        }
+        Element::Constant { cut, .. } => cut == next,
+        _ => false,
+    });
+    (together
+        && !h
+            .closes
+            .iter()
+            .any(|c| site.start <= c.block.start && c.block.end <= site.end)
+        && !h.gaps.iter().any(|g| next < g.cut && g.cut <= write)
+        && !h.shared.ends.iter().any(|end| {
+            let at = end.at(&h.turns);
+            (next, usize::MAX) <= at && at < (i, usize::MAX)
+        }))
+    .then_some(Mount::Fresh(write, target))
+}
+
+pub(in crate::steps::page) fn mounts(
+    f: &Function,
+    paths: &crate::steps::paths::Paths<History>,
+) -> Vec<BTreeMap<Id, Mount>> {
+    let mut out = Vec::new();
+    let mut heads = BTreeMap::new();
+    for path in paths.iter() {
+        let h = &path.value;
+        let mut visit = BTreeMap::new();
+        for (i, e) in h.events.iter().enumerate() {
+            let Build {
+                site,
+                shape,
+                fields,
+                ..
+            } = &e.action
+            else {
                 continue;
+            };
+            let occurrences = heads.entry(shape.head.start).or_insert_with(Vec::new);
+            occurrences.push((out.len(), i));
+            if let Some(m) = fresh(f, h, i, *site, fields) {
+                visit.insert(i, m);
             }
         }
-        numbered.push((shape.head.start, i));
+        out.push(visit);
     }
-    numbered.sort_unstable();
-    for (n, (_, i)) in numbered.into_iter().enumerate() {
-        out.insert(i, Mount::Number(n + 1));
+    let mut n = 0;
+    for word in heads.into_values() {
+        if word.iter().any(|(v, id)| !out[*v].contains_key(id)) {
+            n += 1;
+            for (v, id) in word {
+                out[v].insert(id, Mount::Number(n));
+            }
+        }
     }
     out
 }
@@ -256,7 +285,16 @@ impl Book<'_> {
                     }
                     Call { path, result, .. } => (
                         *path,
-                        Supply::Call(self.body.calls[k].0.clone(), result.clone()),
+                        if result.is_reference() {
+                            Supply::Reference {
+                                call: self.body.calls[k].0.clone(),
+                                mutable: result.is_mutable_reference(),
+                                slice: self.h.shared.slices.contains(k),
+                                owners: self.result_owners(*k),
+                            }
+                        } else {
+                            Supply::Call(self.body.calls[k].0.clone(), result.clone())
+                        },
                         Some(Port::Function(*k)),
                         result.moves(),
                     ),
@@ -284,6 +322,13 @@ impl Book<'_> {
             assembly,
         };
         let mut word = Word::new(fact, claim, origin);
+        if let Fact::Event(k) = fact {
+            if let Call { ref requires, .. } = self.h.events[k].action {
+                for input in requires {
+                    word = word.also(input.site);
+                }
+            }
+        }
         if let Some(label) = field.label {
             word = word.also(label)
         }
@@ -343,7 +388,7 @@ impl Book<'_> {
                     if m.row == row {
                         let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
                         final_input.words.append(&mut dot.words);
-                        final_input.installs = true;
+                        final_input.install = dot.install;
                         final_input.after = dot.after;
                         return;
                     }
@@ -360,11 +405,16 @@ impl Book<'_> {
                 Delivery::Through(self.pointed(write, p.slot))
             }
             Destination::Store(write, p) => match self.replaced(write) {
-                Some(_) => Delivery::Replace(named(p.slot)),
-                None => Delivery::Named(named(p.slot)),
+                Some(_) if self.h.turns.is_empty() => Delivery::Replace(named(p.slot)),
+                _ => Delivery::Named(named(p.slot)),
             },
-            Destination::Argument(i) => Delivery::Call(self.body.calls[&i].0.clone()),
-            Destination::Temporary(s) => Delivery::Named(named(s)),
+            Destination::Saving(r) => {
+                Delivery::Named(format!("the result of the {} expression", r.keyword))
+            }
+            Destination::ChosenArgument(i) | Destination::Argument(i) => {
+                Delivery::Call(self.body.calls[&i].0.clone())
+            }
+            Destination::Temporary { slot, .. } => Delivery::Named(named(slot)),
             Destination::Caller => Delivery::Caller,
             Destination::Unused => Delivery::Unused,
             _ => unreachable!("nested construction is already an input"),
@@ -390,7 +440,10 @@ impl Book<'_> {
                 }
                 vec![self.receipt(write, p, word.clone())]
             }
-            Destination::Temporary(s) => vec![self.named(s, word.clone(), Brush::Double)],
+            Destination::Saving(r) => vec![self.named(r.slot, word.clone(), Brush::Waiting)],
+            Destination::Temporary { slot, .. } => {
+                vec![self.named(slot, word.clone(), Brush::Double)]
+            }
             _ => vec![],
         };
         self.transfer(row, from, dest, result.moves(), word, dots);

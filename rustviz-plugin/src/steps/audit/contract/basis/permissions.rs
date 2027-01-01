@@ -7,6 +7,7 @@ use chains::{Need, Sources};
 impl Basis<'_> {
     pub(super) fn gaps(
         &self,
+        file: &File,
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
@@ -17,7 +18,7 @@ impl Basis<'_> {
             let mut visible = BTreeMap::new();
             let mut active = Vec::new();
             for (slot, b) in self.f.bindings.iter().enumerate() {
-                if b.declared.last < first && first <= b.scope.last {
+                if !s.changes[slot].is_empty() && b.declared.last < first && first <= b.scope.last {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }
@@ -29,7 +30,7 @@ impl Basis<'_> {
                 demand,
             } in keepers
             {
-                if !(from < cut && cut <= until) {
+                if !(from < cut && (cut, file.lines[first - 1]) <= until) {
                     continue;
                 }
                 let x = s.loans[&demand.issue].owner;
@@ -96,7 +97,7 @@ impl Basis<'_> {
                 let write = read && demands.is_empty();
                 let through = matches!(b.ty, Kind::Mutable(_)).then_some(Through { read, write });
                 let take = takes(&b.ty).then(|| {
-                    write && full.is_some_and(|id| s.last.get(&id).is_none_or(|&at| at < cut))
+                    write && full.is_some_and(|id| s.value_last.get(&id).is_none_or(|&at| at < cut))
                 });
                 // A fixed binding may get its first value only if it
                 // never gets one elsewhere. A move leaves a moved slot.
@@ -131,6 +132,7 @@ impl Basis<'_> {
     pub(super) fn reservations(
         &self,
         s: &Sources,
+        turns: &[history::Turn],
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
         enclosed: &BTreeMap<Id, history::Held>,
@@ -152,7 +154,7 @@ impl Basis<'_> {
             );
             let mut earlier = BTreeMap::new();
             for end in ends {
-                if end.issue >= id || end.after < id {
+                if end.issue >= id || end.at(turns) < family::operation(id) {
                     continue;
                 }
                 let prior = &s.loans[&end.issue];
@@ -166,30 +168,36 @@ impl Basis<'_> {
                     "wrong loan at reservation"
                 );
                 ensure!(
-                    id < end.after && end.after < use_at,
+                    end.last().is_some_and(|u| id < u.after && u.after < use_at),
                     "reservation must outlast the shared borrow"
                 );
-                earlier.insert(end.issue, end.after);
+                earlier.insert(
+                    end.issue,
+                    end.last().context("choice inside reservation")?.after,
+                );
             }
             let mut seen = BTreeSet::new();
             let mut by_slot = BTreeMap::new();
             for (&receipt, r) in s.references.range(..id) {
-                let Origin::Issue(issue) = r.origin else {
-                    continue;
-                };
                 let Some(at) = s.last.get(&receipt).copied() else {
                     continue;
                 };
-                if at <= id || s.loans[&issue].owner != loan.owner {
+                if at <= id {
                     continue;
                 }
-                ensure!(
-                    earlier.get(&issue).is_some_and(|&end| at <= end)
-                        && matches!(f.bindings[r.slot].ty, Kind::Shared(_))
-                        && by_slot.insert(r.slot, receipt).is_none(),
-                    "wrong reader at reservation"
-                );
-                seen.insert(issue);
+                for issue in s.required(&r.origin)? {
+                    if s.loans[&issue].owner != loan.owner {
+                        continue;
+                    }
+                    ensure!(
+                        earlier.get(&issue).is_some_and(|&end| at <= end)
+                            && matches!(f.bindings[r.slot].ty, Kind::Shared(_)),
+                        "wrong reader at reservation"
+                    );
+                    // One name can hold two loans of the receiver.
+                    by_slot.insert(r.slot, receipt);
+                    seen.insert(issue);
+                }
             }
             for (&receipt, held) in enclosed.range(..id) {
                 let Holder::Named { slot, .. } = held.by else {

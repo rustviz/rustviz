@@ -97,6 +97,34 @@ impl Walk<'_, '_> {
                 indices.iter().copied(),
             )?;
         }
+        // Keep the use on this walk as the public last use. The
+        // compiler can still require the reaching value up to a
+        // later dispatch on account of a different continuation.
+        for (turn, visit) in self.visits.iter().enumerate() {
+            let switch = visit.first.checked_sub(1).ok_or(Error::Choices)?;
+            for &local in self.interior.keys() {
+                if self.outline.named(local).is_none()
+                    || !self.live.across(local, self.path[switch])
+                {
+                    continue;
+                }
+                let first = definitions
+                    .get(&local)
+                    .and_then(|d| d.range(..=switch).next_back())
+                    .copied()
+                    .unwrap_or(0);
+                let receipt = *receipts
+                    .get(&(local, first))
+                    .ok_or(bad(switch, "no arriving lifetime"))?;
+                if h.shared.enclosed.get(&receipt).is_some_and(|held| {
+                    held.issues.iter().any(|&issue| issue < h.turns[turn].start)
+                }) {
+                    h.shared.carried.insert(receipt, turn);
+                }
+                let until = last.entry((local, first)).or_default();
+                *until = (*until).max(switch);
+            }
+        }
         for ((local, first), last) in last {
             let receipt = receipts.get(&(local, first)).copied();
             if self.outline.named(local).is_some() && receipt.is_none() {
@@ -258,7 +286,9 @@ impl Walk<'_, '_> {
         // The format reader already checked the transfer of every
         // lifetime through the tuple and the formatting machinery.
         for op in &self.formats.calls {
-            let until = steps[&op.sink];
+            let Some(&until) = steps.get(&op.sink) else {
+                continue;
+            };
             let (boundary, call) = self.format_boundary(h, op, &steps)?;
             for (n, arg) in op.addresses.iter().enumerate() {
                 let Some(indices) = self.interior.get(&arg.source) else {
@@ -308,7 +338,7 @@ impl Walk<'_, '_> {
         }
         let mut ends = BTreeMap::new();
         for e in &h.shared.ends {
-            ends.insert(e.issue, e.after);
+            ends.insert(e.issue, e.at(&h.turns).0);
         }
         let mut limits = BTreeMap::new();
         // A type variable can have several separate live intervals.
@@ -416,7 +446,16 @@ impl Walk<'_, '_> {
                     earliest = Some((point, barrier));
                 }
             }
-            if let Some((_, barrier)) = earliest {
+            if let Some((at, barrier)) = earliest {
+                if h.shared
+                    .references
+                    .get(&receipt)
+                    .and_then(|r| r.obstacle())
+                    .and_then(|k| conflicts.get(&k))
+                    .is_some_and(|hit| hit.at.0 <= at + 1)
+                {
+                    continue;
+                }
                 h.shared.blocked.insert(receipt, barrier);
             }
         }

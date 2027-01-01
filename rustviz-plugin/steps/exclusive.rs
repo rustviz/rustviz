@@ -177,13 +177,16 @@ fn silent_inputs_cannot_cross_a_possible_mutation() {
         ]
     );
     assert_eq!(rows[1]["written"]["Err"]["reason"], "ChangedOperand");
+    let append = &rows[6]["proof"]["Ok"]["loans"];
+    assert_eq!(append["temporaries"].as_object().unwrap().len(), 1);
+    assert_eq!(append["activations"].as_object().unwrap().len(), 1);
     let h = &rows[5]["values"]["Ok"];
     assert_eq!(gap(h, 23)[0]["through"], json!({"read":true,"write":false}));
     assert_eq!(gap(h, 26)[0]["through"]["write"], true);
     let events = rows[6]["values"]["Ok"]["events"].as_array().unwrap();
-    let view = events.iter().find(|e| e["views"].is_object()).unwrap();
-    assert_eq!(view["views"], json!({"1":"Text"}));
-    assert!(rows[6]["proof"]["Ok"].is_object());
+    assert_eq!(events[7]["args"][1], json!({"From":5}));
+    assert_eq!(rows[6]["values"]["Ok"]["shared"]["slices"], json!([5]));
+    assert_eq!(append["slices"]["5"]["at"], json!([1, 3]));
 }
 
 #[test]
@@ -228,9 +231,11 @@ fn free(n: u8) -> P { P(n) }
         .collect();
     assert_eq!(
         json!(reasons),
-        json!(["FunctionItem", "ImplItem", "ImplItem", "Call", null])
+        json!(["FunctionItem", "ImplItem", null, null, null])
     );
-    assert_eq!(cases[4]["decision"], "Inside");
+    for row in &cases[2..] {
+        assert_eq!(row["decision"], "Inside");
+    }
 }
 
 #[test]

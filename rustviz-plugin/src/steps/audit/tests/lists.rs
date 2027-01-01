@@ -111,6 +111,7 @@ fn two_agreeing_histories_cannot_lose_an_inner_loan_or_a_later_conflict() {
                             .iter_mut()
                             .find(|l| l.issue == 12)
                             .unwrap()
+                            .last_mut()
                             .after = 13;
                     }
                     "another_list" => {
@@ -125,9 +126,15 @@ fn two_agreeing_histories_cannot_lose_an_inner_loan_or_a_later_conflict() {
                     }
                 }
             }
-            let err = Facts::check(&file, r.written.as_ref().ok().unwrap(), proof)
-                .err()
-                .expect("wrong borrow accepted");
+            let err = Facts::check(
+                tcx,
+                r.def,
+                &file,
+                r.written.as_ref().ok().unwrap(),
+                r.proof.as_ref().unwrap().as_ref().unwrap(),
+            )
+            .err()
+            .expect("wrong borrow accepted");
             assert!(format!("{err:#}").contains(why), "{err:#}");
         }
     });
@@ -281,7 +288,7 @@ fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
         publish(tcx, &file, &records, draw()).unwrap();
         for (before, after) in [
             (
-                "title is copied into push_str.",
+                "A slice of the String that title refers to goes into push_str.",
                 "push_str borrows the contents through title immutably.",
             ),
             (
@@ -293,7 +300,7 @@ fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
                 "page is copied into contains.",
             ),
             (
-                "push_str immutably reborrows what b points to until it returns.",
+                "push_str immutably reborrows what b points to as a string slice until it returns.",
                 "b is copied into push_str.",
             ),
             (

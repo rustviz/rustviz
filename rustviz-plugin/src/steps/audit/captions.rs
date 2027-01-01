@@ -5,9 +5,26 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub(super) enum Fact {
     Heading(Slot),
+    ResultColumn(usize),
+    TestColumn(usize),
+    TestEnd(usize, Option<usize>),
     Fixed(Slot),
     Scope(Slot),
     Event(Id),
+    /// A branching page identifies the marked occurrence in each
+    /// participating visit, never a receipt taken from another visit.
+    At(usize),
+    Calculated(usize, usize),
+    /// Producer token and whether this is its storage end.
+    Temporary(usize, bool),
+    StoreAt(usize),
+    /// The borrow occurrence, with its return on the same mark.
+    DirectAt(usize),
+    /// The borrowing occurrence and the anchor of this return.
+    ReleaseAt(usize, usize),
+    OneEnd(usize, usize, usize),
+    Prior(usize),
+    Way(usize, usize),
     Element(Id, usize),
     ResultType(Id),
     /// Issue and loan end, both checked against the observed call.
@@ -16,12 +33,13 @@ pub(super) enum Fact {
     Release(Id),
     /// Consecutive ends at the storage death on this same dot.
     Storage(Id, usize),
+    StorageAt(Slot, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Sentence {
     pub fact: Fact,
     pub claim: Claim,
@@ -29,6 +47,84 @@ pub(super) struct Sentence {
 }
 
 impl Sentence {
+    // On a forked page the event at this mark is resolved separately
+    // in each specified visit. These keys occur only in the SVG.
+    pub fn printed(&self, h: &Facts<'_>) -> Self {
+        use history::{Action, Input};
+        // A transfer of the calculation has a different identity
+        // from the receiver (or any other operand) at its start.
+        let calculation = |id: Id| {
+            let result = match h.events[id].action {
+                Action::Return {
+                    input: Input::Computed(k),
+                }
+                | Action::Save {
+                    input: Input::Computed(k),
+                    ..
+                }
+                | Action::Write {
+                    input: Input::Computed(k),
+                    ..
+                } => k,
+                _ => id,
+            };
+            matches!(h.events[result].action, Action::Compute { site, .. } if site == self.sites[0])
+        };
+        let mut w = self.clone();
+        w.fact = match self.fact {
+            Fact::Event(_) if matches!(self.claim, Claim::Replaced(..)) => {
+                Fact::Prior(self.sites[0].start)
+            }
+            Fact::Event(k) if calculation(k) => {
+                Fact::Calculated(self.sites[0].start, self.sites[0].end)
+            }
+            Fact::Event(id) => match h.events[id].action {
+                Action::Lend { value, .. } | Action::EndTemporary { value, .. } => {
+                    let source = match &h.events[value].action {
+                        Action::Call { path, .. } => path.start,
+                        Action::Build { shape, .. } => shape.head.start,
+                        _ => unreachable!("checked temporary producer"),
+                    };
+                    Fact::Temporary(
+                        source,
+                        matches!(h.events[id].action, Action::EndTemporary { .. }),
+                    )
+                }
+                Action::Store { target, .. } => Fact::StoreAt(target.token.start),
+                Action::Write {
+                    target,
+                    input: history::Input::From(k),
+                } if matches!(h.events[k].action, Action::Load { .. }) => {
+                    Fact::StoreAt(target.token.start)
+                }
+                _ => Fact::At(self.sites[0].start),
+            },
+            Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
+            // The first link is the return. The next one identifies
+            // which issue it ends, including repeated call inputs.
+            Fact::Release(_) => Fact::ReleaseAt(self.sites[1].start, self.sites[0].start),
+            Fact::Storage(i, n) => {
+                let history::End::Use(u) = &h.shared.ends[i].point else {
+                    unreachable!()
+                };
+                let history::Holder::Storage { slot, .. } = u.by else {
+                    unreachable!()
+                };
+                Fact::StorageAt(slot, n)
+            }
+            Fact::Function(_) => Fact::Function(self.sites[0].start),
+            Fact::Element(id, n) => {
+                let Action::Build { shape, .. } = &h.events[id].action else {
+                    unreachable!()
+                };
+                Fact::Element(shape.head.start, n)
+            }
+            Fact::ResultType(_) => Fact::ResultType(self.sites[0].start),
+            other => other,
+        };
+        w
+    }
+
     pub fn at(fact: Fact, claim: Claim, site: Site) -> Self {
         Self {
             fact,
@@ -51,15 +147,15 @@ impl Sentence {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Item {
-    text: String,
+    pub(super) text: String,
     pub fact: Fact,
     pieces: Vec<usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Caption {
     pub items: Vec<Item>,
@@ -120,5 +216,91 @@ impl Caption {
             "extra text or range"
         );
         Ok(())
+    }
+}
+
+#[test]
+fn arm_names_can_be_checked_without_the_writer() {
+    let labels = [
+        (Claim::Then, "The if block."),
+        (Claim::Else, "The else branch."),
+        (Claim::Skip, "Skip the block."),
+        (Claim::Arm(1), "Arm 1."),
+        (Claim::Arm(8), "Arm 8."),
+    ];
+    for (claim, want) in &labels {
+        for (_, text) in &labels {
+            assert_eq!(speech::check(claim, text).is_ok(), want == text);
+        }
+        assert!(speech::check(claim, "Move x.").is_err());
+    }
+    assert!(speech::check(&Claim::Arm(0), "Arm 0.").is_err());
+}
+
+#[test]
+fn a_literal_and_a_copied_reference_cannot_be_described_as_mutable_or_moved() {
+    use crate::steps::words::To;
+    let claims = [
+        Claim::Return(Kind::STR),
+        Claim::Copy("x".into(), To::Caller),
+        Claim::Move("x".into(), To::Caller),
+        Claim::Copy("x".into(), To::Named("y".into())),
+        Claim::Move("x".into(), To::Named("y".into())),
+    ];
+    for (i, line) in [
+        "An immutable reference to a string slice is returned to the caller.",
+        "x is copied to the caller.",
+        "x moves to the caller.",
+        "x is copied into y.",
+        "x moves into y.",
+        "A mutable reference to a string slice is returned to the caller.",
+        "x is copied into x.",
+        "y moves into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(
+                speech::check(claim, line).is_ok(),
+                i == j,
+                "{claim:?} / {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn read_parameter_and_referent_without_using_the_writer() {
+    use crate::steps::words::{examples::readable, Ground, Line, Referent};
+    let x = "x".to_string();
+    let claims = [
+        Claim::Parameter(x.clone(), Kind::Shared(Ground::String)),
+        readable(Line::Reference(
+            x.clone(),
+            Referent::External(Ground::String),
+        )),
+        readable(Line::Reference(x.clone(), Referent::External(Ground::Str))),
+        readable(Line::Reference(x, Referent::Literal)),
+    ];
+    for (i, line) in [
+        "The caller copies an immutable reference to a String into x.",
+        "x is an immutable reference to a String.",
+        "x is an immutable reference to a string slice.",
+        "x is an immutable reference to a string literal.",
+        "The caller moves an immutable reference to a String into x.",
+        "The caller copies an immutable reference to a String into y.",
+        "The caller copies an immutable reference to a string literal into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(
+                speech::check(claim, line).is_ok(),
+                i == j,
+                "{claim:?} / {line}"
+            );
+        }
     }
 }

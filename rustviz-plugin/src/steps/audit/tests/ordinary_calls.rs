@@ -39,10 +39,19 @@ fn each_argument_must_come_from_its_written_expression() {
                     grants.swap(0, 1);
                 }
             }
-            let err = Facts::check(&file, f, proof)
-                .err()
-                .unwrap_or_else(|| panic!("accepted reversed arguments in {name}"));
-            assert!(format!("{err:#}").contains("ordinary call"), "{err:#}");
+            let err = Facts::check(
+                tcx,
+                r.def,
+                &file,
+                f,
+                r.proof.as_ref().unwrap().as_ref().unwrap(),
+            )
+            .err()
+            .unwrap_or_else(|| panic!("accepted reversed arguments in {name}"));
+            assert!(
+                format!("{err:#}").contains("wrong call or operand producer"),
+                "{err:#}"
+            );
         }
     });
 }
@@ -57,8 +66,15 @@ fn changing_both_results_cannot_deliver_a_string_to_a_number() {
             let r = records.iter_mut().find(|r| r.name == name).unwrap();
             let f = r.written.as_mut().ok().unwrap();
             let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            Facts::check(
+                tcx,
+                r.def,
+                &file,
+                f,
+                r.proof.as_ref().unwrap().as_ref().unwrap(),
+            )
+            .unwrap();
             let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
-            Facts::check(&file, f, proof).unwrap();
             let change = |h: &mut History| {
                 let ty = h
                     .events
@@ -88,9 +104,15 @@ fn changing_both_results_cannot_deliver_a_string_to_a_number() {
             assert!(matches!(expression.form, written::Form::Call { .. }));
             expression.ty = Kind::Value(Ground::String);
             assert_eq!(proposed, &proof.observed);
-            let problem = Facts::check(&file, f, proof)
-                .err()
-                .unwrap_or_else(|| panic!("accepted agreeing types for {name}"));
+            let problem = Facts::check(
+                tcx,
+                r.def,
+                &file,
+                f,
+                r.proof.as_ref().unwrap().as_ref().unwrap(),
+            )
+            .err()
+            .unwrap_or_else(|| panic!("accepted agreeing types for {name}"));
             assert!(
                 format!("{problem:#}").contains("receiving type"),
                 "{problem:#}"
@@ -128,10 +150,19 @@ fn a_different_name_is_a_different_input_even_of_the_same_type() {
         assert_eq!(source.slot, 1);
         source.slot = 0;
         *receipt = 0;
-        let err = Facts::check(&file, f, proof)
-            .err()
-            .expect("accepted n in place of change");
-        assert!(format!("{err:#}").contains("written read"), "{err:#}");
+        let err = Facts::check(
+            tcx,
+            r.def,
+            &file,
+            f,
+            r.proof.as_ref().unwrap().as_ref().unwrap(),
+        )
+        .err()
+        .expect("accepted n in place of change");
+        assert!(
+            format!("{err:#}").contains("wrong occurrence on selected way"),
+            "{err:#}"
+        );
     });
 }
 

@@ -28,6 +28,7 @@ impl Program {
         formats: &Formats,
         uses: &BTreeMap<Local, Vec<Location>>,
         arguments: &mut BTreeMap<Location, Views>,
+        storage: &mut temporaries::Storage,
     ) -> Check<Self> {
         let b = &facts.body;
         let mut result = Self::default();
@@ -70,12 +71,8 @@ impl Program {
                 }
                 let steps = uses.get(&local).ok_or(bad)?.as_slice();
                 let set = match steps {
-                    &[live, set, take, dead]
-                        if take == send
-                            && matches!(stmt(live),Some(S::StorageLive(l)) if *l==local)
-                            && matches!(stmt(dead),Some(S::StorageDead(l)) if *l==local) =>
-                    {
-                        set
+                    &[_, _, take, _, ..] if take == send => {
+                        storage.address(b, uses, local, b.source_info(call).span)?.1
                     }
                     &[set, take] if take == send => set,
                     _ => return Err(bad),
@@ -88,7 +85,7 @@ impl Program {
                 }
                 chain.push(local);
                 match &a.1 {
-                    Rvalue::Ref(_, mir::BorrowKind::Shared, p) if steps.len() == 4 => {
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p) if steps.len() >= 4 => {
                         if !result.definitions.insert(set) {
                             return Err(bad);
                         }
@@ -107,13 +104,9 @@ impl Program {
                         if !private(owner) {
                             break (Some(owner), View::Pointer);
                         }
-                        let &[live, fill, take, dead] = uses.get(&owner).ok_or(bad)?.as_slice()
-                        else {
-                            return Err(bad);
-                        };
+                        let (_, fill, take) =
+                            storage.address(b, uses, owner, b.source_info(call).span)?;
                         if take != set
-                            || !matches!(stmt(live),Some(S::StorageLive(l)) if *l==owner)
-                            || !matches!(stmt(dead),Some(S::StorageDead(l)) if *l==owner)
                             || !matches!(stmt(fill),Some(S::Assign(inner)) if inner.0.as_local()==Some(owner)
                                 && matches!(inner.1,Rvalue::Ref(..)|Rvalue::Use(Operand::Copy(_))))
                             || result.saved.insert(set, owner).is_some()

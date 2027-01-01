@@ -74,7 +74,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             origin: c.origin,
             region,
             first: step + 1,
-            last: None,
+            last: self.live.last(self.path, dest, step + 1)?,
         };
         if self.carriers.insert(dest, carrier).is_some() {
             return Err(bad(step, "view overwrote a supplier"));
@@ -110,9 +110,21 @@ fn each_edge_of_a_conversion_belongs_at_the_dereference() {
                 prove(&m, &raw, &mut h)
             };
             let proof = inspect(None).unwrap();
-            assert!(!chain.temporaries.views.calls.is_empty());
-            for &(_, output) in chain.temporaries.views.calls.values() {
-                let flow = &proof.flows[&output.index()];
+            let outputs: Vec<_> = chain
+                .temporaries
+                .views
+                .calls
+                .values()
+                .map(|(_, output)| output.index())
+                .chain(proof.slices.values().map(|slice| slice.output))
+                .collect();
+            assert_eq!(
+                outputs.len(),
+                if name == "show_title" { 1 } else { 2 },
+                "{name}"
+            );
+            for output in outputs {
+                let flow = &proof.flows[&output];
                 assert_eq!(flow.len(), 3);
                 for edge in flow.windows(2) {
                     assert!(matches!(

@@ -113,14 +113,19 @@ fn either_reader_can_exclude_a_borrowed_result_or_a_pointer_taken_as_self() {
     let conversion = callers[7];
     assert_eq!(conversion["name"], "conversion");
     assert_eq!(conversion["decision"], "Inside");
+    assert_eq!(conversion["values"]["Ok"]["shared"]["slices"], json!([1]));
     assert_eq!(
-        conversion["values"]["Ok"]["events"][3]["views"],
-        json!({"0":"Text"})
+        conversion["proof"]["Ok"]["loans"]["slices"]["1"]["at"],
+        json!([0, 4])
     );
-    assert!(conversion["proof"]["Ok"].is_object());
-    for r in callers[1..5].iter().chain([&callers[6], &callers[8]]) {
+    for i in [3, 4, 8] {
+        assert_eq!(callers[i]["decision"], "Inside", "{}", callers[i]["name"]);
+        assert!(callers[i]["proof"]["Ok"].is_object());
+    }
+    for (i, reason) in [(1, "Call"), (2, "Type"), (6, "Call")] {
+        let r = callers[i];
         assert_eq!(r["decision"], "Outside", "{}", r["name"]);
         assert!(r["written"]["Err"].is_object());
-        assert_eq!(r["lowered"]["Err"]["reason"], "Call", "{}", r["name"]);
+        assert_eq!(r["lowered"]["Err"]["reason"], reason, "{}", r["name"]);
     }
 }

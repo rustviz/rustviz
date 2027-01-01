@@ -538,10 +538,7 @@ fn borrowing_a_temporary_list_leaves_the_contents_independent() {
     let a = history(&rows, "another_title");
     let proof =
         &rows.iter().find(|r| r["name"] == "another_title").unwrap()["proof"]["Ok"]["loans"];
-    let index = proof["temporaries"]["4"]["index"]
-        .as_u64()
-        .unwrap()
-        .to_string();
+    let index = proof["lent"]["4"]["index"].as_u64().unwrap().to_string();
     assert!(proof["activations"][index].is_array());
     let src = include_str!("20/receiving_books.rs");
     check_edit(src, a, 29, 0, "exclusive", "&mut a;", &[("E0502", 29, 28)]);
@@ -769,14 +766,20 @@ fn lending_the_contents_still_borrows_the_original_owner() {
     assert_eq!(both[5]["views"], json!({"0":"Slice"}));
     assert_eq!(both[10]["views"], json!({"0":"Slice","1":"Slice"}));
     let text = &history(&rows, "show_title")["events"];
-    assert_eq!(text[6]["mode"], "Share");
-    assert_eq!(text[8]["views"], json!({"1":"Text"}));
+    assert_eq!(text[6]["mode"], "Copy");
+    assert_eq!(text[8]["args"][1], json!({"From":6}));
+    assert_eq!(history(&rows, "show_title")["shared"]["slices"], json!([6]));
+    let shown = rows.iter().find(|r| r["name"] == "show_title").unwrap();
+    assert_eq!(
+        shown["proof"]["Ok"]["loans"]["slices"]["6"]["at"],
+        json!([0, 10])
+    );
     let xml = panel("20/borrowing_contents");
     for line in [
         "sort borrows books mutably until it returns.",
         "sort has returned, so this immutable borrow of a ends here.",
         "sort has returned, so this immutable borrow of b ends here.",
-        "title is copied into push_str.",
+        "A slice of the String that title refers to goes into push_str.",
         "books is copied into contains.",
         "page is copied into contains.",
         "reverse borrows the temporary Vec&lt;String&gt; mutably until it returns.",
@@ -787,11 +790,21 @@ fn lending_the_contents_still_borrows_the_original_owner() {
     check_arrows(
         &xml,
         &[
-            ("last is copied into +.", "2", None, 1),
-            ("title is copied into push_str.", "2", None, 1),
+            (
+                "A slice of the String that last refers to goes into +.",
+                "2",
+                None,
+                1,
+            ),
+            (
+                "A slice of the String that title refers to goes into push_str.",
+                "2",
+                None,
+                1,
+            ),
             ("books is copied into starts_with.", "2", None, 2),
             (
-                "push_str immutably reborrows what b points to until it returns.",
+                "push_str immutably reborrows what b points to as a string slice until it returns.",
                 "2",
                 Some("5 3"),
                 1,
@@ -803,7 +816,7 @@ fn lending_the_contents_still_borrows_the_original_owner() {
                 1,
             ),
             (
-                "push_str borrows last immutably until it returns.",
+                "push_str borrows last immutably as a string slice until it returns.",
                 "2",
                 Some("5 3"),
                 1,
@@ -842,7 +855,7 @@ fn comparing_pointers_preserves_both_the_pointer_and_its_older_borrow() {
     for (n, earlier) in [(8, 2), (9, 5)] {
         assert_eq!(
             named["shared"]["arguments"][n.to_string()],
-            json!({"issue":n,"through":earlier,"call":11})
+            json!({"issues":[n,earlier],"call":11})
         );
     }
     let returned = history(&rows, "returned");
@@ -853,7 +866,7 @@ fn comparing_pointers_preserves_both_the_pointer_and_its_older_borrow() {
     assert_eq!(returned["events"][9]["mode"], "Share");
     assert_eq!(
         returned["shared"]["arguments"]["9"],
-        json!({"issue":5,"call":11})
+        json!({"issues":[5],"call":11})
     );
     let title = history(&rows, "yellow_cover");
     assert_eq!(
@@ -1045,4 +1058,105 @@ fn a_printed_literal_can_leave_no_runtime_argument() {
     assert_eq!(notes[8]["args"], json!([{"From":5}]));
     assert_eq!(notes[8]["format"]["inlined"].as_array().unwrap().len(), 2);
     panel("20/printing_titles");
+}
+
+#[test]
+fn a_list_can_keep_both_books_until_the_choice() {
+    let rows = inside("20/lists");
+    let paths = history(&rows, "show_list").as_array().unwrap();
+    assert_eq!(paths.len(), 2);
+    let active = &paths[0]["value"]["shared"]["ends"];
+    let skipped = &paths[1]["value"]["shared"]["ends"];
+    assert_eq!(active.as_array().unwrap().len(), 3);
+    assert_eq!(skipped.as_array().unwrap().len(), 2);
+    for (i, issue) in [3, 4].into_iter().enumerate() {
+        assert_eq!(active[i]["issue"], issue);
+        assert_eq!(active[i]["by"]["Argument"]["call"], 11);
+        assert_eq!(skipped[i]["issue"], issue);
+        assert_eq!(skipped[i]["turn"], 0);
+        let name = &skipped[i]["departed"][0];
+        assert_eq!(name["receipt"], 6);
+        assert_eq!(name["slot"], 3);
+        assert_eq!(name["uses"].as_array().unwrap().len(), 1);
+    }
+    let xml = panel("20/lists");
+    for owner in ["red", "blue"] {
+        assert!(xml.contains(&format!(
+            "On this way books isn’t used any more, so the immutable borrow of {owner} ends here."
+        )));
+        assert!(xml.contains(&format!(
+            "println! has returned, so this immutable borrow of {owner} ends here."
+        )));
+    }
+    assert!(xml.contains("The immutable reference from borrow_book goes into books (element 0). Using it keeps book borrowed."));
+    assert!(xml.contains("len has returned, so this immutable borrow of book ends here."));
+}
+
+#[test]
+fn new_sources_in_an_arm_need_separate_returns() {
+    let rows = checked("20/a_choice_of_titles");
+    assert_eq!(rows.len(), 3);
+    for r in rows {
+        assert_eq!(r["decision"], "Outside");
+        assert_eq!(r["written"]["Err"]["reason"], "If");
+    }
+    let p = output(
+        "page",
+        "20/a_choice_of_titles",
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/20/a_choice_of_titles.rs"),
+    );
+    assert!(p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == false));
+}
+
+#[test]
+fn the_operator_completes_only_on_its_own_arm() {
+    let rows = inside("20/printing_a_title");
+    let source = include_str!("20/printing_a_title.rs");
+    for r in rows {
+        let ways = r["values"]["Ok"].as_array().unwrap();
+        assert_eq!(ways.len(), 2);
+        for (i, way) in ways.iter().enumerate() {
+            let calls = way["value"]["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|e| e["op"] == "Call")
+                .filter(|e| {
+                    let p = &e["path"];
+                    let start = p["start"].as_u64().unwrap() as usize;
+                    let end = p["end"].as_u64().unwrap() as usize;
+                    matches!(&source[start..end], "+" | "+=")
+                });
+            assert_eq!(calls.count(), usize::from(i == 0));
+        }
+    }
+    panel("20/printing_a_title");
+}
+
+#[test]
+fn a_box_can_take_a_mutable_pointer_by_move() {
+    let rows = inside("20/box_a_book");
+    let xml = panel("20/box_a_book");
+    for (name, index, mode) in [
+        ("box_a_book", 4, "Move"),
+        ("store_book", 1, "Move"),
+        ("has_no_title", 1, "Copy"),
+        ("plain_title", 1, "Copy"),
+    ] {
+        let event = &history(&rows, name)["events"][index];
+        assert_eq!(event["op"], "Read", "{name}");
+        assert_eq!(event["mode"], mode, "{name}");
+    }
+    for text in [
+        "r moves into Box::new.",
+        "gift keeps book borrowed mutably",
+        "title is copied into is_empty.",
+        "title is copied into is_ascii.",
+    ] {
+        assert!(xml.contains(text), "{text}");
+    }
 }

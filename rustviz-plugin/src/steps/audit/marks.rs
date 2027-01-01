@@ -1,12 +1,17 @@
 //! Consume the exact set of visible marks. Check the actual ink
 //! for each one, including connectors without hovers.
+mod branch;
+mod connections;
 use super::*;
 use super::{
     captions::{Caption, Fact},
     tracks::{Bounds, Geometry},
 };
+pub(super) use branch::{forks, Fork};
+use connections::{Declaration, Role};
 use unicode_width::UnicodeWidthStr;
 
+#[derive(Clone)]
 struct Mark<'a> {
     el: Element<'a>,
     tag: Tag<'a>,
@@ -18,7 +23,7 @@ impl<'a> Mark<'a> {
     fn read(el: Element<'a>, owner: u32, serial: &mut usize) -> Result<Self> {
         let mut tag = Tag::open(el, "g")?;
         let kind = tag.read("data-rv-kind")?;
-        let caption = if matches!(kind, "connector" | "temporary") {
+        let caption = if matches!(kind, "connector" | "temporary" | "fork") {
             None
         } else {
             tag.expect(
@@ -52,16 +57,46 @@ impl<'a> Mark<'a> {
     }
 
     fn subject(&mut self, g: &Grid, owner: u32, c: &Contract, p: Subject) -> Result<()> {
-        let key = p.key(owner);
+        let key = c.key(owner, p);
         self.tag.expect("data-rv-var", &key)?;
         self.tag.expect("data-hash", key)?;
         self.tag.expect("data-rv-label", c.name(p))?;
+        if matches!(p, Subject::Slot(s) if c.columns[s].result()) {
+            return self.tag.expect("style", "--ink:var(--rv-arrow)");
+        }
         let color = match p {
             Subject::Call(i) => g.call_colors[&c.calls[&i].1.start],
             _ => p.color(),
         };
         self.tag.expect("style", ink(color))?;
         Ok(())
+    }
+
+    fn header(
+        mut self,
+        grid: &mut Grid,
+        owner: u32,
+        c: &Contract,
+        slot: Slot,
+        top: usize,
+    ) -> Result<Px> {
+        let column = &c.columns[slot];
+        self.subject(grid, owner, c, Subject::Slot(slot))?;
+        if column.title.is_empty() {
+            ensure!(self.kind == "temporary", "wrong temporary header");
+        } else {
+            ensure!(self.kind == "header", "wrong column title");
+            self.caption()?.verify(grid, &column.title)?;
+            self.dates(top, top)?;
+        }
+        self.tag.finish()?;
+        let [label] = children(self.el)?;
+        let title = if column.result() {
+            Title::Expression
+        } else {
+            Title::Name
+        };
+        heading(label, grid.first(top) - 31, &column.label, title)
     }
 
     fn index(&self, prefix: char, owner: u32) -> Result<usize> {
@@ -80,18 +115,26 @@ struct Axis<'a> {
     strokes: Vec<Mark<'a>>,
 }
 
-fn heading(el: Element<'_>, y: Px, name: &str) -> Result<Px> {
+enum Title {
+    Name,
+    Expression,
+}
+
+fn heading(el: Element<'_>, y: Px, name: &str, title: Title) -> Result<Px> {
     let mut t = Tag::open(el, "text")?;
     ensure!(text(el)? == name, "wrong label");
     t.expect("class", "label")?;
     t.expect("text-anchor", "middle")?;
+    if matches!(title, Title::Expression) {
+        t.expect("style", "font-style:italic")?;
+    }
     t.expect("y", y.to_string())?;
     let x = t.coord("x")?;
     t.finish()?;
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: bool, through: bool) -> Result<Px> {
+fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -101,17 +144,36 @@ fn dot(el: Element<'_>, x: Px, drop: bool, through: bool) -> Result<Px> {
         &[
             ("cx", &x.to_string()),
             ("cy", &y.to_string()),
-            ("r", "6"),
-            ("fill", "var(--ink)"),
+            ("r", if drop == Some(false) { "8" } else { "6" }),
+            (
+                "fill",
+                if waiting {
+                    "var(--rv-arrow)"
+                } else {
+                    "var(--ink)"
+                },
+            ),
         ],
     )?;
-    if drop {
+    if let Some(certain) = drop {
         let corners = format!("{},{} {},{} {},{}", x - 4, y - 2, x + 4, y - 2, x, y + 4);
-        leaf(
-            marks.next().context("missing destruction mark")?,
-            "polygon",
-            &[("class", "notch"), ("points", &corners)],
-        )?;
+        let tri = marks.next().context("missing destruction mark")?;
+        if certain {
+            leaf(tri, "polygon", &[("class", "notch"), ("points", &corners)])?;
+        } else {
+            leaf(
+                tri,
+                "polygon",
+                &[
+                    ("class", "possible"),
+                    ("fill", "none"),
+                    ("stroke", "var(--rv-drop-notch)"),
+                    ("stroke-linejoin", "round"),
+                    ("stroke-width", "2"),
+                    ("points", &corners),
+                ],
+            )?;
+        }
     }
     if through {
         let rays = format!(
@@ -194,26 +256,61 @@ fn dots(
         // A release is ordered immediately after its last use. The
         // two can therefore have the same event index. Only the
         // event's own change can pay for its access to the pointee.
-        let through = group.iter().any(|c| {
-            let Fact::Event(_) = c.words[0].fact else {
-                return false;
-            };
-            match &history.events[c.order].action {
-                history::Action::Load { source, .. } => source.slot == slot,
-                history::Action::Store { target, .. } => target.slot == slot,
-                _ => false,
-            }
-        });
+        let through = group.iter().any(|c| c.through(history, slot));
         ensure!(!through || group.len() == 1, "combined indirect accesses");
-        let y = dot(mark.el, x, drop.is_some(), through)?;
-        grid.use_track(row, y)?;
-        geo.dot(slot, y, group)?;
+        let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
+        grid.use_track(row, y, if through { 15 } else { 6 }, 6)?;
+        geo.dot(slot, x, y, group)?;
         ensure!(y > previous, "dots out of order");
+        if previous >= grid.first(row)
+            && col
+                .scope
+                .as_ref()
+                .is_some_and(|(s, _)| y < grid.first(s.last))
+        {
+            grid.scope_pairs.insert((previous, y));
+        }
         previous = y;
         states.insert(y, group.last().context("empty dot")?.after);
     }
     ensure!(changes.is_empty() && !states.is_empty(), "missing dot");
     Ok(states)
+}
+
+// Count all later declarations of this spelling. If one spans
+// the entire row, the older binding stays hidden. Otherwise its
+// selection changes somewhere on that row, possibly twice.
+fn lookup(grid: &Grid, col: &Column) -> Result<BTreeMap<Px, bool>> {
+    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
+    for &(from, to) in &col.shadows {
+        let (_, entering) = cover.entry(from).or_default();
+        if to != Some(from) {
+            *entering += 1;
+            if let Some(end) = to {
+                cover.entry(end).or_default().0 += 1;
+            }
+        }
+    }
+    let mut count = 0usize;
+    let mut hidden = BTreeMap::new();
+    for (row, (leaving, entering)) in cover {
+        count = count
+            .checked_sub(leaving)
+            .context("scope restoration without hiding")?;
+        if count == 0 {
+            hidden.insert(grid.first(row), false);
+            hidden.insert(grid.last(row), entering != 0);
+        }
+        count += entering;
+    }
+    Ok(hidden)
+}
+
+fn selection(hidden: &BTreeMap<Px, bool>, at: Px, state: Access) -> Access {
+    match (hidden.range(..=at).next_back(), state) {
+        (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
+        _ => state,
+    }
 }
 
 // A reference can lose its referent at a dot on a later column.
@@ -238,45 +335,11 @@ fn strokes(
     for &y in &invalid {
         stop(y);
     }
-    // Count all later declarations of this spelling. If one spans
-    // the entire row, the older binding stays hidden. Otherwise its
-    // selection changes somewhere on that row, possibly twice.
-    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
-    for &(from, to) in &col.shadows {
-        let (_, entering) = cover.entry(from).or_default();
-        if to != Some(from) {
-            *entering += 1;
-            if let Some(end) = to {
-                cover.entry(end).or_default().0 += 1;
-            }
-        }
+    let hidden = lookup(grid, col)?;
+    for &y in hidden.keys() {
+        stop(y);
     }
-    let mut count = 0usize;
-    let mut hidden = BTreeMap::new();
-    for (row, (leaving, entering)) in cover {
-        count = count
-            .checked_sub(leaving)
-            .context("scope restoration without hiding")?;
-        if count == 0 {
-            stop(grid.first(row));
-            stop(grid.last(row));
-            hidden.insert(grid.first(row), false);
-            hidden.insert(grid.last(row), entering != 0);
-        }
-        count += entering;
-    }
-    // A let can put an event above its semicolon. Its explanation
-    // reaches the first track. Its name is certain by the last.
-    let scope = col
-        .scope
-        .as_ref()
-        .map(|(site, word)| (grid.first(site.last), site, word));
-    if let Some((y, site, _)) = scope {
-        if first < y {
-            stop(y);
-            stop(grid.last(site.last));
-        }
-    }
+    let declaration = Declaration::at(grid, col, first);
     let mut boundaries = stops.clone();
     let mut starts = BTreeMap::new();
     for g in &col.intervals {
@@ -288,81 +351,64 @@ fn strokes(
         );
         boundaries.extend([a, b]);
     }
-    // Test each row between the surrounding stops. The part after
-    // a stop belongs to the next row. Two stops on one row enclose
-    // no row start, so there can be no settled ink between them.
-    let mut settled = BTreeSet::new();
-    let cuts: Vec<_> = boundaries.iter().copied().collect();
-    for w in cuts.windows(2) {
-        let (a, b) = (w[0], w[1]);
-        if starts.contains_key(&a) || scope.is_some_and(|(end, _, _)| a < end) {
-            continue;
-        }
-        let above = grid.row(*stops.range(..=a).next_back().unwrap());
-        let below = grid.row(*stops.range(b..).next().unwrap());
-        let (mut from, mut previous) = (a, None);
-        for row in above + 1..=below {
-            let to = if row == below {
-                b
-            } else {
-                grid.last(row).min(b)
-            };
-            if to <= from {
-                continue;
-            }
-            let known = !col
-                .unsettled
-                .iter()
-                .any(|&(mark, change)| (mark + 1..=change).contains(&row));
-            if previous.replace(known) != Some(known) {
-                boundaries.insert(from);
-                if known {
-                    settled.insert(from);
-                }
-            }
-            from = to;
-        }
-    }
     let mut lines = strokes.into_iter();
-    for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
-        let (&last, value) = states.range(..=a).next_back().context("missing dot")?;
-        let state = value.context("stroke outside lifetime")?;
-        let state = match (hidden.range(..=a).next_back(), state) {
-            // No read of this receipt can follow a loss. The
-            // next dot either replaces the value or closes the slot.
-            _ if invalid.range(last..=a).next().is_some() => Access::None,
-            (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
-            _ => state,
+    let mut read = |a, b, role: Role<'_, Interval>| {
+        let (&last, _) = states.range(..=a).next_back().context("missing dot")?;
+        let state = states
+            .range(..=a)
+            .next_back()
+            .and_then(|(_, v)| *v)
+            .context("stroke outside lifetime")?;
+        let state = if invalid.range(last..=a).next().is_some() {
+            Access::None
+        } else {
+            selection(&hidden, a, state)
         };
         let mut mark = lines.next().context("missing stroke")?;
-        let pending = scope.filter(|&(end, _, _)| a < end);
-        let full = starts.contains_key(&a) || settled.contains(&a);
-        if let Some((end, g)) = starts.remove(&a) {
-            ensure!(
-                mark.kind == "line" && pending.is_none(),
-                "wrong insertion interval"
-            );
-            ensure!(end == b && state == g.state, "gap crosses a change");
-            mark.dates(g.first - 1, g.last)?;
-            mark.caption()?.verify(grid, [&g.word])?;
-        } else if settled.contains(&a) {
-            ensure!(mark.kind == "connector", "unexpected hover");
-            mark.tag.expect("pointer-events", "none")?;
-        } else {
-            mark.tag.expect("opacity", "0.32")?;
-            if let Some((end, decl, word)) = pending {
-                ensure!(
-                    mark.kind == "scope" && b <= end,
-                    "missing scope explanation"
-                );
+        let full = match role {
+            Role::Answer(g) => {
+                ensure!(mark.kind == "line", "wrong insertion interval");
+                ensure!(state == g.state, "wrong state at gap");
+                mark.dates(g.first - 1, g.last)?;
+                mark.caption()?.verify(grid, [&g.word])?;
+                true
+            }
+            Role::Scope(decl, word) => {
+                ensure!(mark.kind == "scope", "missing scope explanation");
                 mark.dates(decl.first, decl.last)?;
                 mark.caption()?.verify(grid, [word])?;
-            } else {
+                false
+            }
+            Role::Link(full) => {
                 ensure!(mark.kind == "connector", "unexpected hover");
                 mark.tag.expect("pointer-events", "none")?;
+                full
             }
+        };
+        stroke(mark, x, a, b, state, full)
+    };
+    for (&a, &b) in boundaries.iter().zip(boundaries.iter().skip(1)) {
+        if let Some((end, g)) = starts.remove(&a) {
+            ensure!(
+                end == b && declaration.is_none_or(|d| d.last <= a),
+                "gap crosses a change"
+            );
+            read(a, b, Role::Answer(g))?;
+        } else {
+            let top = *stops
+                .range(..=a)
+                .next_back()
+                .context("line above lifetime")?;
+            let bottom = *stops.range(b..).next().context("line below lifetime")?;
+            connections::read(
+                grid,
+                top..bottom,
+                a..b,
+                declaration,
+                |row| connections::settled(col, row),
+                &mut read,
+            )?;
         }
-        stroke(mark, x, a, b, state, full)?;
     }
     ensure!(
         lines.next().is_none() && starts.is_empty(),
@@ -370,30 +416,62 @@ fn strokes(
     );
     Ok(())
 }
-fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access, full: bool) -> Result<()> {
+fn stroke(m: Mark<'_>, x: Px, a: Px, b: Px, state: Access, full: bool) -> Result<()> {
+    let hit = m.kind != "connector";
+    segment(
+        m.el,
+        m.tag,
+        hit.then_some([(x, a), (x, b)]),
+        (x, a),
+        (x, b),
+        state,
+        full,
+    )
+}
+
+fn segment(
+    el: Element<'_>,
+    mut tag: Tag<'_>,
+    hit: Option<[(Px, Px); 2]>,
+    (x, a): (Px, Px),
+    (y, b): (Px, Px),
+    state: Access,
+    full: bool,
+) -> Result<()> {
     let class = match state {
+        Access::Waiting => "result",
+        Access::Control => "control",
         Access::ReadWrite => "full_privilege",
         Access::Read => "partial_privilege",
         Access::Hidden => "hidden",
         Access::None => "full_privilege_uninit",
     };
-    if full {
-        m.tag.expect("data-rv-state", class)?;
+    if full || matches!(state, Access::Control | Access::Waiting) {
+        tag.expect("data-rv-state", class)?;
+    } else {
+        tag.expect("opacity", "0.32")?;
     }
-    m.tag.expect("stroke", "var(--ink)")?;
-    m.tag.expect("fill", "none")?;
-    m.tag.finish()?;
-    let mut paths = m.el.children();
+    tag.expect(
+        "stroke",
+        if state == Access::Waiting {
+            "var(--rv-arrow)"
+        } else {
+            "var(--ink)"
+        },
+    )?;
+    tag.expect("fill", "none")?;
+    tag.finish()?;
+    let mut paths = el.children();
     let mut take = || paths.next().context("missing vertical stroke");
-    let points = |x| format!("{x},{a} {x},{b}");
-    if m.kind != "connector" {
+    let points = |u: Px| format!("{u},{a} {},{b}", y + (u - x));
+    if let Some([(u, c), (v, d)]) = hit {
         leaf(
             take()?,
             "polyline",
             &[
                 ("class", "hit"),
                 ("stroke-width", "13"),
-                ("points", &points(x)),
+                ("points", &format!("{u},{c} {v},{d}")),
             ],
         )?;
     }
@@ -408,15 +486,22 @@ fn stroke(mut m: Mark<'_>, x: Px, a: Px, b: Px, state: Access, full: bool) -> Re
                 ("stroke-dasharray", "0 7"),
             ],
         )?;
-    } else if state == Access::ReadWrite {
-        leaf(
-            take()?,
-            "polyline",
-            &[("stroke-width", "5"), ("points", &points(x))],
-        )?;
+    } else if matches!(state, Access::ReadWrite | Access::Control | Access::Waiting) {
+        let thickness = if state == Access::ReadWrite { "5" } else { "2" };
+        let shape = points(x);
+        let mut attrs = vec![("stroke-width", thickness), ("points", shape.as_str())];
+        if x != y {
+            attrs.push(("stroke-linecap", "round"));
+        }
+        leaf(take()?, "polyline", &attrs)?;
     } else {
         for at in [x - 2, x + 2] {
-            let raw = points(at);
+            let u = y + at - x;
+            let raw = match (at - x) * (x - y).signum() {
+                2 => format!("{at},{a} {at},{} {u},{}", a + 2, b + 2),
+                -2 => format!("{at},{} {u},{} {u},{b}", a - 2, b - 2),
+                _ => points(at),
+            };
             let mut attrs = vec![("stroke-width", "1.6"), ("points", raw.as_str())];
             if state == Access::None {
                 attrs.push(("stroke-dasharray", "4 3"));
@@ -439,6 +524,12 @@ fn arrows(
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
+            fact @ (Fact::At(_)
+            | Fact::StoreAt(_)
+            | Fact::Calculated(..)
+            | Fact::Temporary(..)
+            | Fact::DirectAt(_)
+            | Fact::ReleaseAt(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };
@@ -447,16 +538,24 @@ fn arrows(
         mark.subject(grid, owner, c, t.from)?;
         mark.dates(t.row, t.row)?;
         mark.caption()?.verify(grid, [&t.word])?;
-        mark.tag.expect("data-rv-to", t.to.key(owner))?;
+        mark.tag.expect("data-rv-to", c.key(owner, t.to))?;
         mark.tag.expect("data-rv-to-label", c.name(t.to))?;
         mark.tag.expect(
             "data-rv-event",
             if t.from == Subject::Caller {
                 "init_ref_param"
-            } else if matches!(t.word.fact, Fact::Release(_)) {
+            } else if matches!(t.word.fact, Fact::Release(_) | Fact::ReleaseAt(..)) {
                 "end_borrow"
             } else if tracks::borrow(&t.word.claim).is_some() {
                 "borrow"
+            } else if matches!(
+                &t.word.claim,
+                Claim::ReferenceResult {
+                    form: crate::steps::words::ResultForm::Converted,
+                    ..
+                } | Claim::SliceRead(..)
+            ) {
+                "slice"
             } else if t.moves {
                 "move"
             } else {
@@ -467,7 +566,16 @@ fn arrows(
         let y = geo
             .route(mark.el, id, t)
             .with_context(|| format!("route of event {id}"))?;
-        grid.use_track(t.row, y)?;
+        let (up, down) = if t.from == t.to {
+            (16, 16)
+        } else if matches!(t.word.claim, Claim::FieldBorrow { .. }) {
+            (20, 6)
+        } else if t.from == Subject::Caller || t.to == Subject::Caller {
+            (14, 6)
+        } else {
+            (6, 6)
+        };
+        grid.use_track(t.row, y, up, down)?;
     }
     ensure!(seen.len() == c.transfers.len(), "missing arrow");
     Ok(())
@@ -481,7 +589,14 @@ fn diamond(
     c: &Contract,
     free: &mut BTreeSet<Fact>,
 ) -> Result<()> {
-    let id = mark.index('d', owner)?;
+    let head = mark.index('d', owner)?;
+    let id = if c.printed.is_empty() {
+        head
+    } else {
+        *c.printed
+            .get(&Fact::ResultType(head))
+            .context("diamond on another visit")?
+    };
     let descriptor = c.builds.get(&id).context("unassigned diamond")?;
     let number = descriptor.number;
     let port = Subject::Build(id, number);
@@ -534,6 +649,18 @@ fn diamond(
         t.row
     } else {
         let key = mark.caption()?.items[0].fact;
+        let key = if c.printed.is_empty() {
+            key
+        } else {
+            let k = *c.printed.get(&key).context("unknown product mark")?;
+            match key {
+                Fact::Element(_, i) => Fact::Element(k, i),
+                Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..) | Fact::Temporary(..) => {
+                    Fact::Event(k)
+                }
+                _ => bail!("wrong product mark"),
+            }
+        };
         let (which, row, sentence) = c.loose.get(&key).context("extra diamond")?;
         ensure!(
             port == *which && free.insert(key),
@@ -545,7 +672,7 @@ fn diamond(
         geo.payment(key, y)?;
         *row
     };
-    grid.use_track(row, y)?;
+    grid.use_track(row, y, 15, 15)?;
     mark.dates(row, row)
 }
 
@@ -564,7 +691,14 @@ fn signs(
             mark.tag.finish()?;
             continue;
         }
-        let id = mark.index('f', owner)?;
+        let key = mark.index('f', owner)?;
+        let id = if c.printed.is_empty() {
+            key
+        } else {
+            *c.printed
+                .get(&Fact::Function(key))
+                .context("call not on this path")?
+        };
         ensure!(c.calls.contains_key(&id), "unknown call");
         mark.subject(grid, owner, c, Subject::Call(id))?;
         let [hit, glyph] = children(mark.el)?;
@@ -592,20 +726,37 @@ fn signs(
             // A bare ƒ dates the operand. An explicit result sentence
             // also dates the later call, even without an outgoing arrow.
             for sentence in &tr.sign {
-                if let Fact::Event(k) = sentence.fact {
-                    geo.date(k, y)?;
+                match sentence.fact {
+                    Fact::Event(k) => geo.date(k, y)?,
+                    fact @ (Fact::At(_)
+                    | Fact::StoreAt(_)
+                    | Fact::Calculated(..)
+                    | Fact::Temporary(..)) => geo.date(c.printed[&fact], y)?,
+                    _ => {}
                 }
             }
             tr.row
         } else {
-            let (row, dest, sentence) = c.free.get(&id).context("extra sign")?;
-            ensure!(seen.insert(id), "repeated free sign");
-            mark.caption()?.verify(grid, [sentence])?;
-            geo.date(id, y)?;
-            geo.forward(id, *dest, *row, x, y);
-            *row
+            let caption = mark.caption()?;
+            let event = match caption.items[0].fact {
+                Fact::Event(k) if c.printed.is_empty() => k,
+                fact @ (Fact::At(_)
+                | Fact::StoreAt(_)
+                | Fact::Calculated(..)
+                | Fact::Temporary(..)) => *c.printed.get(&fact).context("sign on another path")?,
+                _ => bail!("no evidence for free sign"),
+            };
+            let sign = c.free.get(&event).context("extra sign")?;
+            ensure!(
+                sign.call == id && seen.insert(event),
+                "wrong or repeated free sign"
+            );
+            caption.verify(grid, [&sign.word])?;
+            geo.date(event, y)?;
+            geo.forward(event, sign.consumer, sign.row, x, y);
+            sign.row
         };
-        grid.use_track(row, y)?;
+        grid.use_track(row, y, 13, 13)?;
         mark.dates(row, row)?;
         mark.tag.finish()?;
     }
@@ -618,35 +769,25 @@ fn signs(
 
 fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> Result<Bounds> {
     let owner = member.owner;
-    let contract = &member.contract;
+    let h = &member.visits[0];
+    let contract = &member.contracts[0];
     let mut tag = Tag::open(group, "g")?;
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
     let mut contents = group.children();
-    let mut geo = Geometry::new(width, &member.h, contract)?;
+    let mut geo = Geometry::new(width, h, contract)?;
     let mut serial = 0;
-    let y = grid.first(member.top) - 36 + 5;
     let mut columns = BTreeMap::new();
     for (s, col) in contract.columns.iter().enumerate() {
         if contract.omitted.contains(&s) {
             continue;
         }
-        let mut m = Mark::read(
+        let m = Mark::read(
             contents.next().context("missing column")?,
             owner,
             &mut serial,
         )?;
-        m.subject(grid, owner, contract, Subject::Slot(s))?;
-        if col.title.is_empty() {
-            ensure!(m.kind == "temporary", "wrong temporary header");
-        } else {
-            ensure!(m.kind == "header", "wrong binding header");
-            m.caption()?.verify(grid, &col.title)?;
-            m.dates(member.top, member.top)?;
-        }
-        m.tag.finish()?;
-        let [label] = children(m.el)?;
-        let x = heading(label, y, &col.label)?;
+        let x = m.header(grid, owner, contract, s, member.top)?;
         let room = (8 * col.label.width() as Px + 4).max(52);
         ensure!(x - room >= geo.bounds.right, "overlapping labels");
         geo.bounds.include(x - room, x + room);
@@ -684,15 +825,8 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     }
     let mut lines = vec![];
     for (slot, axis) in columns {
-        let states = dots(
-            &member.h,
-            grid,
-            &mut geo,
-            slot,
-            &contract.columns[slot],
-            axis.dots,
-        )
-        .with_context(|| format!("dots of column {slot}"))?;
+        let states = dots(h, grid, &mut geo, slot, &contract.columns[slot], axis.dots)
+            .with_context(|| format!("dots of column {slot}"))?;
         lines.push((slot, states, axis.strokes));
     }
     // A self-transfer dates the move at the arrow and the write
@@ -700,10 +834,9 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     arrows(grid, &mut geo, owner, contract, routes)?;
     for (slot, mut states, paths) in lines {
         geo.joined_loans(slot, &mut states)?;
-        let invalid = member
-            .h
+        let invalid = h
             .obstacles(slot)
-            .map(|(issue, cause)| geo.invalid(&member.h, issue, cause))
+            .map(|(issue, cause)| geo.invalid(h, issue, cause))
             .collect::<Result<BTreeSet<_>>>()?;
         strokes(
             grid,
@@ -720,8 +853,9 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
 }
 
 pub(super) fn inspect(
+    file: &File,
     doc: &Document<'_>,
-    members: &[Member<'_>],
+    members: &mut [Member<'_>],
     grid: &mut Grid,
     height: Px,
 ) -> Result<Vec<(usize, u32)>> {
@@ -737,7 +871,12 @@ pub(super) fn inspect(
         if group.has_children() {
             sizes.push((group.range().len(), m.owner));
         }
-        let area = body(grid, m, group, width).with_context(|| format!("body {}", m.owner))?;
+        let area = if m.visits.len() == 1 {
+            body(grid, m, group, width)
+        } else {
+            branch::read(file, grid, m, group, width)
+        }
+        .with_context(|| format!("body {}", m.owner))?;
         while extents.peek().is_some_and(|&(_, end)| end < m.top) {
             extents.pop();
         }

@@ -11,9 +11,13 @@ written `&mut s` has already excluded it.
 Extend [whole values](13-wholes.md) and [calls](11-calls.md) by
 the following rule. A mutable reference can enter as a parameter or
 supply a call argument directly. It points to one ground value T.
-There is one layer, one independent elided lifetime per input,
-no reference result and no lifetime inside T. Keep the straight
-path, source, size and signature conditions of the preceding steps.
+There is one layer and no lifetime inside T. A program function
+whose signature has **a mutable input** needs one independent elided
+lifetime per reference input and a ground result. Passing a mutable
+pointer to an entirely shared signature can also create a reborrow.
+In this case require a ground result but allow the shared inputs
+to use the [same lifetime](31-bounds.md). Keep the straight path,
+source and size conditions of the preceding steps.
 
 * Pass `&mut x` for a named ground x to an input of type `&mut T`.
   Pass a parameter `r: &mut T` to such an input or to `&T`. The
@@ -33,8 +37,9 @@ path, source, size and signature conditions of the preceding steps.
 The additions here exclude mutable local references, explicit
 dereferences, addressing a temporary written by the programmer,
 a mutable reference as a formatting argument, and a change of
-pointee type. In particular, `s.push_str(&s.clone())` would have
-to explain the hidden reference result of a deref call.
+pointee type. For `s.push_str(&s.clone());`, the [conversion](34-coercions.md)
+and the [temporary](42-temporary.md) explain the additional reference
+and the drop. See append at the end of [contents](16/contents.rs).
 
 ## A · What is borrowed?
 
@@ -64,9 +69,11 @@ an installation fills the root and records an initialization index.
 A move or retained drop empties it and leaves the initialization
 witness. A replacement fills it again. Storage death removes the
 contents and clears the initialization set for that local. Compare
-occupancy and the latest witness before every primary effect,
-including at silent points. This argument is per activation of
-storage on a chain. A pointer dereference in a borrow cannot move
+occupancy and every initialization index before each primary
+effect, including at silent points, and on each successful edge.
+This argument is per activation of storage on a chain. See
+[the join lemma](21-if.md) for the general check, of which this
+is the singleton case. A pointer dereference in a borrow cannot move
 from either root. Check the [retained drops](13-wholes.md) separately.
 
 **The public issue and the loan that activates can be different.**
@@ -119,18 +126,29 @@ requires its supplier's region for this entire demand. Thus the
 waiting operand keeps **both** issues when there are two. A private
 reservation can never delay the restriction on x.
 
-For the converse, apply the [shared argument lemma](11-calls.md)
-to the outer lifetime of `&mut T`. Invariance of T adds no lifetime
-obligation since T is ground. The bound input is fresh per argument
-at this terminator. No result, environmental bound or other input
-mentions that instance. The final edge to the input is checked
-at the call, with a distinct leaf for each operand. Neither the
-argument nor its private base has a later use. Storage of the
-parameter or owner cannot end within this borrow. No primary
-write kills a live loan in this fragment. The first transition
-after the terminator therefore removes these issues. The original
-shared rule continues to apply to a saved **copy** whose supplier
-can still have another use.
+For the converse, distinguish the saved operand from the formal
+lifetime it supplies. Each saved operand has its own leaf and one
+edge to its formal at the call. In a program signature with a mutable
+input, each reference input has a fresh formal of its own. Apply the
+[shared argument lemma](11-calls.md) to the outer lifetime of
+`&mut T`. Invariance of T adds no lifetime obligation since T is
+ground.
+
+For an entirely shared signature, [tied(r, r)](40/tied_inputs.rs)
+uses two reborrows of a mutable parameter. They have distinct leaves
+but feed **one** formal. Follow an issue from either leaf into the
+[checked call constraints](../src/steps/replay/loans/calls.rs).
+Bounds and equalities can propagate it among private variables of
+the application. No edge returns from a formal to an operand. There
+is no reference result, and the loan check excludes any local issue
+reaching a universal, including static. Thus no later consumer can
+require this issue through the formal.
+
+In either case the saved operand and its private base have no later
+use. Storage of the parameter or owner cannot end within this borrow.
+No primary write kills a live loan here. The first transition after
+the terminator therefore removes these issues. For a saved **copy**,
+its supplier can still have another use.
 
 [Replay](../src/steps/replay/loans.rs) keeps the entire sequence of
 issuing indices per carrier. Propagate issuing indices through the

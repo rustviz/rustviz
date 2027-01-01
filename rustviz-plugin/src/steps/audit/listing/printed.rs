@@ -61,66 +61,68 @@ pub(super) fn inspect(
     let Some(Ok(proof)) = &record.proof else {
         return Ok(());
     };
-    let h = &proof
-        .single()
-        .context("format check needs a straight history")?
-        .observed;
-    let mut claims = BTreeMap::new();
-    for event in &h.events {
-        if let Action::Call {
-            path,
-            format: Some(format),
-            args,
-            ..
-        } = &event.action
-        {
-            ensure!(
-                claims.insert(path.start, (*path, format, args)).is_none(),
-                "duplicate print"
-            );
-        }
-    }
-    let mut packages = Packages {
-        tcx,
-        types: tcx.typeck(record.def),
-        constructors: vec![],
-        addresses: HashMap::new(),
-    };
-    packages.visit_body(tcx.hir_body_owned_by(record.def));
-    for (span, method) in packages.constructors {
-        let at = locate(span.source_callsite()).context("source of format package")?;
-        let (path, format, args) = claims.remove(&at.start).context("missing print")?;
-        let fields = packages.addresses.remove(&span.ctxt()).unwrap_or_default();
-        ensure!(fields.len() == args.len(), "missing printed argument");
-        let expected = if !fields.is_empty() {
-            sym::new
-        } else if format.inlined.is_empty() {
-            sym::from_str
-        } else {
-            sym::from_str_nonconst
-        };
-        ensure!(method == expected, "wrong format constructor");
-        let mut explicit = vec![];
-        for (field, input) in fields.iter().zip(args) {
-            let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, expr) = field.kind else {
-                bail!("missing printed address")
-            };
-            let source =
-                locate(expr.span.source_callsite()).context("missing printed expression")?;
-            supplier(h, input, source)?;
-            if !format
-                .template
-                .is_some_and(|t| t.start <= source.start && source.end <= t.end)
+    for path in proof.iter() {
+        let h = &path.value.observed;
+        let mut claims = BTreeMap::new();
+        for event in &h.events {
+            if let Action::Call {
+                path,
+                format: Some(format),
+                args,
+                ..
+            } = &event.action
             {
-                explicit.push(source);
+                ensure!(
+                    claims.insert(path.start, (*path, format, args)).is_none(),
+                    "duplicate print"
+                );
             }
         }
-        coverage(file, at, path, format, &explicit)?;
+        let mut packages = Packages {
+            tcx,
+            types: tcx.typeck(record.def),
+            constructors: vec![],
+            addresses: HashMap::new(),
+        };
+        packages.visit_body(tcx.hir_body_owned_by(record.def));
+        for (span, method) in packages.constructors {
+            let at = locate(span.source_callsite()).context("source of format package")?;
+            let fields = packages.addresses.remove(&span.ctxt()).unwrap_or_default();
+            if !super::entered(h, at) {
+                continue;
+            }
+            let (path, format, args) = claims.remove(&at.start).context("missing print")?;
+            ensure!(fields.len() == args.len(), "missing printed argument");
+            let expected = if !fields.is_empty() {
+                sym::new
+            } else if format.inlined.is_empty() {
+                sym::from_str
+            } else {
+                sym::from_str_nonconst
+            };
+            ensure!(method == expected, "wrong format constructor");
+            let mut explicit = vec![];
+            for (field, input) in fields.iter().zip(args) {
+                let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, expr) = field.kind else {
+                    bail!("missing printed address")
+                };
+                let source =
+                    locate(expr.span.source_callsite()).context("missing printed expression")?;
+                supplier(h, input, source)?;
+                if !format
+                    .template
+                    .is_some_and(|t| t.start <= source.start && source.end <= t.end)
+                {
+                    explicit.push(source);
+                }
+            }
+            coverage(file, at, path, format, &explicit)?;
+        }
+        ensure!(
+            claims.is_empty() && packages.addresses.is_empty(),
+            "extra format claim or tuple"
+        );
     }
-    ensure!(
-        claims.is_empty() && packages.addresses.is_empty(),
-        "extra format claim or tuple"
-    );
     Ok(())
 }
 

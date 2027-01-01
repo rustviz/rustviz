@@ -148,9 +148,9 @@ fn main() {
     .map(|(name, src)| (name.to_owned(), src.to_owned(), ()));
     common::run("borrow", &cases, "RV_JOBS", |case, _, page, report| {
         assert_eq!(report.author, 0);
-        use rustviz_lib::Notice::{Impl, Outside};
+        use rustviz_lib::Notice::Outside;
         let (drawn, notice): (&[&str], _) = match case {
-            "method" => (&["print_area", "main"], Some(Impl)),
+            "method" => (&["print_area", "main"], Some(Outside)),
             "parameter" | "field_reference" => (&["main"], Some(Outside)),
             "shared" | "two_shared" | "print_scalars" | "mutable" => (&["main"], None),
             "structure" | "fields" | "dimensions" => (&[], Some(Outside)),
@@ -173,7 +173,9 @@ fn main() {
         if case == "method" {
             let functions = page.inventory();
             assert_eq!(functions[0].name, "Rectangle::area");
-            assert_eq!(functions[0].notice, Some(rustviz_lib::Notice::Impl));
+            // The method body stops at the arithmetic on fields.
+            // Its caller can still use the shared receiver in println!.
+            assert_eq!(functions[0].notice, Some(rustviz_lib::Notice::Outside));
             assert_eq!(functions[1].name, "print_area");
             assert!(functions[1].drawn);
             assert!(panel.contains("rect is copied into area."));

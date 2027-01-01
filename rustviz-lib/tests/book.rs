@@ -42,6 +42,19 @@ fn book_corpus() {
                 .timeline_panel_string()
                 .contains("some_string moves to the caller."));
         }
+        match id {
+            "c8_02_vec_index_ref" | "c8_07_vec_index_copy" | "m_13_return_ref_from_vec" => {
+                assert_eq!(report.drawn, report.bodies, "{id}");
+                assert!(page.notes().is_empty());
+            }
+            "c13_07_into_iter_filter" | "c9_04_question_option" => {
+                assert!(
+                    page.inventory().iter().any(|f| f.name == "main" && f.drawn),
+                    "{id}"
+                );
+            }
+            _ => {}
+        }
         let expected = match id {
             "c5_07_method_self_consume" => Some((
                 "p moves into into_name.",

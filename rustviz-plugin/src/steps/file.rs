@@ -231,6 +231,20 @@ impl File {
         self.site(span).ok_or((Reason::MissingSource, span))
     }
 
+    // Compare a proposed link to the raw operand coordinates in
+    // the selected source file. Do not pass either through written.
+    pub(super) fn exact(&self, link: Site, operand: Span) -> bool {
+        !operand.is_dummy()
+            && link.start < link.end
+            && self.text.get(link.start..link.end).is_some()
+            && (self.original.start_pos.0 as usize).checked_add(link.start)
+                == Some(operand.lo().0 as usize)
+            && (self.original.start_pos.0 as usize).checked_add(link.end)
+                == Some(operand.hi().0 as usize)
+            && self.line(link.start) == link.first
+            && self.line(link.end - 1) == link.last
+    }
+
     pub fn statements(&self, span: Span) -> Check<Statements<'_>> {
         let block = self.written(span)?;
         Ok(Statements {
@@ -300,6 +314,36 @@ impl File {
             range = Some(range.map_or(here, |s| s.to(here)));
         }
         exact(range.ok_or(missing)?)
+    }
+
+    // For an implicit receiver the debug span includes the ampersand
+    // and any written lifetime. A comment can also contain "self".
+    pub fn binding(&self, span: Span, name: rustc_span::Symbol) -> Check<Site> {
+        if name != rustc_span::kw::SelfLower {
+            return self.token(span, false);
+        }
+        let range = self.written(span)?;
+        self.keyword(range.start, range.end, "self")
+            .ok_or((Reason::MissingSource, span))
+    }
+
+    // Parentheses belong to an expression span. Locate the keyword
+    // itself in the small interval left by its two neighbours.
+    pub fn keyword(&self, mut start: usize, end: usize, name: &str) -> Option<Site> {
+        for t in tokenize(self.text.get(start..end)?, FrontmatterAllowed::No) {
+            let next = start + t.len as usize;
+            if t.kind == K::Ident && &self.text[start..next] == name {
+                let line = self.line(start);
+                return Some(Site {
+                    start,
+                    end: next,
+                    first: line,
+                    last: line,
+                });
+            }
+            start = next;
+        }
+        None
     }
 
     pub fn snippet(&self, s: Site) -> &str {
@@ -396,4 +440,44 @@ fn replay_refuses_a_tail_that_absorbed_trailing_trivia() {
             ));
         }
     });
+}
+
+#[test]
+fn each_statement_must_end_at_its_own_last_token() {
+    use written::{Action, Form};
+    for (source, name) in [("21/braces", "ready"), ("21/positions", "after")] {
+        compiler_test::with_compiler(source, move |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let mut f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let Action::Evaluate(e) = &mut f.body.statements[0].action else {
+                panic!()
+            };
+            let Form::Choose { arms, .. } = &mut e.form else {
+                panic!()
+            };
+            let Form::Block(inner) = &mut arms[0].body.as_mut().unwrap().form else {
+                panic!()
+            };
+            // Count the space all the way to the right brace as part
+            // of the statement. Only the first version loses a break.
+            let s = &mut inner.statements[0];
+            assert!(s.site.end < inner.block.end - 1);
+            assert_eq!(s.complete.last < inner.block.last, name == "ready");
+            s.site.end = inner.block.end - 1;
+            s.site.last = inner.block.last;
+            s.complete = s.site;
+            let history = values::evaluate(&f).unwrap();
+            assert!(matches!(
+                replay::check(tcx, &file, def, &f, &history, &program),
+                Err(replay::Error::Different {
+                    section: "closes",
+                    ..
+                })
+            ));
+        });
+    }
 }

@@ -9,14 +9,14 @@ use history::{Action::*, Barrier};
 struct Stretch {
     start: Id,
     producer: Id,
-    last: Id,
+    last: family::When,
     by: Holder,
 }
 
 #[derive(Default)]
 pub(super) struct Products {
     pub enclosed: BTreeMap<Id, history::Held>,
-    pub dates: BTreeMap<Id, Id>,
+    pub dates: BTreeMap<Id, family::When>,
     pub blocked: BTreeMap<Id, Barrier>,
 }
 
@@ -24,9 +24,10 @@ impl Basis<'_> {
     pub(super) fn intervals(
         &self,
         s: &Sources,
+        reaching: &family::Later,
         mut positions: BTreeMap<Id, history::Held>,
         hits: &conflicts::Hits,
-        ends: &mut BTreeMap<Id, (Id, Holder)>,
+        ends: &mut BTreeMap<Id, (family::When, Holder)>,
         keepers: &mut Vec<Need>,
         arguments: &mut Held,
         closes: &[Close],
@@ -34,6 +35,10 @@ impl Basis<'_> {
         if positions.is_empty() {
             return Ok(Products::default());
         }
+        let extent = |id: &Id, held: &history::Held| {
+            let actual = family::operation(held.last);
+            reaching.get(id).map_or(actual, |edge| edge.at.max(actual))
+        };
         let mut result = Products::default();
         let mut stretches = BTreeMap::<Id, Vec<Stretch>>::new();
         for (&id, held) in &positions {
@@ -44,11 +49,12 @@ impl Basis<'_> {
             let start = self.completion(first).unwrap_or(first);
             for &issue in &held.issues {
                 ensure!(s.loans.contains_key(&issue), "foreign lifetime source");
-                if issue <= held.last {
+                let last = extent(&id, held);
+                if family::operation(issue) <= last {
                     stretches.entry(issue).or_default().push(Stretch {
                         start: start.max(issue),
                         producer: id,
-                        last: held.last,
+                        last,
                         by: held.by,
                     });
                 }
@@ -72,7 +78,9 @@ impl Basis<'_> {
             let mut found = false;
             while let Some(right) = later.next() {
                 let mut left = right;
-                while let Some(previous) = later.next_if(|p| p.last >= left.start) {
+                while let Some(previous) =
+                    later.next_if(|p| p.last >= family::operation(left.start))
+                {
                     if previous.start < left.start {
                         left = previous
                     }
@@ -84,7 +92,7 @@ impl Basis<'_> {
                     ends.insert(issue, (right.last, right.by));
                 } else if hits
                     .get(&issue)
-                    .is_some_and(|&((at, _), _)| left.start < at && at <= right.last)
+                    .is_some_and(|&(at, _)| family::operation(left.start) < at && at <= right.last)
                 {
                     ensure!(
                         barriers.insert(issue, left.producer).is_none(),
@@ -127,7 +135,7 @@ impl Basis<'_> {
                         if let Some(k) = bridge {
                             when = (k, usize::MAX);
                         }
-                        if first <= date
+                        if family::operation(first) <= date
                             && when < stops[&receipt]
                             && lost.is_none_or(|(t, _)| when < t)
                         {
@@ -142,15 +150,16 @@ impl Basis<'_> {
                         }
                     }
                 }
-                if first >= date || held.last <= issue {
+                let until = extent(&first, held);
+                if family::operation(first) >= date || until <= family::operation(issue) {
                     continue;
                 }
-                ensure!(held.last <= date, "holder split by a hole");
+                ensure!(until <= date, "holder split by a hole");
                 let by = held.by;
                 keepers.push(Need {
                     demand: Demand { issue, by },
                     from: first.max(issue),
-                    until: held.last,
+                    until,
                 });
                 if let Holder::Argument { operand, call } = by {
                     let token = match self.events[operand].action {
@@ -168,7 +177,15 @@ impl Basis<'_> {
                         .push((operand, token));
                 }
             }
-            if let Some((_, barrier)) = lost {
+            if let Some((when, barrier)) = lost {
+                if s.references
+                    .get(&first)
+                    .and_then(|r| r.obstacle())
+                    .and_then(|k| hits.get(&k))
+                    .is_some_and(|&(direct, _)| direct <= when)
+                {
+                    continue;
+                }
                 result.blocked.insert(first, barrier);
             }
         }

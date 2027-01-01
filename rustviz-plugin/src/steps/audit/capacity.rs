@@ -27,18 +27,20 @@ fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
             continue;
         }
         if let (Decision::Inside, Some(Ok(proof))) = (r.decision, &r.proof) {
-            let Some(walk) = proof.single() else {
-                // members() requires the one straight-line witness.
-                continue;
-            };
-            let h = &walk.observed;
-            let cost = h
-                .gaps
-                .iter()
-                .flat_map(|g| &g.slots)
-                .fold(h.events.len(), |n, answer| {
-                    n.saturating_add(1).saturating_add(answer.demands.len())
-                });
+            // Charge every occurrence before the fold. Even a
+            // constant test with no variables still owes two legs.
+            let cost = proof.iter().fold(0usize, |spent, walk| {
+                let h = &walk.value.observed;
+                let start = spent
+                    .saturating_add(h.events.len())
+                    .saturating_add(h.turns.len());
+                h.gaps
+                    .iter()
+                    .flat_map(|g| &g.slots)
+                    .fold(start, |n, answer| {
+                        n.saturating_add(1).saturating_add(answer.demands.len())
+                    })
+            });
             work.push((cost, r.owner));
         }
     }
@@ -82,13 +84,23 @@ fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) 
         let Some(Ok(h)) = &r.values else {
             bail!("work without a history")
         };
-        let h = h.single().context("page charge needs a straight history")?;
-        let mut price = h.events.len();
-        for g in &h.gaps {
-            ensure!(g.active.len() == g.slots.len(), "missing gap answer");
-            price = price.saturating_add(g.active.len());
-            for a in &g.slots {
-                price = price.saturating_add(a.demands.len());
+        ensure!(
+            r.written.as_ref().is_ok_and(|f| f.ways == h.len()),
+            "missing page visits"
+        );
+        let mut price = 0usize;
+        for visit in h.iter() {
+            let path = &visit.value;
+            ensure!(visit.via.len() == path.turns.len(), "missing turn");
+            price = price
+                .saturating_add(visit.via.len())
+                .saturating_add(path.events.len());
+            for g in &path.gaps {
+                ensure!(g.active.len() == g.slots.len(), "missing gap answer");
+                price = price.saturating_add(g.active.len());
+                for a in &g.slots {
+                    price = price.saturating_add(a.demands.len());
+                }
             }
         }
         let rank = (price, r.owner);
@@ -181,7 +193,7 @@ pub(in crate::steps) fn deliver(
     verify_work(file, records, &limits, budget)?;
     let attempt = |limits: &Limits| {
         let page = page::offer(file, records, limits);
-        inspect(file, records, page, limits)
+        inspect(tcx, file, records, page, limits)
     };
     let full = attempt(&limits)?;
     let Some(limit) = byte_limit.filter(|&v| full.bytes() > v) else {

@@ -52,7 +52,11 @@ impl Contract {
             bail!("no explicit load")
         };
         let store = matches!(h.events[write].action, Action::Store { .. });
-        let release = h.shared.ends.iter().any(|end| end.after == read);
+        let release = h
+            .shared
+            .ends
+            .iter()
+            .any(|end| completion(h, end) == (read, usize::MAX));
         let separate = release
             || source.slot == target.slot
             || (!store && target.slot == h.shared.contents[&read].root);

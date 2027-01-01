@@ -33,7 +33,9 @@ owners borrowed. Compare the lines of a and b in
 [add_a_book](steps/20/lists.rs) before and after `v.len()`.
 In [a repetition](steps/20-repetition.md), compare `vec![word; 3]`
 with `vec![word; 0]`. Both take word, even though the second
-list is empty.
+list is empty. In [first_number and show_list](steps/20/lists.rs)
+follow the loan through [the brackets or the choice](steps/20-joined.md).
+See also [the 19 Book examples with lists](steps/20-book.md).
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
 [borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
@@ -90,10 +92,33 @@ The standard `drop` gets an explanation. A call to the lesson's own
 `drop` can have a drawing. The same example compares `vec![]` with
 a list of elements.
 
+Follow [inherent functions such as P::new](steps/33-associated.md),
+[methods with a shared receiver](steps/39-methods.md),
+[functions returning shared references](steps/30-results.md) with
+[lifetime bounds](steps/31-bounds.md) and [static inputs](steps/35-constraints.md), plus
+[shared String slices](steps/32-slices.md), [slices through a saved
+reference](steps/38-views.md) and [conversions from
+`&String` to `&str`](steps/34-coercions.md).
+Explore the alternatives of an
+[if](steps/21-if.md) or [match](steps/22-match.md). See how a caller can
+[borrow the result of a choice](steps/36-joined.md). For an
+[unused reference](steps/37-unused.md), hover over the call's ƒ.
+Compare [the end of a borrow with the loss of a returned reference](steps/51-joined.md)
+when a call needs two inputs. Follow [a slice through trim and len](steps/52-trim.md)
+when no name is given to the slice. Compare
+[the two paths in longest](steps/53-choices.md) with its caller.
+Each path returns one address. A use of the result can keep
+both arguments borrowed. In [next_count](steps/56/next_count.rs),
+a [mutable result](steps/54-mutable.md) and a reborrow last
+through different lines. Compare [copying a number and keeping
+an element reference](steps/55-index.md).
+
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
-return. A body using field access, branches or other features beyond
-the lesson gets a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
+return. You can follow a [getter returning a field as a slice](steps/50-field-slices.md).
+Compare [two getters](steps/57-getters.md) that select the same field
+and keep different arguments borrowed. Other field access and features
+beyond the lesson get a notice. Its neighbors can still have timelines. Use `// rustviz: skip`
 to leave out a function's drawing. On a `let`, the directive asks
 to omit its variables when every other drawing can still be read.
 `// rustviz: hide` means the same thing. The code and its line
@@ -106,7 +131,9 @@ Start with [membership](steps/1-membership.md), then [follow each value](steps/2
 [comparison argument](steps/15-checks.md) lists what each reading
 establishes and what they share. See [which answers the page reader
 derives](steps/19-answers.md) for the checks on every place where a
-statement fits. [Source and arrival](steps/source-and-arrival.md)
+statement fits. For a returned reference the reader also checks
+[which arguments the result needs](steps/56-answers.md) and
+where the reference goes. [Source and arrival](steps/source-and-arrival.md)
 covers the commands, book and playground.
 
 ## Installing

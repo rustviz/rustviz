@@ -84,7 +84,23 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err(bad),
         };
-        if views.insert(index, view).is_some() {
+        let text = view == View::Text;
+        if text && self.string_slice(e) && matches!(e.kind, E::Path(..)) {
+            return self.expr(e, Use::Argument).map(Some);
+        }
+        let converted = |value: Expr| {
+            Some(if text {
+                Expr {
+                    site: value.site,
+                    ungrouped: value.ungrouped,
+                    ty: Kind::STR,
+                    form: Form::Slice(Box::new(value)),
+                }
+            } else {
+                value
+            })
+        };
+        if !text && views.insert(index, view).is_some() {
             return Err(bad);
         }
         let Kind::Value(t) = kind(tcx, self.file, self.types.hir_owner.def_id, owner, e.span)?
@@ -108,10 +124,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             return self
                 .argument_address(e, m, x, m.is_mut().then_some(mode), ty)
-                .map(Some);
+                .map(converted);
         }
         if self.produced(e) {
-            return self.lend_temporary(e, ty, mode, None).map(Some);
+            return self.lend_temporary(e, ty, mode, None).map(converted);
         }
         source(tcx, e.hir_id, e.span)?;
         let p = match e.kind {
@@ -122,6 +138,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             kind: mode,
             through: self.bindings[p.slot].ty.is_reference(),
         };
-        self.lent_as(e, p, access, None, ty).map(Some)
+        self.lent_as(e, p, access, None, ty).map(converted)
     }
 }

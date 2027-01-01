@@ -229,10 +229,20 @@ impl Basis<'_> {
                 }
                 Call {
                     args,
+                    requires,
                     parameters,
                     views,
                     ..
                 } => {
+                    for supplier in requires {
+                        if let Input::From(operand) = args[supplier.position] {
+                            ensure!(
+                                shapes[i].outer == 1 && shapes[operand].outer > 0,
+                                "non-pointer supplier"
+                            );
+                            graph.connect(Operand(i, 0), Operand(operand, 0), false);
+                        }
+                    }
                     if !parameters.is_empty() {
                         ensure!(parameters.len() == args.len() + 1, "formal count");
                         let output = &parameters[args.len()];

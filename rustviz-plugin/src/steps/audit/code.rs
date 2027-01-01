@@ -13,7 +13,8 @@ struct Row {
     last: Px,
     // Absolute byte position and UTF-16 column after a wide token.
     offsets: Vec<(usize, usize)>,
-    tracks: BTreeSet<Px>,
+    tracks: BTreeMap<Px, (Px, Px)>,
+    count: Px,
 }
 
 impl Row {
@@ -29,10 +30,28 @@ impl Row {
 
 pub(super) struct Grid {
     rows: Vec<Row>,
+    // Full visible tokens recovered from the code SVG and file.
+    controls: BTreeMap<usize, Site>,
+    // Token starts indexing the full, checked source panel.
+    words: BTreeMap<usize, usize>,
+    // Two measured dots on a column still awaiting its semicolon.
+    pub scope_pairs: BTreeSet<(Px, Px)>,
+    pub fixed_pitch: BTreeSet<usize>,
     pub call_colors: BTreeMap<usize, usize>,
 }
 
 impl Grid {
+    pub fn control(&self, file: &File, start: usize, end: usize, word: &str) -> Result<Site> {
+        ensure!(start < end, "missing {word} interval");
+        let mut tokens = self.controls.range(start..end);
+        let (_, &site) = tokens.next().context("missing control token")?;
+        ensure!(
+            site.end <= end && tokens.next().is_none() && fragment(file, site) == Some(word),
+            "expected one complete {word} token"
+        );
+        Ok(site)
+    }
+
     pub fn new(file: &File) -> Self {
         let rows = file
             .text
@@ -53,12 +72,29 @@ impl Grid {
                     first: 0,
                     last: 0,
                     offsets: vec![],
-                    tracks: BTreeSet::new(),
+                    tracks: BTreeMap::new(),
+                    count: 0,
                 }
             })
             .collect();
+        // Contracts can need a keyword before the list of names
+        // still requiring colour is known. Index complete lexical
+        // tokens first. The panel must reproduce each of them.
+        let mut controls = BTreeMap::new();
+        let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
+        for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
+            let end = at + t.len as usize;
+            if t.kind == K::Ident && matches!(&file.text[at..end], "if" | "match" | "else") {
+                controls.insert(at, file.range(at, end).expect("whole token"));
+            }
+            at = end;
+        }
         Self {
             rows,
+            controls,
+            words: BTreeMap::new(),
+            scope_pairs: BTreeSet::new(),
+            fixed_pitch: BTreeSet::new(),
             call_colors: BTreeMap::new(),
         }
     }
@@ -70,27 +106,59 @@ impl Grid {
         self.rows[row - 1].last
     }
 
+    pub fn words(&self, body: Site) -> impl Iterator<Item = usize> + '_ {
+        self.words.range(body.start..body.end).map(|(_, &row)| row)
+    }
+
     pub fn row(&self, y: Px) -> usize {
         self.rows.partition_point(|r| r.last < y) + 1
     }
 
-    pub fn use_track(&mut self, row: usize, y: Px) -> Result<()> {
+    pub fn use_track(&mut self, row: usize, y: Px, up: Px, down: Px) -> Result<()> {
         let r = &mut self.rows[row - 1];
         ensure!(
-            (r.first..=r.last).contains(&y) && (y - r.first) % 36 == 0,
+            (r.first..=r.last).contains(&y),
             "off track at {y} on row {row}"
         );
-        r.tracks.insert(y);
+        let (top, bottom) = r.tracks.entry(y).or_insert((y, y));
+        *top = (*top).min(y - up);
+        *bottom = (*bottom).max(y + down);
         Ok(())
     }
 
     pub fn complete(&self) -> Result<()> {
         for (i, r) in self.rows.iter().enumerate() {
             ensure!(
-                r.last - r.first == 36 * (r.tracks.len().max(1) as Px - 1),
+                r.count == r.tracks.len().max(1) as Px
+                    && r.tracks.keys().next().is_none_or(|&p| p == r.first)
+                    && r.tracks.keys().next_back().is_none_or(|&p| p == r.last),
                 "unused track on row {}",
                 i + 1
             );
+            let mut last = None;
+            for (&y, &(top, bottom)) in &r.tracks {
+                if let Some((at, end)) = last {
+                    let step: Px = y - at;
+                    // The rectangles are disjoint, and moving the lower
+                    // track two pixels up must violate a constraint.
+                    let floor = if self.fixed_pitch.contains(&(i + 1)) {
+                        36
+                    } else if self.scope_pairs.contains(&(at, y)) {
+                        12 + 16
+                    } else {
+                        22
+                    };
+                    ensure!(
+                        top > end
+                            && step >= floor
+                            && step % 2 == 0
+                            && (step == floor || top - 2 <= end),
+                        "unsafe or excess room on line {}",
+                        i + 1
+                    );
+                }
+                last = Some((y, bottom));
+            }
         }
         Ok(())
     }
@@ -127,7 +195,7 @@ fn read_line<'a>(
     digits: usize,
     spans: &mut Spans<'a>,
     raw: &str,
-) -> Result<(Px, Px)> {
+) -> Result<(Px, Px, Px)> {
     let mut tag = Tag::open(node, "text")?;
     tag.expect("class", "code")?;
     tag.expect("x", "12")?;
@@ -136,6 +204,11 @@ fn read_line<'a>(
     tag.expect("data-rv-line", n.to_string())?;
     let y = tag.coord("y")?;
     let tracks = tag.coord("data-rv-tracks")?;
+    let span = if tracks > 1 {
+        tag.coord("data-rv-spread")?
+    } else {
+        0
+    };
     tag.finish()?;
 
     let mut parts = node.children();
@@ -162,7 +235,7 @@ fn read_line<'a>(
         s.chars().eq(visible_text(raw)),
         "source changed on line {n}"
     );
-    Ok((y - 5, tracks))
+    Ok((y - 5, tracks, span))
 }
 
 // Resolve each individual identifier, including every component of
@@ -177,14 +250,13 @@ impl Links {
         let mut links = Self::default();
         for m in bodies {
             let mut add = |at: usize, subject: Subject| {
-                if matches!(subject, Subject::Slot(s) if m.contract.omitted.contains(&s)) {
+                if matches!(subject,Subject::Slot(s) if m.contracts[0].omitted.contains(&s)) {
                     return;
                 }
-                links
-                    .by_start
-                    .entry(at)
-                    .or_default()
-                    .push((m.owner, subject));
+                let list = links.by_start.entry(at).or_default();
+                if m.visits.len() == 1 || list.last() != Some(&(m.owner, subject)) {
+                    list.push((m.owner, subject));
+                }
             };
             for (i, b) in m.f.bindings.iter().enumerate() {
                 add(b.token.start, Subject::Slot(i));
@@ -192,90 +264,100 @@ impl Links {
             // Establish independently which operands are *inside*
             // the literal. Keep their exact underline ranges, but do
             // not expect an identifier span in a string token.
-            let mut captures = BTreeSet::new();
-            for e in m.h.events {
-                let history::Action::Call {
-                    format: Some(shape),
-                    args,
-                    ..
-                } = &e.action
-                else {
-                    continue;
-                };
-                for arg in args {
-                    let lit = shape.template.context("missing format string")?;
-                    let id = match *arg {
-                        history::Input::Computed(i) => {
-                            ensure!(
-                                matches!(&m.h.events[i].action,history::Action::Compute{site,result,..}
+            for (h, c) in m.visits.iter().zip(&m.contracts) {
+                let mut captures = BTreeSet::new();
+                for e in h.events {
+                    let history::Action::Call {
+                        format: Some(shape),
+                        args,
+                        ..
+                    } = &e.action
+                    else {
+                        continue;
+                    };
+                    for arg in args {
+                        let lit = shape.template.context("missing format string")?;
+                        let id = match *arg {
+                            history::Input::Computed(i) => {
+                                ensure!(
+                                    matches!(&h.events[i].action,history::Action::Compute{site,result,..}
                                 if site.start>=lit.end && scalar(result)),
-                                "invalid calculated field"
+                                    "invalid calculated field"
+                                );
+                                continue;
+                            }
+                            history::Input::From(id) => id,
+                            history::Input::Constant => bail!("missing formatting address"),
+                        };
+                        let source = match &h.events[id].action {
+                            history::Action::Lend { site, .. } if site.start >= lit.end => continue,
+                            history::Action::Borrow { source, .. } => source,
+                            history::Action::Call {
+                                path,
+                                format: None,
+                                result,
+                                ..
+                            } if path.start >= lit.end && scalar(result) => continue,
+                            _ => bail!("format operand"),
+                        };
+                        if source.token.start < lit.end {
+                            ensure!(
+                                source.token.start >= lit.start
+                                    && source.token.end <= lit.end
+                                    && captures.insert(id),
+                                "capture range"
                             );
-                            continue;
                         }
-                        history::Input::From(id) => id,
-                        history::Input::Constant => bail!("missing formatting address"),
-                    };
-                    let source = match &m.h.events[id].action {
-                        history::Action::Lend { site, .. } if site.start >= lit.end => continue,
-                        history::Action::Borrow { source, .. } => source,
-                        history::Action::Call {
-                            path,
-                            format: None,
-                            result,
-                            ..
-                        } if path.start >= lit.end && scalar(result) => continue,
-                        _ => bail!("format operand"),
-                    };
-                    if source.token.start < lit.end {
-                        ensure!(
-                            source.token.start >= lit.start
-                                && source.token.end <= lit.end
-                                && captures.insert(id),
-                            "capture range"
-                        );
                     }
                 }
-            }
-            for (id, e) in m.h.events.iter().enumerate() {
-                use history::Action::*;
-                match e.action {
-                    Write { target, .. } | Store { target, .. }
-                        if target.token != m.f.bindings[target.slot].token =>
-                    {
-                        add(target.token.start, Subject::Slot(target.slot))
-                    }
-                    Read {
-                        mode: history::Mode::Update,
-                        ..
-                    }
-                    | Load { implicit: true, .. } => {}
-                    Borrow { .. } if captures.contains(&id) => {}
-                    Read { source, .. } | Borrow { source, .. } | Load { source, .. } => {
-                        add(source.token.start, Subject::Slot(source.slot))
-                    }
-                    Call { path, .. } if m.contract.calls.contains_key(&id) => {
-                        grid.call_colors
-                            .entry(path.start)
-                            .or_insert(Subject::Call(id).color());
-                        let mut at = path.start;
-                        let mut count = 0;
-                        let raw = fragment(file, path).context("call token")?;
-                        let operator =
-                            matches!(raw, "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "+=");
-                        for token in tokenize(
-                            fragment(file, path).context("call name")?,
-                            FrontmatterAllowed::No,
-                        ) {
-                            if operator || matches!(token.kind, K::Ident | K::RawIdent) {
-                                add(at, Subject::Call(id));
-                                count += 1;
-                            }
-                            at += token.len as usize;
+                for (id, e) in h.events.iter().enumerate() {
+                    use history::Action::*;
+                    match e.action {
+                        Write { target, .. } | Store { target, .. }
+                            if target.token != m.f.bindings[target.slot].token =>
+                        {
+                            add(target.token.start, Subject::Slot(target.slot))
                         }
-                        ensure!(count > 0, "no callable identifier");
+                        Read {
+                            mode: history::Mode::Update,
+                            ..
+                        }
+                        | Load { implicit: true, .. } => {}
+                        Borrow { source, .. }
+                            if captures.contains(&id) || source.slot >= m.f.bindings.len() => {}
+                        Read { source, .. }
+                        | Borrow { source, .. }
+                        | Mention { source, .. }
+                        | Load { source, .. } => {
+                            add(source.token.start, Subject::Slot(source.slot))
+                        }
+                        Call { path, .. } if c.calls.contains_key(&id) => {
+                            let id = if m.visits.len() == 1 { id } else { path.start };
+                            grid.call_colors
+                                .entry(path.start)
+                                .or_insert(Subject::Call(id).color());
+                            let raw = fragment(file, path).context("call name")?;
+                            if raw.starts_with('[') {
+                                ensure!(raw.ends_with(']'), "unclosed subscript");
+                                add(path.start, Subject::Call(id));
+                                add(path.end - 1, Subject::Call(id));
+                                continue;
+                            }
+                            let mut at = path.start;
+                            let mut count = 0;
+                            let operator =
+                                matches!(raw, "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "+=");
+                            for token in tokenize(raw, FrontmatterAllowed::No) {
+                                if operator || matches!(token.kind, K::Ident | K::RawIdent) {
+                                    add(at, Subject::Call(id));
+                                    count += 1;
+                                }
+                                at += token.len as usize;
+                            }
+                            ensure!(count > 0, "no callable identifier");
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
         }
@@ -302,6 +384,13 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
             {
                 "fn"
             }
+            K::OpenBracket | K::CloseBracket if subjects.is_some() => {
+                ensure!(
+                    matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)),
+                    "bracket without call"
+                );
+                "fn"
+            }
             K::Ident | K::RawIdent if subjects.is_some() => {
                 if matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)) {
                     "fn"
@@ -318,6 +407,15 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
             subjects.is_none() || matches!(class, "var" | "fn"),
             "link on a non-name"
         );
+        if matches!(token.kind, K::Ident | K::RawIdent | K::Literal { .. }) && raw != "else" {
+            grid.words.insert(offset, row + 1);
+        }
+        if let Some(s) = grid.controls.get(&offset) {
+            ensure!(
+                class == "kw" && s.end == end && s.first == row + 1,
+                "wrong control token"
+            );
+        }
         for (part, piece) in raw.split('\n').enumerate() {
             if part > 0 {
                 row += 1;
@@ -384,9 +482,16 @@ pub(super) fn inspect(
     let mut elements = group.children();
     let headers: BTreeSet<_> = bodies
         .iter()
-        .filter(|m| m.contract.omitted.len() < m.contract.columns.len())
+        .filter(|m| m.contracts[0].omitted.len() < m.contracts[0].columns.len())
         .map(|m| m.top)
         .collect();
+    let ends: BTreeSet<_> = bodies
+        .iter()
+        .flat_map(|m| &m.visits)
+        .flat_map(|h| &h.turns)
+        .flat_map(|t| [t.fork.test.last, t.fork.join])
+        .collect();
+    grid.fixed_pitch.extend(&ends);
     let mut spans = Spans::new();
     let digits = file.lines.len().to_string().len();
     let mut expected_width = 160;
@@ -395,13 +500,16 @@ pub(super) fn inspect(
         let start = row.start;
         let raw = &file.text[start..row.end];
         let line = elements.next().context("missing code line")?;
-        let (center, tracks) = read_line(line, i + 1, digits, &mut spans, raw)?;
+        let (center, tracks, spread) = read_line(line, i + 1, digits, &mut spans, raw)?;
         // Every advertised track must be occupied (see complete).
         ensure!(
-            (1..=height / 36 + 1).contains(&tracks),
-            "invalid track count"
+            (1..=height / 22 + 1).contains(&tracks)
+                && spread % 2 == 0
+                && (22 * (tracks - 1)..=36 * (tracks - 1)).contains(&spread),
+            "invalid track count or extent"
         );
-        let half = (tracks - 1) * 18;
+        row.count = tracks;
+        let half = spread / 2;
         row.first = center - half;
         row.last = center + half;
         let header = if headers.contains(&(i + 1)) { 36 } else { 0 };
@@ -413,9 +521,14 @@ pub(super) fn inspect(
                 "ambiguous source row"
             );
             let room = row.first - above.last;
-            ensure!(room >= 36 + header, "overlapping rows");
+            let pitch = if ends.contains(&i) || ends.contains(&(i + 1)) {
+                54
+            } else {
+                36
+            };
+            ensure!(room >= pitch + header, "overlapping rows");
             ensure!(
-                room == 36 + header
+                room == pitch + header
                     || mid + center == 2 * above.last + 18
                     || mid + center == 2 * row.first - 18,
                 "unused space between rows"

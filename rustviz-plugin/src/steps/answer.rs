@@ -58,6 +58,15 @@ pub enum Loss {
     Update(Id),
 }
 
+/// The last requirement can be a use on this visit or a
+/// continuation that ceases to be possible at dispatch.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(untagged)]
+pub enum Requirement {
+    Use(Id),
+    Entrance { turn: usize },
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Holder {
     Named {
@@ -73,12 +82,16 @@ pub enum Holder {
         operand: Id,
         build: Id,
     },
+    /// A subscript result used only by the following scalar copy.
+    Element {
+        call: Id,
+    },
     /// Death of the base can end the *restriction* on it before
     /// a derived reference's last use. No receipt is read here.
     Storage {
         slot: Slot,
         /// Later demand through a surviving descendant or saved operand.
-        last: Id,
+        last: Requirement,
     },
 }
 
@@ -88,12 +101,21 @@ pub struct Demand {
     pub by: Holder,
 }
 
+/// A caller can impose a lifetime we cannot meet with a fresh
+/// local. Omitting an invitation then makes no negative claim.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+enum Assignment {
+    Offered,
+    Refused,
+    Silent,
+}
+
 /// Evidence carried by the words at a line. There is no constructor
 /// from a declaration or a flag, and no default. The page reader
 /// also checks the evidence against the answer *at this line*.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Permissions {
-    offer: bool,
+    assignment: Assignment,
     read: bool,
     through: Option<Through>,
 }
@@ -101,9 +123,13 @@ pub struct Permissions {
 impl Answer {
     pub fn permissions(&self, slot: Slot, parameters: usize) -> Permissions {
         Permissions {
-            // A fresh short-lived borrow generally won't meet the
-            // incoming lifetime. Don't invite this particular edit.
-            offer: self.assign && !(slot < parameters && self.through.is_some()),
+            assignment: if !self.assign {
+                Assignment::Refused
+            } else if slot < parameters && self.through.is_some() {
+                Assignment::Silent
+            } else {
+                Assignment::Offered
+            },
             read: self.read,
             through: self.through,
         }
@@ -112,7 +138,10 @@ impl Answer {
 
 impl Permissions {
     pub fn offers_assignment(self) -> bool {
-        self.offer
+        self.assignment == Assignment::Offered
+    }
+    pub fn refuses_assignment(self) -> bool {
+        self.assignment == Assignment::Refused
     }
     pub fn read(self) -> bool {
         self.read

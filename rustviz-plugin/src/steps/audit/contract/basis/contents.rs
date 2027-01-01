@@ -14,18 +14,23 @@ pub(super) struct Objects {
 }
 
 impl Sources {
-    // A root issue can itself be through an incoming pointer.
-    // Follow any moves of that pointer back to the parameter.
-    fn address(&self, receipt: Id) -> Result<Slot> {
-        let origin = self
+    // The lifetime relation identifies obligations, never the
+    // actual place behind a returned pointer. Give the result its
+    // own contents starting at the first installation, and follow
+    // that identity across copies, moves and later reborrows.
+    fn address(&self, receipt: Id, places: &BTreeMap<Id, Slot>) -> Result<Slot> {
+        let r = self
             .references
             .get(&receipt)
-            .context("untraceable pointer")?
-            .origin;
-        match origin {
+            .context("untraceable pointer")?;
+        match r.origin {
             Origin::Parameter(slot) => Ok(slot),
             Origin::Literal => bail!("no object for a literal"),
+            Origin::Result(call) => places.get(&call).copied().context("no result place"),
             Origin::Issue(head) => {
+                if let Some(call) = self.returned_by.get(&head) {
+                    return places.get(call).copied().context("no reborrowed place");
+                }
                 let root = &self.loans[&self.paths[&head][0]];
                 match self.references.get(&root.receipt).map(|r| r.origin) {
                     None => Ok(root.owner),
@@ -53,9 +58,13 @@ impl Basis<'_> {
         // The object named beside a reference and the one reached
         // through it in a later operation must be the same.
         let mut targets = BTreeMap::new();
+        let mut places = BTreeMap::new();
         for (&receipt, r) in &sources.references {
+            if let Origin::Result(call) = r.origin {
+                places.entry(call).or_insert(r.slot);
+            }
             if r.origin != Origin::Literal {
-                targets.insert(receipt, sources.address(receipt)?);
+                targets.insert(receipt, sources.address(receipt, &places)?);
             }
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
@@ -75,11 +84,18 @@ impl Basis<'_> {
             let mut need = None;
             match &e.action {
                 Enter { slot } => latest[*slot] = Some(id),
-                Write { target, input } if !reference(&f.bindings[target.slot].ty) => {
-                    deliver(input, &f.bindings[target.slot].ty)?;
+                Write { target, input } => {
+                    // Receipt of a returned address is checked with its
+                    // selected obligations. The copied referent of Index
+                    // is checked at its separate read (chains::coverage).
+                    if !reference(&f.bindings[target.slot].ty)
+                        && !matches!(input,Input::From(k) if sources.results.contains_key(k))
+                    {
+                        deliver(input, &f.bindings[target.slot].ty)?;
+                    }
                     latest[target.slot] = Some(id);
                 }
-                Return { input } => deliver(input, &f.result)?,
+                Return { input } if !reference(&f.result) => deliver(input, &f.result)?,
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
                 Load {
                     source, receipt, ..
@@ -104,8 +120,7 @@ impl Basis<'_> {
                         _ => bail!("access without permission"),
                     };
                     let label = if reference(&owner.ty) {
-                        // A path can reach a pointer slot as its
-                        // root only at an external input above.
+                        // Incoming and returned places have no known local owner.
                         None
                     } else {
                         ensure!(ty == owner.ty, "different referent types");
@@ -161,7 +176,7 @@ impl Basis<'_> {
                     if !matches!(
                         e.action,
                         Read {
-                            mode: Mode::Copy | Mode::Update,
+                            mode: Mode::Copy | Mode::Update | Mode::Discriminant,
                             ..
                         }
                     ) {

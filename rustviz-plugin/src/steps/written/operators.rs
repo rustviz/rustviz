@@ -55,6 +55,9 @@ impl<'tcx> Reader<'_, 'tcx> {
         let path = self.file.written(span)?;
         self.charge(path);
         Ok(Form::Call {
+            selected: vec![],
+            slice_of: None,
+            range: None,
             path,
             definition: tcx.def_path_str(id),
             parameters: self.parameters(id, params, e.span)?,

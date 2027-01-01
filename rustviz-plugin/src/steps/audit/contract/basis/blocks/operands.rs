@@ -3,31 +3,117 @@
 use super::*;
 use history::{Action::*, Element};
 
-// The implicit read of an update is part of its operator. No source
-// expression, including a second use of that name, can claim it.
-pub(super) fn produces(action: &Action) -> bool {
-    matches!(
-        action,
-        Read {
-            mode: Mode::Copy | Mode::Share | Mode::Move,
-            ..
-        } | Load {
-            implicit: false,
-            ..
-        } | Borrow { .. }
-            | Lend { .. }
-            | EndTemporary { .. }
-            | Build { .. }
-            | Compute { .. }
-            | Call { .. }
-    )
-}
-
 impl Scan<'_> {
-    fn next(&mut self) -> Result<Id> {
-        self.producers.pop_front().context("missing operand")
+    pub(super) fn input(&mut self, expression: &Expr) -> Result<Input> {
+        Ok(match self.expression(expression)? {
+            Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
+                Input::Computed(i)
+            }
+            Some(i) => Input::From(i),
+            None => Input::Constant,
+        })
     }
-    fn owner(&mut self, x: &Expr, access: history::Access, at: Site) -> Result<Input> {
+    pub(super) fn temporary_input(&mut self, arg: &Expr) -> Result<Id> {
+        let Form::Lend {
+            value,
+            access,
+            forward,
+        } = &arg.form
+        else {
+            bail!("not a temporary input")
+        };
+        let Kind::Value(v) = &value.ty else {
+            bail!("pointer as temporary")
+        };
+        let given = forward.map(|f| f.kind).unwrap_or(access.kind);
+        ensure!(
+            forward.is_none() || access.kind == BorrowKind::Mutable,
+            "private loan without a mutable base"
+        );
+        ensure!(
+            matches!((&arg.ty, given),
+                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved | BorrowKind::Mutable) if t==v),
+            "wrong temporary argument"
+        );
+        let input = self.owner(value, *access, arg.site)?;
+        if let Some(step) = forward {
+            let Input::From(k) = input else {
+                bail!("untraceable temporary")
+            };
+            self.adjust(Some(k), *step, k + 1)?;
+        }
+
+        let Input::From(k) = input else {
+            bail!("missing temporary")
+        };
+        Ok(k)
+    }
+    pub(super) fn view(
+        &mut self,
+        arg: &Expr,
+        view: Option<&history::View>,
+        input: &Input,
+    ) -> Result<()> {
+        use history::View;
+        if let Some(View::PromotedText { site, .. }) = view {
+            ensure!(
+                arg.ty == Kind::STR
+                    && matches!(arg.form, Form::Literal(s) if site.start<=s.start && s.end<=site.end)
+                    && *input == Input::Constant,
+                "wrong promoted text"
+            );
+        } else if let Some(view) = view {
+            let Input::From(id) = *input else {
+                bail!("constant view")
+            };
+            match view {
+                View::PromotedText { .. } => bail!("promotion delivered by name"),
+                View::SavedPointer => {
+                    ensure!(
+                        arg.ty.is_reference()
+                            && matches!(
+                                self.basis.events[id].action,
+                                Borrow { .. }
+                                    | Lend { .. }
+                                    | Read {
+                                        mode: Mode::Share | Mode::Copy,
+                                        ..
+                                    }
+                            ),
+                        "missing inner pointer"
+                    );
+                }
+                View::Pointer => {
+                    ensure!(
+                        matches!(self.basis.events[id].action, Borrow {source, access, .. }
+                                    if access.direct_shared() && arg.ty.is_reference() && arg.ty==self.basis.f.bindings[source.slot].ty),
+                        "wrong pointer at argument"
+                    );
+                }
+                View::MutableSlice => {
+                    ensure!(
+                        matches!(self.basis.events[id].action, Borrow { access, .. } | Lend { access, .. }
+                                    if access.kind == BorrowKind::Mutable),
+                        "missing mutable access before conversion"
+                    );
+                    self.adjust(
+                        Some(id),
+                        Forwarding {
+                            kind: BorrowKind::Reserved,
+                            storage: None,
+                        },
+                        id + 1,
+                    )?;
+                }
+                View::Slice | View::Text => {
+                    ensure!(matches!(arg.ty, Kind::Shared(_)), "missing shared view");
+                }
+            }
+        }
+
+        Ok(())
+    }
+    pub(super) fn owner(&mut self, x: &Expr, access: history::Access, at: Site) -> Result<Input> {
         ensure!(
             whole(&x.ty)
                 && matches!(
@@ -38,10 +124,10 @@ impl Scan<'_> {
                 && !access.through,
             "wrong temporary supplier"
         );
-        let Input::From(k) = self.expression(x)? else {
+        let Input::From(k) = self.input(x)? else {
             bail!("missing temporary")
         };
-        let loan = self.next()?;
+        let loan = self.need(At::Lend(k))?;
         let event = &self.basis.events[loan];
         ensure!(
             loan == k + 1
@@ -68,7 +154,8 @@ impl Scan<'_> {
             }
         });
         for (k, glue, _) in owners.into_iter().rev() {
-            let id = self.next()?;
+            let id = self.endings.pop_front().context("missing temporary end")?;
+            ensure!(id >= self.front, "temporary ended before consumer");
             let event = &self.basis.events[id];
             ensure!(
                 after.is_none_or(|j| j == id)
@@ -83,57 +170,19 @@ impl Scan<'_> {
         Ok(after)
     }
 
-    // Only a single name, address or further block can supply a
-    // mutable pointer. Locate its private reborrows here. The one
-    // on the address is immediate, each enclosing one follows its
-    // own close (including any destruction there).
-    pub(super) fn expression(&mut self, e: &Expr) -> Result<Input> {
+    pub(super) fn product_or_calculation(&mut self, e: &Expr) -> Result<Id> {
         match &e.form {
-            Form::Block(b) => return self.scope(b, false),
-            Form::Lend { .. } => bail!("loan outside a call"),
-            Form::Borrow {
-                source,
-                access,
-                forward,
-            } => {
-                let id = self.address(*source, *access, source.token.first)?;
-                if let Some(step) = forward {
-                    self.adjust(id, *step, id + 1)?;
-                }
-                return Ok(Input::From(id));
-            }
-            Form::Read(p) | Form::Share(p) => {
-                let id = self.next()?;
-                let expected = if matches!(e.form, Form::Share(_)) {
-                    Mode::Share
-                } else if takes(&e.ty) {
-                    Mode::Move
-                } else {
-                    Mode::Copy
-                };
-                ensure!(
-                    matches!(&self.basis.events[id].action, Read{source,mode,..}
-                    if source==p && *mode==expected)
-                        && self.basis.f.bindings[p.slot].ty == e.ty,
-                    "wrong written read"
-                );
-                return Ok(Input::From(id));
-            }
-            Form::Load(p) => {
-                let id = self.next()?;
-                ensure!(
-                    matches!(&self.basis.events[id].action, Load{source,result,implicit:false,..}
-                    if source==p && *result==e.ty),
-                    "wrong written dereference"
-                );
-                return Ok(Input::From(id));
-            }
             Form::Build { shape, fields } => {
                 let supply = fields
                     .iter()
-                    .map(|f| self.expression(&f.value))
+                    .map(|f| self.input(&f.value))
                     .collect::<Result<Vec<_>>>()?;
-                let id = self.next()?;
+                let id = self.need(At::Build(e.site))?;
+                for arg in &supply {
+                    if let Input::From(k) = arg {
+                        self.recipient(Some(*k), Some(id))?;
+                    }
+                }
                 let Build {
                     shape: which,
                     site,
@@ -165,14 +214,14 @@ impl Scan<'_> {
                         "wrong expression at construction position"
                     );
                 }
-                return Ok(Input::From(id));
+                Ok(id)
             }
             Form::Calculate { op, args } => {
                 let supply = args
                     .iter()
-                    .map(|x| self.expression(x))
+                    .map(|x| self.input(x))
                     .collect::<Result<Vec<_>>>()?;
-                let id = self.next()?;
+                let id = self.need(At::Compute(e.site))?;
                 let Compute {
                     operator,
                     site,
@@ -191,237 +240,121 @@ impl Scan<'_> {
                     *site == e.site && operator == op && *result == e.ty && *inputs == supply,
                     "wrong calculation input"
                 );
-                return Ok(Input::Computed(id));
+                Ok(id)
             }
-            Form::Update { value, op, .. } => {
-                let right = self.expression(value)?;
-                let id = self.next()?;
-                ensure!(
-                    matches!(&self.basis.events[id].action, Compute{site,operator,args,..}
-                    if *site==e.site && operator==op && args.get(1)==Some(&right)),
-                    "wrong update"
-                );
-            }
-            Form::Assign { value, .. } => {
-                self.expression(value)?;
-            }
-            Form::Call {
-                path,
-                definition,
-                parameters,
-                views,
-                args,
-                text,
-            } => {
-                let mut inputs = Vec::new();
-                if text.is_some() {
-                    inputs.push(Input::Constant);
-                }
-                ensure!(
-                    args.windows(2).all(|p| p[0].site.end <= p[1].site.start),
-                    "ordinary call argument order"
-                );
-                use history::View;
-                ensure!(
-                    views.keys().all(|&i| i < args.len()) && (text.is_none() || views.is_empty()),
-                    "conversion without an operand"
-                );
-                for (index, arg) in args.iter().enumerate() {
-                    let view = views.get(&index);
-                    let input = if let Form::Lend {
-                        value,
-                        access,
-                        forward,
-                    } = &arg.form
-                    {
-                        let Kind::Value(v) = &value.ty else {
-                            bail!("pointer as temporary")
-                        };
-                        let given = forward.map(|f| f.kind).unwrap_or(access.kind);
-                        ensure!(
-                            forward.is_none() || access.kind == BorrowKind::Mutable,
-                            "private loan without a mutable base"
-                        );
-                        ensure!(
-                            matches!((&arg.ty, given),
-                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved | BorrowKind::Mutable) if t==v),
-                            "wrong temporary argument"
-                        );
-                        let input = self.owner(value, *access, arg.site)?;
-                        if let Some(step) = forward {
-                            let Input::From(k) = input else {
-                                bail!("untraceable temporary")
-                            };
-                            self.adjust(k, *step, k + 1)?;
-                        }
-                        input
-                    } else {
-                        self.expression(arg)?
-                    };
-                    if let Some(View::PromotedText { site, .. }) = view {
-                        ensure!(
-                            arg.ty == Kind::STR
-                                && matches!(arg.form, Form::Literal(s) if site.start<=s.start && s.end<=site.end)
-                                && input == Input::Constant,
-                            "wrong promoted text"
-                        );
-                    } else if let Some(view) = view {
-                        let Input::From(id) = input else {
-                            bail!("constant view")
-                        };
-                        match view {
-                            View::PromotedText { .. } => bail!("promotion delivered by name"),
-                            View::SavedPointer => {
-                                ensure!(
-                                    arg.ty.is_reference()
-                                        && matches!(
-                                            self.basis.events[id].action,
-                                            Borrow { .. }
-                                                | Lend { .. }
-                                                | Read {
-                                                    mode: Mode::Share | Mode::Copy,
-                                                    ..
-                                                }
-                                        ),
-                                    "missing inner pointer"
-                                );
-                            }
-                            View::Pointer => {
-                                ensure!(
-                                    matches!(self.basis.events[id].action, Borrow {source, access, .. }
-                                    if access.direct_shared() && arg.ty.is_reference() && arg.ty==self.basis.f.bindings[source.slot].ty),
-                                    "wrong pointer at argument"
-                                );
-                            }
-                            View::MutableSlice => {
-                                ensure!(
-                                    matches!(self.basis.events[id].action, Borrow { access, .. } | Lend { access, .. }
-                                    if access.kind == BorrowKind::Mutable),
-                                    "missing mutable access before conversion"
-                                );
-                                self.adjust(
-                                    id,
-                                    Forwarding {
-                                        kind: BorrowKind::Reserved,
-                                        storage: None,
-                                    },
-                                    id + 1,
-                                )?;
-                            }
-                            View::Slice | View::Text => {
-                                ensure!(matches!(arg.ty, Kind::Shared(_)), "missing shared view");
-                            }
-                        }
-                    }
-                    inputs.push(input);
-                }
-                let borrowed = args.iter().any(|x| x.ty.has_lifetimes());
-                let id = self.call(e, *path, definition, borrowed)?;
-                ensure!(
-                    matches!(&self.basis.events[id].action,
-                    Action::Call { format: None, args, parameters: groups, views: supplied, .. } if *args == inputs && groups == parameters && views == supplied),
-                    "wrong ordinary call"
-                );
-                return Ok(Input::From(id));
-            }
-            Form::Format {
-                path,
-                definition,
-                args,
-                format,
-            } => {
-                let mut fields = Vec::with_capacity(args.len());
-                let base = self.owners.len();
-                for (arg, at) in format_sites(args, e.ungrouped) {
-                    let input = match arg {
-                        FormatInput::Variable(p) => {
-                            Input::From(self.address(*p, history::Access::SHARED, at.last)?)
-                        }
-                        FormatInput::Produced(x) => {
-                            ensure!(
-                                (scalar(&x.ty) || whole(&x.ty))
-                                    && matches!(
-                                        x.form,
-                                        Form::Call { .. }
-                                            | Form::Calculate { .. }
-                                            | Form::Build { .. }
-                                            | Form::Format { .. }
-                                    ),
-                                "wrong format result"
-                            );
-                            if whole(&x.ty) {
-                                self.owner(x, history::Access::SHARED, at)?
-                            } else {
-                                self.expression(x)?
-                            }
-                        }
-                    };
-                    let (Input::From(id) | Input::Computed(id)) = input else {
-                        bail!("missing scalar producer")
-                    };
-                    ensure!(
-                        self.basis.positions[id] == at.end,
-                        "wrong format operand position"
-                    );
-                    fields.push(input);
-                }
-                let after = self.ends(base, e.ungrouped)?;
-                let id = self.call(e, *path, definition, !args.is_empty())?;
-                ensure!(after.is_none_or(|j| j == id), "event after temporary end");
-                // All operands were taken from the producer queue
-                // strictly in order, including the enclosing call.
-                let Action::Call {
-                    format: Some(shape),
-                    args: inputs,
-                    views,
-                    ..
-                } = &self.basis.events[id].action
-                else {
-                    bail!("missing format tuple")
-                };
-                ensure!(
-                    shape == format && *inputs == fields && views.is_empty(),
-                    "wrong format argument"
-                );
-                return Ok(Input::From(id));
-            }
-            Form::Literal(_) => {}
-        }
-        Ok(Input::Constant)
-    }
 
+            _ => bail!("missing aggregate or calculation"),
+        }
+    }
+    pub(super) fn formatting(&mut self, e: &Expr) -> Result<Id> {
+        let Form::Format {
+            path,
+            definition,
+            args,
+            format,
+        } = &e.form
+        else {
+            bail!("expected format")
+        };
+        let mut fields = Vec::with_capacity(args.len());
+        let base = self.owners.len();
+        for (arg, at) in format_sites(args, e.ungrouped) {
+            let input = match arg {
+                FormatInput::Variable(p) => {
+                    Input::From(self.address(*p, history::Access::SHARED, at.last)?)
+                }
+                FormatInput::Produced(x) => {
+                    ensure!(
+                        (scalar(&x.ty) || whole(&x.ty))
+                            && matches!(
+                                x.form,
+                                Form::Call { .. }
+                                    | Form::Calculate { .. }
+                                    | Form::Build { .. }
+                                    | Form::Format { .. }
+                            ),
+                        "wrong format result"
+                    );
+                    if whole(&x.ty) {
+                        self.owner(x, history::Access::SHARED, at)?
+                    } else {
+                        self.input(x)?
+                    }
+                }
+            };
+            let (Input::From(id) | Input::Computed(id)) = input else {
+                bail!("missing scalar producer")
+            };
+            ensure!(
+                self.basis.positions[id] == at.end,
+                "wrong format operand position"
+            );
+            fields.push(input);
+        }
+        if !args.is_empty() {
+            self.need(At::Complete)?;
+        }
+        let after = self.ends(base, e.ungrouped)?;
+        let id = self.checked_call(e, *path, definition, !args.is_empty())?;
+        ensure!(after.is_none_or(|j| j == id), "event after temporary end");
+        // All operands were taken from the producer queue
+        // strictly in order, including the enclosing call.
+        let Action::Call {
+            format: Some(shape),
+            args: inputs,
+            views,
+            parameters,
+            requires,
+            slice_of: None,
+            range: None,
+            ..
+        } = &self.basis.events[id].action
+        else {
+            bail!("missing format tuple")
+        };
+        ensure!(
+            shape == format
+                && *inputs == fields
+                && views.is_empty()
+                && parameters.is_empty()
+                && requires.is_empty(),
+            "wrong format argument"
+        );
+
+        Ok(id)
+    }
     // Match calls in evaluation order, including scalar producers
     // which can leave no separate result mark. Consume each once.
-    fn call(&mut self, e: &Expr, path: Site, definition: &str, complete: bool) -> Result<Id> {
-        let id = self.next()?;
+    pub(super) fn checked_call(
+        &mut self,
+        e: &Expr,
+        path: Site,
+        definition: &str,
+        complete: bool,
+    ) -> Result<Id> {
+        let index = self
+            .program
+            .calls
+            .get(&path.start)
+            .is_some_and(|c| matches!(c.target, declarations::Callee::Index(_)));
+        let id = self.need(At::Call(path))?;
         let events = self.basis.events;
         ensure!(
             matches!(&events[id].action,
                 Action::Call { path: p, definition: d, result, .. }
                 if *p == path && d == definition && *result == e.ty)
-                && self.basis.positions[id] == e.site.end,
+                && self.basis.positions[id] == if index { path.end } else { e.site.end },
             "wrong call at written expression"
         );
         let boundary = self.basis.completion(id);
         ensure!(boundary.is_some() == complete, "wrong call completion");
         if let Some(end) = boundary {
             ensure!(
-                events[end].row == e.ungrouped.last
+                events[end].row == if index { path.last } else { e.ungrouped.last }
                     && self.basis.positions[end] == self.basis.positions[id],
                 "wrong call completion"
             );
         }
-        Ok(id)
-    }
-
-    fn address(&mut self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
-        let id = self.next()?;
-        let event = &self.basis.events[id];
-        ensure!(
-            matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)
-                && event.row == dot,
-            "wrong address or borrow dot"
-        );
         Ok(id)
     }
 }

@@ -1,7 +1,7 @@
 //! A possible future use asks which access would first be crossed.
 //! Work backwards, once per operation, without opening or ending
-//! any loans. Then propagate the earliest such barrier along edges
-//! from supplier to child, including edges through a departed slot.
+//! any loans. Keep the obstruction on *each* issue separately,
+//! then compare all the issues needed by a surviving reference.
 use super::*;
 use chains::Sources;
 use history::Action::*;
@@ -39,16 +39,21 @@ impl Basis<'_> {
                 );
             }
         }
-        let end = end
-            .into_iter()
-            .collect::<Option<Vec<_>>>()
-            .context("missing closing brace")?;
+        ensure!(
+            end.iter()
+                .zip(&s.changes)
+                .all(|(at, v)| at.is_none() == v.is_empty()),
+            "missing or extra closing brace"
+        );
         let mut next = vec![Next::default(); end.len()];
         let mut first = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate().rev() {
             match e.action {
                 Borrow { source, access, .. } => {
                     let x = source.slot;
+                    if x >= next.len() {
+                        continue;
+                    } // statement temporary
                     let n = &mut next[x];
                     // Query *before* recording this issue as a future
                     // access for earlier issues. A pointer's retirement
@@ -58,8 +63,11 @@ impl Basis<'_> {
                     } else {
                         n.shared
                     };
-                    let hit =
-                        later.or_else(|| (!access.through).then_some((end[x], Loss::Close(x))));
+                    let hit = later.or_else(|| {
+                        end[x]
+                            .filter(|_| !access.through)
+                            .map(|at| (at, Loss::Close(x)))
+                    });
                     if let Some((time, why)) = hit {
                         first.insert(i, (time, i, why));
                     }
@@ -76,7 +84,7 @@ impl Basis<'_> {
                 } => next[source.slot].write(i, Loss::Move(i)),
                 Read {
                     source,
-                    mode: Mode::Copy | Mode::Share,
+                    mode: Mode::Copy | Mode::Share | Mode::Discriminant | Mode::Field(_),
                     ..
                 }
                 | Load {
@@ -119,6 +127,8 @@ impl Basis<'_> {
                 }
                 Enter { .. }
                 | Empty { .. }
+                | Mention { .. }
+                | Save { .. }
                 | Inspect { .. }
                 | Retire { .. }
                 | Lend { .. }
@@ -129,7 +139,7 @@ impl Basis<'_> {
                 | Unused { .. }
                 | Return { .. }
                 | Drop {
-                    cause: Cause::Exit(_) | Cause::Discard,
+                    cause: Cause::Exit(_) | Cause::Discard | Cause::Test { .. },
                     ..
                 } => {}
             }
@@ -139,27 +149,39 @@ impl Basis<'_> {
             .iter()
             .map(|(&k, &(when, _, cause))| (k, (when, cause)))
             .collect();
-        // All parents are earlier. The minimum on a path is the
-        // earlier of its last link and the entire path to its parent.
-        for (&i, loan) in &s.loans {
-            if let Some(&earlier) = loan.parent.and_then(|p| first.get(&p)) {
-                if first.get(&i).is_none_or(|local| earlier.0 < local.0) {
-                    first.insert(i, earlier);
-                }
-            }
-        }
         for (&id, r) in &mut s.references {
-            let Origin::Issue(head) = r.origin else {
-                continue;
-            };
             if s.exit[r.slot] != State::Full(id) {
                 continue;
             }
-            if let Some(&(at, issue, why)) = first.get(&head) {
-                if at < end[r.slot] {
-                    r.lost = Some(why);
-                    r.ancestor = (issue != head).then_some(issue);
+            let stop = end[r.slot].context("no close for reference")?;
+            let needed: &[Id] = match &r.origin {
+                Origin::Issue(k) => std::slice::from_ref(k),
+                Origin::Result(call) => &s.results[call],
+                Origin::Parameter(_) | Origin::Literal => continue,
+            };
+            let mut losses = BTreeMap::new();
+            let mut earliest = None;
+            for &head in needed {
+                for &k in s.paths[&head].iter().rev() {
+                    let Some(&(at, issue, why)) = first.get(&k) else {
+                        continue;
+                    };
+                    if at >= stop {
+                        continue;
+                    }
+                    losses.insert(issue, why);
+                    // The close of inner storage precedes the outer
+                    // brace. At one brace, drop in reverse slot order.
+                    let order = (at, std::cmp::Reverse(s.loans[&issue].owner));
+                    if earliest.is_none_or(|(prior, _, _)| order < prior) {
+                        earliest = Some((order, issue, why));
+                    }
                 }
+            }
+            r.conflicts = losses.into_iter().collect();
+            if let Some((_, issue, why)) = earliest {
+                r.lost = Some(why);
+                r.ancestor = matches!(r.origin,Origin::Issue(k) if k!=issue).then_some(issue);
             }
         }
         Ok(individual)

@@ -1,11 +1,19 @@
 //! A second recognizer on the MIR that borrow checking used. The
-//! normal chain is ordered by successors, never by block number.
+//! ordinary walks are ordered by successors, never by block number.
 mod aggregate;
-mod borrowing;
+pub(super) mod indexing;
+mod interface;
 pub(super) mod pointers;
 pub(super) mod temporaries;
 pub(super) mod views;
-pub(super) use borrowing::access;
+pub(super) use borrowing::{access, pushed_clone};
+mod borrowing;
+mod flow;
+use super::{Interfaces, Lifetime, Signature};
+use flow::blocks;
+use interface::signature;
+mod paired;
+pub(super) use paired::Pair;
 pub(super) mod invocation;
 pub(super) mod types;
 
@@ -21,8 +29,43 @@ use rustc_middle::ty::{self, Ty};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+fn visits(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> Vec<u64> {
+    let mut ways = vec![0u64; b.basic_blocks.len()];
+    for (i, path) in paths.iter().enumerate() {
+        for &n in &path.value {
+            ways[n] |= 1 << i;
+        }
+    }
+    ways
+}
+
+/// The checked topological sequence contains every ordinary walk
+/// as a subsequence. Every part of a macro expansion, even a private
+/// storage marker, must be reached exactly with its defining call.
+/// The public destination can also receive a value on another leg.
+pub(super) fn same_visits(
+    b: &Body<'_>,
+    paths: &Paths<Vec<usize>>,
+    parts: impl Iterator<Item = (mir::Location, mir::Location)>,
+) -> Check<()> {
+    let mut parts = parts.peekable();
+    if parts.peek().is_none() {
+        return Ok(());
+    }
+    let ways = visits(b, paths);
+    let mut paid = BTreeSet::new();
+    for (at, call) in parts {
+        let mask = ways[at.block.index()];
+        if !paid.insert(at) || mask == 0 || mask != ways[call.block.index()] {
+            return Err((Call, b.source_info(at).span));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Serialize)]
-pub(super) struct Chain {
+pub(super) struct Program {
+    pub interfaces: Interfaces,
     #[serde(skip)]
     pub arithmetic: super::arithmetic::Program,
     #[serde(skip)]
@@ -32,12 +75,33 @@ pub(super) struct Chain {
     #[serde(skip)]
     pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
+    #[serde(skip)]
+    pub pair: Option<Pair>,
+    #[serde(skip)]
+    pub switches: BTreeMap<mir::BasicBlock, flow::Switch>,
+    #[serde(skip)]
+    pub controls: BTreeSet<mir::Location>,
     pub cleanup: BTreeSet<usize>,
     #[serde(serialize_with = "root_map")]
     pub roots: Vec<Root>,
     pub parameters: usize,
     pub result: Kind,
     pub size: Size,
+}
+
+impl Program {
+    // Source of a generated action or call. The two instruction
+    // readers own disjoint locations, checked by same_visits.
+    // Storage markers never serve as actions.
+    pub(super) fn invocation(&self, loc: mir::Location) -> Option<Site> {
+        if let Some(&(id, _)) = self.formats.steps.get(&loc) {
+            Some(self.formats.calls[id].site)
+        } else {
+            self.vectors
+                .invocation(loc)
+                .or_else(|| self.temporaries.borrows.get(&loc).map(|&(_, site)| site))
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -74,6 +138,8 @@ fn root_map<S: serde::Serializer>(roots: &[Root], s: S) -> Result<S::Ok, S::Erro
 
 #[derive(Serialize, Default, PartialEq, Eq)]
 pub(super) struct Size {
+    #[serde(skip)]
+    pub(super) ways: usize,
     pub(super) locals: usize,
     pub(super) locations: usize,
     pub(super) rows: usize,
@@ -83,25 +149,39 @@ pub(super) struct Size {
     pub(super) loan_cells: usize,
     #[serde(skip)]
     pub(super) ancestry_cells: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub(super) witnesses: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl Size {
     pub fn excess(&self) -> Option<(&'static str, usize, usize)> {
         // Charge scratch and cleanup even if they have no visible
         // column. Saturation cannot wrap a large input into the lesson.
+        let ways = self.ways.max(1);
         let grid = self
             .locals
             .max(1)
-            .saturating_mul(self.locations.max(self.rows));
+            .saturating_mul(self.locations.max(self.rows))
+            .saturating_mul(ways);
         let uses = self
             .occurrences
-            .saturating_mul(self.occurrences.max(self.locations));
+            .saturating_mul(self.occurrences.max(self.locations))
+            .saturating_mul(ways);
         [
             ("grid", grid, 1_200_000),
             ("uses", uses, 1_200_000),
-            ("paths", self.path_cells, 400_000_000),
-            ("loans", self.loan_cells, 1_200_000),
-            ("ancestry", self.ancestry_cells, 1_200_000),
+            ("paths", self.path_cells.saturating_mul(ways), 400_000_000),
+            ("loans", self.loan_cells.saturating_mul(ways), 1_200_000),
+            ("witnesses", self.witnesses.saturating_mul(ways), 1_200_000),
+            (
+                "ancestry",
+                self.ancestry_cells.saturating_mul(ways),
+                1_200_000,
+            ),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -145,8 +225,29 @@ fn counts(b: &Body<'_>) -> (usize, Vec<usize>) {
     (locations, count.0)
 }
 
-fn size(
-    facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'_>,
+// Only calls can join lifetime requirements. Count possible joins
+// before any loan replay. A whole-place Ref can introduce at most
+// one loan, each shared local can hold at most one set of loans.
+fn witness_cells<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>, span: usize) -> usize {
+    let join = b.basic_blocks.iter().any(|bb| {
+        matches!(&bb.terminator().kind,
+            T::Call { destination, args, .. }
+                if b.local_decls[destination.local].ty.is_ref()
+                    && args.iter().filter(|a| a.node.ty(&b.local_decls,tcx).is_ref()).nth(1).is_some())
+    });
+    if !join {
+        return 0;
+    }
+    let addresses = b.basic_blocks.iter().flat_map(|bb| &bb.statements).filter(|s|
+        matches!(&s.kind, S::Assign(a) if matches!(&a.1, Rvalue::Ref(_,_,p) if p.projection.is_empty()))
+    ).count();
+    let references = b.local_decls.iter().filter(|d| d.ty.is_ref()).count();
+    references.saturating_mul(addresses).saturating_mul(span)
+}
+
+fn size<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
     rows: usize,
 ) -> Check<(Size, Vec<usize>)> {
     let b = &facts.body;
@@ -203,11 +304,13 @@ fn size(
         .count();
     Ok((
         Size {
+            ways: 1,
             locals: b.local_decls.len() - 1,
             locations,
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
+            witnesses: witness_cells(tcx, b, locations.max(rows)),
             ancestry_cells: bases
                 .saturating_add(middle)
                 .saturating_mul(carriers)
@@ -258,7 +361,7 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
         return Ok(Kind::Value(Ground::String));
     }
     if matches!(t.kind(), ty::Tuple(_) | ty::Adt(..)) {
-        // No early-bound parameters or predicates. Compare the
+        // The ground value has no free parameters. Compare the
         // post-analysis answers to the source reader's builder answers.
         return types::whole(tcx, file, t, at);
     }
@@ -277,25 +380,6 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
         }
     }
     Err((Type, at))
-}
-
-fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
-    if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
-        return Err((FunctionItem, at));
-    }
-    if tcx.generics_of(id).count() != 0 {
-        return Err((Generic, at));
-    }
-    if tcx.is_const_fn(id) {
-        return Err((Header, at));
-    }
-    interface(
-        tcx,
-        file,
-        tcx.fn_sig(id).instantiate_identity().skip_norm_wip(),
-        at,
-        false,
-    )
 }
 
 // Every late-bound input occurs once, including positions in
@@ -429,11 +513,42 @@ fn statement<'tcx>(
 ) -> Check<()> {
     let at = s.source_info.span;
     if at.from_expansion() {
-        return Err((Expansion, at));
+        let local = match &s.kind {
+            // rustc ends a saved bound just after building the range.
+            S::StorageDead(l)
+                if !cleanup
+                    && indexing::generated(at)
+                    && l.index() > b.arg_count
+                    && !b.local_decls[*l].is_user_variable()
+                    && b.local_decls[*l].ty == tcx.types.usize =>
+            {
+                return Ok(())
+            }
+            S::StorageLive(l) | S::StorageDead(l) => Some(*l),
+            S::Assign(a) if matches!(a.1, Rvalue::Aggregate(..)) => a.0.as_local(),
+            _ => None,
+        };
+        if cleanup
+            || !indexing::generated(at)
+            || !local.is_some_and(|l| indexing::bounds(tcx, b.local_decls[l].ty).is_some())
+        {
+            return Err((Expansion, at));
+        }
     }
     match &s.kind {
         S::StorageLive(_) | S::StorageDead(_) | S::Nop => Ok(()),
         S::AscribeUserType(pair, _) => place(pair.0, at),
+        // The switch reader has already consumed its own mentions.
+        // A remaining one must name a root. Replay must pair it with
+        // a single unguarded wildcard at this very subject.
+        S::PlaceMention(p)
+            if !cleanup
+                && p.as_local().is_some_and(|l| {
+                    b.local_decls[l].is_user_variable() || (1..=b.arg_count).contains(&l.index())
+                }) =>
+        {
+            Ok(())
+        }
         S::FakeRead(pair) if matches!(pair.0, mir::FakeReadCause::ForLet(None)) => {
             place(pair.1, at)
         }
@@ -441,9 +556,44 @@ fn statement<'tcx>(
             let result = place_type(b, pair.0, true).ok_or((Projection, at))?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
-                // operation and every projected result on this path.
+                // operation and every field projection on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
+                Rvalue::Use(Operand::Copy(p))
+                    if !cleanup
+                        && matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
+                        && p.local.index() > b.arg_count
+                        && !b.local_decls[p.local].is_user_variable()
+                        && matches!(*b.local_decls[p.local].ty.kind(),
+                            ty::Ref(_, t, mir::Mutability::Not) if t == result)
+                        && scalar(tcx, result).is_some()
+                        && !result.is_unit()
+                        && pair.0.projection.is_empty()
+                        && b.local_decls[pair.0.local].is_user_variable() =>
+                {
+                    // Replay must identify this pointer as the result
+                    // of the immediately preceding Index call.
+                    Ok(())
+                }
+                Rvalue::Use(Operand::Constant(c)) if c.const_.ty().is_adt() => {
+                    let ty = c.const_.ty();
+                    let owner = b.source.def_id();
+                    if tcx.def_kind(owner) == DefKind::AssocFn
+                        && tcx.inherent_impl_of_assoc(owner).is_some_and(|d| {
+                            tcx.type_of(d).instantiate_identity().skip_norm_wip() == ty
+                        })
+                        && pair.0.projection.is_empty()
+                        && ty == result
+                        && c.user_ty.is_none()
+                        && matches!(c.const_, mir::Const::Val(mir::ConstValue::ZeroSized, _))
+                        && matches!(ty.kind(),ty::Adt(d,args) if args.is_empty() && d.is_struct()
+                            && matches!(d.non_enum_variant().ctor,Some((rustc_hir::def::CtorKind::Const,_))))
+                    {
+                        Ok(())
+                    } else {
+                        Err((UnsupportedOperand, at))
+                    }
+                }
                 Rvalue::Use(o) => {
                     operand(tcx, file, b, o, at)?;
                     if !same(tcx, o.ty(&b.local_decls, tcx), result) {
@@ -555,112 +705,119 @@ pub(super) fn container<'tcx>(
         }
 }
 
-/// A normal drop, assertion or call can have an unwind edge without introducing
-/// a second ordinary path. Every such edge must lead into cleanup.
-/// There is no forgotten suffix after return and no unwritten loop.
-fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
-    let mut twins = BTreeSet::new();
-    let mut normal = Vec::new();
-    let mut unwind_blocks = BTreeSet::new();
-    let mut visited = BTreeSet::new();
-    let mut pending = vec![(mir::START_BLOCK, false)];
-    while let Some((mut bb, cleanup)) = pending.pop() {
-        let mut chain = BTreeSet::new();
-        loop {
-            let block = &b.basic_blocks[bb];
-            let term = block.terminator();
-            let at = term.source_info.span;
-            if block.is_cleanup != cleanup {
-                return Err((Cleanup, at));
-            }
-            if !chain.insert(bb) {
-                return Err((Cycle, at));
-            }
-            if !visited.insert(bb) {
-                break;
-            }
-            if cleanup {
-                unwind_blocks.insert(bb.index());
-            } else {
-                normal.push(bb.index());
-            }
-            if cleanup {
-                for (index, s) in block.statements.iter().enumerate() {
-                    if matches!(s.kind, S::Assign(_)) && (index != 0 || !twins.remove(&bb)) {
-                        return Err((Cleanup, s.source_info.span));
-                    }
-                }
-            }
-            let (target, unwind) = match &term.kind {
-                T::Assert {
-                    expected: false,
-                    target,
-                    unwind,
-                    ..
-                } if !cleanup => (*target, *unwind),
-                T::Goto { target } => {
-                    bb = *target;
-                    continue;
-                }
-                T::Return if !cleanup => break,
-                T::UnwindResume | T::UnwindTerminate(_) if cleanup => break,
-                T::Drop {
-                    place: p,
-                    target,
-                    unwind,
-                    drop: None,
-                    async_fut: None,
-                    replace,
-                    ..
-                } => {
-                    place_type(b, *p, true).ok_or((Projection, at))?;
-                    if !p.projection.is_empty() && !*replace {
-                        return Err((Projection, at));
-                    }
-                    if *replace {
-                        let mir::UnwindAction::Cleanup(other) = unwind else {
-                            return Err((Cleanup, at));
-                        };
-                        if cleanup
-                            || !twins.insert(*other)
-                            || !aggregate::twin(b, *target, *other, *p, at)
-                        {
-                            return Err((Cleanup, at));
-                        }
-                    }
-                    (*target, *unwind)
-                }
-                T::Call {
-                    target: Some(target),
-                    unwind,
-                    call_source: mir::CallSource::Normal | mir::CallSource::OverloadedOperator,
-                    ..
-                } if !cleanup => (*target, *unwind),
-                T::Call { .. } => return Err((Call, at)),
-                _ => return Err((Branch, at)),
-            };
-            if let mir::UnwindAction::Cleanup(edge) = unwind {
-                if cleanup {
-                    return Err((Cleanup, at));
-                }
-                pending.push((edge, true));
-            }
-            bb = target;
-        }
-    }
-    if let Some((_, block)) = b
-        .basic_blocks
-        .iter_enumerated()
-        .find(|(bb, _)| !visited.contains(bb))
-    {
-        return Err((Detached, block.terminator().source_info.span));
-    }
-    if !twins.is_empty() {
-        return Err((Cleanup, b.span));
-    }
-    Ok((normal, unwind_blocks))
+// Rust uses a call terminator for an overloaded dereference. Admit
+// only the Deref language trait instantiated on the standard String.
+// The result of the method is a reference to Self::Target. Check the
+// actual destination after normalization as well as the receiver.
+fn string_deref<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    id: DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    file: &File,
+    input: Ty<'tcx>,
+    dest: Ty<'tcx>,
+    at: Span,
+) -> bool {
+    let Some(trait_id) = tcx.lang_items().deref_trait() else {
+        return false;
+    };
+    let [param] = params[..] else { return false };
+    let Some(owner) = param.as_type() else {
+        return false;
+    };
+    !id.is_local()
+        && tcx.def_kind(id) == DefKind::AssocFn
+        && tcx.trait_of_assoc(id) == Some(trait_id)
+        && tcx.item_name(id) == rustc_span::sym::deref
+        && classify(tcx, file, owner, at) == Ok(Kind::STRING)
+        && matches!(input.kind(),ty::Ref(_,inner,mir::Mutability::Not) if *inner==owner)
+        && classify(tcx, file, dest, at) == Ok(Kind::STR)
 }
 
+// rustc can assign each arm directly to _0, or shorten the lifetime
+// of the whole choice by reborrowing through a private temporary.
+// Exempt only the locals which actually pass a parameter to _0.
+// A second definition on the same walk is never an alternative.
+fn shared_returns(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> BTreeSet<mir::Local> {
+    let shared = |l: mir::Local| {
+        matches!(
+            b.local_decls[l].ty.kind(),
+            ty::Ref(_, _, mir::Mutability::Not)
+        )
+    };
+    let parameter = |l: mir::Local| (1..=b.arg_count).contains(&l.index());
+    if paths.len() < 2 || !shared(mir::RETURN_PLACE) {
+        return BTreeSet::new();
+    }
+    let mut allowed = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    for path in paths.iter() {
+        // A key without a source records a different operation or
+        // two writes. Neither can be used to justify the exception.
+        let mut sources = BTreeMap::new();
+        let mut at = 0;
+        for &index in &path.value {
+            let block = &b[mir::BasicBlock::from_usize(index)];
+            for stmt in &block.statements {
+                let S::Assign(pair) = &stmt.kind else {
+                    continue;
+                };
+                let dst = pair.0.local;
+                if !shared(dst) {
+                    continue;
+                }
+                let source = match pair.1 {
+                    Rvalue::Use(Operand::Copy(p))
+                        if dst == mir::RETURN_PLACE && parameter(p.local) =>
+                    {
+                        p.as_local()
+                    }
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
+                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                    {
+                        Some(p.local)
+                    }
+                    _ => None,
+                };
+                at += 1;
+                sources.entry(dst).and_modify(|v| *v = None).or_insert(
+                    source
+                        .filter(|_| pair.0.as_local().is_some())
+                        .map(|l| (l, at)),
+                );
+            }
+            if let T::Call { destination, .. } = block.terminator().kind {
+                sources.insert(destination.local, None);
+            }
+        }
+        let mut next = mir::RETURN_PLACE;
+        let mut before = usize::MAX;
+        loop {
+            // Removing the destination requires a different local
+            // at every step, even on an ill-formed cycle.
+            let Some(Some((from, order))) = sources.remove(&next) else {
+                return BTreeSet::new();
+            };
+            allowed.insert(next);
+            if order >= before || !shared(from) {
+                return BTreeSet::new();
+            }
+            before = order;
+            if parameter(from) {
+                break;
+            }
+            if b.local_decls[from].is_user_variable() {
+                return BTreeSet::new();
+            }
+            next = from;
+        }
+        other.extend(sources.into_keys());
+    }
+    allowed.retain(|l| !other.contains(l));
+    allowed
+}
+
+/// Read each instruction once, including shared suffixes and cleanup.
 fn instructions<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
@@ -670,9 +827,17 @@ fn instructions<'tcx>(
     forms: &Formats,
     vectors: &Vectors,
     temps: &temporaries::Program,
-) -> Check<()> {
+    controls: &BTreeSet<mir::Location>,
+    copying_to_caller: BTreeSet<mir::Local>,
+) -> Check<(Interfaces, Option<(mir::Local, Span)>)> {
+    let mut second = None;
+    let mut interfaces = Interfaces::new();
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut receivers = BTreeMap::new();
+    // A loan of a temporary has no named receiving column for
+    // a continuation. Follow it through the private adjustments.
+    let mut borrowed_temporaries = temps.pointers.clone();
+    let from_temporary = |set: &BTreeSet<mir::Local>, arg: &Operand<'_>| matches!(arg,Operand::Copy(p)|Operand::Move(p) if set.contains(&p.local));
     for &n in normal.iter().chain(cleanup) {
         let bb = mir::BasicBlock::from_usize(n);
         let block = &b[bb];
@@ -684,13 +849,16 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
-            if temps.support.contains(&loc)
+            let support = temps.support.contains(&loc)
                 || forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
                 || vectors.support.contains(&loc)
                 || vectors.arrays.contains_key(&loc)
-                || vectors.private.contains(&loc)
-            {
+                || vectors.private.contains(&loc);
+            if controls.contains(&loc) && support {
+                return Err((Branch, s.source_info.span));
+            }
+            if controls.contains(&loc) || support {
                 continue;
             }
             if temps.addresses.promotions.contains(&loc) {
@@ -707,6 +875,8 @@ fn instructions<'tcx>(
                 if pair.0.projection.is_empty()
                     && b.local_decls[dst].ty.is_ref()
                     && !installed.insert(dst)
+                    && !(copying_to_caller.contains(&dst) && !cleanup)
+                    && second.replace((dst, s.source_info.span)).is_some()
                 {
                     return Err((SecondReference, s.source_info.span));
                 }
@@ -717,17 +887,13 @@ fn instructions<'tcx>(
                 {
                     receivers.insert(dst, borrowing::Receiver::literal());
                 }
+                if matches!(pair.1,Rvalue::Ref(_,_,p) if borrowed_temporaries.contains(&p.local))
+                    || matches!(&pair.1,Rvalue::Use(arg) if from_temporary(&borrowed_temporaries,arg))
+                {
+                    borrowed_temporaries.insert(dst);
+                }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(
-                        tcx,
-                        b,
-                        dst,
-                        kind,
-                        p,
-                        s.source_info.span,
-                        temporary,
-                        &mut receivers,
-                    )?;
+                    borrowing::check(tcx, b, dst, kind, p, loc, temporary, &mut receivers)?;
                 }
             }
         }
@@ -760,17 +926,61 @@ fn instructions<'tcx>(
             let ty::FnDef(id, params) = *f.const_.ty().kind() else {
                 return Err((Call, at));
             };
+            place(*destination, at)?;
+            if b.local_decls[destination.local].ty.is_ref() && !installed.insert(destination.local)
+            {
+                return Err((SecondReference, at));
+            }
+            let result = b.local_decls[destination.local].ty;
+            let declared = id
+                .is_local()
+                .then(|| signature(tcx, file, id, at).ok())
+                .flatten();
             if *call_source == mir::CallSource::OverloadedOperator
                 && !borrowing::binary(tcx, tcx.parent(id), params)
             {
-                return Err((Call, at));
-            }
-            place(*destination, at)?;
-            let result = b.local_decls[destination.local].ty;
-            if (params.is_empty() && signature(tcx, file, id, at).is_ok())
+                if let [receiver, key] = &args[..] {
+                    indexing::check(tcx, b, id, params, &receiver.node, &key.node, result, at)?;
+                    operand(tcx, file, b, &key.node, key.span)?;
+                    continue;
+                }
+                let [arg] = &args[..] else {
+                    return Err((Call, at));
+                };
+                if !matches!(arg.node,Operand::Move(p) if p.projection.is_empty())
+                    || !string_deref(
+                        tcx,
+                        id,
+                        params,
+                        file,
+                        arg.node.ty(&b.local_decls, tcx),
+                        result,
+                        at,
+                    )
+                {
+                    return Err((Call, at));
+                }
+                if from_temporary(&borrowed_temporaries, &arg.node) {
+                    borrowed_temporaries.insert(destination.local);
+                }
+                receivers.insert(destination.local, borrowing::Receiver::slice());
+            } else if declared.is_some()
                 || container(tcx, b, id, params, args, result)
+                || borrowing::str_call(tcx, b, id, params, args, result)
                 || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
             {
+                if let Some(declared) = declared {
+                    if params.iter().any(|arg| arg.as_region().is_none()) {
+                        return Err((Call, at));
+                    }
+                    if declared.selected.iter().any(|&i| {
+                        args.get(i)
+                            .is_none_or(|arg| from_temporary(&borrowed_temporaries, &arg.node))
+                    }) {
+                        return Err((Call, at));
+                    }
+                    interfaces.insert(id.index.as_u32(), declared);
+                }
                 for arg in args.iter() {
                     operand(tcx, file, b, &arg.node, arg.span)?;
                 }
@@ -779,11 +989,13 @@ fn instructions<'tcx>(
             }
         }
     }
-    Ok(())
+    // A second installation is a debt, paid in full before
+    // acceptance by checking both paths and all their carriers.
+    Ok((interfaces, second))
 }
 
-pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
-    signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
+pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Program> {
+    let own = signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -833,19 +1045,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let (formats, temporaries) = Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
+    let prefixes = flow::conditions::prefixes(b.span, &snippet, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
-    instructions(
-        tcx,
-        file,
-        b,
-        &normal,
-        &cleanup,
-        &formats,
-        &vectors,
-        &temporaries,
-    )?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -867,7 +1070,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         let d = &b.local_decls[p.local];
         let root = Root {
             name: info.name.to_string(),
-            token: file.token(at, false)?,
+            token: file.binding(at, info.name)?,
             local: p.local.index(),
             ty: classify(tcx, file, d.ty, at)?,
             mutable: d.mutability.is_mut(),
@@ -886,6 +1089,14 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             continue;
         }
         let at = d.source_info.span;
+        if l.index() > b.arg_count
+            && !d.is_user_variable()
+            && !slots.contains(&l)
+            && indexing::generated(at)
+            && indexing::bounds(tcx, d.ty).is_some()
+        {
+            continue;
+        }
         if at.from_expansion()
             && !formats.results.contains(&l)
             && !vectors.scratch.contains(&l)
@@ -900,14 +1111,15 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         }
         if named {
             if let mir::LocalInfo::User(form) = d.local_info() {
-                if !matches!(
-                    form,
+                match form {
                     mir::BindingForm::Var(mir::VarBindingForm {
                         binding_mode: rustc_hir::BindingMode(rustc_hir::ByRef::No, _),
                         ..
-                    })
-                ) {
-                    return Err((Pattern, at));
+                    }) => {}
+                    mir::BindingForm::ImplicitSelf(rustc_hir::ImplicitSelfKind::RefImm)
+                        if l.index() == 1 && l.index() <= b.arg_count && !d.mutability.is_mut() => {
+                    }
+                    _ => return Err((Pattern, at)),
                 }
             }
         }
@@ -948,14 +1160,39 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             }
         }
     }
-    let (size, counts) = size(facts, snippet.lines().count())?;
+    let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
+    let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, prefixes)?;
+    same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
+    temporaries.storage.verify(b, &routes.paths)?;
+    let (mut interfaces, second) = instructions(
+        tcx,
+        file,
+        b,
+        &normal,
+        &cleanup,
+        &formats,
+        &vectors,
+        &temporaries,
+        &routes.controls,
+        shared_returns(b, &routes.paths),
+    )?;
+    interfaces.insert(id.local_def_index.as_u32(), own);
+    let pair = second
+        .map(|(local, span)| {
+            paired::read(b, &roots, &routes.paths, local).ok_or((SecondReference, span))
+        })
+        .transpose()?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
-    Ok(Chain {
+    Ok(Program {
+        interfaces,
         temporaries,
         formats,
         vectors,
         arithmetic,
-        normal: Paths::straight(normal),
+        normal: routes.paths,
+        pair,
+        switches: routes.switches,
+        controls: routes.controls,
         cleanup,
         roots,
         parameters: b.arg_count,
@@ -969,18 +1206,97 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_returns_on_a_single_path_are_not_two_alternatives() {
+        use crate::steps::compiler_test::with_compiler;
+        with_compiler("53/larger_number", |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d).ends_with("larger"))
+                .unwrap();
+            let program = read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            let b = &facts.body;
+            assert_eq!(
+                shared_returns(b, &program.normal),
+                BTreeSet::from([mir::RETURN_PLACE])
+            );
+            let twice = program
+                .normal
+                .try_map::<_, ()>(|p| Ok(p.value.repeat(2)))
+                .unwrap();
+            assert!(shared_returns(b, &twice).is_empty());
+            let mut missing = program
+                .normal
+                .try_map::<_, ()>(|p| Ok(p.value.clone()))
+                .unwrap();
+            missing.values_mut().next().unwrap().clear();
+            assert!(shared_returns(b, &missing).is_empty());
+        });
+    }
+
+    #[test]
+    fn the_selected_arm_supplies_the_last_reborrow_once() {
+        use crate::steps::compiler_test::with_compiler;
+        with_compiler("62/choose_title", |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d).ends_with("title"))
+                .unwrap();
+            let program = read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            let b = &facts.body;
+            assert_eq!(program.normal.len(), 3);
+            let mut common = shared_returns(b, &program.normal);
+            assert!(common.remove(&mir::RETURN_PLACE));
+            assert_eq!(common.len(), 1);
+            let helper = common.pop_first().unwrap();
+            let mut paths = program
+                .normal
+                .try_map::<_, ()>(|p| Ok(p.value.clone()))
+                .unwrap();
+            let path = paths.values_mut().next().unwrap();
+            let i = path
+                .iter()
+                .position(|&k| {
+                    b[mir::BasicBlock::from_usize(k)]
+                        .statements
+                        .iter()
+                        .any(|s| matches!(&s.kind,S::Assign(a) if a.0.local==helper))
+                })
+                .unwrap();
+            let block = path[i];
+            path.insert(i, block);
+            assert!(shared_returns(b, &paths).is_empty());
+            let path = paths.values_mut().next().unwrap();
+            path.drain(i..i + 2);
+            assert!(shared_returns(b, &paths).is_empty());
+            paths.values_mut().next().unwrap().push(block);
+            assert!(shared_returns(b, &paths).is_empty());
+        });
+    }
+
+    #[test]
     fn inclusive_bounds_and_saturation() {
         let exact = Size {
+            ways: 1,
             locals: 400,
             locations: 3000,
             rows: 800,
             occurrences: 400,
             path_cells: 400_000_000,
+            witnesses: 1_200_000,
             loan_cells: 1_200_000,
             ancestry_cells: 1_200_000,
         };
         assert_eq!(exact.excess(), None);
         for (s, excess) in [
+            (
+                Size {
+                    witnesses: 1_200_001,
+                    ..exact
+                },
+                ("witnesses", 1_200_001, 1_200_000),
+            ),
             (
                 Size {
                     locals: 401,
@@ -1065,6 +1381,8 @@ mod tests {
                     &Formats::default(),
                     &Vectors::default(),
                     &temporaries::Program::default(),
+                    &BTreeSet::new(),
+                    BTreeSet::new(),
                 )
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()

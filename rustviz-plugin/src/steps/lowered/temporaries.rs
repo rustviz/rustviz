@@ -13,6 +13,7 @@ pub(in crate::steps) struct Program {
     pub ends: BTreeMap<Location, (Local, Site)>,
     pub pointers: BTreeSet<Local>,
     pub support: BTreeSet<Location>,
+    pub(super) storage: Storage,
 }
 
 #[derive(Default)]
@@ -20,6 +21,80 @@ pub(super) struct Occurrences(pub(super) BTreeMap<Local, Vec<Location>>);
 impl<'tcx> Visitor<'tcx> for Occurrences {
     fn visit_local(&mut self, l: Local, _: mir::visit::PlaceContext, at: Location) {
         self.0.entry(l).or_default().push(at);
+    }
+}
+
+// A single private pointer can die in both successors of a test.
+// Keep the complete ledger until the normal paths are known.
+#[derive(Default)]
+pub(super) struct Storage {
+    addresses: BTreeMap<Local, Vec<Location>>,
+}
+
+impl Storage {
+    pub(super) fn address(
+        &mut self,
+        b: &Body<'_>,
+        uses: &BTreeMap<Local, Vec<Location>>,
+        local: Local,
+        at: Span,
+    ) -> Check<(Location, Location, Location)> {
+        let bad = (UnsupportedValue, at);
+        let steps = uses.get(&local).ok_or(bad)?;
+        let &[live, set, send, ref ends @ ..] = steps.as_slice() else {
+            return Err(bad);
+        };
+        let instruction = |loc: Location| {
+            b[loc.block]
+                .statements
+                .get(loc.statement_index)
+                .map(|s| &s.kind)
+        };
+        if local.index() <= b.arg_count
+            || b.local_decls[local].is_user_variable()
+            || !matches!(instruction(live),Some(S::StorageLive(l)) if *l==local)
+            || ends.is_empty()
+            || !ends
+                .iter()
+                .all(|&d| matches!(instruction(d),Some(S::StorageDead(l)) if *l==local))
+        {
+            return Err(bad);
+        }
+        self.addresses.entry(local).or_insert_with(|| steps.clone());
+        Ok((live, set, send))
+    }
+
+    fn markers(&self) -> impl Iterator<Item = Location> + '_ {
+        self.addresses
+            .values()
+            .flat_map(|v| std::iter::once(v[0]).chain(v[3..].iter().copied()))
+    }
+
+    pub(super) fn verify(&self, b: &Body<'_>, paths: &Paths<Vec<usize>>) -> Check<()> {
+        if self.addresses.is_empty() {
+            return Ok(());
+        }
+        let masks = visits(b, paths);
+        let mask = |at: Location| masks[at.block.index()];
+        for steps in self.addresses.values() {
+            let live = mask(steps[0]);
+            let mut left = live;
+            let bad = (UnsupportedValue, b.source_info(steps[0]).span);
+            if live == 0 || mask(steps[1]) != live || mask(steps[2]) != live {
+                return Err(bad);
+            }
+            for &at in &steps[3..] {
+                let end = mask(at);
+                if end == 0 || end & !left != 0 {
+                    return Err(bad);
+                }
+                left &= !end;
+            }
+            if left != 0 {
+                return Err(bad);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -90,8 +165,7 @@ impl Program {
                 uses.visit_terminator(bb.terminator(), loc);
             }
         }
-        out.views = super::views::Program::read(tcx, b, path, &uses.0)?;
-        out.support.extend(&out.views.storage);
+        out.views = super::views::Program::read(tcx, b, path, &uses.0, &mut out.storage)?;
         if nested {
             out.addresses = super::pointers::Program::read(
                 tcx,
@@ -101,6 +175,7 @@ impl Program {
                 forms,
                 &uses.0,
                 &mut out.views.arguments,
+                &mut out.storage,
             )?;
         }
         let mut owners = BTreeSet::new();
@@ -156,19 +231,13 @@ impl Program {
                     if args.iter().any(|a|matches!(a.node,Operand::Move(p) if p.as_local()==Some(local))))
             };
             let mut pass = |local: Local, defined: Location| -> Check<Location> {
-                let &[start, set, send, stop] = uses.0.get(&local).ok_or(bad)?.as_slice() else {
-                    return Err(bad);
-                };
+                let (start, set, send) = out.storage.address(b, &uses.0, local, at)?;
                 if set != defined
-                    || !private(local)
-                    || !matches!(stmt(start),Some(S::StorageLive(l)) if *l==local)
-                    || !matches!(stmt(stop),Some(S::StorageDead(l)) if *l==local)
                     || b.source_info(start).span != at
                     || b.local_decls[local].source_info.span != at
                 {
                     return Err(bad);
                 }
-                out.support.extend([start, stop]);
                 Ok(send)
             };
             let send = pass(pointer, address)?;
@@ -258,6 +327,7 @@ impl Program {
                 }
             }
         }
+        out.support.extend(out.storage.markers());
         Ok(out)
     }
 }

@@ -48,17 +48,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 break (site, Literal::Text(text.as_str().to_owned()));
             }
             let owner = self.types.hir_owner.def_id;
-            let env = ty::TypingEnv::non_body_analysis(self.cx, owner);
-            let bits = self
-                .cx
-                .at(e.span)
-                .lit_to_const(ty::LitToConstInput {
-                    lit,
-                    ty: Some(ty),
-                    neg,
-                })
-                .and_then(|n| n.try_to_bits(self.cx, env))
-                .ok_or((Expression, e.span))?;
+            let bits = self.bits(lit, ty, neg, e.span)?;
             let ty = kind(self.cx, self.file, owner, ty, e.span)?;
             break (
                 site,
@@ -90,7 +80,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         // Only a producer with no transfer charge of its own
         // needs another unit here. A bare literal has no mark.
-        let value = self.expr(arg, Use::Finish)?;
+        let value = self.expr(arg, Use::Field)?;
         if matches!(
             value.form,
             Form::Block(_) | Form::Calculate { .. } | Form::Assign { .. } | Form::Update { .. }
@@ -160,12 +150,41 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ => return Err(bad),
         };
         let res = self.types.qpath_res(path, at.hir_id);
+        let this_struct = |parent: rustc_hir::def_id::DefId| {
+            d.is_struct()
+                && parent
+                    == self
+                        .cx
+                        .local_parent(self.types.hir_owner.def_id)
+                        .to_def_id()
+                && self
+                    .cx
+                    .type_of(parent)
+                    .instantiate_identity()
+                    .skip_norm_wip()
+                    == ty
+        };
         let variant = match res {
             Res::Def(DefKind::Ctor(_, k), id)
                 if record.is_none() && (k == CtorKind::Fn) == args.is_some() =>
             {
                 d.variant_index_with_ctor_id(id)
             }
+            // HIR retains the impl that introduced Self. Require
+            // the exact local struct and constructor shape.
+            Res::SelfCtor(parent)
+                if record.is_none()
+                    && this_struct(parent)
+                    && d.non_enum_variant()
+                        .ctor
+                        .is_some_and(|(k, _)| (k == CtorKind::Fn) == args.is_some()) =>
+            {
+                rustc_abi::FIRST_VARIANT
+            }
+            Res::SelfTyAlias {
+                alias_to,
+                is_trait_impl: false,
+            } if record.is_some() && this_struct(alias_to) => rustc_abi::FIRST_VARIANT,
             Res::Def(DefKind::Variant, id) if record.is_some() && d.is_enum() => {
                 d.variant_index_with_id(id)
             }

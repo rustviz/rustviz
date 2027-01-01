@@ -180,7 +180,21 @@ impl Program {
                         if self.scratch.contains(&l) && !live.remove(&l) {
                             return Err(bad);
                         }
-                        if generated(l, at) {
+                        // In an arm even the conversion of a written
+                        // argument can have its storage ended by vec!.
+                        // Cover only the end, never its definition or use.
+                        let decl = &b.local_decls[l];
+                        let inner_address = at.from_expansion()
+                            && l.index() > b.arg_count
+                            && !decl.is_user_variable()
+                            && decl.ty.is_ref()
+                            && self.calls.values().any(|c| {
+                                c.invocation.id == at.ctxt().outer_expn()
+                                    && c.invocation
+                                        .span
+                                        .contains(decl.source_info.span.source_callsite())
+                            });
+                        if generated(l, at) || inner_address {
                             self.support.insert(loc);
                         }
                         continue;

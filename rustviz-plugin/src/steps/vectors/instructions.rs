@@ -42,6 +42,9 @@ pub(in crate::steps) struct Creation {
 pub(in crate::steps) struct Program {
     pub calls: BTreeMap<Location, Creation>,
     pub support: BTreeSet<Location>,
+    /// Every private instruction and storage marker must occur on
+    /// exactly the visits on which the constructor returns.
+    visits: BTreeMap<Location, Location>,
     pub scratch: BTreeSet<Local>,
     pub boxes: BTreeSet<Local>,
     pub private: BTreeSet<Location>,
@@ -267,6 +270,13 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
 }
 
 impl Program {
+    pub(in crate::steps) fn invocation(&self, at: Location) -> Option<Site> {
+        self.visits.get(&at).map(|call| self.calls[call].site)
+    }
+
+    pub(in crate::steps) fn parts(&self) -> impl Iterator<Item = (Location, Location)> + '_ {
+        self.visits.iter().map(|(&at, &call)| (at, call))
+    }
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
@@ -324,6 +334,33 @@ impl Program {
             }
         }
         program.storage(body, &path, slots)?;
+        let calls = program
+            .calls
+            .iter()
+            .map(|(&call, c)| (c.invocation.id, call))
+            .collect::<std::collections::HashMap<_, _>>();
+        for loc in path {
+            let span = body.source_info(loc).span;
+            let owner = match body[loc.block]
+                .statements
+                .get(loc.statement_index)
+                .map(|s| &s.kind)
+            {
+                Some(S::StorageLive(l) | S::StorageDead(l)) if program.scratch.contains(l) => {
+                    body.local_decls[*l].source_info.span.ctxt().outer_expn()
+                }
+                _ if program.calls.contains_key(&loc)
+                    || program.support.contains(&loc)
+                    || program.private.contains(&loc)
+                    || program.arrays.contains_key(&loc) =>
+                {
+                    span.ctxt().outer_expn()
+                }
+                _ => continue,
+            };
+            let call = *calls.get(&owner).ok_or((Expansion, span))?;
+            program.visits.insert(loc, call);
+        }
         Ok(program)
     }
 }
@@ -358,6 +395,28 @@ fn each_zero_input_call_must_belong_to_its_own_invocation() {
         };
         assert!(accepts(original.clone()));
         assert_eq!(chain.vectors.calls.len(), 2);
+        let markers = chain
+            .vectors
+            .parts()
+            .filter_map(|(at, _)| {
+                let stmt = original[at.block].statements.get(at.statement_index)?;
+                matches!(stmt.kind, S::StorageDead(_)).then_some(at)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(markers.len(), 2);
+        let mut kept = chain.normal.single().unwrap().clone();
+        let end = markers
+            .iter()
+            .find(|p| chain.vectors.calls.keys().all(|q| p.block != q.block))
+            .unwrap();
+        kept.retain(|&n| n != end.block.index());
+        let short = crate::steps::Paths::straight(kept);
+        let (why, span) =
+            lowered::same_visits(original, &short, chain.vectors.parts()).unwrap_err();
+        assert_eq!(why, Call);
+        assert!(markers
+            .iter()
+            .any(|&dead| dead.block == end.block && original.source_info(dead).span == span));
         let locations: Vec<_> = chain.vectors.calls.keys().copied().collect();
         let (first, second) = (locations[0], locations[1]);
         let a = &chain.vectors.calls[&first];

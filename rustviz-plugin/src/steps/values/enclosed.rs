@@ -285,6 +285,14 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
             } => {
                 value = flow.value(result);
                 flow.connect(&values, args, parameters, views, &value)?;
+                if result.is_reference() {
+                    let head = value.cells[0];
+                    flow.seeds.extend(
+                        shared
+                            .required(&Origin::Result(id))
+                            .map(|issue| (head.node, issue)),
+                    );
+                }
                 for arg in args {
                     if let Input::From(k) = *arg {
                         consumers.insert(
@@ -425,7 +433,7 @@ pub(super) fn obstructions(
             issue,
             (
                 time,
-                end.after,
+                end.last().expect("before dispatch analysis").after,
                 Barrier {
                     issue,
                     cause,
@@ -450,7 +458,19 @@ pub(super) fn obstructions(
             .filter_map(|issue| barriers.get(issue))
             .filter(|&&(time, after, _)| receipt <= after && time < stop)
             .min_by_key(|&&(time, _, b)| (time, b.issue));
-        if let Some(&(_, _, barrier)) = first {
+        if let Some(&(at, _, barrier)) = first {
+            // A named pointer to a product can lose its own permission
+            // before the first conflicting use of an element.
+            if let Some(issue) = shared.references.get(&receipt).and_then(|r| r.obstacle()) {
+                let direct = losses
+                    .get(&issue)
+                    .map_or(left[shared.loans[&issue].owner], |&(event, _)| {
+                        (start(events, event), usize::MAX)
+                    });
+                if direct <= at {
+                    continue;
+                }
+            }
             shared.blocked.insert(receipt, barrier);
         }
     }
