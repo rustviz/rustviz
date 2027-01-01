@@ -68,3 +68,88 @@ argument cannot borrow the witness of a later temporary.
   The loss at the load is common, the one at entry belongs
   to the skip. The known answer at the following `if` cannot
   pay for either.
+
+## Checking these examples
+
+With the five [examples](82/page_numbers.rs) joined on 9703a69f8
+the page had 2, 2, 2, 3 and 3 visits. I also tried the edits
+above making both number inputs mutable. The pin confirmed the
+predictions. In `earlier_input` a second surprise is that changing
+**second** after reassigning page fails too. Its loan reaches
+the lifetime of the formal input even though that input contains
+the address of first. The page should still show first as the
+object actually passed.
+
+## A reference in front of the switch
+
+Three more premises of the former rule for a call need revision.
+The spellings on a full page can be kept.
+
+**A saved address need not have a local loan.** In
+`print_text("New", a && b)` the page omitted the function
+as unchecked. The compiler accepts it. In the instructions the
+literal is assigned to one slot and reborrowed through a second,
+the actual input, before the switch. A shared input parameter
+likewise supplies an adjustment `&*p` without issuing a loan.
+I had expected a direct Copy. In both cases the private address
+can wait even without a holder of a loan. Require a definition
+of the private slot, the one formal input verified by the full
+call check, and an interval ending at that call. Every address
+waiting across a switch must have such a consumer. The private
+slots have unique definitions. So membership in this set and
+liveness at the switch suffice to identify the consumer. This
+test is separate from collecting demands of old loans.
+Never invent an issue or a local name for the literal.
+
+**An older reader can go away on a skip.** In
+`let score = &*points; record(points, ready && good(score));`
+the compiler permits the shared borrow to last until good
+on the right, and through the dispatch on the skip. Previously
+the page stopped building at the missing last use on that skip.
+The reservation coexists with the same earlier reader on both
+visits. Give each loan the end *position* of 68. Take earlier
+shared loans of that base whose actual ends follow reservation
+and require each to end before activation. To recover who
+requires them, intersect their independently reconstructed
+demand intervals with the reservation at its start, including
+continuations reached through a later switch. A holder has to
+be needed at that point. It can have no further use on this
+visit. Conversely every such need counts. Its upper end on
+the base cannot exceed the actual restriction end. This
+also applies to several simultaneous readers and to a lifetime
+demand through a different pointer.
+
+Link each contributing receipt to the last actual use during
+evaluation of later inputs, when present. Link its loan to the
+end on the visit, including a selecting entrance or a replacement.
+Union those links at the reservation as for other call marks.
+Every possible later use witnessing departure occurs on some
+other continuation with the same prefix. The entrance end
+links to the missing uses as before. The statement about the
+reservation only asserts that the shared restriction ends before
+the mutable use. There is no statement break at activation.
+
+**A changed base need not cancel activation.** With
+`record(p, ready && { p = &mut second; true })`, rustc accepts
+the assignment. The page withheld a drawing because the
+reservation was absent from the active loan set just before
+the call. The call still consumes its saved operand. Its base
+restriction can have been killed by the primary effect of
+assignment to p. Require the restriction in Borrows exactly
+until that end and the saved operand right through activation.
+An absent reservation needs the precise earlier definition
+change, its kill and full continued demand, as in 68. This
+exception does not apply to a direct owner. Verify the entry
+in both activation indices in either case.
+
+The place checked at activation by `check_activations` on the
+pin is still the original **syntactic** place. Require the
+absence of every other loan of that place at activation, even
+on a visit where the old restriction was removed. When testing
+a proposed statement, the activation can therefore still be
+an obstacle for a later loan through the new value of p.
+The actual input is the private operand with the old chain.
+The effect on the contents goes to the object selected by
+that chain. The earlier release on p says only that its old
+borrow no longer restricts that name. The ground loans and
+any other requirements keep their own ends.
