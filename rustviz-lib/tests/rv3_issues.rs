@@ -696,7 +696,7 @@ fn two_phase(case: &Case, rv: &rustviz_lib::Rustviz) {
             }
             Some("mut") => {
                 assert_eq!(edge("r", "push", "borrow", "4", "reserves"), l.row);
-                let end = edge("push", "r", "end_borrow", "4", "becomes exclusive");
+                let end = edge("push", "r", "end_borrow", "4", "push borrows what r points to mutably for the call. That borrow ends when push returns.");
                 assert_eq!(l.ends_include, [end]);
                 assert!(!l.ends_exclude.contains(&end));
                 assert_eq!(edge("push", "v", "end_borrow", "4", "has returned"), end);

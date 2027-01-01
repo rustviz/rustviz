@@ -333,6 +333,53 @@ event or argument. No path enumeration over aliases is needed.
 
 ## D2 · Reading the page
 
+### When can one mark also tell the end?
+
+On line 9 of [compare](18/compare.rs), the call first borrows
+`*score` immutably. Its next input is a copy through score.
+The two arrows occupy separate heights. The first arrow and
+dot also account for the end of the borrow at return. On
+lines 18 and 23 the text of the call is identical. Only on 18
+does copying through q end a different loan before the return.
+That end needs a mark between the inputs and the return.
+
+Extend the [final run rule](11-calls.md). Take a loan issued
+as a direct argument i and ending at completion j. A single
+mark can cover both ends precisely under these conditions.
+
+* Every event in `[i,j)` contributes one nonmoving arrow **from
+  a column to this call** on the return row.
+* No loan ends after an event of this run and before j. Count
+  even an end caused by the last input. Ends at j are simultaneous.
+* There is no intervening break or block close. For a mutable
+  loan keep the [stricter rule of 16](16-exclusive.md) that
+  `j = i + 1`.
+
+The writer walks the consecutive marks backwards, allowing
+only the other ends at j after them. Check their event numbers
+against the whole run. A silent operation breaks consecutiveness
+of numbers, a separate release breaks consecutiveness of arrows.
+Conversely every such input contributes exactly one arrow before
+grouping. Supplying a constant to this call adds no mark. A
+contribution to a construction would also require a construction
+event before this call. Thus no other mark can intervene under
+these conditions. The restriction on each column runs through
+the last input, even when that input is on a different column.
+
+The [page reader](../src/steps/audit/contract/loans.rs) takes the
+operand numbers of the call in order. Require the entire interval,
+and check the independently derived transfer of each operand for
+the stated endpoints, row and mode. Check all loan ends against
+the half-open interval. This last premise followed from the
+operand rule in 11. Here a copy through q can use up the last
+demand on q even though the call receives only an integer.
+For a result passed directly to another call, the same test of
+endpoints and row identifies an immediately preceding input that
+can share the result sign. That input need not be a copy. Neither
+test requires a second classification of expression forms.
+
+### Reading through a pointer
+
 The star belongs to a dot on the pointer's column. It selects
 the contents reached on that **use**. The arrow into a starred
 dot therefore carries a ground value. The pointer survives.

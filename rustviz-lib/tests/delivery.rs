@@ -181,6 +181,18 @@ fn accounting(
                 .contains("text is copied into clone."));
             assert!(gap(r, "view", 15) && !gap(r, "view", 16));
         }
+        "borrowed_place" => {
+            for (before, after) in [(4, 5), (9, 10)] {
+                assert!(gap(r, "old", before) && !gap(r, "old", after));
+                assert!(gap(r, "r", before) && gap(r, "r", after));
+            }
+            assert!(gap(r, "q", 40) && !gap(r, "q", 42));
+        }
+        "compare" => {
+            assert!(gap(r, "score", 9));
+            assert!(gap(r, "score", 18) && gap(r, "score", 23));
+            assert!(gap(r, "q", 18) && gap(r, "q", 23));
+        }
         "speak" => {
             assert!(!gap(r, "x", 5) && gap(r, "x", 6));
             assert!(gap(r, "r", 24) && gap(r, "r", 25));
@@ -721,6 +733,16 @@ fn moves_and_omissions_reach_the_library() {
         (
             "receivers",
             include_str!("../../rustviz-plugin/steps/19/receivers.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "compare",
+            include_str!("../../rustviz-plugin/steps/18/compare.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "borrowed_place",
+            include_str!("../../rustviz-plugin/steps/19/borrowed_place.rs"),
             (8, 0, 0),
         ),
         (

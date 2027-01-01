@@ -429,6 +429,46 @@ ancestors, even for an occurrence inside a string.
 Keep any overlapping reservations and their later
 activations distinct.
 
+### Whose address?
+
+A column is too coarse a unit for a sentence. In the first two
+functions of [borrowed place](19/borrowed_place.rs) the loan
+that a new use of old would prolong is the same, on `*r`.
+To see **why** the use fails, follow the link to the *later*
+operation. In `pointer` the formatter takes the address of r.
+That is a deep immutable access and conflicts with the earlier
+loan, even though it does not take the address of `*r`. In
+`string` the new loan itself is on `*r`. The linked issue gives
+the losing path. The linked conflict gives the subject of
+the sentence. In `waiting` it is the activation of add that
+conflicts with a further use of q. The reserved operand
+identifies the place. The completion row dates the loss
+once the arguments are ready.
+
+An end can require **two** subjects. In `stays` the formatter
+releases r, but view still needs what r points to. The same
+distinction matters on [line 25 of speak](19/speak.rs), where
+the surviving issue is a reservation. For each end on a column
+subtract **all** issues ending at that operation from those
+issued so far there. An empty remainder warrants no further
+claim, as in `together`. Otherwise the remaining issues give
+the subject of “still borrowed”. Require the subjects to agree.
+This test applies both on a separate end and on a direct arrow
+that also states the end.
+
+Why must they agree? Only on a mutable pointer column can a
+public issue concern either the binding or its referent. The
+only loans of the binding itself in this rule are formatter
+arguments. Each lasts to the same completion. Between taking
+those addresses and that completion the only public operations
+are further such issues. None ends a loan, even if the
+formatter must also keep an earlier reference alive. Thus at
+a release or a break a remaining issue on that column can only
+be on the referent. The drawing finds a surviving interval.
+The reader instead charges the issues and their simultaneous
+ends, checking the place of every remainder. In either form
+the reader requires each subject in the actual sentence.
+
 ### Inside the argument list
 
 In [show](19/last_pointer.rs) the address held by the formatter

@@ -840,7 +840,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         } else {
                             "E0502"
                         }
-                    } else if sentence.contains(" was borrowed immutably on L") {
+                    } else if sentence.contains(" was borrowed immutably on L")
+                        || sentence.contains(" was borrowed mutably once ")
+                            && sentence.contains("’s arguments were ready, on L")
+                    {
                         "E0502"
                     } else {
                         assert!(sentence.contains(" went out of scope on L"));

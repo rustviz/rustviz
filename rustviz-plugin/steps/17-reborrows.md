@@ -410,6 +410,25 @@ even when that loan is an ancestor. A scalar copy inside a
 calculation that first disables a reference therefore needs its
 own mark. This supplements the [operator rule](9-operators.md).
 
+A loss has two places to account for. The obstructed loan selects
+a binding and gives the earlier source link. The conflicting access
+determines the subject of the sentence. A move of r acts on its
+slot even if an older loan was on `*r`. A reborrow from r acts
+on `*r` even if the base is a fixed binding. For activation look up
+the reserved operand of the same call on this base. There is only
+one, since a second reservation there would conflict with the first.
+Its kind of access selects the subject. Its activation dates the
+loss. See `view` after line 8 and r after line 44 of
+[keepers](17/keepers.rs).
+
+To check the [edit answers](16-exclusive.md#checking-an-answer-from-the-events)
+on a chain, include the open issues on each ancestor, each at its
+own base. A restriction on `*r` and the one on the local owner can
+therefore give different answers. For surviving names, omit an
+implicit inspection as a last use. The inspection precedes any
+ordinary access to that receipt, so an omitted inspection cannot
+hide a later written use.
+
 The page reader recovers parent links from the suppliers of the
 borrow events. It checks the open issues by their individual
 ends, requires each named and saved witness to reach the issue

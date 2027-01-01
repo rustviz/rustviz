@@ -3,8 +3,8 @@
 //! stop. Only the fact vocabulary is common with the writer.
 use super::*;
 use crate::steps::words::{
-    Assembly, BorrowKind, Borrowing, Change, Delivery, Exit, Ground, Hidden, Pointee, Product,
-    ReadFor, Referent, Restriction, Supply, To, WriteFrom,
+    Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden,
+    Pointee, Product, ReadFor, Referent, Restriction, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -222,14 +222,7 @@ impl Reader<'_> {
         }
     }
 
-    fn subject(&mut self, owner: &str, through: bool) -> Result<()> {
-        if through {
-            self.take("The value behind ")?;
-        }
-        self.take(owner)
-    }
-
-    fn end(&mut self, owner: &str, access: Borrowing, still: bool) -> Result<()> {
+    fn end(&mut self, owner: &str, access: Borrowing, still: Option<BorrowedPlace>) -> Result<()> {
         self.take("this ")?;
         self.take(match access.kind {
             BorrowKind::Shared => "immutable",
@@ -238,12 +231,22 @@ impl Reader<'_> {
         self.take(" borrow of ")?;
         self.target(owner, access.through)?;
         self.take(" ends here")?;
-        if still {
+        if let Some(place) = still {
             self.take(", but ")?;
-            self.target(owner, access.through)?;
+            self.target(owner, place == BorrowedPlace::Referent)?;
             self.take(" is still borrowed")?;
         }
         Ok(())
+    }
+
+    fn subject(&mut self, owner: &str, through: bool) -> Result<()> {
+        if through {
+            self.take("What ")?;
+            self.take(owner)?;
+            self.take(" points to")
+        } else {
+            self.take(owner)
+        }
     }
 
     fn demands(
@@ -269,6 +272,7 @@ impl Reader<'_> {
             match mode {
                 BorrowKind::Shared => bail!("mutable restriction without a mutable loan"),
                 BorrowKind::Reserved => {
+                    ensure!(y.len() == 1, "reservation without a unique call");
                     self.list(y)?;
                     self.take(" has reserved a mutable borrow of ")?;
                     self.target(x, limit.through)?;
@@ -293,15 +297,23 @@ impl Reader<'_> {
     }
 
     fn permission(&mut self, x: &str, limit: &Restriction) -> Result<()> {
+        if let Some((call, BorrowKind::Reserved)) = &limit.mutable {
+            if !limit.replace {
+                self.take(". Until ")?;
+                self.list(call)?;
+                self.take(" begins, you can only read ")?;
+                return if limit.through {
+                    self.take(format!("through {x} or borrow what it points to immutably"))
+                } else {
+                    self.take(format!("{x} or borrow it immutably"))
+                };
+            }
+        }
         let exclusive = matches!(limit.mutable, Some((_, BorrowKind::Mutable)));
         if !limit.through {
             if limit.mutable.is_none() {
                 self.take(format!(
                     ". While it’s borrowed, you can only read {x} or borrow it immutably"
-                ))?;
-            } else if !exclusive {
-                self.take(format!(
-                    ". You can still read {x}, but you can’t change or move it here"
                 ))?;
             }
         } else if exclusive {
@@ -696,7 +708,7 @@ impl Reader<'_> {
                             && !*closes
                             && !*weakened
                             && !*joined
-                            && !*still,
+                            && still.is_none(),
                         "coexistence requires a distinct reservation"
                     );
                 }
@@ -729,9 +741,9 @@ impl Reader<'_> {
                             "loan count"
                         );
                         match group.loans {
-                            1 => self.take("the shared borrow ends")?,
-                            2 => self.take("both shared borrows end")?,
-                            count => self.take(format!("all {count} shared borrows end"))?,
+                            1 => self.take("this immutable borrow ends")?,
+                            2 => self.take("both immutable borrows end")?,
+                            count => self.take(format!("all {count} immutable borrows end"))?,
                         }
                         self.take(" before ")?;
                         self.take(call)?;
@@ -743,9 +755,9 @@ impl Reader<'_> {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;
                     self.take(" until it returns")?;
-                    if *still {
+                    if let Some(place) = still {
                         self.take(". After that, ")?;
-                        self.target(owner, access.through)?;
+                        self.target(owner, *place == BorrowedPlace::Referent)?;
                         self.take(" is still borrowed")?;
                     }
                 }
@@ -757,11 +769,12 @@ impl Reader<'_> {
                 still,
             } => match access.kind {
                 BorrowKind::Reserved => {
-                    self.take("The borrow of ")?;
+                    self.take(call)?;
+                    self.take(" borrows ")?;
                     self.target(owner, access.through)?;
-                    self.take(format!(
-                        " becomes exclusive for the call and ends when {call} returns"
-                    ))?;
+                    self.take(" mutably for the call. That borrow ends when ")?;
+                    self.take(call)?;
+                    self.take(" returns")?;
                 }
                 BorrowKind::Shared | BorrowKind::Mutable => {
                     self.take(format!("{call} has returned, so "))?;
@@ -773,7 +786,7 @@ impl Reader<'_> {
                 held,
                 waiting,
             } => {
-                self.take(owner.as_deref().unwrap_or("The value it pointed to"))?;
+                self.take(owner.as_deref().unwrap_or("What it pointed to"))?;
                 self.take(" stays borrowed")?;
                 if !held.is_empty() {
                     self.take(", because ")?;
@@ -848,29 +861,23 @@ impl Reader<'_> {
                 line,
                 hidden,
             } => {
-                let behind = *through
-                    && match cause {
-                        Change::End | Change::Move => false,
-                        Change::Assignment
-                        | Change::Borrow
-                        | Change::Activation
-                        | Change::Read
-                        | Change::SharedBorrow
-                        | Change::Update
-                        | Change::Reservation => true,
-                    };
-                self.subject(owner, behind)?;
+                self.subject(owner, *through)?;
                 self.take(match cause {
                     Change::Move => " moved",
                     Change::Assignment => " was reassigned",
                     Change::End => " went out of scope",
-                    Change::Borrow | Change::Activation | Change::Reservation => {
+                    Change::Borrow | Change::Activation(_) | Change::Reservation => {
                         " was borrowed mutably"
                     }
                     Change::SharedBorrow => " was borrowed immutably",
                     Change::Read => " was read",
                     Change::Update => " was updated",
                 })?;
+                if let Change::Activation(Some(call)) = cause {
+                    self.take(" once ")?;
+                    self.take(call)?;
+                    self.take("’s arguments were ready,")?;
+                }
                 self.take(format!(" on L{line}, so you can’t use {name}"))?;
                 if *mutable {
                     self.take(" until you assign it a new value")?;
