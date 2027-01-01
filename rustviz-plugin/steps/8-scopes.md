@@ -113,7 +113,16 @@ for the same prior winner, since each later declaration hides the
 then-current winner. Containing declarations begin only after their
 initializers. The [independent check](../src/steps/audit/marks.rs)
 takes the union of all later active declarations of that spelling.
-The union covers exactly the same breaks. Intersect this mask with
+The union covers exactly the same breaks. For a row with a change,
+subtract all intervals ending there before counting those that begin
+there. Ignore intervals confined to the row in both counts but keep
+the row. If any interval spans the row, the old name stays hidden.
+Otherwise it changes hands there, even if only temporarily. Indeed,
+lexical intervals nest or are disjoint. A covering interval that ends
+and one that starts on the row cannot overlap unless one contains
+the other. This gives the same two [stops](delivery-proof.md) as
+the previous winner rule. See `prices` and `twice` in
+[stops](15/stops.rs). Intersect this mask with
 the dot states and gap endpoints to check every stroke. An unfaded
 stroke with a hover gives an insertion answer. A [scope hover](4-page.md) on a
 faded stroke can explain where the binding begins. The [edit test](../../rustviz-lib/tests/common/page.rs)
