@@ -230,11 +230,38 @@ fn a_previous_borrow_differs_from_a_previous_write() {
     assert_eq!(
         ledger(&file),
         [
-            ("again", "Outside"),
+            ("again", "Inside"),
             ("here", "Inside"),
             ("earlier", "Inside"),
             ("show", "Inside")
         ]
     );
+    branches::family(&file[0]);
+    for (arm, path) in file[0]["values"]["Ok"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+    {
+        let h = &path["value"];
+        let refs = h["shared"]["references"].as_object().unwrap();
+        assert_eq!(refs.len(), 2);
+        assert_eq!(h["shared"]["ends"].as_array().unwrap().len(), 2);
+        let before = gap(h, 5);
+        let after = gap(h, 6);
+        let old = before[3]["state"]["Full"].as_u64().unwrap();
+        let latest = after[3]["state"]["Full"].as_u64().unwrap();
+        assert!(old < latest);
+        let issue = refs[&latest.to_string()]["origin"]["Issue"]
+            .as_u64()
+            .unwrap() as usize;
+        assert_eq!(h["events"][issue]["source"]["slot"], 1 + arm);
+        assert_eq!(
+            after[1 + arm]["demands"][0]["by"]["Named"]["receipt"],
+            latest
+        );
+        assert!(after[2 - arm].get("demands").is_none());
+        assert!(gap(h, 7)[1 + arm].get("demands").is_none());
+    }
     ancestors(&file[1], [1, 2], 12, 3);
 }

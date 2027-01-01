@@ -1,12 +1,10 @@
 //! The extra rule applies only to functions with a written choice.
 //! Count completions structurally, before any history is expanded.
-mod installations;
 use super::*;
 use crate::steps::{
     history::{Label, Selector},
     paths::MAX_WAYS,
 };
-pub(super) use installations::Installations;
 
 // Only decision patterns are subject to this restriction. A nested
 // binding counts even when the top pattern names a variant.
@@ -95,15 +93,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
-    // Start each arm with the same incoming set. A subsequent
-    // installation must be legal after *every* arm.
-    fn arm(&mut self, e: &hir::Expr<'tcx>, installed: &mut BTreeSet<Slot>) -> Check<Expr> {
-        let before = self.references.start();
-        let value = self.expr(e, Use::Finish)?;
-        self.references.leave(before, installed);
-        Ok(value)
-    }
-
     /// A lone wildcard does not dispatch. Only a local place
     /// is admitted there. Even {x} could need a read of x.
     pub(super) fn matching(
@@ -143,7 +132,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (test, count) = self.subject(input, (Match, at))?;
         let mut arms = Vec::new();
-        let mut installed = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut rest = false;
         for a in alternatives {
@@ -155,7 +143,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.arm(a.body, &mut installed)?),
+                body: Some(self.expr(a.body, Use::Finish)?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -172,7 +160,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         } {
             return Err((Match, at));
         }
-        self.references.join(installed);
         self.choice(ungrouped, test, None, arms)
     }
 
@@ -254,10 +241,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             (Box::new(self.expr(operand, Use::Finish)?), Label::Then)
         };
-        let mut installed = BTreeSet::new();
-        let yes = self.arm(yes, &mut installed)?;
-        let no = no.map(|e| self.arm(e, &mut installed)).transpose()?;
-        self.references.join(installed);
+        let yes = self.expr(yes, Use::Finish)?;
+        let no = no.map(|e| self.expr(e, Use::Finish)).transpose()?;
         self.choice(
             ungrouped,
             test,

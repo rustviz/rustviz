@@ -501,6 +501,12 @@ impl Plan {
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
             let single = m.construction();
+            // After a loss, start the new value on a separate
+            // track even if the cause was on a different column.
+            let resume = m.dots.iter().any(|d| {
+                d.install
+                    .is_some_and(|id| body.columns[d.slot].invalid.range(..id).next().is_some())
+            });
             let edge = extras.entry(m.row).or_insert(end);
             let route = m.arrow.map(|a| Route::new(a, &x, edge));
             if route.as_ref().is_some_and(|r| r.arrow.to == Port::Caller) {
@@ -509,7 +515,7 @@ impl Plan {
             let tracks = bands.entry(m.row).or_default();
             if tracks
                 .last()
-                .is_none_or(|t| single || t.busy(&m.dots, route.as_ref(), &x))
+                .is_none_or(|t| single || resume || t.busy(&m.dots, route.as_ref(), &x))
             {
                 tracks.push(Track {
                     closed: single,
@@ -689,6 +695,9 @@ impl Figure {
             }
         }
         let mut hidden = vec![false; self.x.len()];
+        // A loss does not affect a later value of the same
+        // binding. Restart the search at each installation.
+        let mut invalid = vec![usize::MAX; self.x.len()];
         let mut cursor: Vec<Option<(usize, Brush)>> = vec![None; self.x.len()];
         for dot in &self.dots {
             let slot = dot.item.slot;
@@ -700,9 +709,7 @@ impl Figure {
                     .copied();
                 // A loss changes this line at a dot in a different
                 // column. Its row bounds the two spans as well.
-                let invalid = self.body.columns[slot]
-                    .invalid
-                    .map_or(usize::MAX, |fact| dates[&fact]);
+                let invalid = invalid[slot];
                 let mut stroke = |end, mut gap: Option<Interval>| {
                     let points = &mut switches[slot];
                     while start < end {
@@ -716,7 +723,7 @@ impl Figure {
                         if let Some(y) = wait.filter(|&y| y <= start) {
                             above = above.max(y);
                         }
-                        let paint = if invalid <= start {
+                        let mut paint = if invalid <= start {
                             above = above.max(invalid);
                             Brush::Missing
                         } else {
@@ -734,7 +741,8 @@ impl Figure {
                         };
                         let (bottom, purpose) = if let Some(g) = gap.take() {
                             let bottom = end.min(below);
-                            debug_assert_eq!((g.brush, end), (paint, bottom));
+                            debug_assert_eq!((g.actual.unwrap_or(g.brush), end), (paint, bottom));
+                            paint = g.brush;
                             (bottom, Purpose::Answer(g))
                         } else {
                             let last = rows[rows.partition_point(|r| r.last < above)].last;
@@ -763,6 +771,12 @@ impl Figure {
                     stroke(end, Some(gap));
                 }
                 stroke(dot.y, None);
+            }
+            if let Some(id) = dot.item.install.filter(|_| !dot.item.through) {
+                invalid[slot] = self.body.columns[slot]
+                    .invalid
+                    .get(&id)
+                    .map_or(usize::MAX, |key| dates[key]);
             }
             cursor[slot] = dot.item.after.map(|b| (dot.y, b));
         }

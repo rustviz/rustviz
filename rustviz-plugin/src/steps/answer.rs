@@ -103,6 +103,17 @@ pub enum Holder {
         receipt: Option<Id>,
         argument: Option<(Id, Id)>,
     },
+    /// The lifetime of an input parameter is required through
+    /// return. Replacing its value cannot shorten that lifetime.
+    Parameter {
+        slot: Slot,
+    },
+    /// Overwriting a pointer ends the restriction on its previous
+    /// dereference. A derived reference can still need the object.
+    Replaced {
+        slot: Slot,
+        last: Requirement,
+    },
     /// Death of the base can end the *restriction* on it before
     /// a derived reference's last use. No receipt is read here.
     Storage {
@@ -138,11 +149,11 @@ pub struct Permissions {
 }
 
 impl Answer {
-    pub fn permissions(&self, slot: Slot, parameters: usize) -> Permissions {
+    pub fn permissions(&self, caller_bound: bool) -> Permissions {
         Permissions {
             assignment: if !self.assign {
                 Assignment::Refused
-            } else if slot < parameters && self.through.is_some() {
+            } else if caller_bound {
                 Assignment::Silent
             } else {
                 Assignment::Offered

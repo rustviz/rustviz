@@ -10,6 +10,7 @@ mod grouping;
 mod inside;
 mod key;
 mod notices;
+mod receipts;
 mod stops;
 
 pub(super) fn draw(example: &str) -> Value {
@@ -2758,9 +2759,13 @@ fn omitted_choices_name_the_missing_form_and_only_its_functions() {
         ])
     );
     let p = draw("29/two_places");
-    assert_eq!(p["notes"],json!([
-        "Not drawn, because a variable initialized with a reference gets another assignment: `change`."
-    ]));
+    assert!(p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == true && r["notice"].is_null()));
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(marks(&doc, "dot").any(|n| at(n, "13", "r")));
 }
 
 #[test]

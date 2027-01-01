@@ -100,6 +100,11 @@ impl Basis<'_> {
                     implicit: true,
                     ..
                 } => next[source.slot].read(i, Loss::Update(i + 2)),
+                Write { target, .. } if reference(&self.f.bindings[target.slot].ty) => {
+                    // No conflict through this pointer after the
+                    // store can concern its previous value.
+                    next[target.slot] = Next::default();
+                }
                 Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
                     next[target.slot].write(i, Loss::Replace(i))
                 }
@@ -156,11 +161,15 @@ impl Basis<'_> {
             let Origin::Issue(head) = r.origin else {
                 continue;
             };
-            if s.exit[r.slot] != State::Full(id) {
-                continue;
-            }
+            let changes = &s.changes[r.slot];
+            let cutoff = match changes.get(changes.partition_point(|&(at, _)| at <= id)) {
+                Some((_, State::Moved(_))) => continue,
+                Some(&(at, State::Full(_))) => family::operation(at),
+                Some((_, State::Empty)) => bail!("second declaration"),
+                None => end[r.slot].context("no close for reference")?,
+            };
             if let Some(&(at, issue, why)) = first.get(&head) {
-                if at < end[r.slot].context("no close for reference")? {
+                if at < cutoff {
                     r.lost = Some(why);
                     r.ancestor = (issue != head).then_some(issue);
                 }

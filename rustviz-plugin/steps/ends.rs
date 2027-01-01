@@ -35,12 +35,10 @@ fn one_use_keeps_the_issue_through_the_whole_test() {
                 .unwrap()
                 .to_string();
             assert_eq!(p["arguments"][&operand], calls[0]["local"]);
+            let flows = &p["flows"][calls[0]["local"].as_u64().unwrap().to_string()];
+            assert_eq!(flows.as_array().unwrap().len(), 1);
             assert_ne!(
-                p["flows"][calls[0]["local"].as_u64().unwrap().to_string()]
-                    .as_array()
-                    .unwrap()
-                    .last()
-                    .unwrap(),
+                flows[0].as_array().unwrap().last().unwrap(),
                 &calls[0]["region"]
             );
             assert_eq!(calls.len(), 3);

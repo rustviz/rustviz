@@ -8,10 +8,19 @@ mod edits;
 type Token = [usize; 3];
 type Headers<'a> = BTreeMap<&'a str, (usize, &'a str, Token, bool, bool, bool)>;
 
+pub(super) type Suppliers<'a> = BTreeMap<(&'a str, u32), BTreeMap<usize, Supply<'a>>>;
+
+#[derive(Clone, Copy)]
+pub(super) struct Supply<'a> {
+    pub at: usize,
+    pub from: &'a str,
+    pub issue: Option<Token>,
+}
+
 pub(super) struct Loans<'a> {
     pub issues: BTreeMap<&'a str, Vec<Token>>,
     pub exclusive: BTreeSet<Token>,
-    pub suppliers: BTreeMap<(&'a str, u32), (&'a str, Option<Token>)>,
+    pub suppliers: Suppliers<'a>,
     pub types: BTreeMap<&'a str, String>,
 }
 
@@ -185,14 +194,33 @@ impl<'a> Loans<'a> {
         slot: &'a str,
         visits: impl Iterator<Item = u32>,
         headers: &Headers<'_>,
+        at: usize,
     ) -> Origins<'a> {
         let mut result = Origins::default();
         for visit in visits {
             let mut seen = BTreeSet::new();
             let mut holder = slot;
             let mut head = None;
-            while let Some(&(from, origin)) = self.suppliers.get(&(holder, visit)) {
-                assert!(seen.insert(holder), "cycle within one visit");
+            // A receipt can start a chain of transfers on the
+            // same track. A self-assignment must read the receipt
+            // strictly above it. No receipt can *finish* a chain
+            // with another installation in the same place.
+            let mut until = at;
+            while let Some((
+                &y,
+                &Supply {
+                    at,
+                    from,
+                    issue: origin,
+                },
+            )) = self
+                .suppliers
+                .get(&(holder, visit))
+                .and_then(|all| all.range(..=until).next_back())
+            {
+                assert!(seen.insert((holder, y)), "cycle within one visit");
+                assert!(at <= y);
+                until = if from == holder { at - 1 } else { at };
                 if !headers.contains_key(from) {
                     // A parameter or an unnamed result.
                     assert!(origin.is_none());
@@ -221,8 +249,11 @@ impl<'a> Loans<'a> {
         let mut stack = vec![slot];
         while let Some(destination) = stack.pop() {
             if seen.insert(destination) {
-                for (&(to, _), &(from, issue)) in &self.suppliers {
-                    if to == destination {
+                for (&(to, _), supplies) in &self.suppliers {
+                    if to != destination {
+                        continue;
+                    }
+                    for &Supply { from, issue, .. } in supplies.values() {
                         stack.push(from);
                         if let Some(at) = issue {
                             let bytes = source.bytes(at);
@@ -291,7 +322,8 @@ impl<'a> Loans<'a> {
             }
             assert!(!active.is_empty(), "{sentence}");
         }
-        let origins = self.actual(source, slot, visits.iter().copied(), headers);
+        let at = track(mark.first_element_child().unwrap()).next().unwrap();
+        let origins = self.actual(source, slot, visits.iter().copied(), headers, at);
         let mut path = origins.path;
         let may_be_empty = sentence.starts_with(&format!("{name} may have no value yet"));
         if may_be_empty {
@@ -330,7 +362,10 @@ impl<'a> Loans<'a> {
             })
         };
         if extension {
-            assert!(reference && !read && branching);
+            assert!(reference && !read);
+            if !branching {
+                assert!(self.suppliers.values().any(|s| s.len() > 1));
+            }
             let [owner, site, rest @ ..] = premises else {
                 panic!("missing extension links")
             };

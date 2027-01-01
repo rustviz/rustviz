@@ -128,6 +128,8 @@ impl<'a> Facts<'a> {
                     "wrong needs at dispatch"
                 } else if got.at_reservation != shared.at_reservation {
                     "incomplete group of readers at reservation"
+                } else if got.caller_bound != shared.caller_bound {
+                    "wrong lifetime bound on a replacement"
                 } else if got.contents != shared.contents {
                     "wrong current contents"
                 } else {
@@ -215,7 +217,7 @@ impl<'a> Basis<'a> {
         } = self.objects(&sources, &forwarded)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
         let later = self.later(&turns, peers, &sources)?;
-        let all = family::ancestors(peers, &sources)?;
+        let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
         let chains::Coverage {
             arguments,
             held,
@@ -263,6 +265,7 @@ impl<'a> Basis<'a> {
                 saved: BTreeSet::new(),
                 targets,
                 shared: Shared {
+                    caller_bound,
                     references,
                     loans,
                     forwarded,

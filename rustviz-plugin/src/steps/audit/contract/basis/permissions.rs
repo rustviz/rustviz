@@ -33,10 +33,8 @@ impl Basis<'_> {
                     continue;
                 }
                 let x = s.loans[&demand.issue].owner;
-                if s.retired.get(&x).is_some_and(|&at| at < cut) {
-                    continue;
-                }
                 if let Holder::Named { slot, .. }
+                | Holder::Parameter { slot }
                 | Holder::Lifetime {
                     slot,
                     argument: None,

@@ -31,11 +31,6 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         nesting: Default::default(),
         expanded: HashSet::new(),
         file,
-        initialized: body
-            .params
-            .iter()
-            .filter_map(|p| holders::binding(p.pat))
-            .collect(),
         part: false,
         independent: None,
         types: tcx.typeck(def),
@@ -77,7 +72,6 @@ struct Search<'a, 'tcx> {
     nesting: expressions::Nesting,
     expanded: HashSet<rustc_span::ExpnId>,
     file: &'a File,
-    initialized: HashSet<hir::HirId>,
     part: bool,
     independent: Option<Obstacle>,
     types: &'tcx TypeckResults<'tcx>,
@@ -108,7 +102,7 @@ impl Search<'_, '_> {
                     *slot = Some(Obstacle { site, kind })
                 }
             };
-            if matches!(kind, Notice::SecondReference | Notice::And | Notice::Or) {
+            if matches!(kind, Notice::And | Notice::Or) {
                 insert(&mut self.independent)
             }
             insert(&mut self.first);
@@ -211,7 +205,6 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
         {
             self.record(l.pat.span, Notice::Destructure);
         }
-        self.binding(l);
         if let Some(e) = l.init {
             if !e.span.from_expansion() {
                 if let E::Assign(_, rhs, _) = e.kind {

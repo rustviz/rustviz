@@ -36,7 +36,7 @@ impl Walk<'_, '_> {
                     let local = self.outline.vars[source.slot].local;
                     let pointer = self
                         .carriers
-                        .get(&local)
+                        .at(local, self.points[id] - 1)
                         .filter(|c| c.receipt == Some(receipt))
                         .ok_or(bad(id, "access through wrong pointer"))?;
                     let root = pointer.root.ok_or(bad(id, "no referent"))?;

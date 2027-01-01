@@ -38,6 +38,7 @@ mod mentions;
 mod page;
 mod paired;
 mod printing;
+mod receipts;
 mod results;
 mod stored;
 mod suppliers;
@@ -1359,8 +1360,8 @@ fn shared_inputs_and_literals_have_no_local_loan() {
             ("incoming", "Inside"),
             ("literals", "Inside"),
             ("later", "Inside"),
-            ("second", "Outside"),
-            ("twice", "Outside")
+            ("second", "Inside"),
+            ("twice", "Inside")
         ]
     );
     for body in &bodies[..2] {
@@ -1384,11 +1385,25 @@ fn shared_inputs_and_literals_have_no_local_loan() {
         .as_object()
         .unwrap()
         .values()
-        .any(|r| r.as_array().unwrap().len() >= 3));
+        .any(|r| r.as_array().unwrap().len() == 1 && r[0].as_array().unwrap().len() >= 3));
     for body in &bodies[3..] {
-        for check in ["written", "lowered"] {
-            assert_eq!(body[check]["Err"]["reason"], "SecondReference");
-        }
+        let flows = body["proof"]["Ok"]["loans"]["flows"].as_object().unwrap();
+        assert_eq!(
+            flows
+                .values()
+                .filter(|v| v.as_array().unwrap().len() == 2)
+                .count(),
+            1
+        );
+        let refs = body["values"]["Ok"]["shared"]["references"]
+            .as_object()
+            .unwrap();
+        assert_eq!(refs.len(), 2);
+        let mut values = refs.values();
+        assert_eq!(
+            values.next().unwrap()["slot"],
+            values.next().unwrap()["slot"]
+        );
     }
 }
 

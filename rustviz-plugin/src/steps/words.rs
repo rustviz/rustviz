@@ -601,6 +601,48 @@ pub enum Join {
     },
 }
 
+/// Why the sentence about a last use is true. A new
+/// installation can make the *name* usable again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum NextValue {
+    None,
+    On(usize),
+    Varies,
+}
+
+fn final_use(
+    here: Option<Alternative>,
+    names: &[String],
+    row: Option<usize>,
+    next: NextValue,
+) -> String {
+    let subject = conjunction(names);
+    let verb = if names.len() == 1 {
+        "isn’t"
+    } else {
+        "aren’t"
+    };
+    let prefix = qualifier(here);
+    match next {
+        NextValue::None => {
+            let end = row.map_or_else(|| "any more".into(), |n| format!("after L{n}"));
+            format!("{prefix}{subject} {verb} used {end}")
+        }
+        NextValue::On(n) => {
+            format!("{prefix}{subject} isn’t used again before it gets a new value on L{n}")
+        }
+        NextValue::Varies => {
+            let which = match (names.len(), here.is_some()) {
+                (1, false) => "This value",
+                (1, true) => "this value",
+                (_, false) => "These values",
+                (_, true) => "these values",
+            };
+            format!("{prefix}{which} of {subject} {verb} used again")
+        }
+    }
+}
+
 /// A competing use can be written farther down in a different arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum Alternative {
@@ -665,11 +707,13 @@ pub enum Claim {
     OneReturn(String),
     SelectedEnd(String),
     Ends {
+        reset: bool,
         access: Borrowing,
         owner: String,
         still: Option<Remaining>,
     },
     Away {
+        next: NextValue,
         here: Option<Alternative>,
         access: Borrowing,
         names: Vec<String>,
@@ -685,6 +729,7 @@ pub enum Claim {
     },
     Read(String),
     Release {
+        next: NextValue,
         here: Option<Alternative>,
         access: Borrowing,
         still: Option<Remaining>,
@@ -780,6 +825,22 @@ fn unavailable(name: &str, allowed: Permissions) -> String {
         ""
     };
     format!("so you can’t use {name}{end}")
+}
+
+// A restriction on the current address can expire without any
+// replacement. Keep the scope of this answer to the proposed use.
+fn through_permission(owner: &str, allowed: Permissions) -> String {
+    use super::answer::Through;
+    match allowed.through().expect("permission through a pointer") {
+        Through { write: true, .. } => format!("You can read or write through {owner}."),
+        Through { read: true, .. } if allowed.offers_assignment() =>
+            format!("You can reassign {owner} or read through it, but you can’t write through it or move it here."),
+        Through { read: true, .. } =>
+            format!("You can read through {owner}, but you can’t write through it or move it here."),
+        _ if allowed.offers_assignment() =>
+            format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
+        _ => format!("You can’t move {owner} or read or write through it here."),
+    }
 }
 
 fn subject(owner: &str, through: bool) -> String {
@@ -1018,13 +1079,7 @@ impl Line {
                     );
                 }
                 if through {
-                    let read = allowed.through().is_some_and(|t| t.read);
-                    loan.push(match (!read, allowed.offers_assignment()) {
-                        (true, true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
-                        (true, false) => format!("You can’t move {owner} or read or write through it here."),
-                        (false, true) => format!("You can reassign {owner} or read through it, but you can’t write through it or move it here."),
-                        (false, false) => format!("You can read through {owner}, but you can’t write through it or move it here."),
-                    });
+                    loan.push(through_permission(owner, allowed));
                 } else if let Some(call) = reservation.filter(|_| allowed.read()) {
                     loan.push(format!(
                         "Until {call} begins, you can only read {owner} or borrow it immutably."
@@ -1282,6 +1337,7 @@ impl Claim {
             }
             Read(x) => format!("{x} is read here."),
             Release {
+                next,
                 access,
                 last,
                 owner,
@@ -1289,26 +1345,26 @@ impl Claim {
                 still,
                 here,
             } => format!(
-                "{}{last} isn’t used after L{line}, so {}",
-                qualifier(*here),
+                "{}, so {}",
+                final_use(*here,std::slice::from_ref(last),Some(*line),*next),
                 end_of_borrow(owner, *access, *still)
             ),
-            Ends {access,owner,still} => end_of_borrow(owner,*access,*still).replacen("this ","This ",1),
+            Ends {reset:false,access,owner,still} => end_of_borrow(owner,*access,*still).replacen("this ","This ",1),
+            Ends {reset:true,access,owner,..} => {
+                let kind=if access.kind==BorrowKind::Shared {"immutable"} else {"mutable"};
+                format!("{owner} is reassigned. This {kind} borrow no longer restricts {owner}.")
+            }
             Away {
+                next,
                 here,
                 access,
                 names,
                 owner,
                 still,
             } => {
-                let last = conjunction(names);
-                let verb = if names.len() == 1 {
-                    "isn’t"
-                } else {
-                    "aren’t"
-                };
+                let last=final_use(*here,names,None,*next);
                 let end = end_of_borrow(owner, *access, *still);
-                format!("{}{last} {verb} used any more, so {end}",qualifier(*here))
+                format!("{last}, so {end}")
             }
             Test(x) => format!("{x} is read here."),
             Mention { name, reference, pointer_moves } => {
@@ -1487,7 +1543,6 @@ pub enum Notice {
     TestChoice,
     CalculationChoice,
     AssignmentValue,
-    SecondReference,
     PatternBinding,
     PatternFields,
     BlockAssignment,
@@ -1551,9 +1606,6 @@ impl Notice {
             Self::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Self::SecondReference => {
-                "a variable initialized with a reference gets another assignment"
-            }
             Self::PatternBinding => "this version doesn’t show patterns that bind a name",
             Self::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
@@ -1614,7 +1666,7 @@ pub(super) mod examples {
             assign,
             through: Some(Through { read, write: false }),
         };
-        Claim::AtBreak(line, answer.permissions(0, 0))
+        Claim::AtBreak(line, answer.permissions(false))
     }
 }
 
@@ -1759,6 +1811,7 @@ mod tests {
         );
         assert_eq!(
             Release {
+                next:NextValue::None,
                 here: None,
                 access: Borrowing::SHARED,
                 last: r(),
@@ -2197,11 +2250,6 @@ mod tests {
                 Notice::MatchWithReference,
                 "Not drawn, because a `match` supplies an argument to a call that takes a reference: `a`.",
                 "Not drawn, because a `match` supplies an argument to a call that takes a reference: `a`, `m::b`.",
-            ),
-            (
-                Notice::SecondReference,
-                "Not drawn, because a variable initialized with a reference gets another assignment: `a`.",
-                "Not drawn, because a variable initialized with a reference gets another assignment: `a`, `m::b`.",
             ),
             (
                 Notice::PatternBinding,

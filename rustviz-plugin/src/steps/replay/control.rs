@@ -462,7 +462,7 @@ impl<'tcx> Machine<'_, 'tcx> {
     }
 
     pub(super) fn cuts(&self, h: &History, loans: &loans::Evidence) -> Check<Vec<Cut>> {
-        if h.turns.is_empty() {
+        if h.turns.is_empty() && !loans.checks_edits() {
             return Ok(vec![]);
         }
         h.gaps
@@ -539,6 +539,7 @@ struct Held {
 #[derive(PartialEq, Eq, Clone)]
 enum Keeping {
     Named(Slot),
+    Parameter(Slot),
     Waiting { argument: Site, call: Site },
     Lifetime(Slot, Option<Id>, Option<(Id, Id)>),
 }
@@ -557,7 +558,21 @@ impl Witnesses {
                 return Err(Error::Operand);
             };
             let by = match d.by {
-                Holder::Storage { .. } => return Err(Error::Ownership),
+                Holder::Storage { .. } | Holder::Replaced { .. } => return Err(Error::Ownership),
+                Holder::Parameter { slot } => {
+                    if !h
+                        .events
+                        .iter()
+                        .any(|e| matches!(e.action,Enter{slot:s} if s==slot))
+                        || !h
+                            .events
+                            .iter()
+                            .any(|e| matches!(e.action,Retire{slot:s} if s==slot))
+                    {
+                        return Err(Error::Ownership);
+                    }
+                    Keeping::Parameter(slot)
+                }
                 Holder::Named { slot, receipt } => {
                     if !matches!(h.shared.references.get(&receipt),
                         Some(r) if r.slot == slot && matches!(r.origin,Origin::Issue(head) if h.shared.lineage(head).any(|k| k == d.issue)))

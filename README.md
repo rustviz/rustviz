@@ -304,7 +304,8 @@ A dashed arrow starts a borrow. The arrow back shows where it ends.
 For a direct argument like `see(&x)`, the borrow ends at a dot on x
 when the call returns. String's `len` and `clone` work this way too.
 The reference can remain usable until its source moves, changes or goes
-out of scope. References receive at most one value in this lesson.
+out of scope. [Reassigning a reference](rustviz-plugin/steps/68-receipts.md)
+can change which object it points to.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
@@ -503,6 +504,13 @@ print and then below it. In
 [answer](rustviz-plugin/steps/67/the_other_arm.rs) you know that
 `r` points to `b` on line 14. Why would reading it there
 [keep a borrow of `a` alive](rustviz-plugin/steps/67-carriers.md)?
+In [praise](rustviz-plugin/steps/68/entrances.rs), which borrow
+[ends at the switch](rustviz-plugin/steps/68-entrances.md)?
+In [choose](rustviz-plugin/steps/68/longer.rs), `best` changes
+on one arm. When is `a` free again? Try the commented read in
+[two](rustviz-plugin/steps/68/two_intervals.rs). Why can it
+[conflict with line 13](rustviz-plugin/steps/68-receipts.md)
+even though `p` already points to `b` there?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

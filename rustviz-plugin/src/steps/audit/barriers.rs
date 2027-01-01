@@ -184,7 +184,7 @@ impl Index<'_, '_> {
                 .flatten()
                 .min_by_key(|x| (x.site.start, x.site.end, x.kind))
         };
-        if matches!(kind, Notice::And | Notice::Or | Notice::SecondReference) {
+        if matches!(kind, Notice::And | Notice::Or) {
             self.independent = earlier(self.independent)
         }
         self.result = earlier(self.result);

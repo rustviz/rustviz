@@ -2,7 +2,7 @@
 //! about what remains borrowed is read on *all* of them.
 //! Intersect the still-open places at each such operation.
 use super::*;
-use crate::steps::words::BorrowedPlace;
+use crate::steps::words::{BorrowedPlace, NextValue};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum At {
@@ -55,11 +55,17 @@ impl At {
 // The two counters distinguish a borrow of the binding itself
 // from a borrow of the value reached through that binding.
 #[derive(Default)]
-pub(in crate::steps::page) struct After(BTreeMap<At, BTreeMap<Slot, [bool; 2]>>);
+pub(in crate::steps::page) struct After {
+    active: BTreeMap<At, BTreeMap<Slot, [bool; 2]>>,
+    writes: BTreeMap<(At, Slot), BTreeMap<Option<usize>, Option<Site>>>,
+}
 
 impl After {
     pub(super) fn new(paths: &Paths<History>) -> Self {
         let mut set = Self::default();
+        for v in paths.iter() {
+            set.following(&v.value);
+        }
         if paths.len() == 1 {
             return set;
         }
@@ -67,7 +73,7 @@ impl After {
             let h = &v.value;
             for end in &h.shared.ends {
                 let owner = h.shared.loans[&end.issue].owner;
-                set.0
+                set.active
                     .entry(At::end(h, end))
                     .or_default()
                     .insert(owner, [true; 2]);
@@ -77,6 +83,60 @@ impl After {
             set.intersect(&v.value);
         }
         set
+    }
+
+    // The same receipt can have several possible next writes.
+    // Gather every continuation paying the end at this operation.
+    fn following(&mut self, h: &History) {
+        let mut next = BTreeMap::new();
+        let mut writes = h.shared.references.iter().rev().peekable();
+        for end in h.shared.ends.iter().rev() {
+            let when = end.at(&h.turns);
+            while let Some((&id, r)) = writes.next_if(|&(&k, _)| (k, usize::MAX) > when) {
+                if let Action::Write { target, .. } = h.events[id].action {
+                    next.insert(r.slot, target.token);
+                }
+            }
+            let mut note = |s| {
+                let site: Option<Site> = next.get(&s).copied();
+                self.writes
+                    .entry((At::end(h, end), s))
+                    .or_default()
+                    .insert(site.map(|x| x.start), site);
+            };
+            match &end.point {
+                history::End::Use(history::LastUse {
+                    by: history::Holder::Named { slot, .. },
+                    ..
+                }) => note(*slot),
+                history::End::Entry { departed, .. } => departed.iter().for_each(|x| note(x.slot)),
+                _ => {}
+            }
+        }
+    }
+
+    pub(in crate::steps::page) fn next(
+        &self,
+        h: &History,
+        end: &history::LoanEnd,
+        slots: impl Iterator<Item = Slot>,
+    ) -> (NextValue, Option<Site>) {
+        let at = At::end(h, end);
+        let mut count = 0;
+        let mut site = None;
+        for slot in slots {
+            count += 1;
+            let set = &self.writes[&(at, slot)];
+            if set.len() != 1 {
+                return (NextValue::Varies, None);
+            }
+            site = site.or(*set.values().next().unwrap());
+        }
+        match site {
+            None => (NextValue::None, None),
+            Some(token) if count == 1 => (NextValue::On(token.first), Some(token)),
+            Some(_) => (NextValue::Varies, None),
+        }
     }
 
     fn intersect(&mut self, h: &History) {
@@ -100,7 +160,7 @@ impl After {
             (source.slot, usize::from(access.through))
         };
         for (date, at) in queries {
-            let Some(places) = self.0.get_mut(&at) else {
+            let Some(places) = self.active.get_mut(&at) else {
                 continue;
             };
             while let Some(&i) = starts.next_if(|&&k| (k, usize::MAX) <= date) {
@@ -127,7 +187,7 @@ impl After {
         owner: Slot,
         place: BorrowedPlace,
     ) -> bool {
-        self.0.is_empty()
-            || self.0[&At::end(h, e)][&owner][usize::from(place == BorrowedPlace::Referent)]
+        self.active.is_empty()
+            || self.active[&At::end(h, e)][&owner][usize::from(place == BorrowedPlace::Referent)]
     }
 }

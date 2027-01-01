@@ -1,4 +1,3 @@
-//! A second definition in another arm need not be a replacement.
 //! Preserve every installation, including into an anonymous local.
 //! Their order and multiplicities are checked again at replay, using
 //! the actual operand chains and reserve locations on each walk.
@@ -27,7 +26,6 @@ pub(super) fn read(
     forms: &Formats,
 ) -> Check<Paths<Vec<Definition>>> {
     paths.try_map(|p| {
-        let mut written = b.args_iter().collect::<BTreeSet<_>>();
         let mut word = Vec::new();
         for &n in &p.value {
             let block = mir::BasicBlock::from_usize(n);
@@ -40,9 +38,6 @@ pub(super) fn read(
                     continue;
                 }
                 let span = stmt.source_info.span;
-                if !written.insert(target) {
-                    return Err((SecondReference, span));
-                }
                 let at = Location {
                     block,
                     statement_index,

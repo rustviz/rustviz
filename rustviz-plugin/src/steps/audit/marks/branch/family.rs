@@ -3,7 +3,7 @@
 //! group to account for exactly the contributing local event IDs.
 mod fresh;
 mod gaps;
-pub(super) use gaps::Gap;
+pub(in crate::steps::audit::marks) use gaps::Gap;
 mod payments;
 mod remaining;
 use super::*;
@@ -523,7 +523,12 @@ impl<'a> Family<'a> {
                 }
             }
         }
-        family.gaps = Gap::collect(file, f, &family)?;
+        let visits = family
+            .visits
+            .iter()
+            .map(|v| (&v.history, &v.c))
+            .collect::<Vec<_>>();
+        family.gaps = Gap::collect(file, f, &visits, &family.forks)?;
         Ok(family)
     }
 }

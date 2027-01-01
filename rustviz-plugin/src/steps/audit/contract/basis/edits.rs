@@ -27,33 +27,37 @@ pub(super) struct Extra {
     pub spans: Spans,
 }
 
+#[derive(Default)]
+struct Further {
+    intervals: BTreeSet<(When, Id)>,
+    // The edited access occurs only on a visiting word.
+    direct: Option<(When, Id)>,
+}
+
 impl Extra {
-    fn reaches(&self, i: Id, from: Id, end: When, at: When) -> bool {
-        // At each step 'back' is the earliest point which must
-        // still be supplied. Extend it by the new use as soon as
-        // the trailing original uses have brought it within reach.
+    fn reaches(&self, i: Id, more: &Further, at: When) -> bool {
+        // Starting at the conflict, work backwards in descending
+        // order of end. The union of old and additional intervals
+        // has reached 'back'. If neither list can reach it now,
+        // all remaining right endpoints are too early.
         let mut back = at;
-        let mut extra = Some((end, from));
-        for &(until, birth) in &self.spans[&i] {
-            if let Some((limit, left)) = extra {
-                if limit >= until {
-                    if limit >= back {
-                        back = back.min(operation(left))
-                    }
-                    extra = None;
-                }
-            }
+        let mut used = self.spans[&i].iter().copied().peekable();
+        let mut added = more.intervals.iter().rev().copied().peekable();
+        while back > operation(i) {
+            let next = if used.peek() > added.peek() {
+                used.next()
+            } else {
+                added.next()
+            };
+            let Some((until, birth)) = next else {
+                return false;
+            };
             if until < back {
-                break;
+                return false;
             }
             back = back.min(operation(birth));
         }
-        if let Some((limit, left)) = extra {
-            if limit >= back {
-                back = back.min(operation(left))
-            }
-        }
-        back <= operation(i)
+        true
     }
 
     fn refusal(
@@ -61,26 +65,22 @@ impl Extra {
         h: &Facts<'_>,
         visit: usize,
         slot: Slot,
-        end: When,
-        here: bool,
+        more: &Further,
     ) -> Result<Option<Interference>> {
-        let Some((&birth, _)) = h.shared.references.iter().find(|(_, r)| r.slot == slot) else {
-            ensure!(!here, "no reference at added use");
-            return Ok(None);
-        };
-        if operation(birth) >= end {
-            ensure!(!here, "installation after proposed read");
-            return Ok(None);
-        }
         for &issue in &self.all[slot] {
-            let Action::Borrow { source, access, .. } = h.events[issue].action else {
+            let Action::Borrow {
+                source,
+                access,
+                receipt,
+            } = h.events[issue].action
+            else {
                 bail!("extra use without a borrow")
             };
             let owner = source.slot;
             let conflict = if let Some(&(at, cause)) = self
                 .barriers
                 .get(&issue)
-                .filter(|(at, _)| self.reaches(issue, birth, end, *at))
+                .filter(|(at, _)| self.reaches(issue, more, *at))
             {
                 let line = match cause {
                     Loss::Close(x) => {
@@ -96,11 +96,14 @@ impl Extra {
                 };
                 Some((cause, line))
             } else {
-                if !here || owner != slot || operation(issue) >= end {
+                let Some((end, birth)) = more.direct else {
+                    continue;
+                };
+                if owner != slot || operation(issue) >= end || issue <= birth {
                     continue;
                 }
                 ensure!(
-                    access.through && access.kind == BorrowKind::Mutable && birth < issue,
+                    access.through && access.kind == BorrowKind::Mutable && birth == receipt,
                     "wrong loan at proposed operation"
                 );
                 None
@@ -118,49 +121,79 @@ impl Extra {
     }
 }
 
-// On a word missing this break, follow the common prefix to
-// its last dispatch with a possible continuation to the break.
-fn limit(file: &File, h: &Facts<'_>, line: usize, peers: &[&Facts<'_>]) -> Option<(When, bool)> {
-    if let Ok(index) = h.gaps.binary_search_by_key(&line, |g| g.first) {
-        return Some(((h.gaps[index].cut, file.lines[line - 1]), true));
-    }
-    peers
-        .iter()
-        .filter_map(|other| {
+// Pair this word with every word reaching the gap, including
+// itself. A different word can give liveness to a *different*
+// definition on this one, even if this one also visits the gap.
+fn additional(
+    file: &File,
+    visit: usize,
+    h: &Facts<'_>,
+    slots: &BTreeSet<Slot>,
+    peers: &[(usize, &Facts<'_>, &Gap)],
+) -> Result<BTreeMap<Slot, Further>> {
+    let mut all = BTreeMap::<Slot, Further>::new();
+    for &(peer, other, gap) in peers {
+        let here = (gap.cut, file.lines[gap.first - 1]);
+        let until = if peer == visit {
+            here
+        } else {
             let (t, _) = h
                 .turns
                 .iter()
                 .zip(&other.turns)
-                .find(|(a, b)| a.arm != b.arm)?;
-            (t.fork.test.last < line).then_some((t.start, t.fork.test.end))
-        })
-        .max()
-        .map(|k| (k, false))
+                .find(|(a, b)| a.arm != b.arm)
+                .context("indistinguishable words")?;
+            let fork = (t.start, t.fork.test.end);
+            if fork >= here {
+                continue;
+            }
+            fork
+        };
+        for (&s, a) in gap.active.iter().zip(&gap.slots) {
+            if !slots.contains(&s) {
+                continue;
+            }
+            let State::Full(id) = a.state else {
+                bail!("proposed use without a value");
+            };
+            if operation(id) >= until {
+                ensure!(peer != visit, "unreachable definition at insertion");
+                continue;
+            }
+            ensure!(
+                h.shared.references.get(&id).is_some_and(|r| r.slot == s),
+                "wrong definition on prefix"
+            );
+            let x = all.entry(s).or_default();
+            x.intervals.insert((until, id));
+            if visit == peer {
+                ensure!(
+                    x.direct.replace((until, id)).is_none(),
+                    "duplicate insertion"
+                );
+            }
+        }
+    }
+    Ok(all)
 }
 
 pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> Result<()> {
     ensure!(visits.len() == extra.len(), "missing requirements");
     let mut arrivals = BTreeMap::<_, Vec<_>>::new();
-    for h in visits.iter() {
+    for (i, h) in visits.iter().enumerate() {
         for g in &h.gaps {
-            arrivals.entry(g.first).or_default().push(h);
+            arrivals.entry(g.first).or_default().push((i, h, g));
         }
     }
     let mut refused = BTreeMap::new();
     for (line, peers) in arrivals {
-        let g = peers[0]
-            .gaps
-            .iter()
-            .find(|g| g.first == line)
-            .context("no insertion")?;
+        let (_, first, g) = peers[0];
         let mut slots = g
             .active
             .iter()
             .zip(&g.slots)
             .filter_map(|(&s, a)| match a.state {
-                State::Full(id) if a.read && peers[0].shared.references.contains_key(&id) => {
-                    Some(s)
-                }
+                State::Full(id) if a.read && first.shared.references.contains_key(&id) => Some(s),
                 _ => None,
             })
             .collect::<BTreeSet<_>>();
@@ -168,11 +201,8 @@ pub(super) fn verify(file: &File, visits: &mut [Facts<'_>], extra: &[Extra]) -> 
             if slots.is_empty() {
                 break;
             }
-            let Some((until, here)) = limit(file, h, line, &peers) else {
-                continue;
-            };
-            for slot in slots.clone() {
-                if let Some(proof) = x.refusal(h, visit, slot, until, here)? {
+            for (slot, more) in additional(file, visit, h, &slots, &peers)? {
+                if let Some(proof) = x.refusal(h, visit, slot, &more)? {
                     refused.insert((line, slot), proof);
                     slots.remove(&slot);
                 }

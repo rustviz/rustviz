@@ -860,3 +860,70 @@ fn the_uninstalled_slot_can_require_a_lifetime_but_cannot_have_the_address() {
         "wrong last demand",
     );
 }
+
+#[test]
+fn the_old_receipt_and_the_demand_past_its_end_are_both_checked() {
+    use history::{Holder, Loss, Requirement};
+    refused(
+        "68/repeated_borrow",
+        "second",
+        |_, h| {
+            let r = h.shared.references.values_mut().next().unwrap();
+            assert!(matches!(r.lost.take(), Some(Loss::Borrow(_))));
+            None
+        },
+        "wrong reference or first obstacle",
+    );
+    refused(
+        "68/changed_base",
+        "new_address",
+        |_, h| {
+            let end = h.shared.ends[0].last_mut();
+            let Holder::Replaced { last, .. } = &mut end.by else {
+                panic!()
+            };
+            assert!(matches!(*last, Requirement::Use(k) if k > end.after));
+            *last = Requirement::Use(end.after);
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        "68/caller_lifetime",
+        "another_arm",
+        |v, h| {
+            if v == 1 {
+                assert!(h.shared.caller_bound.remove(&3));
+            }
+            None
+        },
+        "wrong lifetime bound on a replacement",
+    );
+}
+
+#[test]
+fn trusting_only_the_latest_address_would_allow_the_impossible_read() {
+    for name in ["two", "one"] {
+        refused(
+            "68/two_intervals",
+            name,
+            |_, h| {
+                let a = h
+                    .gaps
+                    .iter_mut()
+                    .find_map(|g| match g.first {
+                        16 => Some(&mut g.slots[5]),
+                        25 => Some(&mut g.slots[2]),
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(a.interference.take().is_some());
+                assert!(a.invalid.is_none() && !a.read && a.assign);
+                a.read = true;
+                a.exclusive = true;
+                None
+            },
+            "wrong permissions at break",
+        );
+    }
+}

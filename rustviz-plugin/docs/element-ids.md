@@ -57,12 +57,11 @@ One object with inventory, optional notes, optional `author_warnings`, integer h
 
 The `Outside` decision may give `Outside`, `If`, `Match`,
 `IfArgument`, `MatchArgument`, `IfWithReference`, `MatchWithReference`,
-`SecondReference`, `PatternBinding`, `PatternFields`, `BlockAssignment` or `Impl` as its notice. A notice names all
+`PatternBinding`, `PatternFields`, `BlockAssignment` or `Impl` as its notice. A notice names all
 the functions in the group. The two argument notices locate the
 choice inside an argument. The two `WithReference` notices say that
 the choice supplies an argument directly and that this receiving
-call takes a reference, possibly as the receiver. `SecondReference` means a reference
-can get its value at more than one written site. `TooLong`,
+call takes a reference, possibly as the receiver. `TooLong`,
 `Crowded` and `Unchecked` have separate notices. A failed proof
 also gives `Unchecked`. Author omissions are silent.
 
@@ -160,6 +159,19 @@ and any conflict in `visit`, counting from zero in the same order
 as the bits. The witness can be outside the mask on the line.
 A null conflict means the extended loan would conflict with
 the proposed use itself.
+
+With [reassignment](../steps/68-receipts.md), key a supply by
+the visit and the receipt of the destination. Each reference
+in `shared.references` has its own `lost`, even when the
+action causing the loss also supplies the next receipt.
+`Replaced` on a loan end gives the base pointer and the last
+requirement for the object. The restriction on the old pointer
+ends at `after`, possibly earlier. `Parameter` as a keeper
+indicates the lifetime of the named input. `shared.caller_bound`
+lists the mutable references tied to such a lifetime. An
+affirmative assignment answer there makes no offer in words.
+The proof's `flows` and `reborrows` list paths for a given
+destination in definition order.
 
 For a joined loss follow `items[i].pieces` in order, including
 repeated indices. After the binding and any hiding declaration

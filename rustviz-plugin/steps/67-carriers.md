@@ -56,8 +56,8 @@ choice](67/another_choice.rs) and [the incoming
 objects](67/on_entry.rs). A local can cease to be available
 without thereby disposing of a loan required by another name.
 
-The [written test](../src/steps/written/branches/installations.rs)
-keeps the union of installations on prefixes reaching the
+The written test in this version, superseded by
+[68](68-receipts.md), keeps the union of installations on prefixes reaching the
 current expression. Save that set at a decision, check every
 arm starting there, and union the additions on return. A second
 installation sees a member of the set exactly if some prefix
