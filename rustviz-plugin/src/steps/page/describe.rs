@@ -11,7 +11,7 @@ use crate::steps::words::{
     Readers, Referent, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
-use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, State};
+use history::{Action::*, Cause, End, Holder, Input, Mode, Origin, SliceRange, State};
 
 pub(super) fn path(file: &File, site: Site, f: &Function) -> String {
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -1576,18 +1576,16 @@ impl Book<'_> {
                     };
                     let index = match dest {
                         Port::Function(i) => match &self.h.events[i].action {
-                            Call { args, path, .. }
-                                if self.file.snippet(*path).starts_with('[') =>
-                            {
-                                Some(args)
-                            }
+                            Call {
+                                args, path, range, ..
+                            } if self.file.snippet(*path).starts_with('[') => Some((args, *range)),
                             _ => None,
                         },
                         _ => None,
                     };
                     if moved {
                         Claim::Move(name, to)
-                    } else if let Some(args) = index {
+                    } else if let Some((args, range)) = index {
                         if matches!(
                             self.h.events[id].action,
                             Read {
@@ -1596,11 +1594,11 @@ impl Book<'_> {
                             }
                         ) {
                             Claim::IndexThrough(name)
-                        } else if let [_, _, end] = &args[..] {
-                            Claim::Bound {
-                                name,
-                                end: *end == Input::From(id),
-                            }
+                        } else if let Some(bounds) = range {
+                            let end = matches!(bounds, SliceRange::To)
+                                || bounds == SliceRange::Between
+                                    && args.last() == Some(&Input::From(id));
+                            Claim::Bound { name, end }
                         } else {
                             Claim::Copy(name, to)
                         }

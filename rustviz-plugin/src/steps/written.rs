@@ -12,7 +12,7 @@ mod vector;
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Shape};
+use super::history::{Access, BorrowKind, Constant, Field, Shape, SliceRange};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use super::{Interfaces, Signature};
@@ -258,6 +258,8 @@ pub(super) enum Form {
         /// The binding supplying String::as_str, by borrow or copy.
         #[serde(skip_serializing_if = "Option::is_none")]
         slice_of: Option<Slot>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        range: Option<SliceRange>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         selected: Vec<usize>,
         // Only the standard String constructor receives an immediate
@@ -946,6 +948,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             args,
             selected: vec![],
             slice_of: None,
+            range: None,
             text,
         })
     }

@@ -22,7 +22,9 @@ pub(super) use results::{results, ResultPlace};
 pub(super) use subjects::{subjects, Tested};
 
 use super::super::{
-    history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
+    history::{
+        Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, SliceRange, State,
+    },
     words::{
         BorrowKind, Change as Why, Exit, Ground, Hidden, Pointee, ReadFor, Referent, Restriction,
         To, Transfer as Behaviour, WriteFrom,
@@ -741,19 +743,20 @@ impl Contract {
                     }
                     (Slot(_), false) if matches!(dest, Call(k) if self.subscripts.contains(&k)) => {
                         let Call(k) = dest else { unreachable!() };
-                        let Action::Call { args, .. } = &h.events[k].action else {
+                        let Action::Call { args, range, .. } = &h.events[k].action else {
                             bail!("missing subscript")
                         };
-                        if args.len() == 3 {
+                        if let Some(bounds) = range {
                             let position = args
                                 .iter()
                                 .position(|a| *a == Input::From(id))
                                 .context("missing bound")?;
-                            ensure!(position != 0, "bound used as receiver");
-                            Claim::Bound {
-                                name: who,
-                                end: position == 2,
-                            }
+                            let end = match (bounds, position) {
+                                (SliceRange::From | SliceRange::Between, 1) => false,
+                                (SliceRange::To, 1) | (SliceRange::Between, 2) => true,
+                                _ => bail!("input in the wrong range position"),
+                            };
+                            Claim::Bound { name: who, end }
                         } else {
                             Claim::Copy(who, target)
                         }

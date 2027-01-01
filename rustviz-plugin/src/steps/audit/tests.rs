@@ -1467,6 +1467,31 @@ fn alter_both(source: &str, name: &str, reason: &str, alter: impl Fn(&mut Histor
 }
 
 #[test]
+fn the_same_usize_can_supply_either_end_of_a_range() {
+    use crate::steps::history::{Action, SliceRange};
+    // Swapping the sides changes neither the number of operands
+    // nor their types, their order, or the required lifetime.
+    for (from, to) in [
+        (SliceRange::From, SliceRange::To),
+        (SliceRange::To, SliceRange::From),
+    ] {
+        alter_both("64/two_halves", "split", "wrong range", move |h| {
+            let mut found = false;
+            for event in &mut h.events {
+                if let Action::Call { range, .. } = &mut event.action {
+                    if *range == Some(from) {
+                        assert!(!found);
+                        *range = Some(to);
+                        found = true;
+                    }
+                }
+            }
+            assert!(found);
+        });
+    }
+}
+
+#[test]
 fn index_needs_a_link_on_each_bracket() {
     with_compiler("55/text_range", |tcx, mut file| {
         let mut records = read(tcx, &mut file);

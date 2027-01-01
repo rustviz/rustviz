@@ -293,6 +293,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             definition: self.cx.def_path_str(local),
             args,
             selected,
+            range: None,
             slice_of: None,
             text: None,
         })
@@ -331,6 +332,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             definition: self.cx.def_path_str(id),
             args: vec![arg],
             selected: vec![0],
+            range: None,
             slice_of: Some(slot),
             text: None,
         })
@@ -464,6 +466,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             definition: self.cx.def_path_str(id),
             args: vec![arg],
             selected: if trim { vec![0] } else { vec![] },
+            range: None,
             slice_of: None,
             text: None,
         })
@@ -597,6 +600,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition: self.cx.def_path_str(id),
             text: None,
+            range: None,
             slice_of: if slice {
                 Some(self.local(receiver)?.slot)
             } else {

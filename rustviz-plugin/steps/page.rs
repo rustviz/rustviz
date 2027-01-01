@@ -76,6 +76,28 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn a_single_bound_has_its_own_token_and_its_own_role() {
+    use super::check_insertion;
+    let page = draw("64/two_halves");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, side, links) in [
+        ("4", "end", json!([[[4, 23, 29]], [[4, 20, 30]]])),
+        ("5", "start", json!([[[5, 22, 28]], [[5, 21, 31]]])),
+    ] {
+        let expected =
+            format!("Rust copies middle as the {side} of the range passed to Index::index.");
+        for kind in ["arrow", "dot"] {
+            let sign = marks(&doc, kind).find(|n| at(*n, row, "middle")).unwrap();
+            assert_eq!(sign.attribute("data-tooltip-text"), Some(expected.as_str()));
+            assert_eq!(details(sign)["pieces"], links);
+        }
+    }
+    let src = include_str!("64/two_halves.rs");
+    check_insertion(src, 7, "let line = line;", false, &[("E0505", 7, 5)]);
+    check_insertion(src, 8, "let line = line;", true, &[]);
+}
+
+#[test]
 fn the_arrow_to_the_caller_points_to_the_producer_inside_the_return() {
     for (case, expected) in [
         (

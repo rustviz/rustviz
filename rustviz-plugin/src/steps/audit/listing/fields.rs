@@ -2,7 +2,7 @@
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
 use super::*;
-use crate::steps::history::{Action, Constructor, Field, Input, Label, Mode};
+use crate::steps::history::{Action, Constructor, Field, Input, Label, Mode, SliceRange};
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -16,6 +16,15 @@ struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
+            // Rust supplies the aggregate, but its field expressions
+            // are written. A bound may itself be a call or calculation.
+            if matches!(
+                e.span.ctxt().outer_expn_data().kind,
+                rustc_span::ExpnKind::Desugaring(rustc_span::DesugaringKind::RangeExpr)
+            ) {
+                intravisit::walk_expr(self, e);
+                return;
+            }
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
             self.0.push(e);
@@ -252,6 +261,7 @@ fn subscript<'tcx>(
         args,
         path,
         requires,
+        range,
         ..
     } = &h.events[call].action
     else {
@@ -308,17 +318,29 @@ fn subscript<'tcx>(
         );
         Ok(())
     };
-    match (key.kind, inputs) {
-        (E::Struct(_, fields, hir::StructTailExpr::None), parts) if key.span.from_expansion() => {
+    match (key.kind, inputs, range) {
+        (E::Struct(_, fields, hir::StructTailExpr::None), parts, Some(shape))
+            if key.span.from_expansion() =>
+        {
+            let names: &[&str] = match shape {
+                SliceRange::Full => &[],
+                SliceRange::From => &["start"],
+                SliceRange::To => &["end"],
+                SliceRange::Between => &["start", "end"],
+            };
             ensure!(
-                matches!(fields.len(), 0 | 2) && fields.len() == parts.len(),
-                "wrong number of endpoints"
+                fields.len() == parts.len()
+                    && fields
+                        .iter()
+                        .map(|f| f.ident.name.as_str())
+                        .eq(names.iter().copied()),
+                "wrong range endpoints"
             );
             for (field, input) in fields.iter().zip(parts) {
                 check(field.expr, input)?;
             }
         }
-        (_, [position]) => check(key, position)?,
+        (_, [position], None) => check(key, position)?,
         _ => bail!("wrong index arguments"),
     }
     let borrowed = syntax.0.iter().any(|p| {

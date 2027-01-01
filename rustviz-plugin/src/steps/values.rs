@@ -557,6 +557,7 @@ impl Frame<'_> {
                         result: e.ty.clone(),
                         format: Some(format.clone()),
                         slice_of: None,
+                        range: None,
                         requires: vec![],
                     },
                 );
@@ -571,6 +572,7 @@ impl Frame<'_> {
                 args,
                 selected,
                 slice_of,
+                range,
                 text,
             } => {
                 let mut row = due.unwrap_or(path.first);
@@ -597,6 +599,7 @@ impl Frame<'_> {
                         definition: definition.clone(),
                         format: None,
                         slice_of: *slice_of,
+                        range: *range,
                         requires: selected
                             .iter()
                             .map(|&position| RequiredInput {

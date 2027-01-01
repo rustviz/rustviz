@@ -3355,6 +3355,26 @@ fn moves_and_omissions_reach_the_library() {
             (1, 0, 0),
         ),
         (
+            "first_bytes",
+            include_str!("../../rustviz-plugin/steps/64/first_bytes.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "from_byte",
+            include_str!("../../rustviz-plugin/steps/64/from_byte.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_halves",
+            include_str!("../../rustviz-plugin/steps/64/two_halves.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "slice_again",
+            include_str!("../../rustviz-plugin/steps/64/slice_again.rs"),
+            (2, 0, 0),
+        ),
+        (
             "optional_print",
             include_str!("../../rustviz-plugin/steps/63/optional_print.rs"),
             (2, 0, 1),

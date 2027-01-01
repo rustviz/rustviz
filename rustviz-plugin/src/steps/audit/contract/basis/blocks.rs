@@ -339,7 +339,7 @@ impl Scan<'_> {
                 }
                 let k = self.need(At::Call(*path))?;
                 ensure!(
-                    matches!(&self.basis.events[k].action,Action::Call{path:_,definition:name,args:inputs,result,requires,slice_of:None,format:Some(read)}
+                    matches!(&self.basis.events[k].action,Action::Call{path:_,definition:name,args:inputs,result,requires,slice_of:None,range:None,format:Some(read)}
                     if name==definition && inputs==&actual && *result==e.ty && requires.is_empty() && read==format),
                     "wrong formatting call"
                 );

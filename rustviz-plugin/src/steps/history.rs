@@ -213,6 +213,16 @@ pub(super) struct Contribution {
     pub element: Element,
 }
 
+/// Each range becomes one aggregate operand of Index::index. A lone
+/// usize can be either endpoint, or a position in a vector instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum SliceRange {
+    Full,
+    To,
+    From,
+    Between,
+}
+
 /// A numbered input required by the output lifetime. Two positions
 /// can constrain one result even when both operands copy the same value.
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -333,6 +343,8 @@ pub(super) enum Action {
         /// can own a String or hold a shared reference to one.
         #[serde(skip_serializing_if = "Option::is_none")]
         slice_of: Option<Slot>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        range: Option<SliceRange>,
         args: Vec<Input>,
         result: Kind,
     },

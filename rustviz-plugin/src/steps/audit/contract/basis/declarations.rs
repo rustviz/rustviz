@@ -3,7 +3,7 @@
 //! Read only the declaration of a local function, even within its
 //! own body. An input is a position, not a loan or a local variable.
 use super::*;
-use crate::steps::{Lifetime, Signature};
+use crate::steps::{history::SliceRange, Lifetime, Signature};
 use rustc_hir::{
     def::DefKind,
     def_id::{DefId, LocalDefId},
@@ -16,7 +16,7 @@ pub(super) enum Callee {
     Local(DefId),
     StringView,
     Trim,
-    Index,
+    Index(Option<SliceRange>),
     Value,
 }
 
@@ -263,8 +263,31 @@ impl Program {
             let target = if id.is_local() {
                 declarations.insert(id.index.as_u32(), id);
                 Callee::Local(id)
-            } else if matches!(e.kind, E::Index(..)) {
-                Callee::Index
+            } else if let E::Index(_, key, _) = e.kind {
+                // Keep the named side of a one-ended range. The
+                // number and types of the operands cannot identify it.
+                let ty = types.expr_ty(key);
+                let range = if ty == tcx.types.usize {
+                    None
+                } else {
+                    use rustc_hir::LangItem;
+                    let ty::Adt(adt, _) = *ty.kind() else {
+                        bail!("unknown index key")
+                    };
+                    let id = adt.did();
+                    Some(if tcx.is_lang_item(id, LangItem::RangeTo) {
+                        SliceRange::To
+                    } else if tcx.is_lang_item(id, LangItem::RangeFrom) {
+                        SliceRange::From
+                    } else if tcx.is_lang_item(id, LangItem::Range) {
+                        SliceRange::Between
+                    } else if tcx.is_lang_item(id, LangItem::RangeFull) {
+                        SliceRange::Full
+                    } else {
+                        bail!("unknown index range")
+                    })
+                };
+                Callee::Index(range)
             } else if tcx.is_diagnostic_item(Symbol::intern("string_as_str"), id) {
                 Callee::StringView
             } else if tcx.is_diagnostic_item(Symbol::intern("str_trim"), id) {

@@ -326,8 +326,9 @@ which place the result points to. In [next_count](rustviz-plugin/steps/56/next_c
 follow the [mutable reference](rustviz-plugin/steps/54-mutable.md)
 returned by `slot`. The borrow through `current` ends one line
 before the borrow of `total`. Compare [a copied element and a
-borrowed slice](rustviz-plugin/steps/55-index.md) and see
-[which inputs a result needs](rustviz-plugin/steps/56-answers.md).
+borrowed slice](rustviz-plugin/steps/55-index.md). Look for
+[the same bound at opposite ends](rustviz-plugin/steps/64-ranges.md)
+of two slices and see [which inputs a result needs](rustviz-plugin/steps/56-answers.md).
 The [combined rules](rustviz-plugin/steps/51-joined.md) explain
 why a reference can become unusable after its borrow ends.
 If only one arm uses the result, [follow the two ends](rustviz-plugin/steps/63-results.md)

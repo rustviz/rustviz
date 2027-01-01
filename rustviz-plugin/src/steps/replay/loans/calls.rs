@@ -461,7 +461,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         if !def.is_local() && end.is_none() && !result.is_reference() {
             return Ok(None); // includes String::from with a direct literal
         }
-        // The page lists a range's zero or two endpoints separately.
+        // The page lists each written endpoint as a separate operand.
         // Only the first actual can carry a reference in that case.
         let expected = match &args[..] {
             [_, key]

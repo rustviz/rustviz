@@ -2,23 +2,36 @@
 //! Check the instantiated receiver, key and actual result place.
 use super::*;
 
-// Only these two records can travel as a single key from an
-// aggregate instruction to Index. They contain no references.
-pub(in crate::steps) fn bounds<'tcx>(tcx: TyCtxt<'tcx>, key: Ty<'tcx>) -> Option<usize> {
+use crate::steps::history::SliceRange;
+
+// Identify the actual aggregate delivered to Index. RangeFrom and
+// RangeTo have the same field type and arity, but opposite roles.
+pub(in crate::steps) fn range<'tcx>(tcx: TyCtxt<'tcx>, key: Ty<'tcx>) -> Option<SliceRange> {
     use rustc_hir::LangItem;
     let ty::Adt(adt, args) = *key.kind() else {
         return None;
     };
     if tcx.is_lang_item(adt.did(), LangItem::RangeFull) && args.is_empty() {
-        Some(0)
-    } else if tcx.is_lang_item(adt.did(), LangItem::Range)
-        && args.len() == 1
-        && args.type_at(0) == tcx.types.usize
-    {
-        Some(2)
+        Some(SliceRange::Full)
+    } else if args.len() != 1 || args[0].as_type() != Some(tcx.types.usize) {
+        None
+    } else if tcx.is_lang_item(adt.did(), LangItem::RangeFrom) {
+        Some(SliceRange::From)
+    } else if tcx.is_lang_item(adt.did(), LangItem::RangeTo) {
+        Some(SliceRange::To)
+    } else if tcx.is_lang_item(adt.did(), LangItem::Range) {
+        Some(SliceRange::Between)
     } else {
         None
     }
+}
+
+pub(in crate::steps) fn bounds<'tcx>(tcx: TyCtxt<'tcx>, key: Ty<'tcx>) -> Option<usize> {
+    range(tcx, key).map(|shape| match shape {
+        SliceRange::Full => 0,
+        SliceRange::From | SliceRange::To => 1,
+        SliceRange::Between => 2,
+    })
 }
 
 pub(super) fn generated(at: Span) -> bool {
@@ -46,14 +59,14 @@ pub(super) fn check<'tcx>(
     let ty::Ref(_, item, mir::Mutability::Not) = *result.kind() else {
         return Err(bad);
     };
-    let ty::Adt(adt, args) = *base.kind() else {
-        return Err(bad);
-    };
     let position = position.as_type().ok_or(bad)?;
-    let element = tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did())
-        && args.type_at(0) == item
+    let element = matches!(*base.kind(), ty::Adt(adt, args)
+        if tcx.is_diagnostic_item(rustc_span::sym::Vec, adt.did()) && args.type_at(0)==item)
         && position == tcx.types.usize;
-    let slice = tcx.is_lang_item(adt.did(), rustc_hir::LangItem::String)
+    let text = base.is_str()
+        || matches!(*base.kind(),ty::Adt(adt,_)
+        if tcx.is_lang_item(adt.did(), rustc_hir::LangItem::String));
+    let slice = text
         && item.is_str()
         && bounds(tcx, position).is_some()
         && matches!(key, Operand::Move(p) if p.projection.is_empty());

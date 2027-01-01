@@ -38,6 +38,7 @@ impl Scan<'_> {
             definition,
             args,
             slice_of,
+            range,
             selected,
             text,
         } = &e.form
@@ -115,9 +116,14 @@ impl Scan<'_> {
                 source = Some(slot);
                 &[0]
             }
-            Callee::Trim | Callee::Index => &[0],
+            Callee::Trim | Callee::Index(_) => &[0],
             Callee::Value => &[],
         };
+        let key = match site.target {
+            Callee::Index(shape) => shape,
+            _ => None,
+        };
+        ensure!(*range == key, "wrong range in written call");
         ensure!(
             selected == due && *slice_of == source,
             "wrong written requirement or String receiver"
@@ -149,6 +155,7 @@ impl Scan<'_> {
             result,
             requires,
             slice_of: base,
+            range: actual_range,
             format: None,
             ..
         } = &self.basis.events[k].action
@@ -159,6 +166,7 @@ impl Scan<'_> {
             callee == definition && *actual == inputs,
             "wrong call or operand producer"
         );
+        ensure!(*actual_range == key, "wrong range operand");
         ensure!(*result == e.ty, "wrong contents delivered by call");
         ensure!(
             *requires == obligations && *base == source,

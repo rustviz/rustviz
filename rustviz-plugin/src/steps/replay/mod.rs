@@ -1131,6 +1131,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         definition: op.definition.clone(),
                         format: Some(op.format.clone()),
                         slice_of: None,
+                        range: None,
                         requires: vec![],
                         args,
                         result: op.result.clone(),
@@ -1341,6 +1342,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .ok_or(Error::Operand)?;
                     let part = call.point;
                     let mut inputs = Vec::new();
+                    let mut range = None;
                     let mut row = path.first.max(call.wait);
                     for (position, arg) in args.iter().enumerate() {
                         if index && position == 1 {
@@ -1350,6 +1352,13 @@ impl<'tcx> Machine<'_, 'tcx> {
                                 {
                                     return Err(Error::Operand);
                                 }
+                                range = Some(
+                                    lowered::indexing::range(
+                                        self.tcx,
+                                        self.body.local_decls[key].ty,
+                                    )
+                                    .ok_or(Error::Operand)?,
+                                );
                                 for value in values {
                                     row = row.max(value.row.unwrap_or(0));
                                     inputs.push(value.input);
@@ -1444,6 +1453,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             definition,
                             format: None,
                             slice_of,
+                            range,
                             requires,
                             args: inputs,
                             result,
