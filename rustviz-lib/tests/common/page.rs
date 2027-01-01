@@ -1634,12 +1634,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         // A reborrow can meet a different obstruction on each
                         // base. Read a declaration and an actual issuing token
                         // together. Each such pair opens its own group of links.
-                        let mut clauses = sentence.split(". ");
-                        if may_be_empty || moved_pointer {
-                            assert!(branching);
-                            clauses.next().unwrap();
-                        }
-                        let mut links = &details.pieces[1 + usize::from(other.is_some())..];
+                        // The comma before an alternative verb or
+                        // a final date need not introduce a new base.
+                        let (reasons, _) = sentence.split_once(", so you can’t use ").unwrap();
+                        let mut reasons = reasons.rsplit(". ").next().unwrap();
+                        // Read the link numbers in this sentence.
+                        // A borrow can be mentioned twice, once for
+                        // e and once for what e points to.
+                        let ordered: Vec<_> = details.items[0]
+                            .pieces
+                            .iter()
+                            .map(|&n| details.pieces[n - 1].clone())
+                            .collect();
+                        let mut links = &ordered[1 + usize::from(other.is_some())..];
                         if moved_pointer {
                             let site = links.last().unwrap()[0];
                             assert_eq!(source.token(site), source.token(token));
@@ -1682,13 +1689,43 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         } else {
                             assert!(!sentence.contains(" would keep "));
                         }
+                        let mut used_result = false;
                         while !links.is_empty() {
                             assert!(pair(links), "{sentence} {links:?}");
                             let issue = links[1][0];
                             let issued = source.bytes(issue);
                             let was_mutable = exclusive_issues.contains(&issue);
-                            let phrase = clauses.next().expect("a reason on every named base");
-                            if at_result.is_some() {
+                            let (_, owner, ..) = headers
+                                .values()
+                                .find(|(_, _, t, ..)| *t == links[0][0])
+                                .unwrap();
+                            let direct = reasons.starts_with(&format!("{owner} "));
+                            let what = if invalid.is_empty() { "What" } else { "what" };
+                            assert!(
+                                direct
+                                    || reasons.starts_with(&format!("{what} {owner} points to ")),
+                                "{owner}: {reasons}"
+                            );
+                            let end = reasons
+                                .match_indices(", or ")
+                                .find_map(|(i, t)| {
+                                    let tail = &reasons[i + t.len()..];
+                                    let (who, _) = tail.split_once(" may have ")?;
+                                    headers
+                                        .values()
+                                        .any(|(_, label, ..)| {
+                                            who == *label
+                                                || who == format!("what {label} points to")
+                                        })
+                                        .then_some(i)
+                                })
+                                .unwrap_or(reasons.len());
+                            let phrase = &reasons[..end];
+                            reasons = reasons[end..].strip_prefix(", or ").unwrap_or("");
+                            if at_result.is_some()
+                                && mutable_input.is_none_or(|input| input == &issue)
+                            {
+                                used_result = true;
                                 if let Some(expected) = mutable_input {
                                     assert!(was_mutable);
                                     assert_eq!(&issue, expected);
@@ -1697,14 +1734,10 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                                     assert!(!was_mutable && !path.contains(&issued));
                                     path.push(issued.clone());
                                 }
-                                let (_, owner, ..) = headers
-                                    .values()
-                                    .find(|(_, _, t, ..)| *t == links[0][0])
-                                    .unwrap();
-                                assert!(phrase.starts_with(&format!("{owner} ")), "{phrase}");
+                                assert!(direct, "{phrase}");
                             } else {
                                 assert!(path.contains(&issued), "{name} {sentence}");
-                                if !was_mutable && !phrase.starts_with("What ") {
+                                if !was_mutable && direct {
                                     assert_eq!(path, [issued.clone()]);
                                 }
                             }
@@ -1722,7 +1755,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             ));
                             links = &links[n..];
                         }
-                        assert!(!invalid.is_empty());
+                        assert_eq!(used_result, at_result.is_some());
+                        assert!(reasons.is_empty() && !invalid.is_empty());
                     }
                 } else if reference && sentence.contains(" reborrow of the reference returned by ")
                 {

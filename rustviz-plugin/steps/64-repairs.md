@@ -63,7 +63,10 @@ mutably. Only that arm needs the signature to explain the loss of
 signature once if any reason needs it. The [check of the conclusion](../src/steps/audit/contract/conclusion.rs)
 requires every place, cause and date from the incoming paths.
 The place is certain only if every path names it. Both reasons share
-one conclusion.
+one conclusion. A link to a supplying call comes first. Each
+reason then cites the declaration, the original borrow and the
+conflicting use in the order the reasons appear. Two reasons can
+cite the same borrow by the same link number.
 
 [The compiler tests](page/pointer_losses.rs) try another write
 through `f` before and after each operation and after the arms meet.

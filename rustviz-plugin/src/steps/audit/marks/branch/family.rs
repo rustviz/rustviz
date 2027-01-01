@@ -429,22 +429,17 @@ impl Arrivals<'_> {
                     } else {
                         reasons.push((k, BTreeSet::from([*line])));
                     }
-                    let first = if via.is_some() {
-                        let (prefix, proof) = w.sites.split_at(w.sites.len() - 3);
-                        let marks = by_base.entry(key).or_default();
-                        if marks.is_empty() {
-                            marks.extend_from_slice(proof);
-                        } else {
-                            ensure!(marks[..2] == proof[..2], "different issue at one base");
-                            if !marks.contains(&proof[2]) {
-                                marks.push(proof[2]);
-                            }
-                        }
-                        prefix
+                    let (prefix, proof) = w.sites.split_at(w.sites.len() - 3);
+                    let marks = by_base.entry(key).or_default();
+                    if marks.is_empty() {
+                        marks.extend_from_slice(proof);
                     } else {
-                        &w.sites[..]
-                    };
-                    for &s in first {
+                        ensure!(marks[..2] == proof[..2], "different issue at one base");
+                        if !marks.contains(&proof[2]) {
+                            marks.push(proof[2]);
+                        }
+                    }
+                    for &s in prefix {
                         if !links.contains(&s) {
                             links.push(s);
                         }
@@ -482,11 +477,15 @@ impl Arrivals<'_> {
         if !conflicts.is_empty() {
             ensure!(dates.is_empty(), "restriction in place of an obstacle");
             let mut obstacles = Vec::new();
+            // Discard the extra mention of any input which
+            // already has its own group in the conclusion.
+            links.retain(|site| !by_base.values().any(|group| group[1] == *site));
             for (owner, through) in order {
-                if let Some(marks) = by_base.remove(&(owner, through)) {
-                    links.retain(|s| *s != marks[1]);
-                    links.extend(marks);
-                }
+                links.extend(
+                    by_base
+                        .remove(&(owner, through))
+                        .context("unlinked conflict")?,
+                );
                 let (ways, mut reasons) = conflicts.remove(&(owner, through)).unwrap();
                 reasons.sort_by_key(|(_, rows)| rows.first().copied());
                 obstacles.push(crate::steps::words::Obstruction {

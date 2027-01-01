@@ -30,21 +30,48 @@ fn the_print_uses_e_after_the_last_write_through_f() {
 }
 
 #[test]
+fn two_conflicts_can_use_the_same_loan_in_different_ways() {
+    let src = include_str!("../64/which_borrow.rs");
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("same.rs");
+    // The second push now borrows through e. Printing e itself
+    // on the first arm still conflicts with that same reborrow.
+    std::fs::write(&path, src.replace("a.push_str", "e.push_str")).unwrap();
+    let page = output("page", "same", &path);
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let loss = marks(&d, "line").find(|n| at(*n, "15", "f")).unwrap();
+    let text = concat!(
+        "e may have been borrowed immutably on L12, ",
+        "or what e points to may have been borrowed mutably on L14, so you can’t use f."
+    );
+    assert_eq!(loss.attribute("data-tooltip-text"), Some(text));
+    let data = details(loss);
+    // Both reasons refer to the same declaration and issue.
+    assert_eq!(data["items"][0]["pieces"], json!([1, 2, 3, 4, 2, 3, 5]));
+    assert_eq!(data["pieces"][3], json!([[12, 19, 20]]));
+    assert_eq!(data["pieces"][4], json!([[14, 8, 9]]));
+}
+
+#[test]
 fn a_join_can_name_the_original_input_and_an_intermediate_pointer() {
     let p = draw("64/which_borrow");
     let d = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
     let loss = marks(&d, "line").find(|n| at(*n, "15", "f")).unwrap();
     assert_eq!(loss.attribute("data-rv-ways"), Some("3"));
-    assert_eq!(loss.attribute("data-tooltip-text"),Some(concat!("e may have been borrowed immutably on L12, or a may have been borrowed mutably on L14, ",
-        "so you can’t use f. By view’s signature, using f would keep a borrowed.")));
+    let text = concat!(
+        "e may have been borrowed immutably on L12, ",
+        "or a may have been borrowed mutably on L14, ",
+        "so you can’t use f. By view’s signature, using f would keep a borrowed."
+    );
+    assert_eq!(loss.attribute("data-tooltip-text"), Some(text));
     assert_eq!(
         details(loss)["pieces"],
         json!([
             [[9, 8, 9]],
+            [[8, 12, 16]],
             [[8, 8, 9]],
             [[9, 18, 19]],
             [[12, 19, 20]],
-            [[8, 12, 16]],
             [[7, 14, 15]],
             [[8, 22, 23]],
             [[14, 8, 9]]

@@ -494,13 +494,11 @@ impl States {
                         groups.len() - 1
                     });
                 let (o, n, evidence) = &mut groups[index];
-                if via.is_some() {
-                    // Each base opens its own group, even when another
-                    // arm mentions its issue as a second input.
-                    for &s in &i.word.pieces[i.word.pieces.len() - 3..] {
-                        if !evidence.contains(&s) {
-                            evidence.push(s);
-                        }
+                // Each reason starts with its own declaration and
+                // borrow, even if only another arm needs a call.
+                for &s in &i.word.pieces[i.word.pieces.len() - 3..] {
+                    if !evidence.contains(&s) {
+                        evidence.push(s);
                     }
                 }
                 *n += 1;
@@ -512,11 +510,9 @@ impl States {
                 }
             }
             if !groups.is_empty() {
-                if result.is_some() {
-                    pieces.retain(|s| !groups.iter().any(|(_, _, group)| group.contains(s)));
-                    for (_, _, evidence) in &groups {
-                        pieces.extend_from_slice(evidence);
-                    }
+                pieces.retain(|s| !groups.iter().any(|(_, _, group)| group.contains(s)));
+                for (_, _, evidence) in &groups {
+                    pieces.extend_from_slice(evidence);
                 }
                 let obstacles = groups
                     .into_iter()
