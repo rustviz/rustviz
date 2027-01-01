@@ -3,6 +3,7 @@
 //! reconsider a placed body or search among earlier tracks.
 mod flow;
 use super::{model::*, *};
+use crate::steps::words::Claim;
 use branch::Ways;
 pub(super) use flow::Junction;
 use std::ops::Bound::Excluded;
@@ -500,7 +501,7 @@ impl Plan {
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
         for m in std::mem::take(&mut body.moments) {
-            let single = m.construction();
+            let single = m.separate();
             // After a loss, start the new value on a separate
             // track even if the cause was on a different column.
             let resume = m.dots.iter().any(|d| {
@@ -672,6 +673,13 @@ impl Figure {
         for dot in &self.dots {
             for fact in dot.item.dates() {
                 dates.insert(fact, dot.y);
+            }
+        }
+        for sign in &self.signs {
+            for w in &sign.item.words {
+                if matches!(w.claim, Claim::CallStarts(_)) {
+                    dates.insert(w.fact, sign.y);
+                }
             }
         }
         let mut switches: Vec<_> = self

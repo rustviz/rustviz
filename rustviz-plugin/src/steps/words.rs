@@ -273,6 +273,8 @@ pub enum Change {
     Reservation,
     /// For a reservation on a previous line, say which call has now begun.
     Activation(Option<String>),
+    // The address in the operand can predate a new value of its base.
+    Checked(String),
     Read,
     Update,
     SharedBorrow,
@@ -820,6 +822,7 @@ pub enum Claim {
     },
     Leaves(String, Kind, Exit),
     Function(String),
+    CallStarts(String),
     TemporaryEnd(Kind, usize),
 }
 
@@ -933,6 +936,13 @@ impl Change {
             }
             (Self::Borrow | Self::Activation(_) | Self::Reservation, true) => {
                 "been borrowed mutably"
+            }
+            (Self::Checked(call), _) => {
+                let verb = if possible { "been" } else { "was" };
+                return format!(
+                    "{verb} checked for a mutable borrow when {call} started {}",
+                    dates(lines)
+                );
             }
             (Self::Read, false) => "was read",
             (Self::SharedBorrow, false) => "was borrowed immutably",
@@ -1497,6 +1507,7 @@ impl Claim {
                 }
             }
             Function(f) => f.clone(),
+            CallStarts(f) => format!("The call to {f} starts here."),
             TemporaryEnd(Kind::STRING, n) => format!(
                 "The temporary String{} goes out of scope. The String it owns is dropped here.",
                 suffix(*n)

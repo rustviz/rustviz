@@ -21,7 +21,7 @@ impl Extension {
                 Change::SharedBorrow => "immutable borrow",
                 Change::Reservation => "reservation",
                 Change::Borrow => "mutable borrow",
-                Change::Activation(_) => "call",
+                Change::Activation(_) | Change::Checked(_) => "call",
             };
             format!("Using {name} would make the {kind} borrow of {what} on L{from} conflict with the {event} on L{line}")
         } else {
@@ -70,7 +70,7 @@ impl Obstruction {
         // govern this subject too. A named call stays with its date.
         if let Some(p) = prior {
             if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &self.causes[..]) {
-                if a == b && !matches!(b, Change::Activation(Some(_))) {
+                if a == b && !matches!(b, Change::Activation(Some(_)) | Change::Checked(_)) {
                     return format!("{text} {}", dates(lines));
                 }
             }

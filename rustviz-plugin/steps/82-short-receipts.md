@@ -231,3 +231,26 @@ loss on each receipt. If its ordinary date is missing, charge
 the whole call occurrence, then require just that sign and its
 links at the measured completion. The call and all its
 activations are checked even where a sign is unnecessary.
+
+## Results on the pin
+
+[First arguments](82/first_argument.rs) draw with no notice,
+including the literal and the argument whose original address
+must wait through an assignment. In
+[record_score](82/record_score.rs) the ordinary release on
+the skip dates the conflict in `earlier_score`. No extra sign
+is needed there.
+
+[Later readers](82/later_reader.rs) show the new sign on
+lines 16, 26 and 37. The read in the block before line 25 is
+permitted. An added read at 27 or 38 is rejected with E0502.
+Assigning a new value at 27 is permitted. In the last function
+the earlier address has a use even after the call. Another read
+at 49 also compiles. Those answers, including the loss on just
+one incoming receipt at 27, are checked against the pin. The
+page reader refused copies with the sign removed, its row
+changed to the row of the assignment, the wrong source,
+“ends” in place of “starts” and a claim that the address checked
+was actually borrowed. These are examples of the argument and
+checks of the pinned lowering. They do not establish that every
+edition will have that lowering.

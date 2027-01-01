@@ -214,6 +214,7 @@ fn steps(
                         _ => op,
                     };
                     match source {
+                        Action::Complete { .. } => Fact::StartAt(at),
                         Action::Lend { site, .. } => Fact::LentAt(site.end),
                         Action::EndTemporary { value, end, .. } => {
                             let Action::Lend { site, .. } = h.events[*value + 1].action else {
@@ -282,7 +283,15 @@ fn steps(
             }
         }
         for s in &mut m.signs {
-            s.words.iter_mut().for_each(&mut word);
+            for w in &mut s.words {
+                let prior = w.fact;
+                word(w);
+                if matches!(w.fact, Fact::StartAt(_)) {
+                    if let Some(expired) = cuts.remove(&prior) {
+                        lost.entry(w.fact).or_default().extend(expired);
+                    }
+                }
+            }
             s.port = port(h, s.port);
         }
         sequence.push((index, Next::Mark(m)));
@@ -373,6 +382,9 @@ pub(super) struct Plan {
     // on any visit. Use its token, never a row or
     // a visit's local event number.
     pub marked_reads: BTreeSet<(Slot, usize)>,
+    // Some receipt needs the activation date after a change
+    // of base. The date belongs to every visit to that call.
+    pub starts: BTreeSet<usize>,
     // All destinations visible at a single starred operation.
     pub objects: BTreeMap<usize, BTreeSet<Slot>>,
     // A mark joined to another one requires a clear interval
@@ -448,6 +460,15 @@ impl Plan {
                 }
             }
             for r in h.shared.references.values() {
+                if let Some(history::Loss::Activation(call)) = r.lost {
+                    let slot = h.shared.loans[&r.obstacle().unwrap()].owner;
+                    if let Fact::Event(_) = describe::loss::activation(h, slot, call).0 {
+                        let Action::Call { path, .. } = h.events[call].action else {
+                            unreachable!()
+                        };
+                        result.starts.insert(path.start);
+                    }
+                }
                 if let Some(history::Loss::Read(id)) = r.lost {
                     if let Action::Read { source, .. } = h.events[id].action {
                         result
@@ -904,11 +925,11 @@ impl Fold {
                     let m = self.common(visits, ways);
                     for d in &m.dots {
                         out.widths.entry(d.slot).or_insert(1);
-                        for w in &d.words {
-                            if let Some(lost) = self.lost.get(&w.fact) {
-                                for &s in lost {
-                                    out.widths.entry(s).or_insert(1);
-                                }
+                    }
+                    for w in m.words() {
+                        if let Some(lost) = self.lost.get(&w.fact) {
+                            for &s in lost {
+                                out.widths.entry(s).or_insert(1);
                             }
                         }
                     }

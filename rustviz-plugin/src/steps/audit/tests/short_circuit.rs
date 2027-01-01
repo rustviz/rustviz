@@ -98,3 +98,76 @@ fn the_input_must_have_its_own_date_before_the_write() {
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
+
+#[test]
+fn a_later_check_cannot_be_dated_at_the_assignment() {
+    with_compiler("82/later_reader", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+
+        for (line, wrong) in [
+            ("26", None),
+            ("37", None),
+            ("26", Some("23")),
+            ("37", Some("34")),
+        ] {
+            let mut p = page::render(&file, &records);
+            let s = &mut p.timeline_panel;
+            let doc = Document::parse(s).unwrap();
+            let start = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some(line)
+                        && n.attribute("data-tooltip-text")
+                            == Some("The call to record starts here.")
+                })
+                .unwrap();
+            if let Some(earlier) = wrong {
+                let range = start.range();
+                let amended =
+                    s[range.clone()].replace(&format!("=\"{line}\""), &format!("=\"{earlier}\""));
+                assert_ne!(s[range.clone()], amended);
+                s.replace_range(range, &amended);
+            } else {
+                s.replace_range(start.range(), "");
+            }
+            Document::parse(s).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "start on {line} -> {wrong:?}"
+            );
+        }
+        for (text, wrong) in [
+            ("[[22,11,15]]", "[[23,8,12]]"),
+            ("was checked for a mutable borrow", "was borrowed mutably"),
+            (
+                "The call to record starts here.",
+                "The call to record ends here.",
+            ),
+        ] {
+            let mut p = page::render(&file, &records);
+            let s = &mut p.timeline_panel;
+            let doc = Document::parse(s).unwrap();
+            let mark = doc
+                .descendants()
+                .find(|n| {
+                    n.attribute("data-rv-line") == Some("26")
+                        && n.attribute("data-tooltip-text").is_some_and(|w| {
+                            if text.starts_with("was") {
+                                w.contains(text)
+                            } else {
+                                w == "The call to record starts here."
+                            }
+                        })
+                })
+                .unwrap()
+                .range();
+            assert!(s[mark.clone()].contains(text));
+            let amended = s[mark.clone()].replace(text, wrong);
+            s.replace_range(mark, &amended);
+            Document::parse(s).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{wrong}");
+        }
+    });
+}

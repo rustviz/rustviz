@@ -170,31 +170,28 @@ fn obstacle(
             (k, Why::Update, indirect, target.token.first, target.token)
         }
         Loss::Activation(call) => {
-            let mut ends = h.shared.ends.iter().filter(|e| {
-                let Some(u) = e.last() else { return false };
-                matches!(u.by, Holder::Argument { call:c, .. } if c == call)
-                    && matches!(h.events[e.issue].action,Action::Borrow {source,access,..}
-                                if source.slot == x && access.kind == BorrowKind::Reserved)
-            });
-            let reserved = ends.next().context("missing activation")?;
-            let after = reserved.last().context("reservation ends at entry")?.after;
+            let (_, source, access) = activations::reservations(h, call)
+                .find(|(_, place, _)| place.slot == x)
+                .context("missing activation")?;
+            let after = call.checked_sub(1).context("missing activation date")?;
             ensure!(
-                ends.next().is_none()
-                    && issue < after
-                    && after + 1 == call
-                    && matches!(h.events[after].action,Action::Complete { call:c } if c==call),
+                issue < after
+                    && matches!(h.events[after].action,Action::Complete {call:c} if c==call),
                 "wrong activation"
             );
-            let Action::Borrow { source, access, .. } = h.events[reserved.issue].action else {
-                bail!("missing receiver");
-            };
             let Action::Call { path, .. } = h.events[call].action else {
                 bail!("activation without a call")
             };
             let date = h.events[after].row;
-            let name =
-                (path.first < date || source.token.first < date).then(|| c.calls[&call].0.clone());
-            (call, Why::Activation(name), access.through, date, path)
+            let name = &c.calls[&call].0;
+            let why = if owner.mutable && access.through {
+                Why::Checked(name.clone())
+            } else {
+                Why::Activation(
+                    (path.first < date || source.token.first < date).then(|| name.clone()),
+                )
+            };
+            (call, why, access.through, date, path)
         }
         Loss::Close(s) => {
             ensure!(s == x, "wrong end of storage");

@@ -20,6 +20,7 @@ pub(super) enum Fact {
     Calculated(usize, usize),
     // A receiver and its producer can start at the same byte.
     // Several loans can have a common destruction site.
+    StartAt(usize),
     LentAt(usize),
     EndAt(usize, usize, Option<usize>),
     /// Installation after a saved copy or through a pointer.
@@ -217,17 +218,23 @@ impl Moment {
 
     // Each payment for a construction occupies its own track. A
     // direct last payment may already contain the final receipt.
-    pub fn construction(&self) -> bool {
+    pub fn words(&self) -> impl Iterator<Item = &Word> {
         self.dots
             .iter()
             .flat_map(|d| &d.words)
             .chain(self.signs.iter().flat_map(|s| &s.words))
-            .any(|w| {
-                matches!(
-                    w.claim,
-                    Claim::Contribute { .. } | Claim::Fresh(..) | Claim::Finish { .. }
-                )
-            })
+    }
+
+    pub fn separate(&self) -> bool {
+        self.words().any(|w| {
+            matches!(
+                w.claim,
+                Claim::Contribute { .. }
+                    | Claim::Fresh(..)
+                    | Claim::Finish { .. }
+                    | Claim::CallStarts(_)
+            )
+        })
     }
 
     pub fn dots(row: usize, dots: Vec<Dot>) -> Self {

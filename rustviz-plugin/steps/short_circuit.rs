@@ -129,8 +129,12 @@ fn probe(
     refusal: Option<&str>,
 ) {
     let mut visits = 0;
-    for path in paths(r) {
-        let h = &path["value"];
+    let checked = &r["values"]["Ok"];
+    let histories = match checked.as_array() {
+        Some(paths) => paths.iter().map(|path| &path["value"]).collect(),
+        None => vec![checked],
+    };
+    for h in histories {
         for g in h["gaps"].as_array().unwrap() {
             if g["first"].as_u64().unwrap() <= line && line <= g["last"].as_u64().unwrap() {
                 let i = if let Some(active) = g["active"].as_array() {
@@ -362,4 +366,38 @@ fn simultaneous_restrictions_on_a_pointer_can_end_before_the_call() {
         .replace("record(page, ready && {", "record(page, {")
         .replace("// good(score);", "good(score);");
     assert!(compiler_errors(&no_skip).is_empty());
+}
+
+#[test]
+fn the_check_at_the_call_uses_the_place_after_the_change() {
+    let rows = checked("82/later_reader");
+    let source = include_str!("82/later_reader.rs");
+    let both = &rows[3];
+    let visits = paths(both);
+    assert_eq!(visits.len(), 2);
+    let right = &visits[0]["value"];
+    let skip = &visits[1]["value"];
+    assert_eq!(gap(right, 27)[5]["invalid"], json!({"Activation":21}));
+    assert!(gap(skip, 27)[5]["invalid"].is_null());
+    probe(source, both, 27, 5, "read", "read(saved);", Some("E0502"));
+    probe(source, both, 27, 5, "assign", "saved = &other;", None);
+    probe(source, both, 25, 5, "read", "read(saved);", None);
+
+    // Remove the skip. The loan taken after replacement conflicts
+    // with the call, the loan taken beforehand does not.
+    let once = &rows[4]["values"]["Ok"];
+    assert_eq!(gap(once, 38)[3]["invalid"], json!({"Activation":15}));
+    probe(
+        source,
+        &rows[4],
+        38,
+        3,
+        "read",
+        "read(saved);",
+        Some("E0502"),
+    );
+    probe(source, &rows[5], 49, 3, "read", "read(saved);", None);
+    let previous = &rows[5]["values"]["Ok"];
+    assert_eq!(gap(previous, 48)[3]["read"], true);
+    assert_eq!(gap(previous, 49)[3]["read"], true);
 }

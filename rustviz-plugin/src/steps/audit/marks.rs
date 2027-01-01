@@ -742,9 +742,10 @@ fn signs(
             let caption = mark.caption()?;
             let event = match caption.items[0].fact {
                 Fact::Event(k) if c.printed.is_empty() => k,
-                fact @ (Fact::At(_) | Fact::StoreAt(_) | Fact::Calculated(..)) => {
-                    *c.printed.get(&fact).context("sign on another path")?
-                }
+                fact @ (Fact::At(_)
+                | Fact::StartAt(_)
+                | Fact::StoreAt(_)
+                | Fact::Calculated(..)) => *c.printed.get(&fact).context("sign on another path")?,
                 _ => bail!("no evidence for free sign"),
             };
             let sign = c.free.get(&event).context("extra sign")?;
@@ -840,6 +841,7 @@ fn body(
     // A self-transfer dates the move at the arrow and the write
     // at the dot. Either date may be required by another column.
     arrows(grid, &mut geo, owner, contract, routes)?;
+    signs(grid, &mut geo, owner, contract, glyphs)?;
     let mut losses = geo.losses(h, &contract.omitted)?;
     for (slot, mut states, paths) in lines {
         geo.joined_loans(slot, &mut states)?;
@@ -860,7 +862,6 @@ fn body(
         .with_context(|| format!("lines of column {slot}"))?;
     }
     ensure!(losses.is_empty(), "unpaid loss on missing column");
-    signs(grid, &mut geo, owner, contract, glyphs)?;
     geo.finish(width)
 }
 

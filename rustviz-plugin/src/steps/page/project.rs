@@ -57,8 +57,9 @@ impl Request {
             }
             Release(n) | Storage(n, _) => self.events + h.shared.ends[n].issue,
             ResultColumn(_) | TestColumn(_) | TestEnd(..) => self.fixed,
-            At(_) | LentAt(_) | EndAt(..) | Calculated(..) | StoreAt(_) | DirectAt(_)
-            | ReleaseAt(..) | StorageAt(..) | StorageOn(..) | OneEnd(..) | Prior(_) | Way(..) => {
+            At(_) | StartAt(_) | LentAt(_) | EndAt(..) | Calculated(..) | StoreAt(_)
+            | DirectAt(_) | ReleaseAt(..) | StorageAt(..) | StorageOn(..) | OneEnd(..)
+            | Prior(_) | Way(..) => {
                 unreachable!("project from complete visits before common marks are folded")
             }
         }
@@ -185,7 +186,8 @@ impl Request {
                     // result sentence on the arrow and receipt instead.
                     if matches!(
                         w.claim,
-                        Claim::UnusedResult(..)
+                        Claim::CallStarts(_)
+                            | Claim::UnusedResult(..)
                             | Claim::Result(..)
                             | Claim::Finish {
                                 to: Delivery::Unused | Delivery::Call(_),

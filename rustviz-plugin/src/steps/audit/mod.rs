@@ -111,6 +111,7 @@ struct Member<'a> {
     // Exact written operand and binding required by at least
     // one first conflict or intervening change.
     required_reads: BTreeMap<(usize, usize), Slot>,
+    starts: BTreeSet<usize>,
     end_order: BTreeMap<usize, usize>,
     contracts: Vec<Contract>,
     forks: BTreeMap<usize, marks::Fork>,
@@ -171,6 +172,7 @@ impl<'a> Member<'a> {
             top: r.heading.first,
             f,
             end_order: Contract::end_order(&visits)?,
+            starts: Contract::starts(&visits)?,
             visits,
             reads_through,
             required_reads,

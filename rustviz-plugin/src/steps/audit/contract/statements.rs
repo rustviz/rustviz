@@ -175,7 +175,10 @@ impl Interval {
                         | (Why::SharedBorrow, Some(Loss::SharedBorrow(_)))
                         | (Why::Reservation, Some(Loss::Reservation(_)))
                         | (Why::Borrow, Some(Loss::Borrow(_)))
-                        | (Why::Activation(_), Some(Loss::Activation(_)))
+                        | (
+                            Why::Activation(_) | Why::Checked(_),
+                            Some(Loss::Activation(_))
+                        )
                 );
                 let State::Full(receipt) = a.state else {
                     bail!("missing pointer")

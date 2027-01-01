@@ -305,7 +305,12 @@ impl Drawing<'_> {
         }
         // This reference is still initialized. The conflicting
         // action on its owner closes the usable part of the stem.
-        for w in m.dots.iter().flat_map(|d| &d.words) {
+        for w in m
+            .dots
+            .iter()
+            .flat_map(|d| &d.words)
+            .chain(m.signs.iter().flat_map(|s| &s.words))
+        {
             for s in self.lost.remove(&w.fact).into_iter().flatten() {
                 let pen = self.pen[s].expect("loss within lifetime");
                 self.edge(s, pen, when, 0);

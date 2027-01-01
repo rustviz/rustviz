@@ -136,3 +136,31 @@ fn a_saved_parameter_a_literal_and_a_possible_last_read() {
         && n.attribute("data-tooltip-text")
             .is_some_and(|w| w.ends_with("so you can’t use score."))));
 }
+
+#[test]
+fn a_conflict_at_a_call_can_need_a_date_of_its_own() {
+    let page = draw("82/later_reader");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let starts = marks(&doc, "fn")
+        .filter(|n| n.attribute("data-tooltip-text") == Some("The call to record starts here."))
+        .map(|n| {
+            (
+                n.attribute("data-rv-line").unwrap(),
+                n.attribute("data-rv-ways"),
+                details(n)["pieces"].clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        starts,
+        [
+            ("16", Some("3"), json!([[[12, 4, 10]], [[12, 11, 15]]])),
+            ("26", Some("3"), json!([[[22, 4, 10]], [[22, 11, 15]]])),
+            ("37", None, json!([[[33, 4, 10]], [[33, 11, 15]]])),
+        ]
+    );
+    assert!(marks(&doc,"line").any(|n| at(n,"26","saved")
+        && n.attribute("data-rv-ways")==Some("3")
+        && n.attribute("data-tooltip-text")==Some("What page points to was checked for a mutable borrow when record started on L26, so you can’t use saved until you assign it a new value.")));
+}

@@ -17,6 +17,7 @@ pub(super) enum Fact {
     Calculated(usize, usize),
     // A receiver and its producer can start at the same byte.
     // Several loans can have a common destruction site.
+    StartAt(usize),
     LentAt(usize),
     EndAt(usize, usize, Option<usize>),
     StoreAt(usize),
@@ -82,6 +83,7 @@ impl Sentence {
                 Fact::Calculated(self.sites[0].start, self.sites[0].end)
             }
             Fact::Event(id) => match h.events[id].action {
+                Action::Complete { .. } => Fact::StartAt(self.sites[0].start),
                 Action::Lend { .. } => Fact::LentAt(self.sites[0].end),
                 Action::EndTemporary { value, .. } => {
                     let Action::Lend { site, .. } = h.events[value + 1].action else {

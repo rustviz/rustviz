@@ -2,6 +2,7 @@
 //! or discard names the exact value it consumes. Look up its producer
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
+mod activations;
 mod arms;
 mod basis;
 pub(super) use basis::Facts;
@@ -1376,6 +1377,9 @@ impl Contract {
                         i,
                         (spelling(fragment(file, *path).context("call path")?), *path),
                     );
+                    if member.starts.contains(&path.start) {
+                        c.start_sign(h, i)?;
+                    }
                     for arg in args {
                         if let Input::From(k) = arg {
                             if matches!(h.events[*k].action, Save { .. }) {

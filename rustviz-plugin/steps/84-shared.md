@@ -40,3 +40,27 @@ in steps/20-lists (a6a1ead88). In particular the occurrence recognizer,
 the distinction between producing and lending, and the delayed unit
 receipt came from that work. The checks and placement now allow a
 different set of live owners and physical endpoints on each way.
+
+## After steps/68-receipts
+
+The join at 59521f37e takes the incoming changes as a group. It
+keeps the common count of conditional paths, the single notice
+for an omitted function, the distinction between local and
+private loans, and both sets of tests. Further changes to files
+already on one of the two branches are below. As in the first
+table these paths are relative to rustviz-plugin/src/steps.
+
+| Existing files | Reason |
+| --- | --- |
+| replay/loans, replay/loans/activation | Keep a pending private operand even when the input issues no loan. Check each reservation and its activation separately from how long the restriction on a base survives. |
+| page/describe, page/describe/loss, page/branch, page/branch/releases | Allow a reader to finish on entry, keep the activation of a changed base, and record which visits lose a right while crossing a common stroke. |
+| page/model, page/project, page/layout, page/layout/flow | Give a function sign an unambiguous date and position if a returning arrow cannot date a loss. |
+| words, words/across | Say that Rust checked the place at the start of the call. |
+| audit/contract, audit/contract/basis/permissions, audit/contract/loans, audit/contract/loans/conflicts, audit/contract/statements | Recover readers at reservation and the consumed operands. Account for conflicts after an earlier replacement. |
+| audit/mod, audit/captions, audit/marks, audit/marks/branch, audit/marks/branch/lane, audit/tracks | Find a needed sign on all arrivals. Read the date before placing the loss. Follow every arrival at a partial release. |
+| audit/speech, audit/speech/across | Check the changed words and links. |
+| audit/tests/paths, audit/tests/short_circuit | Try missing uses and edited signs. |
+
+The integration tests in rustviz-plugin/steps/short_circuit.rs
+and page/short_circuit.rs also cover these additions. The
+independent argument and examples are in 82-short-receipts.md.

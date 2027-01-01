@@ -1036,7 +1036,7 @@ impl Book<'_> {
         let moments = &mut self.body.moments;
         for i in (0..moments.len()).rev() {
             let m = &mut moments[i];
-            if m.construction()
+            if m.separate()
                 || m.signs
                     .iter()
                     .any(|s| matches!(s.words[0].claim, Claim::SuppliesArgument { .. }))
@@ -1902,7 +1902,29 @@ impl Book<'_> {
                     };
                     self.named(s, word, after)
                 }
-                Inspect { .. } | Retire { .. } | Complete { .. } => continue,
+                Inspect { .. } | Retire { .. } => continue,
+                Complete { call } => {
+                    let (name, path) = &self.body.calls[call];
+                    if self.plan.starts.contains(&path.start) {
+                        let mut word = Word::new(fact, Claim::CallStarts(name.clone()), *path);
+                        for (&arg, waiting) in &h.shared.arguments {
+                            if waiting.call == *call {
+                                if let Borrow { source, access, .. } = h.events[arg].action {
+                                    if access.kind == BorrowKind::Reserved {
+                                        word = word.also(source.token);
+                                    }
+                                }
+                            }
+                        }
+                        let mut m = Moment::dots(row, vec![]);
+                        m.signs.push(Sign {
+                            port: Port::Function(*call),
+                            words: vec![word],
+                        });
+                        self.body.moments.push(m);
+                    }
+                    continue;
+                }
                 Lend {
                     value,
                     site,

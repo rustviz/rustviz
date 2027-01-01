@@ -5,12 +5,14 @@ use super::*;
 
 impl Visit<'_> {
     pub(super) fn observe(&mut self, m: &Moment) {
-        for d in &m.dots {
-            if let Some(slots) = self.losses.remove(&d.payment()) {
+        for w in m.words() {
+            if let Some(slots) = self.losses.remove(&w.fact) {
                 for s in slots {
                     self.strokes[s] = Some(Brush::Missing);
                 }
             }
+        }
+        for d in &m.dots {
             self.strokes[d.slot] = d.after;
         }
     }

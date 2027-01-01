@@ -366,6 +366,18 @@ impl<'a> Ink<'a> {
                         "partial function sign away from its loan end"
                     );
                 }
+                if matches!(fact, Fact::StartAt(_)) {
+                    // A function sign can date a loss on a separate
+                    // column. The ordinary sign check below spends
+                    // the same independent obligation at this height.
+                    ensure!(ways == actual, "partial start of a call");
+                    self.reserve(y, Use::Step(fact), ways)?;
+                    for (i, v) in family.visits.iter_mut().enumerate() {
+                        if ways & (1 << i) != 0 {
+                            v.geo.date(v.c.printed[&fact], y)?;
+                        }
+                    }
+                }
                 self.transfer(y, ways)?;
                 self.signs.entry(y).or_default().push((x, r));
                 self.glyphs.push((ways, mark));

@@ -290,10 +290,18 @@ impl Geometry {
                     .iter()
                     .position(|e| e.issue == id)
                     .context("no return")?;
-                self.events
-                    .get(&(owner, self.release(end)?))
-                    .or_else(|| self.events.get(&(owner, id)))
-                    .map(|(_, y)| y)
+                if matches!(
+                    h.shared.ends[end].last().map(|u| u.by),
+                    Some(history::Holder::Replaced { .. })
+                ) {
+                    // The end on the old base is before this loss.
+                    self.order.get(&(call - 1, usize::MAX, Phase::Event))
+                } else {
+                    self.events
+                        .get(&(owner, self.release(end)?))
+                        .or_else(|| self.events.get(&(owner, id)))
+                        .map(|(_, y)| y)
+                }
             }
             Close(s) => self.closed.get(&s),
         }

@@ -631,6 +631,12 @@ impl Reader<'_> {
             } else {
                 " went out of scope"
             })?,
+            Change::Checked(call) => {
+                self.take(if possible { " been" } else { " was" })?;
+                self.take(" checked for a mutable borrow when ")?;
+                self.take(call)?;
+                self.take(" started")?;
+            }
             Change::Borrow | Change::Activation(_) | Change::Reservation => {
                 self.take(if possible {
                     " been borrowed mutably"
@@ -869,6 +875,7 @@ impl Reader<'_> {
         match claim {
             AtBreak(line, allowed) => self.line(line, *allowed)?,
             Function(f) => return self.take(f),
+            CallStarts(f) => self.take(format!("The call to {f} starts here"))?,
             IndirectCopy(p, purpose) => {
                 let (dest, rest) = match purpose {
                     ReadFor::Transfer(to) => (Some(to), ""),

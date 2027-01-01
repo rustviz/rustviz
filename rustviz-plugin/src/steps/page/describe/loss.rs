@@ -14,6 +14,29 @@ pub(super) struct Obstruction {
     pub line: usize,
 }
 
+// At activation Rust checks the written place. The address
+// supplied to the call was already saved by its reservation.
+pub(in crate::steps::page) fn activation(h: &History, slot: Slot, call: Id) -> (Fact, Site, bool) {
+    let mut check = None;
+    for (n, end) in h.shared.ends.iter().enumerate() {
+        let Borrow { source, access, .. } = h.events[end.issue].action else {
+            continue;
+        };
+        if source.slot == slot
+            && access.kind == BorrowKind::Reserved
+            && h.shared.arguments[&end.issue].call == call
+        {
+            if matches!(end.last().unwrap().by, Holder::Argument { .. }) {
+                return (Fact::Release(n), source.token, access.through);
+            }
+            // A return on the former base would be false. Give
+            // the start of the call itself the date instead.
+            check = Some((Fact::Event(call - 1), source.token, access.through));
+        }
+    }
+    check.expect("reservation for the activating call")
+}
+
 impl Obstruction {
     fn new(file: &File, f: &Function, h: &History, issue: Id, loss: Loss) -> Self {
         let Borrow { source, .. } = h.events[issue].action else {
@@ -58,44 +81,19 @@ impl Obstruction {
                 (Fact::Event(i), through, verb, token, token.first)
             }
             Loss::Activation(call) => {
-                // The reservation still permits an immutable loan.
-                // The conflict is at the end of the argument list.
-                let (end, after, receiver, through) = h
-                    .shared
-                    .ends
-                    .iter()
-                    .enumerate()
-                    .find_map(|(id, e)| {
-                        let last = e.last()?;
-                        let Holder::Argument { call: c, .. } = last.by else {
-                            return None;
-                        };
-                        let Borrow {
-                            access,
-                            source: other,
-                            ..
-                        } = h.events[e.issue].action
-                        else {
-                            unreachable!()
-                        };
-                        (call == c
-                            && access.kind == BorrowKind::Reserved
-                            && other.slot == source.slot)
-                            .then_some((id, last.after, other.token.first, access.through))
-                    })
-                    .expect("a reservation has one end");
+                let (when, receiver, through) = activation(h, source.slot, call);
                 let Call { path: site, .. } = h.events[call].action else {
                     unreachable!()
                 };
-                let row = h.events[after].row;
-                let name = (receiver.min(site.first) < row).then(|| path(file, site));
-                (
-                    Fact::Release(end),
-                    through,
-                    Change::Activation(name),
-                    site,
-                    row,
-                )
+                let row = h.events[call - 1].row;
+                let cause = if through && f.bindings[source.slot].mutable {
+                    Change::Checked(path(file, site))
+                } else {
+                    Change::Activation(
+                        (receiver.first.min(site.first) < row).then(|| path(file, site)),
+                    )
+                };
+                (when, through, cause, site, row)
             }
         };
         Self {

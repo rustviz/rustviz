@@ -15,7 +15,8 @@ impl Reader<'_> {
             let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
                 bail!("a disjunction cannot account for all arrivals alongside a second reason");
             };
-            if !matches!(verb, Change::Activation(Some(_))) && verb == current {
+            if !matches!(verb, Change::Activation(Some(_)) | Change::Checked(_)) && verb == current
+            {
                 return self.dates(rows);
             }
         } else {
@@ -56,7 +57,7 @@ impl Reader<'_> {
                     Change::Read => "read",
                     Change::Update => "update",
                     Change::Reservation => "reservation",
-                    Change::Activation(_) => "call",
+                    Change::Activation(_) | Change::Checked(_) => "call",
                     Change::End => "end of the scope",
                     Change::Assignment => "assignment",
                     Change::Move => "move",
