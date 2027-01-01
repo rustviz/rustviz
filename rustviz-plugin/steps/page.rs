@@ -769,14 +769,14 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
         (
             "6",
             "x₁",
-            "x₁ still has its value, but here x means x₂.",
+            "x₁ has a value, but here x means x₂.",
             6,
             "hidden",
         ),
         (
             "9",
             "x₁",
-            "x₁ still has its value, but here x means x₃.",
+            "x₁ has a value, but here x means x₃.",
             9,
             "hidden",
         ),
@@ -982,7 +982,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
             "7",
             "x₁",
             "hidden",
-            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁. This borrow ends on L9.",
+            "x₁ has a value, but here x means x₂. x₁ is borrowed immutably by r₁. This borrow ends on L9.",
         ),
         (
             "12",
@@ -1743,7 +1743,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     assert!(details(line("37", "r"))["items"][0]["text"]
         .as_str()
         .unwrap()
-        .contains("You can reassign r"));
+        .ends_with("You can read through r, but you can’t write through it or move it here."));
     assert!(marks(&doc, "arrow").any(|m| m.attribute("data-tooltip-text") == Some("suffix borrows what r points to mutably for the call. That borrow ends when suffix returns.")));
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
@@ -1951,7 +1951,7 @@ fn nested_ways_and_moves_from_distinct_arms_survive_the_join() {
     let line = |row| marks(&tl, "line").find(|&n| at(n, row, "s")).unwrap();
     assert_eq!(
         line("8").attribute("data-tooltip-text"),
-        Some("s may be uninitialized, so you can’t use s.")
+        Some("s may have no value yet, so you can’t use s.")
     );
     assert_eq!(
         line("18").attribute("data-tooltip-text"),
@@ -2007,7 +2007,7 @@ fn certainty_and_dates_are_for_the_receipts_still_missing_here() {
     }
     assert_eq!(
         at_s("20").attribute("data-tooltip-text"),
-        Some("s may be uninitialized or may have moved on L19, so you can’t use s.")
+        Some("s may have no value yet or may have moved on L19, so you can’t use s.")
     );
     assert_eq!(
         at_s("29").attribute("data-tooltip-text"),
@@ -2433,7 +2433,7 @@ fn two_alternative_ends_share_one_stem_and_keep_their_own_issues() {
         let first = answer("9", name);
         assert_eq!(
             first.attribute("data-tooltip-text").unwrap(),
-            format!("{name} may be borrowed immutably by r, so you can’t borrow it mutably here.")
+            format!("{name} may be borrowed immutably by r. This borrow ends on L10. While it’s borrowed, you can only read {name} or borrow it immutably.")
         );
         assert_eq!(rows(first), [3, 4, 10, issue]);
         assert!(!answer("10", name)
@@ -2479,7 +2479,7 @@ fn partly_missing_and_partly_borrowed_has_both_reasons() {
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for (name, moved, borrow) in [("a", 9, 6), ("b", 7, 10)] {
         let possible = marks(&doc, "line").find(|&n| at(n, "11", name)).unwrap();
-        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name} here. On the other way {name} is borrowed immutably by r, so you can’t assign to {name} either."));
+        assert_eq!(possible.attribute("data-tooltip-text").unwrap(),format!("{name} may have moved on L{moved}, so you can’t use {name} here. On the other way {name} is borrowed immutably by r, so you can’t assign to {name} either. This borrow ends on L12."));
         let d = details(possible);
         assert_eq!(d["pieces"][3][0][0], borrow);
         assert_eq!(d["pieces"][4][0][0], moved);
@@ -2562,6 +2562,11 @@ fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
 fn the_assignment_line_remembers_whether_the_place_ever_held_a_value() {
     let page = draw("29/may_have_one");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = marks(&d, "line").find(|&n| at(n, "8", "s")).unwrap();
+    assert_eq!(
+        line.attribute("data-tooltip-text"),
+        Some("s may have no value yet, so you can’t use s until you assign it a new value.")
+    );
     let write = marks(&d, "dot").find(|&n| at(n, "9", "s")).unwrap();
     assert_eq!(write.attribute("data-rv-ways"), Some("f"));
     assert_eq!(write.attribute("data-rv-drop-ways"), Some("3"));
@@ -4483,4 +4488,66 @@ fn temporary_numbers_belong_to_statements_even_on_ways_that_skip_them() {
             (14, "the temporary String₂", "2"),
         ]
     );
+}
+
+#[test]
+fn an_offer_is_about_one_visible_binding_and_one_possible_edit() {
+    let page = draw("19/one_statement");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let words = |row: &str, name: &str| {
+        marks(&doc, "line")
+            .find(|&n| at(n, row, name))
+            .unwrap()
+            .attribute("data-tooltip-text")
+            .unwrap()
+    };
+    assert_eq!(words("5", "x₁"), "x₁ has a value, but here x means x₂.");
+    assert_eq!(
+        words("10", "text₁"),
+        "text₁ has a value, but here text means text₂."
+    );
+    // The shared loan survives the read in +=. The store ends it.
+    for (row, cause) in [("17", "updated"), ("24", "reassigned")] {
+        assert_eq!(
+            words(row, "r₁"),
+            format!("x was {cause} on L{row}, so you can’t use r₁, and here r means r₂.")
+        );
+    }
+    assert_eq!(
+        words("18", "r₁"),
+        "x was updated on L17, so you can’t use r₁ until you assign it a new value."
+    );
+    assert!(words("28", "r").ends_with("You can’t move r or read or write through it here."));
+    assert!(words("34", "r")
+        .ends_with("You can reassign r, but you can’t move it or read or write through it here."));
+    assert_eq!(words("39", "r"), "r moved on L39, so you can’t use r.");
+}
+
+#[test]
+fn every_column_links_the_last_use_of_its_keepers() {
+    let page = draw("19/last_use");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, columns, last) in [
+        ("7", &["x", "r"][..], 9),
+        ("17", &["r", "p"], 20),
+        ("17", &["x"], 21),
+        ("30", &["p", "x"], 34),
+    ] {
+        for name in columns {
+            let mark = marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+            let d = details(mark);
+            let words = d["items"][0]["text"].as_str().unwrap();
+            assert!(words.contains(&format!("ends on L{last}.")), "{words}");
+            assert!(
+                d["pieces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|link| link[0][0] == last),
+                "{d}"
+            );
+        }
+    }
 }

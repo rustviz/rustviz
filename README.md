@@ -470,6 +470,9 @@ In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare
 the borrow just above lines 7 and 8. See how the page reader
 [checks the answers](rustviz-plugin/steps/43-contract.md)
 even when a choice has no action on one arm.
+In [copies](rustviz-plugin/steps/36/which_write.rs) neither
+`old` nor `copy` is usable after the join.
+[Which one can receive a new value?](rustviz-plugin/steps/51-answers.md)
 In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
 compare the line of `price` under the lower ring. The two declarations
 [end on different rows](rustviz-plugin/steps/38-ink.md).

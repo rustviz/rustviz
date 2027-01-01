@@ -419,8 +419,9 @@ walks the trees backwards and compares the measured tracks in
 the required order. For several ends at one place, only the
 last can remove the final obstacle there.
 
-A gap lists the holders, names the restricted place, and dates
-the last relevant end. Hiding changes which declaration the
+A gap lists the holders, names the restricted place and dates
+the last demand for these borrows. The [date](19-answers.md#c--two-dates-for-one-issue)
+can be later than the storage death of an intermediate pointer. Hiding changes which declaration the
 spelling selects. It leaves the date and its link in the older
 column, as in [reserved](17/breaks.rs). Multiple keepers of a single loan are
 distinct from multiple loans. In particular a child that only

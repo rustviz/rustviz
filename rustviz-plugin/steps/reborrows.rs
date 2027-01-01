@@ -164,7 +164,8 @@ fn each_pointer_has_its_own_storage_and_its_own_end() {
     let end = &h["shared"]["ends"][0];
     assert_eq!(end["issue"], child);
     assert_eq!(end["after"], close);
-    assert_eq!(end["by"], json!({"Storage":{"slot":2}}));
+    let last = line(h, "Complete", 9);
+    assert_eq!(end["by"], json!({"Storage":{"slot":2,"last":last}}));
     let actual = &rows[0]["proof"]["Ok"]["loans"]["ends"][0];
     assert!(actual["after"].is_array());
     assert_eq!(actual["after"], actual["before"]);

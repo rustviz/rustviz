@@ -5,11 +5,14 @@
 mod arms;
 mod basis;
 pub(super) use basis::Facts;
+mod conclusion;
+pub(super) use conclusion::conclusion;
 mod construction;
 mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
+mod statements;
 pub(super) use excerpt::excerpt;
 mod results;
 mod subjects;
@@ -1616,6 +1619,7 @@ impl Contract {
             }
         }
         c.settle(file, f, h)?;
+        c.statements(f, h)?;
         Ok(c)
     }
 }

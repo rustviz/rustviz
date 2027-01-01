@@ -427,7 +427,6 @@ impl Lines {
     pub fn verify<'a>(
         self,
         grid: &Grid,
-        f: &Function,
         family: &'a Family<'_>,
         strokes: Vec<(Slot, Ways, Mark<'_>)>,
         signs: &BTreeMap<Px, Vec<Px>>,
@@ -492,7 +491,7 @@ impl Lines {
                 Role::Answer(g) => {
                     ensure!(m.kind == "line", "missing edit hover");
                     m.dates(g.first - 1, g.last)?;
-                    m.caption()?.verify(grid, [&g.word(f, slot)?])?;
+                    m.caption()?.verify(grid, [&g.word])?;
                     true
                 }
                 Role::Scope(decl, word) => {

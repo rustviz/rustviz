@@ -128,6 +128,10 @@ impl Caption {
                 "wrong fact for {:?}",
                 sentence.fact
             );
+            ensure!(
+                matches!(item.fact, Fact::Gap(..)) == matches!(sentence.claim, Claim::AtBreak(..)),
+                "statement explanation on the wrong mark"
+            );
             speech::check(&sentence.claim, &item.text)
                 .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
             ensure!(item.pieces.len() == sentence.sites.len(), "link count");

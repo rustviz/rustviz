@@ -6,8 +6,8 @@ mod loss;
 
 use super::{model::*, *};
 use crate::steps::words::{
-    temporary, BorrowKind, BorrowedPlace, Change, Claim, Exit, Hidden, Pointee, ReadFor, Readers,
-    Referent, Restriction, To, WriteFrom,
+    temporary, BorrowKind, BorrowedPlace, Change, Claim, Exit, Hidden, Line, Pointee, ReadFor,
+    Readers, Referent, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, End, Holder, Input, Loss, Mode, Origin, State};
@@ -178,13 +178,12 @@ impl Book<'_> {
             links.push(selected.token);
             (var.spelling.clone(), selected.label.clone())
         });
-        let claim = if answer.invalid.is_some() {
+        let line = if answer.invalid.is_some() {
             let loss = self.losses[slot].as_ref().expect("loss on a local issue");
             let owner = &f.bindings[loss.source.slot];
             links.extend([owner.token, loss.source.token, loss.site]);
-            Claim::Invalid {
+            Line::Invalid {
                 through: loss.through,
-                mutable: var.mutable,
                 name,
                 owner: owner.label.clone(),
                 cause: loss.cause.clone(),
@@ -192,15 +191,10 @@ impl Book<'_> {
                 hidden,
             }
         } else if !answer.demands.is_empty() {
-            let mut last = 0;
             let mut holders = Vec::new();
-            let mut restriction = Restriction {
-                replace: answer.assign,
-                ..Default::default()
-            };
+            let mut restriction = Restriction::default();
             let mut calls = std::collections::BTreeSet::new();
             for d in &answer.demands {
-                last = last.max(self.until[&d.issue]);
                 let Borrow { access, .. } = h.events[d.issue].action else {
                     unreachable!()
                 };
@@ -241,16 +235,27 @@ impl Book<'_> {
                         .push(label);
                 }
             }
-            let end = &h.shared.ends[last];
-            links.push(match end.point {
-                End::Use(u) => last_use(f, h, u.after),
+            // A date on a line concerns the borrowed object. A
+            // pointer can leave scope before that object's final use.
+            let last = answer
+                .demands
+                .iter()
+                .map(|d| &h.shared.ends[self.until[&d.issue]])
+                .max_by_key(|e| e.demand(&h.turns))
+                .unwrap();
+            let (site, date) = match last.point {
+                End::Use(_) => {
+                    let k = last.demand(&h.turns).0;
+                    (last_use(f, h, k), h.events[k].row)
+                }
                 End::Entry { turn, .. } => {
                     let t = &h.turns[turn];
-                    branch::entrance(self.file, &t.fork, t.arm).1
+                    (branch::entrance(self.file, &t.fork, t.arm).1, last.row(h))
                 }
-            });
+            };
+            links.push(site);
             self.suppliers(&answer.demands, &mut links);
-            Claim::Borrowed {
+            Line::Borrowed {
                 restriction,
                 owner: name,
                 holders,
@@ -258,7 +263,7 @@ impl Book<'_> {
                     .demands
                     .iter()
                     .any(|d| d.issue != answer.demands[0].issue),
-                until: vec![end.row(h)],
+                until: vec![date],
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
@@ -267,7 +272,7 @@ impl Book<'_> {
                 State::Empty => Hidden::Empty,
                 State::Moved(id) => Hidden::Moved(h.events[id].row),
             };
-            Claim::Shadow {
+            Line::Shadow {
                 name,
                 value,
                 spelling,
@@ -297,20 +302,20 @@ impl Book<'_> {
                         Origin::Literal => Referent::Literal,
                     };
                     if var.ty.is_mutable_reference() {
-                        Claim::MutableReference(name, target)
+                        Line::MutableReference(name, target)
                     } else {
-                        Claim::Reference(name, target)
+                        Line::Reference(name, target)
                     }
                 }
-                State::Full(_) => Claim::Full(name, var.ty.clone()),
-                State::Empty => Claim::Empty(name),
-                State::Moved(id) => Claim::Lost {
+                State::Full(_) => Line::Full(name, var.ty.clone()),
+                State::Empty => Line::Empty(name),
+                State::Moved(id) => Line::Lost {
                     name,
                     line: h.events[id].row,
-                    mutable: var.mutable,
                 },
             }
         };
+        let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
         links.into_iter().fold(
             Word::new(Fact::Gap(gap_id, slot), claim, var.token),
             Word::also,
@@ -1039,12 +1044,10 @@ impl Book<'_> {
             return None;
         }
         let h = self.h;
-        let (first, end) = h
-            .shared
-            .ends
-            .iter()
-            .enumerate()
-            .find(|(_, e)| e.last().is_some_and(|u| u.by == Holder::Storage { slot }))?;
+        let (first, end) = h.shared.ends.iter().enumerate().find(|(_, e)| {
+            e.last()
+                .is_some_and(|u| matches!(u.by, Holder::Storage {slot: s,..} if s == slot))
+        })?;
         let issue = end.issue;
         let end = end.last()?;
         let issues: Vec<_> = h.shared.ends[first..]

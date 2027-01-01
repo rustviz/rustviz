@@ -25,7 +25,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 
-pub(super) type Slot = usize;
+pub(super) use super::answer::Slot;
 
 #[derive(Serialize)]
 pub(super) struct Function {

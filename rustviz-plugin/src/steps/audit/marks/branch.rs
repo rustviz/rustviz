@@ -672,7 +672,7 @@ pub(super) fn read(
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;
         lines.leg(grid, &family, s, mark, ways, ring, x)?;
     }
-    lines.verify(grid, m.f, &family, ink.stems, &ink.signs)?;
+    lines.verify(grid, &family, ink.stems, &ink.signs)?;
     for visit in family.visits {
         let bounds = visit.geo.finish(width)?;
         area.include(bounds.left, bounds.right);

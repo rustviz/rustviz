@@ -6,7 +6,7 @@
 use super::{model::*, *};
 use crate::steps::{
     paths::Paths,
-    words::{Claim, Exit, Referent},
+    words::{Claim, Exit, Join, Line, Referent},
 };
 use history::{Action, Fork, Label, State};
 use std::collections::{BTreeSet, VecDeque};
@@ -281,6 +281,13 @@ impl States {
         let (interval, rest) = intervals.split_first_mut().unwrap();
         let fact = Fact::Gap(interval.first, s);
         interval.word.fact = fact;
+        // The answers carry the intersection at this particular break.
+        // The reasons, including which value is absent, are per visit.
+        let Claim::AtBreak(_, rights) = interval.word.claim else {
+            unreachable!("statement interval")
+        };
+        let at = |line| Claim::AtBreak(line, rights);
+        let joined = |form| at(Line::Joined(form));
         if let [other] = &*rest {
             let a = &interval.word;
             let b = &other.word;
@@ -288,8 +295,8 @@ impl States {
             // can even name the same owner.
             if let (
                 2,
-                Claim::Reference(name, Referent::Local(left)),
-                Claim::Reference(_, Referent::Local(right)),
+                Claim::AtBreak(Line::Reference(name, Referent::Local(left)), _),
+                Claim::AtBreak(Line::Reference(_, Referent::Local(right)), _),
             ) = (self.addresses.len(), &a.claim, &b.claim)
             {
                 let mut word = a.clone();
@@ -297,43 +304,56 @@ impl States {
                     word = word.also(site)
                 }
                 if left != right {
-                    word.claim = Claim::EitherOwner {
+                    word.claim = joined(Join::EitherOwner {
                         name: name.clone(),
                         first: left.clone(),
                         second: right.clone(),
-                    };
+                    });
                 }
                 self.addresses(&mut word);
                 interval.word = word;
                 return;
             }
-            let possible = match (&a.claim, &b.claim) {
-                (Claim::Borrowed { .. }, Claim::Full(..) | Claim::Lost { .. }) => Some(a),
-                (Claim::Full(..) | Claim::Lost { .. }, Claim::Borrowed { .. }) => Some(b),
-                _ => None,
+            let borrowed =
+                |word: &Word| matches!(word.claim, Claim::AtBreak(Line::Borrowed { .. }, _));
+            let plain = |word: &Word| {
+                matches!(
+                    word.claim,
+                    Claim::AtBreak(Line::Full(..) | Line::Lost { .. }, _)
+                )
             };
-            if let Some(w) = possible {
-                let Claim::Borrowed { owner, holders, .. } = &w.claim else {
+            if borrowed(a) && plain(b) || plain(a) && borrowed(b) {
+                let w = if borrowed(a) { a } else { b };
+                let Claim::AtBreak(
+                    Line::Borrowed {
+                        owner,
+                        holders,
+                        until,
+                        ..
+                    },
+                    _,
+                ) = &w.claim
+                else {
                     unreachable!()
                 };
                 let mut word = Word {
                     fact,
                     pieces: w.pieces.clone(),
-                    claim: Claim::MaybeBorrowed {
+                    claim: joined(Join::MaybeBorrowed {
                         owner: owner.clone(),
                         holder: holders[0].clone(),
+                        until: until[0],
                         moved: self.dates().first().copied(),
-                        mutable: f.bindings[s].mutable,
-                    },
+                    }),
                 };
                 self.addresses(&mut word);
                 interval.word = self.link(word);
                 return;
             }
         }
-        if let Claim::Borrowed { until, .. } = &mut interval.word.claim {
+        if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut interval.word.claim {
             for i in rest {
-                let Claim::Borrowed { until: ends, .. } = &i.word.claim else {
+                let Claim::AtBreak(Line::Borrowed { until: ends, .. }, _) = &i.word.claim else {
                     unreachable!("one supplier")
                 };
                 until.extend(ends);
@@ -356,9 +376,12 @@ impl States {
             let mut invalid = None;
             let mut available = false;
             for i in std::iter::once(&*interval).chain(rest.iter()) {
-                if let Claim::Invalid {
-                    cause, line, owner, ..
-                } = &i.word.claim
+                if let Claim::AtBreak(
+                    Line::Invalid {
+                        cause, line, owner, ..
+                    },
+                    _,
+                ) = &i.word.claim
                 {
                     let (_, pieces) = invalid.get_or_insert_with(|| (owner.clone(), vec![]));
                     for &site in &i.word.pieces {
@@ -366,6 +389,7 @@ impl States {
                             pieces.push(site);
                         }
                     }
+                    let cause = cause.phrase_key();
                     if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| k == cause) {
                         dates.push(*line);
                     } else {
@@ -381,12 +405,12 @@ impl States {
                     lines.dedup();
                 }
                 losses.sort_by_key(|(_, dates)| dates[0]);
-                let claim = Claim::InvalidOnWays {
+                let claim = joined(Join::InvalidOnWays {
                     name: f.bindings[s].label.clone(),
                     owner,
                     causes: losses,
                     possible: available,
-                };
+                });
                 interval.word = Word {
                     fact,
                     claim,
@@ -398,19 +422,18 @@ impl States {
         let b = &f.bindings[s];
         let name = b.label.clone();
         let claim = if !self.losses.is_empty() {
-            Claim::Unavailable {
+            joined(Join::Unavailable {
                 name,
                 lines: self.dates(),
-                mutable: b.mutable,
                 possible: self.full,
                 empty: self.empty,
-            }
+            })
         } else if self.full && self.empty {
-            Claim::MaybeEmpty(name)
+            joined(Join::MaybeEmpty(name))
         } else if self.empty {
-            Claim::Empty(name)
+            at(Line::Empty(name))
         } else {
-            Claim::Full(name, b.ty.clone())
+            at(Line::Full(name, b.ty.clone()))
         };
         interval.word = self.link(Word::new(Fact::Gap(interval.first, s), claim, b.token));
     }

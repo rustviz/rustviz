@@ -288,7 +288,7 @@ fn a_shadow_has_a_distinct_stroke_a_winner_and_an_ending() {
         let draft = || page::render(&file, &records);
         publish(tcx, &file, &records, draft()).unwrap();
         for (old, new) in [
-            ("x₁ still has", "x₂ still has"),
+            ("x₁ has a value", "x₂ has a value"),
             ("here x means x₃.", "here y means x₃."),
             ("here x means x₃.", "here x means x₂."),
         ] {
@@ -908,7 +908,10 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
                 "s was borrowed mutably once push_str’s arguments were ready, on L18",
             ),
             ("once push_str’s arguments were ready, ", ""),
-            ("You can reassign r", "You can move r"),
+            (
+                "You can read through r, but",
+                "You can reassign r or read through it, but",
+            ),
             ("read or write through r", "only read through r"),
             ("so you can’t use s here.", "so you can use s here."),
         ] {
@@ -2425,9 +2428,9 @@ fn the_hidden_place_still_owes_its_date() {
         assert!(good.inventory.iter().all(|r| r.drawn));
         publish(tcx, &file, &records, good).unwrap();
         for sentence in [
-            "words₁ still has its value, but here words means words₂. push has reserved a mutable borrow of words₁.",
-            "text₁ still has its value, but here text means text₂. text₁ is borrowed mutably by pen.",
-            "r₁ still has its value, but here r means r₂. What r₁ points to is borrowed immutably by view."
+            "words₁ has a value, but here words means words₂. push has reserved a mutable borrow of words₁.",
+            "text₁ has a value, but here text means text₂. text₁ is borrowed mutably by pen.",
+            "r₁ has a value, but here r means r₂. What r₁ points to is borrowed immutably by view."
         ] {
             let mut p=draft();
             for line in [7,16,26] {
@@ -2647,7 +2650,7 @@ fn read_the_star_and_the_triangle_independently() {
                 "The value from y moves into what r points to.",
             ),
             (
-                "You can’t move a String out through r.",
+                "You can’t move the String out of *r.",
                 "You can copy a String through r.",
             ),
             (

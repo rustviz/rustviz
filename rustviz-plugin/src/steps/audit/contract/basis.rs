@@ -47,7 +47,11 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
     pub held: Held,
+    /// Last use through each keeper, including what it passes on.
+    /// A keeper gets one date across *all* its columns.
+    pub through_use: BTreeMap<Holder, family::When>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
+    pub targets: BTreeMap<Id, Slot>,
     pub(super) last: BTreeMap<Id, Id>,
 }
 
@@ -147,6 +151,26 @@ impl<'a> Facts<'a> {
         Ok(visits)
     }
 
+    // A keeper's last requirement can fall between operations.
+    // A cut alone cannot select the right one of two empty arms.
+    pub(super) fn date(&self, when: family::When) -> Result<(usize, Option<&history::Turn>)> {
+        if when.1 == usize::MAX {
+            let event = self.events.get(when.0).context("missing final use")?;
+            return Ok((event.row, None));
+        }
+        let t = self
+            .turns
+            .iter()
+            .find(|t| (t.start, t.fork.test.end) == when)
+            .context("missing arm at end of demand")?;
+        Ok((
+            t.fork.arms[t.arm]
+                .body
+                .map_or(t.fork.test.last, |b| b.first),
+            Some(t),
+        ))
+    }
+
     // The initializer inspection precedes every use by name. If it
     // is the last use, no later written occurrence can be owed.
     pub fn named_after(&self, receipt: Id, at: Id) -> bool {
@@ -171,6 +195,7 @@ impl<'a> Basis<'a> {
             contents,
             writable,
             indirect,
+            targets,
         } = self.objects(&sources, &forwarded)?;
         self.conflicts(&mut sources, &closes)?;
         let later = self.later(&turns, peers, &sources)?;
@@ -180,6 +205,7 @@ impl<'a> Basis<'a> {
             ends,
             keepers,
         } = self.coverage(&sources, &turns, &later)?;
+        let through_use = self.through_use(&sources, &arguments, &later)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
         let at_reservation = self.reservations(&sources, &turns, &ends, &arguments)?;
         let chains::Sources {
@@ -201,8 +227,10 @@ impl<'a> Basis<'a> {
             destruction,
             paths,
             held,
+            through_use,
             last,
             indirect,
+            targets,
             shared: Shared {
                 references,
                 loans,
