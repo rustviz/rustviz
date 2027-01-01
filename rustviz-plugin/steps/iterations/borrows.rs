@@ -68,6 +68,7 @@ fn edits_at_each_break_of_a_while() {
         ("longer_borrows", 4, 1014, 436),
         ("tests_in_while", 11, 735, 382),
         ("borrow_kept_by_a_copy", 4, 600, 274),
+        ("where_the_use_is", 11, 394, 222),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("steps/86/{example}.rs"));
         let original = std::fs::read_to_string(&path).unwrap();
@@ -169,4 +170,24 @@ fn rejected_uses_across_iterations() {
             );
         }
     }
+}
+
+#[test]
+fn the_call_after_the_loop_needs_the_book() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let source = include_str!("../86/where_the_use_is.rs");
+    let (original, _) = source.split_once("fn replace_before_any_use").unwrap();
+    let (helper, body) = original.split_once("fn take_after_the_loop").unwrap();
+    let (start, rest) = body.split_once("    }").unwrap();
+    let edited = format!("{start}        let copy = s;\n    }}{rest}");
+    let mut copies = helper.to_owned();
+    let mut expected = BTreeMap::new();
+    for (name, example, error) in [
+        ("with_a_call", edited.clone(), Some("E0382")),
+        ("without_a_call", edited.replace("take(s);", ""), None),
+    ] {
+        expected.insert(copies.len(), (name.to_owned(), error));
+        writeln!(copies, "fn {name}{example}").unwrap();
+    }
+    check_batch(dir.path(), &copies, &expected);
 }

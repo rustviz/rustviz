@@ -678,16 +678,36 @@ pub enum FutureUse {
     },
 }
 
+/// A back edge dates the test. The test's decision dates the use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum UseTime {
+    Direct,
+    NextTest,
+    NextBody,
+    AfterLoop,
+}
+
+impl UseTime {
+    fn phrase(self) -> &'static str {
+        match self {
+            Self::Direct => "",
+            Self::NextTest => " at the next test",
+            Self::NextBody => " in the next iteration",
+            Self::AfterLoop => " after the loop",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum NextNeed {
     Use {
         line: usize,
-        later: bool,
+        when: UseTime,
     },
     Call {
         function: String,
         line: usize,
-        later: bool,
+        when: UseTime,
     },
     SameMove,
 }
@@ -1238,16 +1258,19 @@ impl Claim {
             AtBreak(line, allowed) => line.say(*allowed),
             CannotMove {state, allowed, name, need} => {
                 let before = state.say(*allowed);
+                let denied = allowed.through().is_some_and(|t| !t.write);
+                let why = if denied { "" } else { "You can’t move it here, because " };
                 match need {
-                    NextNeed::Use {line, later} => {
-                        let when = if *later { " in the next iteration" } else { "" };
-                        format!("{before} You can’t move it here, because L{line} needs {name}{when}.")
+                    NextNeed::Use {line, when} => {
+                        format!("{before} {why}L{line} needs {name}{}.", when.phrase())
                     }
-                    NextNeed::Call {function, line, later} => {
-                        let when = if *later { " in the next iteration" } else { "" };
-                        format!("{before} You can’t move it here, because {function}({name}) on L{line} needs it{when}.")
+                    NextNeed::Call {function, line, when} => {
+                        format!("{before} {why}{function}({name}) on L{line} needs it{}.", when.phrase())
                     }
-                    NextNeed::SameMove => format!("{before} You can’t move it here. Rust checks a path back to this move in the next iteration with no new value for {name}."),
+                    NextNeed::SameMove => {
+                        let ban = if denied { "" } else { " You can’t move it here." };
+                        format!("{before}{ban} Rust checks a path back to this move in the next iteration with no new value for {name}.")
+                    }
                 }
             }
             IndirectCopy(purpose, use_of_copy) => match use_of_copy {

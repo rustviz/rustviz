@@ -150,7 +150,7 @@ pub(super) fn qualify(
 ) -> Word {
     use crate::steps::{
         loops::{Demand, Leg},
-        words::NextNeed,
+        words::{NextNeed, UseTime},
     };
     let h = histories[v];
     let p = h.piece.as_ref().unwrap();
@@ -198,7 +198,18 @@ pub(super) fn qualify(
     else {
         return word;
     };
+    // A traversal of the brace can lead to a test operand, an
+    // operation in the body or the rest of the function.
     let later = w.route.contains(&Leg::Back);
+    let when = if later {
+        match w.route.last() {
+            Some(Leg::Enter) => UseTime::NextBody,
+            Some(Leg::Leave) => UseTime::AfterLoop,
+            _ => UseTime::NextTest,
+        }
+    } else {
+        UseTime::Direct
+    };
     let need = match w.needed {
         Demand::Edit => NextNeed::SameMove,
         Demand::Written(byte) => {
@@ -245,13 +256,13 @@ pub(super) fn qualify(
                 NextNeed::Call {
                     function: describe::path(file, path),
                     line: token.first,
-                    later,
+                    when,
                 }
             } else {
                 word = word.also(token);
                 NextNeed::Use {
                     line: token.first,
-                    later,
+                    when,
                 }
             }
         }

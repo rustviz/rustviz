@@ -1,6 +1,7 @@
 //! Recover the paid interval and demands from the compiler operations.
 //! In particular the list of permissions never determines their domain.
 use super::*;
+use crate::steps::words::UseTime;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Part {
@@ -18,7 +19,7 @@ pub(in crate::steps::audit) struct Boundary {
 
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 pub(in crate::steps::audit) enum Use {
-    Read { token: Site, later: bool },
+    Read { token: Site, when: UseTime },
     Insertion,
 }
 
@@ -179,7 +180,13 @@ pub(super) fn destinations(f: &Function, visits: &[Facts<'_>]) -> Result<()> {
 // Look for *the next need*, independently of simulating a missing
 // value in the edited program. A replacement or close cuts the search.
 // A second encounter with the insertion is a need in its own right.
-fn required(facts: &[Facts<'_>], parts: &[Part], before: usize, slot: Slot) -> Result<Option<Use>> {
+fn required(
+    f: &Function,
+    facts: &[Facts<'_>],
+    parts: &[Part],
+    before: usize,
+    slot: Slot,
+) -> Result<Option<Use>> {
     let mut pending = Vec::new();
     for (i, h) in facts.iter().enumerate() {
         if let Some(b) = h.boundaries.iter().find(|b| b.before == before) {
@@ -216,9 +223,29 @@ fn required(facts: &[Facts<'_>], parts: &[Part], before: usize, slot: Slot) -> R
                 | Action::DropThrough { target: source, .. }
                     if source.slot == slot =>
                 {
+                    // Locate the compiler use within this piece. A return
+                    // to the test can still be followed by a departure.
+                    let when = if !later {
+                        UseTime::Direct
+                    } else {
+                        let test = f
+                            .iteration
+                            .as_ref()
+                            .context("no loop for a later use")?
+                            .test;
+                        let t = h.turns.first().context("no decision at this arrival")?;
+                        ensure!(t.fork.test == test, "missing loop decision");
+                        if k < t.start {
+                            UseTime::NextTest
+                        } else if h.to.is_some() {
+                            UseTime::NextBody
+                        } else {
+                            UseTime::AfterLoop
+                        }
+                    };
                     needed.push(Use::Read {
                         token: source.token,
-                        later,
+                        when,
                     });
                     continue 'path;
                 }
@@ -232,7 +259,7 @@ fn required(facts: &[Facts<'_>], parts: &[Part], before: usize, slot: Slot) -> R
         }
     }
     Ok(needed.into_iter().min_by_key(|u| match u {
-        Use::Read { token, later } => (*later, token.start),
+        Use::Read { token, when } => (*when != UseTime::Direct, token.start),
         Use::Insertion => (true, usize::MAX),
     }))
 }
@@ -281,7 +308,7 @@ pub(super) fn uses(f: &Function, facts: &mut [Facts<'_>], parts: &[Part]) -> Res
                     if let std::collections::btree_map::Entry::Vacant(e) =
                         computed.entry((b.before, slot))
                     {
-                        e.insert(required(facts, parts, b.before, slot)?);
+                        e.insert(required(f, facts, parts, b.before, slot)?);
                     }
                 }
             }
@@ -346,9 +373,9 @@ pub(super) fn compare(h: &Facts<'_>, p: &history::Piece) -> Result<()> {
                             && match u {
                                 Use::Insertion =>
                                     v.needed == Demand::Edit && v.route.contains(&Leg::Back),
-                                Use::Read { token, later } =>
+                                Use::Read { token, when } =>
                                     v.needed == Demand::Written(token.start)
-                                        && v.route.contains(&Leg::Back) == later,
+                                        && v.route.contains(&Leg::Back) == (when != UseTime::Direct),
                             }),
                     "wrong future input"
                 );

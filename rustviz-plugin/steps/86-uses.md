@@ -47,3 +47,19 @@ expect a use in the next iteration. With an empty body and no
 later use the proposed move conflicts with itself. The page reader
 must distinguish these answers even if the same line number would
 work for several of them.
+
+## Reading the example
+
+The hover just above L7 now says “s owns a String. You can’t move it
+here, because take(s) on L8 needs it after the loop.” The call and
+its operand have links, as do the brace and keyword. At L64 the
+use belongs to the next test. At L71 it belongs to the next body.
+A pointer can have two concurrent reasons. At L49 the shared
+borrow already prevents the move. The next use of m at L48 also
+needs the address.
+
+On the Linux nightly of 2026-05-01, Rust 2024, testing the call
+with and without a move gave the predicted pair. Removing the call
+also removed E0382. The 11 functions add 394 distinct edits at
+editable breaks. Rust refused 222. Changing just the date, even
+with matching visible and stored sentences, fails publication.

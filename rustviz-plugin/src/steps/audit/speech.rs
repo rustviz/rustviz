@@ -969,35 +969,41 @@ impl Reader<'_> {
                 name,
                 need,
             } => {
-                use crate::steps::words::NextNeed;
+                use crate::steps::words::{NextNeed, UseTime};
                 self.line(state, *allowed)?;
-                self.take(". You can’t move it here")?;
-                match need {
-                    NextNeed::Use { line, later } => {
-                        self.take(", because L")?;
-                        self.take(line.to_string())?;
-                        self.take(" needs ")?;
-                        self.take(name)?;
-                        if *later {
-                            self.take(" in the next iteration")?;
-                        }
-                    }
+                let explained = allowed.through().is_some_and(|t| !t.write);
+                if !explained {
+                    self.take(". You can’t move it here")?;
+                }
+                let date = match need {
                     NextNeed::SameMove => {
                         self.take(". Rust checks a path back to this move in the next iteration with no new value for ")?;
                         self.take(name)?;
+                        &UseTime::Direct
+                    }
+                    NextNeed::Use { line, when } => {
+                        self.take(if explained { ". L" } else { ", because L" })?;
+                        self.take(line.to_string())?;
+                        self.take(" needs ")?;
+                        self.take(name)?;
+                        when
                     }
                     NextNeed::Call {
                         function,
                         line,
-                        later,
+                        when,
                     } => {
-                        self.take(", because ")?;
+                        self.take(if explained { ". " } else { ", because " })?;
                         self.take(function)?;
                         self.take(format!("({name}) on L{line} needs it"))?;
-                        if *later {
-                            self.take(" in the next iteration")?;
-                        }
+                        when
                     }
+                };
+                match date {
+                    UseTime::NextTest => self.take(" at the next test")?,
+                    UseTime::AfterLoop => self.take(" after the loop")?,
+                    UseTime::NextBody => self.take(" in the next iteration")?,
+                    UseTime::Direct => (),
                 }
             }
             Function(f) => return self.take(f),

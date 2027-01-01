@@ -319,7 +319,8 @@ pub(super) fn question(
     };
     let (need, back) = match u {
         NextUse::Insertion => (NextNeed::SameMove, true),
-        NextUse::Read { token, later } => {
+        NextUse::Read { token, when } => {
+            let back = when != crate::steps::words::UseTime::Direct;
             let mut call = None;
             for (h, _) in visits {
                 for e in &h.events[h.first..] {
@@ -353,18 +354,18 @@ pub(super) fn question(
                     NextNeed::Call {
                         function: spelling(file.snippet(path)),
                         line: token.first,
-                        later,
+                        when,
                     },
-                    later,
+                    back,
                 )
             } else {
                 word = word.to(Some(token));
                 (
                     NextNeed::Use {
                         line: token.first,
-                        later,
+                        when,
                     },
-                    later,
+                    back,
                 )
             }
         }

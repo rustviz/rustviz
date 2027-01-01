@@ -422,3 +422,55 @@ fn a_lifetime_can_outlast_the_last_copy_of_an_address() {
         audit::publish(tcx, &file, &records, page).unwrap();
     });
 }
+
+#[test]
+fn reaching_the_test_does_not_put_the_use_in_the_body() {
+    with_compiler("86/where_the_use_is", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|entry| entry.drawn));
+        assert!(!good
+            .timeline_panel
+            .contains("move it here. You can’t move it here"));
+        audit::publish(tcx, &file, &records, good).unwrap();
+        for (was, now) in [
+            (
+                "take(s) on L8 needs it after the loop",
+                "take(s) on L8 needs it in the next iteration",
+            ),
+            (
+                "L24 needs book after the loop",
+                "L24 needs book at the next test",
+            ),
+            ("L30 needs book after the loop", "L30 needs book"),
+            (
+                "L36 needs book after the loop",
+                "L36 needs book in the next iteration",
+            ),
+            ("L42 needs r after the loop", "L42 needs r at the next test"),
+            (
+                "L58 needs m after the loop",
+                "L58 needs m in the next iteration",
+            ),
+            (
+                "check(ticket) on L62 needs it at the next test",
+                "check(ticket) on L62 needs it after the loop",
+            ),
+            (
+                "take(book) on L69 needs it in the next iteration",
+                "take(book) on L69 needs it after the loop",
+            ),
+            (
+                "move it here. L48 needs m",
+                "move it here. You can’t move it here, because L48 needs m",
+            ),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(was), "{was}");
+            p.timeline_panel = p.timeline_panel.replace(was, now);
+            audit::publish(tcx, &file, &records, p).expect_err(was);
+        }
+    });
+}

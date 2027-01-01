@@ -9,6 +9,8 @@ library = here.parents[2] / "rustviz-lib/src"
 folder = Path(sys.argv[1])
 
 examples = [
+    ("where_the_use_is", "Where is the next use?",
+     "Try moving s just above line 7. Which line still needs it? Compare the same edit before lines 64 and 71."),
     ("borrow_in_while", "The next iteration",
      "Point at the left arrow in b’s column at line 10. Compare the arrow at line 17. Where does Rust still need r?"),
     ("borrow_across_iterations", "Two borrows at once",
@@ -28,7 +30,7 @@ print("""<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>When does the borrow end? · RustViz</title>
+<title>Which use still needs this value? · RustViz</title>
 <style>
 *{box-sizing:border-box}
 :root{color-scheme:light dark;--bg:#f6f5f0;--fg:#1e2b31;--sub:#455c63;--bg-panel:#fff;
@@ -87,7 +89,7 @@ footer{padding-block:16px 38px;font-size:.91rem}
 print((library / "key/key.css").read_text())
 print("""</style>
 <header><span class="brand">RustViz · Rust 2024</span>
-<h1>When does the borrow end?</h1><a href="#errors">Compiler errors</a></header>
+<h1>Which use still needs this value?</h1><a href="#errors">Compiler errors</a></header>
 <nav aria-label="Browse examples"><label><span>Topic</span><select id="sets" aria-label="Topic">""")
 for i, (_, name, _) in enumerate(examples):
     print(f'<option value="{i}">{escape(name)}</option>')
