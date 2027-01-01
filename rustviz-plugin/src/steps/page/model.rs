@@ -77,7 +77,8 @@ pub(super) struct Column {
     pub label: String,
     pub heading: Vec<Word>,
     pub scope: Option<(Site, Word)>,
-    pub invalid: Option<Fact>,
+    // Receipt -> point at which this value ceases to be usable.
+    pub invalid: BTreeMap<Id, Fact>,
     pub hidden: Vec<(usize, Option<usize>)>,
     // Rows after the first and up to the last of each pair lie
     // between a change's mark and the change itself.

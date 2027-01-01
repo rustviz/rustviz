@@ -332,6 +332,37 @@ fn accounting(
                 assert_eq!(gap(r, "q", 9), name == "read_again");
             }
         }
+        "longer" => {
+            assert!(gap(r, "best", 5));
+            let allowed = |name: &str, row| {
+                r.gaps
+                    .iter()
+                    .find(|g| g.name == name && g.row == row)
+                    .unwrap()
+                    .exclusive
+            };
+            assert!(!allowed("a", 5) && !allowed("b", 5));
+            // Both owners are immutable. An exclusive borrow stays
+            // forbidden, even once the final call has returned.
+            assert!(!allowed("a", 6) && !allowed("b", 6));
+        }
+        "changed_base" => {
+            assert!(!gap(r, "p", 3) && gap(r, "p", 4));
+            assert!(!gap(r, "a", 5) && !gap(r, "b", 5));
+            assert!(gap(r, "a", 6) && gap(r, "b", 6));
+            assert!(!gap(r, "p", 14) && gap(r, "p", 15));
+        }
+        "two_intervals" => {
+            assert!(!gap(r, "p", 15) && !gap(r, "p", 24));
+        }
+        "renewed" => {
+            for hit in [3, 5, 7, 14, 16, 19, 20] {
+                assert!(!gap(r, "p", hit));
+            }
+            for fresh in [2, 4, 6, 8, 13, 15, 18, 21] {
+                assert!(gap(r, "p", fresh));
+            }
+        }
         "arm_entrances" => {
             assert!(!gap(r, "x", 8) && !gap(r, "r", 8));
             assert!(gap(r, "x", 17) && gap(r, "r", 17));
@@ -637,13 +668,10 @@ fn accounting(
             assert!(gap(r, "x₂", 25));
         }
         "two_places" => {
-            use rustviz_lib::Notice::SecondReference;
-            assert_eq!(rv.notes().len(), 1);
-            assert!(rv.inventory()[..2]
-                .iter()
-                .all(|d| d.drawn && d.notice.is_none()));
+            assert!(rv.notes().is_empty());
+            assert!(rv.inventory().iter().all(|d| d.drawn && d.notice.is_none()));
             assert!(gap(r, "r", 3) && !gap(r, "r", 7) && gap(r, "r", 8));
-            assert_eq!(rv.inventory()[2].notice, Some(SecondReference));
+            assert!(gap(r, "r", 12) && gap(r, "r", 13));
             assert!(gap(r, "r", 17));
         }
         "in_an_argument" => {
@@ -766,10 +794,8 @@ fn accounting(
         }
         "previous_address" => {
             assert!(!gap(r, "r", 10) && gap(r, "r", 11));
-            assert_eq!(
-                rv.inventory()[0].notice,
-                Some(rustviz_lib::Notice::SecondReference)
-            );
+            assert!(rv.inventory()[0].drawn && rv.inventory()[0].notice.is_none());
+            assert!(gap(r, "r", 5) && gap(r, "r", 6));
             assert!(rv.inventory()[2].notice.is_none());
             assert!(!gap(r, "r", 17) && gap(r, "r", 18));
         }
@@ -821,6 +847,11 @@ fn accounting(
         }
         "alternative_loss" => {
             assert!(gap(r, "old", 6) && !gap(r, "old", 12));
+            assert!(gap(r, "p", 18) && !gap(r, "p", 20));
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "p" && g.row == 20 && g.may_be_empty));
         }
         "another_choice" => {
             assert!(!gap(r, "p", 12) && gap(r, "p", 13) && !gap(r, "p", 14));
@@ -1620,7 +1651,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "two_places",
             include_str!("../../rustviz-plugin/steps/29/two_places.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "when_s_changes",
@@ -1725,7 +1756,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "alternative_loss",
             include_str!("../../rustviz-plugin/steps/67/alternative_loss.rs"),
-            (2, 0, 0),
+            (3, 0, 0),
         ),
         (
             "another_choice",
@@ -1776,6 +1807,41 @@ fn moves_and_omissions_reach_the_library() {
             "which_address",
             include_str!("../../rustviz-plugin/steps/67/which_address.rs"),
             (3, 0, 0),
+        ),
+        (
+            "entrances",
+            include_str!("../../rustviz-plugin/steps/68/entrances.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "longer",
+            include_str!("../../rustviz-plugin/steps/68/longer.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "changed_base",
+            include_str!("../../rustviz-plugin/steps/68/changed_base.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "two_intervals",
+            include_str!("../../rustviz-plugin/steps/68/two_intervals.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "caller_lifetime",
+            include_str!("../../rustviz-plugin/steps/68/caller_lifetime.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "renewed",
+            include_str!("../../rustviz-plugin/steps/68/renewed.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "repeated_borrow",
+            include_str!("../../rustviz-plugin/steps/68/repeated_borrow.rs"),
+            (5, 0, 0),
         ),
         (
             "base_ends",
@@ -2190,7 +2256,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "previous_address",
             include_str!("../../rustviz-plugin/steps/31/previous_address.rs"),
-            (3, 0, 1),
+            (4, 0, 0),
         ),
         (
             "either_owner",
@@ -2550,7 +2616,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "inputs",
             include_str!("../../rustviz-plugin/steps/10/inputs.rs"),
-            (3, 0, 2),
+            (5, 0, 0),
         ),
         (
             "hidden",

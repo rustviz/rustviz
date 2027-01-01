@@ -22,7 +22,6 @@ struct Index<'a, 'tcx> {
     types: &'tcx TypeckResults<'tcx>,
     tcx: TyCtxt<'tcx>,
     body: &'tcx hir::Body<'tcx>,
-    independent: Option<Obstacle>,
     result: Option<Obstacle>,
 }
 
@@ -47,7 +46,6 @@ pub(super) fn find(
         types: tcx.typeck(def),
         tcx,
         body: tcx.hir_body_owned_by(def),
-        independent: None,
         result: None,
     };
     let mut choices = false;
@@ -127,7 +125,7 @@ pub(super) fn find(
         }
     }
     if !choices {
-        return index.independent;
+        return None;
     }
     for param in generics.params {
         if let Lifetime {
@@ -198,9 +196,6 @@ impl Index<'_, '_> {
                 .flatten()
                 .min_by_key(|x| (x.site.start, x.site.end, x.kind))
         };
-        if matches!(kind, Notice::SecondReference) {
-            self.independent = earlier(self.independent)
-        }
         self.result = earlier(self.result);
     }
 

@@ -5,13 +5,11 @@ use super::*;
 use crate::steps::Reason;
 use rustc_hir::{
     self as hir,
-    def::Res,
     intravisit::{self, Visitor},
     ExprKind as E, PatKind as P,
 };
 use rustc_middle::ty::{TyCtxt, TypeckResults};
 use rustc_span::Span;
-use std::collections::HashMap;
 
 pub(super) fn drop_call(
     tcx: TyCtxt<'_>,
@@ -89,7 +87,6 @@ struct Scan<'a, 'tcx> {
     site: Site,
     reason: Reason,
     types: &'tcx TypeckResults<'tcx>,
-    initialized: HashMap<hir::HirId, Vec<hir::HirId>>,
     argument: bool,
     direct: Option<(hir::HirId, bool)>,
     found: bool,
@@ -132,43 +129,6 @@ impl<'tcx> Scan<'_, 'tcx> {
             },
             _ => false,
         };
-    }
-
-    // Recover the arm selections enclosing an occurrence directly
-    // from the parent links. Two installations can occur on one
-    // visit iff they agree on each choice that encloses both.
-    fn arms(&self, mut child: hir::HirId) -> impl Iterator<Item = (hir::HirId, hir::HirId)> + 'tcx {
-        self.tcx
-            .hir_parent_iter(child)
-            .filter_map(move |(id, parent)| {
-                let part = child;
-                child = id;
-                let hir::Node::Expr(e) = parent else {
-                    return None;
-                };
-                let (E::If(test, ..) | E::Match(test, ..)) = e.kind else {
-                    return None;
-                };
-                (part != test.hir_id).then_some((id, part))
-            })
-    }
-
-    fn write(&mut self, id: hir::HirId, here: hir::HirId, at: Span) {
-        if self.reason != Reason::SecondReference
-            || !self.types.node_type_opt(id).is_some_and(|t| t.is_ref())
-        {
-            return;
-        }
-        if self.at(at) {
-            let decisions: HashMap<_, _> = self.arms(here).collect();
-            self.found = self.initialized.get(&id).is_some_and(|prior| {
-                prior.iter().any(|&earlier| {
-                    self.arms(earlier)
-                        .all(|(k, a)| decisions.get(&k).is_none_or(|&b| a == b))
-                })
-            });
-        }
-        self.initialized.entry(id).or_default().push(here);
     }
 
     // A whole argument loses its result position when the call
@@ -243,13 +203,6 @@ impl<'tcx> Scan<'_, 'tcx> {
 }
 
 impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
-    fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
-        intravisit::walk_local(self, l);
-        if let (Some(_), P::Binding(_, id, ..)) = (l.init, l.pat.kind) {
-            self.write(id, id, l.pat.span);
-        }
-    }
-
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if self.found {
             return;
@@ -312,15 +265,6 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
             {
                 self.found = self.braces(rhs);
             }
-            E::Assign(place, rhs, _) => {
-                self.visit_expr(rhs);
-                if let E::Path(ref path) = place.kind {
-                    if let Res::Local(id) = self.types.qpath_res(path, place.hir_id) {
-                        self.write(id, place.hir_id, place.span);
-                    }
-                }
-                return;
-            }
             _ => {}
         }
         if !self.found {
@@ -354,7 +298,6 @@ pub(super) fn inspect(
         | Reason::MatchArgument
         | Reason::IfWithReference
         | Reason::MatchWithReference
-        | Reason::SecondReference
         | Reason::PatternBinding
         | Reason::PatternFields => {}
         _ => return Ok(()),
@@ -368,15 +311,9 @@ pub(super) fn inspect(
         types: tcx.typeck(r.def),
         argument: false,
         direct: None,
-        initialized: HashMap::new(),
         found: false,
     };
     let body = tcx.hir_body_owned_by(r.def);
-    for p in body.params {
-        if let P::Binding(_, id, ..) = p.pat.kind {
-            scan.write(id, id, p.span)
-        }
-    }
     scan.visit_expr(body.value);
     ensure!(scan.found, "no source witness for {:?}", e.reason);
     Ok(())

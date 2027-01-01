@@ -300,7 +300,7 @@ impl Frame<'_> {
             if e.ty.is_reference() {
                 // Even if the address itself is ready in the arm,
                 // the last move to this binding waits for the join.
-                if target.through || self.slots[target.place.slot] != State::Empty {
+                if target.through {
                     return Err(Error::MissingResult);
                 }
                 let value = self
@@ -1059,6 +1059,16 @@ impl Frame<'_> {
             self.destroy(slot, end, Cause::Exit(slot));
             if slot >= self.f.parameters && self.f.bindings[slot].ty.is_mutable_reference() {
                 self.emit(end, Retire { slot });
+            }
+        }
+        // Input lifetimes run through Return. Its boundary is
+        // after every local storage end and every parameter drop.
+        if outer {
+            for slot in (0..self.f.parameters).rev() {
+                let b = &self.f.bindings[slot];
+                if b.mutable && b.ty.is_mutable_reference() {
+                    self.emit(end, Retire { slot });
+                }
             }
         }
         self.closes.push(Close {

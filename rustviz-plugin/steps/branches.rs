@@ -362,3 +362,50 @@ fn a_test_and_its_arms_use_the_same_receiver_rule() {
         );
     }
 }
+
+#[test]
+fn even_shared_references_can_have_many_predecessors() {
+    use std::fmt::Write;
+    // Oppositely ordered copies give all names the same ancestors
+    // without a single mutable reference. Count before path expansion.
+    let mut src = String::from("fn before(){}\nfn all(c:bool, a:i32, b:i32){\n");
+    for i in 0..64 {
+        writeln!(src, "let p{i}:&i32;").unwrap();
+    }
+    src.push_str("if c {\np0=&a;\n");
+    for i in 1..64 {
+        writeln!(src, "p{i}=p{};", i - 1).unwrap();
+    }
+    src.push_str("} else {\np63=&b;\n");
+    for i in (0..63).rev() {
+        writeln!(src, "p{i}=p{};", i + 1).unwrap();
+    }
+    src.push_str("}\n}\nfn after(){}\n");
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("chains.rs");
+    std::fs::write(&path, src).unwrap();
+    let records = trace_path("checked", "chains", &path);
+    assert_eq!(
+        ledger(&records),
+        [
+            ("before", "Inside"),
+            ("all", "TooLarge"),
+            ("after", "Inside")
+        ]
+    );
+    let limit = &records[1];
+    assert_eq!(limit["dimension"], "ancestry");
+    assert_eq!(limit["limit"], 1_200_000);
+    assert!(limit["measured"].as_u64().unwrap() > 1_200_000);
+    assert!(limit.get("values").is_none());
+    let diagram = output("page", "chains", &path);
+    let inventory = diagram["inventory"].as_array().unwrap();
+    assert_eq!(
+        inventory
+            .iter()
+            .map(|e| e["drawn"].as_bool().unwrap())
+            .collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    assert_ne!(inventory[1]["notice"], "Unchecked");
+}

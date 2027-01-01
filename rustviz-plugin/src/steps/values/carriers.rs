@@ -1,4 +1,4 @@
-//! Source prediction. Each pointer has a unique supplier. Its use
+//! Source prediction. Each receipt has a unique supplier. Its use
 //! requires every issue on that path, even beyond an intervening
 //! base's last use. A possible extra use asks a different question.
 use super::{Check, Error, Function, Kind};
@@ -41,6 +41,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         return Ok((shared, Hits::new()));
     }
     let mut latest = vec![None; f.bindings.len()];
+    let mut replaced = BTreeMap::new();
     let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
     let mut losses = BTreeMap::new();
     let mut operands = BTreeMap::new();
@@ -146,14 +147,21 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 ..
             } => {
                 let slot = *slot;
-                if latest[slot].replace(id).is_some() {
-                    if f.bindings[slot].ty.is_reference() || f.bindings[slot].ty.needs_drop() {
-                        return Err(Error::Carrier);
-                    }
-                    pending[slot].access(&mut losses, id, Loss::Replace(id));
-                }
+                let old = latest[slot].replace(id);
                 if !f.bindings[slot].ty.is_reference() {
+                    if old.is_some() {
+                        if f.bindings[slot].ty.needs_drop() {
+                            return Err(Error::Carrier);
+                        }
+                        pending[slot].access(&mut losses, id, Loss::Replace(id));
+                    }
                     continue;
+                }
+                // Assignment to the pointer is shallow. Future
+                // accesses through it concern a different base.
+                pending[slot] = Conflicts::default();
+                if let Some(prior) = old {
+                    replaced.insert(prior, id);
                 }
                 let origin = match e.action {
                     Enter { .. } => Origin::Parameter(slot),
@@ -243,9 +251,13 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     // each link, including the death of a direct owner.
     let mut barriers = vec![];
     for (&id, r) in &shared.references {
-        if latest[r.slot] != Some(id) {
-            continue;
-        }
+        let until = if let Some(&at) = replaced.get(&id) {
+            at
+        } else if latest[r.slot] == Some(id) {
+            ends[r.slot]
+        } else {
+            continue; // consumed by a move
+        };
         let obstacle = shared
             .obligations(r.origin)
             .into_iter()
@@ -253,8 +265,9 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             .filter_map(|k| {
                 let owner = shared.loans[&k].owner;
                 if let Some(&(at, cause)) = losses.get(&k) {
-                    (at < ends[r.slot]).then_some(((at, true), k, cause))
+                    (at < until).then_some(((at, true), k, cause))
                 } else if !f.bindings[owner].ty.is_reference()
+                    && ends[owner] <= until
                     && f.bindings[owner].scope.end < f.bindings[r.slot].scope.end
                 {
                     Some(((ends[owner], false), k, Loss::Close(owner)))
@@ -290,11 +303,10 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
             })
         };
         match &e.action {
-            Enter { slot }
-            | Write {
-                target: Place { slot, .. },
-                ..
-            } => versions[*slot] = Some(id),
+            Enter { slot } => versions[*slot] = Some(id),
+            Write { target, .. } if !f.bindings[target.slot].ty.is_reference() => {
+                versions[target.slot] = Some(id)
+            }
             Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
                 let root = shared.referent(*receipt).ok_or(Error::Carrier)?;
                 shared.contents.insert(id, at(root)?);

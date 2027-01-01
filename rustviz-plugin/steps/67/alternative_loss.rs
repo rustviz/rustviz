@@ -11,3 +11,12 @@ fn append(c: bool, mut v: Vec<usize>) {
         let next = v;
     }
 }
+
+fn missing(c: bool, mut x: i32) {
+    let p;
+    if c {
+        p = &mut x;
+        let other = p;
+    }
+    ()
+}

@@ -112,7 +112,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     || f.argument != k
                     || f.local != operand.index()
                     || !matches!(*b.local_decls[operand].ty.kind(),ty::Ref(_,p,m) if p==pointee && m==mutability)
-                    || !self.carriers.get(&operand).is_some_and(|c| c.live(i))
+                    || !self.carriers.at(operand, i).is_some_and(|c| c.live(i))
                 {
                     return Err(bad(i, "wrong formal demand"));
                 }
@@ -124,7 +124,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .copied()
                         .ok_or(bad(i, "unknown input lifetime"))
                 };
-                let from = component(self.carriers[&operand].region)?;
+                let from = component(
+                    self.carriers
+                        .at(operand, i)
+                        .ok_or(bad(i, "missing input"))?
+                        .region,
+                )?;
                 let to = component(f.region)?;
                 if !graph.successors(from).contains(&to) || !graph.successors(to).is_empty() {
                     return Err(bad(i, "nonterminal input lifetime"));
@@ -199,7 +204,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 };
                 let c = self
                     .carriers
-                    .get(&p.local)
+                    .at(p.local, i)
                     .ok_or(bad(i, "argument carrier"))?;
                 if !p.projection.is_empty()
                     || self.outline.named(p.local).is_some()

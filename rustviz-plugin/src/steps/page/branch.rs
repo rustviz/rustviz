@@ -122,7 +122,7 @@ fn steps(
 ) -> VecDeque<Next> {
     let mut cuts = BTreeMap::<Fact, Vec<Slot>>::new();
     for (s, c) in columns.iter().enumerate() {
-        if let Some(at) = c.invalid {
+        for &at in c.invalid.values() {
             cuts.entry(at).or_default().push(s);
         }
     }
@@ -1049,6 +1049,29 @@ impl Fold {
     }
 }
 
+// An extra use can connect lifetime requirements even when
+// the body has one visit. Use the very same test and links.
+pub(super) fn extensions(file: &File, f: &Function, h: &History, b: &mut Body) {
+    let access = gaps::Accesses::default();
+    for (s, col) in b.intervals.iter_mut().enumerate() {
+        if col.iter().any(|g| g.actual.is_some()) {
+            *col = std::mem::take(col)
+                .into_iter()
+                .map(|g| {
+                    if g.actual.is_some() {
+                        let local = g.word.fact;
+                        let mut answer = access.answer(file, f, &[h], s, vec![(0, g)]);
+                        answer.word.fact = local;
+                        answer
+                    } else {
+                        g
+                    }
+                })
+                .collect();
+        }
+    }
+}
+
 pub(super) fn describe(
     file: &File,
     owner: u32,
@@ -1116,8 +1139,9 @@ pub(super) fn describe(
     b.calls = calls;
     b.intervals.resize_with(b.columns.len(), Vec::new);
     let access = gaps::Accesses::new(&visits);
+    let histories: Vec<_> = visits.iter().map(|v| v.h).collect();
     for ((slot, _), intervals) in fold.gaps {
-        b.intervals[slot].push(access.answer(file, f, &visits, slot, intervals));
+        b.intervals[slot].push(access.answer(file, f, &histories, slot, intervals));
     }
     b.branches = Some(Branches {
         root,

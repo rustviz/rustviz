@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::words::{Across, BorrowKind, Borrowing, Change, Keeper, Obstruction, Referent};
 
-pub(in crate::steps::audit::marks::branch) struct Gap {
+pub(in crate::steps::audit::marks) struct Gap {
     pub ways: Ways,
     pub first: usize,
     pub last: usize,
@@ -30,16 +30,16 @@ struct Arrivals<'a> {
 }
 
 impl Gap {
-    pub(super) fn collect(
+    pub(in crate::steps::audit::marks) fn collect(
         file: &File,
         f: &Function,
-        family: &Family<'_>,
+        visits: &[(&Facts<'_>, &Contract)],
+        forks: &BTreeMap<usize, Fork>,
     ) -> Result<BTreeMap<(Slot, usize), Self>> {
         let mut groups = BTreeMap::new();
-        for (v, visit) in family.visits.iter().enumerate() {
+        for (v, &(h, c)) in visits.iter().enumerate() {
             let bit = 1 << v;
-            let h = &visit.history;
-            for (s, col) in visit.c.columns.iter().enumerate() {
+            for (s, col) in c.columns.iter().enumerate() {
                 for g in &col.intervals {
                     let (Fact::Gap(k, slot), Claim::AtBreak(_, rights)) =
                         (g.word.fact, &g.word.claim)
@@ -48,6 +48,12 @@ impl Gap {
                     };
                     let cut = &h.gaps[k];
                     let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
+                    // On a straight page the original sentence is
+                    // already the conclusion except for refusals
+                    // requiring the hypothetical extension test.
+                    if visits.len() == 1 && cut.slots[index].interference.is_none() {
+                        continue;
+                    }
                     let group = groups.entry((s, g.first)).or_insert_with(|| Arrivals {
                         ways: 0,
                         first: g.first,
@@ -91,11 +97,14 @@ impl Gap {
         }
         let mut gaps = BTreeMap::new();
         for ((slot, row), group) in groups {
-            let (word, evidence, actual) = group.word(file, f, slot, family)?;
+            let (mut word, evidence, actual) = group.word(file, f, slot, visits, forks)?;
             ensure!(word.fact == Fact::Gap(row, slot), "wrong joined question");
             check_conclusion(&f.bindings[slot], &word.claim, &group.premises, &evidence)
                 .with_context(|| format!("statement for {} on L{row}", f.bindings[slot].label))?;
-            if !family.visits[0].c.omitted.contains(&slot) {
+            if visits.len() == 1 {
+                word.fact = group.reasons[0].1.fact;
+            }
+            if !visits[0].1.omitted.contains(&slot) {
                 gaps.insert(
                     (slot, row),
                     Self {
@@ -123,8 +132,8 @@ fn line(w: &Sentence) -> Result<&Line> {
 impl Arrivals<'_> {
     // A written operation is certain here exactly when no other
     // alternative of a containing fork can reach this same question.
-    fn certain(&self, family: &Family<'_>, site: Site) -> bool {
-        family.forks.values().all(|fork| {
+    fn certain(&self, forks: &BTreeMap<usize, Fork>, site: Site) -> bool {
+        forks.values().all(|fork| {
             fork.syntax.arms.iter().zip(&fork.choices).all(|(a, w)| {
                 !a.body
                     .is_some_and(|b| b.start <= site.start && site.end <= b.end)
@@ -138,7 +147,8 @@ impl Arrivals<'_> {
         file: &File,
         f: &Function,
         s: Slot,
-        family: &Family<'_>,
+        visits: &[(&Facts<'_>, &Contract)],
+        forks: &BTreeMap<usize, Fork>,
     ) -> Result<(Sentence, JointEvidence, Access)> {
         let b = &f.bindings[s];
         let name = &b.label;
@@ -159,7 +169,7 @@ impl Arrivals<'_> {
         let mut keepers = Vec::<(Keeper, Ways)>::new();
         let mut several = false;
         for (n, &(bit, w)) in self.reasons.iter().enumerate() {
-            let h = &family.visits[bit.trailing_zeros() as usize].history;
+            let h = visits[bit.trailing_zeros() as usize].0;
             let Fact::Gap(k, subject) = w.fact else {
                 bail!("not an interval")
             };
@@ -278,7 +288,7 @@ impl Arrivals<'_> {
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
                     }
-                    let certain = self.certain(family, *w.sites.last().unwrap());
+                    let certain = self.certain(forks, *w.sites.last().unwrap());
                     if certain {
                         proof.certain.insert(n);
                     }
@@ -320,7 +330,7 @@ impl Arrivals<'_> {
         let mut actual = self.state;
         let mut extra = vec![];
         if let Some(x) = witness.flatten() {
-            let v = family.visits.get(x.visit).context("nonexistent visit")?;
+            let &(h, c) = visits.get(x.visit).context("nonexistent visit")?;
             ensure!(
                 self.state == Access::None && reference(&b.ty),
                 "access despite extension"
@@ -330,7 +340,7 @@ impl Arrivals<'_> {
             } else {
                 Access::Read
             };
-            let (reason, links) = extension(file, f, &v.history, &v.c, s, x)?;
+            let (reason, links) = extension(file, f, h, c, s, x)?;
             proof.extension = Some(reason);
             extra = links;
         }

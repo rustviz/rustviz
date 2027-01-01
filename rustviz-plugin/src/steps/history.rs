@@ -422,11 +422,15 @@ fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
 
-/// Receipts, loans and ends have independent identities. Require at
-/// most one receipt per reference binding and exactly one end on
-/// every ordinary walk that visits the corresponding issue.
+/// Receipts, loans and ends have independent identities. Each
+/// installation begins a new receipt. Each issue has exactly one
+/// end on each ordinary walk that visits its generation.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
+    /// Mutable pointers whose lifetime must reach the caller.
+    /// A fresh local is insufficient for a replacement here.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub caller_bound: std::collections::BTreeSet<Slot>,
     /// Keyed by the Enter or Write supplying the reference.
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
@@ -530,7 +534,8 @@ impl Shared {
     }
 
     fn empty(&self) -> bool {
-        self.references.is_empty()
+        self.caller_bound.is_empty()
+            && self.references.is_empty()
             && self.loans.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
@@ -681,7 +686,7 @@ impl LoanEnd {
     pub fn requirement(&self) -> Requirement {
         match self.point {
             End::Use(LastUse {
-                by: Holder::Storage { last, .. },
+                by: Holder::Storage { last, .. } | Holder::Replaced { last, .. },
                 ..
             }) => last,
             End::Use(LastUse { after, .. }) => Requirement::Use(after),

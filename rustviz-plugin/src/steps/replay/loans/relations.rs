@@ -171,27 +171,32 @@ pub(super) fn locations(
             reads.push((l, loc));
         }
     }
-    let propagate = |mut pending: Vec<(Local, Location)>, needed: &mut Accesses| -> Check<()> {
+    // A use makes the incoming value live, even when the
+    // instruction also defines the next value. A later use cannot
+    // cross the definition. Apply the stop only on predecessors.
+    let propagate = |mut pending: Vec<(Local, Location)>, needed: &mut Accesses| {
         while let Some((l, loc)) = pending.pop() {
-            if accesses.defs.contains(&(l, loc)) {
-                if accesses.uses.contains(&(l, loc)) {
-                    return Err(bad(0, "simultaneous definition and use"));
-                }
-            } else if needed.insert((l, loc)) {
-                pending.extend(back.get(&loc).into_iter().flatten().map(|&p| (l, p)));
+            if needed.insert((l, loc)) {
+                pending.extend(
+                    back.get(&loc)
+                        .into_iter()
+                        .flatten()
+                        .map(|&p| (l, p))
+                        .filter(|key| !accesses.defs.contains(key)),
+                );
             }
         }
-        Ok(())
     };
     let mut needed = Accesses::new();
-    propagate(reads, &mut needed)?;
+    propagate(reads, &mut needed);
     let without_mentions = (!mentions.is_empty()).then(|| needed.clone());
-    propagate(mentions, &mut needed)?;
+    propagate(mentions, &mut needed);
     Ok(Live {
         twins,
         without_mentions,
         needed,
         uses: accesses.uses,
+        defs: accesses.defs,
         next,
     })
 }
@@ -202,6 +207,7 @@ pub(super) struct Live {
     without_mentions: Option<Accesses>,
     needed: Accesses,
     uses: Accesses,
+    defs: Accesses,
     next: BTreeMap<Location, Vec<Location>>,
 }
 
@@ -255,8 +261,8 @@ impl Live {
         Ok(())
     }
 
-    // Once installed, a carrier has one contiguous interval on
-    // each ordinary walk. It can include a dispatch even with no
+    // The supplied slice ends at the next definition or Return.
+    // Its contiguous interval can include a dispatch even with no
     // actual use on the rest of this walk.
     pub fn last(&self, path: &[Location], local: Local, first: usize) -> Check<Option<usize>> {
         let mut end = first;
@@ -291,7 +297,9 @@ impl Live {
                     // Group paired uses only for identifying their tokens.
                     uses.insert(self.twins.get(&p).copied().unwrap_or(p));
                 }
-                pending.extend(&self.next[&p]);
+                if !self.defs.contains(&(local, p)) {
+                    pending.extend(&self.next[&p]);
+                }
             }
         }
         uses
@@ -340,7 +348,11 @@ fn transfers(w: &Walk<'_, '_>) -> BTreeMap<Local, BTreeSet<usize>> {
     result
 }
 
-pub(super) fn origins(w: &mut Walk<'_, '_>, raw: &PoloniusInput, regions: &Regions) -> Check<()> {
+pub(super) fn origins(
+    w: &mut Walk<'_, '_>,
+    raw: &PoloniusInput,
+    regions: &Regions,
+) -> Check<BTreeSet<super::Slot>> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
         graph
@@ -378,7 +390,7 @@ pub(super) fn origins(w: &mut Walk<'_, '_>, raw: &PoloniusInput, regions: &Regio
     }
     let all = transfers(w);
     let none = BTreeSet::new();
-    for (&l, c) in &w.carriers {
+    for (l, c) in w.carriers.all() {
         let actual = &reach[component(c.region)?.as_usize()];
         let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
         let expected = match &c.origin {
@@ -400,20 +412,76 @@ pub(super) fn origins(w: &mut Walk<'_, '_>, raw: &PoloniusInput, regions: &Regio
     // Even an uninstalled slot can carry demand before a bare
     // mention. Check its region despite the absence of a Carrier.
     for v in &w.outline.vars {
-        if v.kind.is_reference() && !w.carriers.contains_key(&v.local) {
+        if v.kind.is_reference() && w.carriers.first(v.local).is_none() {
             let region = w.region(v.local, regions)?;
             if &reach[component(region)?.as_usize()] != all.get(&v.local).unwrap_or(&none) {
                 return Err(bad(0, "unsupported empty region"));
             }
         }
     }
-    w.origins = all;
-    for &r in &raw.universal_region {
-        if !reach[component(r.as_usize())?.as_usize()].is_empty() {
-            return Err(bad(0, "loan reaches a universal region"));
+    // Only a transfer into an input can require an issue
+    // everywhere. Demand exact equality with the loan indices
+    // reaching the compiler's universal regions, including private
+    // links. Distinct input lifetimes have no outlives edge here.
+    let mut inputs = BTreeSet::new();
+    for l in w.facts.body.args_iter() {
+        if let Some(indices) = all.get(&l) {
+            let slot = w.outline.named(l).ok_or(bad(0, "input local"))?;
+            let var = &w.outline.vars[slot];
+            if !var.mutable || !var.kind.is_mutable_reference() {
+                return Err(bad(0, "transfer to fixed lifetime"));
+            }
+            let region = w.carriers.first(l).ok_or(bad(0, "input lifetime"))?.region;
+            let node = component(region)?;
+            if !raw
+                .universal_region
+                .iter()
+                .any(|&r| component(r.as_usize()).ok() == Some(node))
+            {
+                return Err(bad(0, "input without universal tie"));
+            }
+            for &index in indices {
+                if !inputs.insert(index) || w.universal.insert(index, slot).is_some() {
+                    return Err(bad(0, "issue reaches two input lifetimes"));
+                }
+            }
         }
     }
-    Ok(())
+    let mut universal = BTreeSet::new();
+    for &r in &raw.universal_region {
+        universal.extend(reach[component(r.as_usize())?.as_usize()].iter().copied());
+    }
+    if universal != inputs {
+        return Err(bad(0, "unexplained universal lifetime"));
+    }
+    w.origins = all;
+
+    // The offer of a replacement concerns the whole declaration.
+    // Look even where there is no current value or no local loan.
+    // The SCC graph gives every path to a universal region, with
+    // successors visited first.
+    let mut required = vec![false; graph.num_sccs()];
+    for &r in &raw.universal_region {
+        required[component(r.as_usize())?.as_usize()] = true;
+    }
+    for node in graph.all_sccs() {
+        if graph
+            .successors(node)
+            .iter()
+            .any(|c| required[c.as_usize()])
+        {
+            required[node.as_usize()] = true;
+        }
+    }
+    let mut tied = BTreeSet::new();
+    for (s, v) in w.outline.vars.iter().enumerate() {
+        if v.kind.is_mutable_reference()
+            && required[component(w.region(v.local, regions)?)?.as_usize()]
+        {
+            tied.insert(s);
+        }
+    }
+    Ok(tied)
 }
 
 #[test]
@@ -507,7 +575,9 @@ fn a_literal_and_a_parameter_need_evidence_at_the_first_local() {
             let mut raw = m.facts.input_facts.as_deref().unwrap().clone();
             let mut h = m.trace().unwrap();
             let proof = prove(&m, &raw, &mut h).unwrap();
-            let path = &proof.flows[&m.outline.vars[0].local.index()];
+            let [path] = &proof.flows[&m.outline.vars[0].local.index()][..] else {
+                panic!("one initial path")
+            };
             raw.subset_base
                 .retain(|&(a, b, _)| (a.as_usize(), b.as_usize()) != (path[0], path[1]));
             let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
@@ -515,4 +585,46 @@ fn a_literal_and_a_parameter_need_evidence_at_the_first_local() {
             assert!(matches!(prove(&m, &raw, &mut h), Err(Error::Loan { .. })));
         }
     });
+}
+
+#[test]
+fn the_replacement_itself_has_to_kill_the_previous_dereference() {
+    use super::{prove, Error, Machine};
+    use crate::steps::{compiler_test::with_compiler, history::Holder, lowered};
+    for (file_name, name) in [
+        ("68/changed_base", "new_address"),
+        ("68/caller_lifetime", "same"),
+    ] {
+        with_compiler(file_name, move |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut m = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut h = m.trace().unwrap();
+            let mut input = m.facts.input_facts.as_deref().unwrap().clone();
+            let proof = prove(&m, &input, &mut h).unwrap();
+            let end = &h.shared.ends[0];
+            let use_ = end.last().unwrap();
+            assert!(matches!(use_.by, Holder::Replaced { .. }));
+            let index = proof.issues[&end.issue].index;
+            let loc = m.path[m.points[use_.after] - 1];
+            let at = m.facts.location_table.as_ref().unwrap().mid_index(loc);
+            let n = input.loan_killed_at.len();
+            input
+                .loan_killed_at
+                .retain(|&(l, p)| p != at || l.as_usize() != index);
+            assert!(input.loan_killed_at.len() < n);
+            let mut next = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let mut changed = next.trace().unwrap();
+            assert!(matches!(
+                prove(&next, &input, &mut changed),
+                Err(Error::Loan {
+                    reason: "missing pointer kill",
+                    ..
+                })
+            ));
+        });
+    }
 }

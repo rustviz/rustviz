@@ -611,7 +611,6 @@ struct Reader<'a, 'tcx> {
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
     changes: Vec<usize>,
-    references: branches::Installations,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
@@ -725,7 +724,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             })
         } else {
             let place = self.place(e)?;
-            self.installation(place.slot, e.span)?;
             self.changes[place.slot] += 1;
             Ok(Target::direct(place))
         }
@@ -948,9 +946,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if let Some(ty) = l.ty {
                             reference_type(ty)?;
                         }
-                        if l.init.is_some() {
-                            self.installation(slot, l.pat.span)?;
-                        }
                     }
                     let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
                     if let Some(Expr {
@@ -1070,13 +1065,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             outgoing: None,
             enclosure,
         })
-    }
-
-    fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
-        if self.bindings[slot].ty.is_reference() {
-            self.references.install(slot, span)?;
-        }
-        Ok(())
     }
 
     fn activate(&mut self, slot: Slot) {
@@ -1378,7 +1366,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         bindings: Vec::new(),
         transfers: BTreeMap::new(),
         changes: vec![],
-        references: Default::default(),
         exposed: BTreeSet::new(),
         logical_input: false,
         pending: vec![],
@@ -1391,7 +1378,6 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
     let site = file.written(block.span)?;
     for param in body.params {
         let slot = r.bind(param.pat, param.span, site)?;
-        r.installation(slot, param.span)?;
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }

@@ -975,9 +975,9 @@ impl Outline {
                     let place = target.place;
                     let slot = place.slot;
                     if vars[slot].kind.is_reference() {
-                        if !vars[slot].uninitialized {
-                            return Err(Error::Destination);
-                        }
+                        // Even for a replacement the RHS crosses
+                        // the join in its own private operand. Check
+                        // its whole transfer chain at this store.
                         stores.push(address(
                             file,
                             types,

@@ -6,8 +6,9 @@ mod lane;
 
 use super::*;
 use captions::Sentence;
+pub(super) use family::Gap;
 pub(in crate::steps::audit) use family::{forks, Fork};
-use family::{Family, Gap, Visit};
+use family::{Family, Visit};
 use lane::{Lines, Stop};
 
 type Ways = u64;
@@ -699,13 +700,9 @@ pub(super) fn read(
     // uncharged arrival continues with its own state.
     let mut losses = BTreeMap::<(Slot, Px), Ways>::new();
     for (i, v) in family.visits.iter().enumerate() {
-        for r in v.history.shared.references.values() {
-            if v.c.omitted.contains(&r.slot) {
-                continue;
-            }
-            if let Some(reason) = r.lost {
-                let y = v.geo.invalid(&v.history, r, reason)?;
-                *losses.entry((r.slot, y)).or_default() |= 1 << i;
+        for (s, spans) in v.geo.losses(&v.history, &v.c.omitted)? {
+            for &y in spans.keys() {
+                *losses.entry((s, y)).or_default() |= 1 << i;
             }
         }
     }

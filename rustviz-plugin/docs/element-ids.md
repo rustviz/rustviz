@@ -57,12 +57,11 @@ One object with inventory, optional notes, optional `author_warnings`, integer h
 
 The `Outside` decision may give `Outside`, `If`, `Match`,
 `IfArgument`, `MatchArgument`, `IfWithReference`, `MatchWithReference`,
-`SecondReference`, `PatternBinding`, `PatternFields`, `BlockAssignment` or `Impl` as its notice. A notice names all
+`PatternBinding`, `PatternFields`, `BlockAssignment` or `Impl` as its notice. A notice names all
 the functions in the group. The two argument notices locate the
 choice inside an argument. The two `WithReference` notices say that
 the choice supplies an argument directly and that this receiving
-call takes a reference, possibly as the receiver. `SecondReference` means a reference
-can get its value at more than one written site. `TooLong`,
+call takes a reference, possibly as the receiver. `TooLong`,
 `Crowded` and `Unchecked` have separate notices. A failed proof
 also gives `Unchecked`. Author omissions are silent.
 
@@ -140,6 +139,49 @@ the pointer. Only uses after that test count here. A `Mention`
 with a `former` receipt needs the lifetime after a move without
 reading the moved value.
 
+For [alternative suppliers](../steps/67-carriers.md) distinguish
+three sets of visits. A `line` speaks for all visits to that break.
+The mask on a release identifies exactly the visits paying for
+that issue at that point. Its column continues even on arrivals
+absent from that mask. Each stroke still carries all the visits
+to that part of the column. A `StorageOn([slot,count,mask])`
+on a common closing dot groups the stated consequence on the
+indicated visits. Count the total incidences of storage ends on
+those visits. The uniform `StorageAt` counts on one visit.
+
+The checked history distinguishes `Named` from `Lifetime`.
+The latter can keep an issue via a type constraint without
+receiving its address. A missing receipt in `Lifetime` means
+the name has yet to be installed. An `argument` identifies a
+saved operand and its call. An `interference` on a gap answer
+identifies an objection to the *added* use. Interpret the issue
+and any conflict in `visit`, counting from zero in the same order
+as the bits. The witness can be outside the mask on the line.
+A null conflict means the extended loan would conflict with
+the proposed use itself.
+
+With [reassignment](../steps/68-receipts.md), key a supply by
+the visit and the receipt of the destination. Each reference
+in `shared.references` has its own `lost`, even when the
+action causing the loss also supplies the next receipt.
+`Replaced` on a loan end gives the base pointer and the last
+requirement for the object. The restriction on the old pointer
+ends at `after`, possibly earlier. `Parameter` as a keeper
+indicates the lifetime of the named input. `shared.caller_bound`
+lists the mutable references tied to such a lifetime. An
+affirmative assignment answer there makes no offer in words.
+The proof's `flows` and `reborrows` list paths for a given
+destination in definition order.
+
+For a joined loss follow `items[i].pieces` in order, including
+repeated indices. After the binding and any hiding declaration
+comes a triple per distinct first conflict, with the declaration
+of the base, issuing site and conflicting occurrence. A single
+verb can account for more than one triple. There can be further
+links to present restrictions or prior moves. For an interference
+there is just one such triple or, at a self-conflict, a pair.
+The links to alternative addresses follow it.
+
 For a branching body use the start byte of the constructor head
 in `d{owner}-{offset}`, `ResultType(offset)` and `Element([offset,index])`.
 The head of a tuple is its opening parenthesis inside any grouping.
@@ -204,8 +246,9 @@ entrance. Distinguish their first offsets. The links on a break
 give the last end of the current borrows on each visit. Several
 visits can supply different links even on the same line.
 A description of a borrowed owner also links each contributing
-copy and its original borrow. A named last use has the qualifier
-“On this way” if a later line reads that name on another way.
+copy and its original borrow. A last use or departing name inside
+a choice has “In this branch” or “In this arm” when another
+alternative uses the name on a later line.
 A first conflict can be an immediate mutable borrow or activation
 of a reserved one. The [check](../steps/29-conflicts.md) keeps
 them distinct. A [joined description](../steps/29-reading.md)
@@ -218,8 +261,8 @@ analysis walk order. Use the issue to match them. A single
 entrance can collect transitions from two edges of a pattern
 candidate in the opposite order.
 
-For [two fresh suppliers](../steps/28-fresh.md) the end at
-the final call has one common `stem`, including its open ring.
+In the [two fresh suppliers](../steps/28-fresh.md) example the
+end at the final call has one common `stem`, including its open ring.
 Its `OneEnd` lists the call offset and both issuing offsets in
 arm order. Read it with two `end_borrow` arrows. The higher tip
 has the first leg's support and the lower one has the second's.

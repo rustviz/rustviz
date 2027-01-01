@@ -9,6 +9,41 @@ fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
 }
 
 impl Question<'_> {
+    fn without_moves(&self, source: &Source<'_>, offset: usize, stmt: &str, added: &Bytes) {
+        // Keep the name lookup and the type required at each moved
+        // operand. The replacement supplies a fresh value of that
+        // type while only reading the binding. Compile, never run.
+        let mut code = source.text.to_owned();
+        let mut supply = String::from("__rv_supply");
+        while code.contains(&supply) {
+            supply.push('_');
+        }
+        let mut previous = offset;
+        for site in self.spent.iter().rev() {
+            assert!(site.end <= previous);
+            let operand = &source.text[site.clone()];
+            let fresh =
+                format!("{{ fn {supply}<T>(_: &T) -> T {{ loop {{}} }} {supply}(&{operand}) }}");
+            code.replace_range(site.clone(), &fresh);
+            previous = site.start;
+        }
+        assert!(diagnostics(&code).unwrap().is_empty());
+        let displacement = code.len() - source.text.len();
+        let at = added.start + displacement..added.end + displacement;
+        code.insert_str(offset + displacement, stmt);
+        let errors = diagnostics(&code).unwrap();
+        assert!(errors.iter().all(|e| e["code"]["code"] != "E0382"));
+        assert!(
+            errors.iter().any(|e| e["code"]["code"] == "E0381"
+                && e["spans"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|s| s["is_primary"] == true && covers(s, &at))),
+            "{errors:?}"
+        );
+    }
+
     pub(in super::super) fn check(&self, source: &Source<'_>, row: usize, op: &str) {
         let name = self.spelling;
         // A leading separator finishes a unit tail. A discarded
@@ -197,9 +232,10 @@ impl Question<'_> {
                     continue;
                 }
                 match code {
-                    "E0382" if self.moved_pointer => spent = true,
+                    "E0382" if self.moved_pointer && self.spent.is_empty() => spent = true,
                     "E0381" if self.may_be_empty && !self.read => empty = true,
                     "E0382" if !self.spent.is_empty() => {
+                        spent |= self.moved_pointer;
                         let before = moved.len();
                         for (i, site) in self.spent.iter().enumerate() {
                             if secondary(site) {
@@ -231,7 +267,15 @@ impl Question<'_> {
             }
         }
         assert_eq!(spent, self.moved_pointer, "{}", context());
-        assert_eq!(empty, self.may_be_empty, "{}", context());
+        if self.may_be_empty && !self.spent.is_empty() {
+            // On this compiler a reachable move takes priority over
+            // missing initialization. Demand the exact move sites on
+            // the original edit AND E0381 with just those moves masked.
+            assert!(!empty && annotation.is_none(), "{}", context());
+            self.without_moves(source, offset, &stmt, &inserted);
+        } else {
+            assert_eq!(empty, self.may_be_empty, "{}", context());
+        }
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
         assert_eq!(
             expired.len(),
@@ -248,7 +292,7 @@ impl Question<'_> {
         assert_eq!(reasons, required, "{}", context());
         if !self.spent.is_empty() {
             assert_eq!(moved.len(), self.spent.len(), "{}", context());
-            assert_eq!(loan, mutable, "{}", context());
+            assert_eq!(loan, mutable && !self.active.is_empty(), "{}", context());
         } else if (mutable && (!self.fixed || pointed) || !self.read) && !self.active.is_empty() {
             assert!(loan, "{}", context());
         }

@@ -198,7 +198,7 @@ impl Accesses {
         &self,
         file: &File,
         f: &Function,
-        visits: &[Visit<'_>],
+        histories: &[&History],
         s: Slot,
         entries: Vec<(usize, Interval)>,
     ) -> Interval {
@@ -224,8 +224,8 @@ impl Accesses {
         let mut actual = first.actual;
         let mut extension = None;
         for (v, i) in &entries {
-            let h = visits[*v].h;
-            let bit = visits[*v].bit;
+            let h = histories[*v];
+            let bit = 1u64 << v;
             ways |= bit;
             brush = brush.meet(i.brush);
             if let Some(x) = &mut actual {
@@ -377,7 +377,7 @@ impl Accesses {
                 joint.extension = Some(describe::loss::extension(
                     file,
                     f,
-                    visits[x.visit].h,
+                    histories[x.visit],
                     x,
                     &mut links,
                 ));

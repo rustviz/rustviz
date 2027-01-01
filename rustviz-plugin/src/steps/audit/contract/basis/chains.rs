@@ -255,8 +255,9 @@ impl Basis<'_> {
             };
             if state == State::Full(id) && reference(&f.bindings[slot].ty) {
                 ensure!(
-                    changes[slot].iter().all(|&(_, s)| s == State::Empty),
-                    "second pointer installation"
+                    f.bindings[slot].mutable
+                        || changes[slot].iter().all(|&(_, s)| s == State::Empty),
+                    "replacing a fixed pointer"
                 );
                 let origin = match *action {
                     Enter { .. } => Origin::Parameter(slot),
@@ -382,6 +383,21 @@ impl Basis<'_> {
         let mut charged = 0;
         for c in closes {
             let mut next = c.cut;
+            if c.outer {
+                for slot in 0..self.f.parameters {
+                    let b = &self.f.bindings[slot];
+                    if b.mutable && matches!(b.ty, Kind::Mutable(_)) {
+                        next = next.checked_sub(1).context("missing input boundary")?;
+                        ensure!(
+                            self.events[next].action == Retire { slot }
+                                && self.events[next].row == c.block.last
+                                && self.positions[next] == c.block.end - 1,
+                            "wrong return boundary"
+                        );
+                        charged += 1;
+                    }
+                }
+            }
             for &slot in &c.slots {
                 let b = &self.f.bindings[slot];
                 let action = match exit[slot] {

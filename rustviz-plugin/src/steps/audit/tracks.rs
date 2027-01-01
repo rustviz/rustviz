@@ -217,7 +217,52 @@ impl Geometry {
         Ok(self.count + end)
     }
 
-    pub fn invalid(
+    // Read each receipt's extent from its own column. A
+    // change in another column can invalidate this value.
+    // A loss at the next dot has an empty interval exactly
+    // when that *same transfer* supplied the new value.
+    pub fn losses(
+        &self,
+        h: &Facts<'_>,
+        omitted: &BTreeSet<Slot>,
+    ) -> Result<BTreeMap<Slot, BTreeMap<Px, Px>>> {
+        use history::{Action, Input, Loss};
+        let mut result = BTreeMap::<_, BTreeMap<_, _>>::new();
+        let mut following = BTreeMap::new();
+        for (&id, r) in h.shared.references.iter().rev() {
+            let s = r.slot;
+            if omitted.contains(&s) {
+                continue;
+            }
+            let y = self.event_height(id)?;
+            let next = following.insert(s, (id, y));
+            let end = next.map_or(Px::MAX, |(_, n)| n);
+            ensure!(y < end, "coincident receipts");
+            let Some(lost) = r.lost else { continue };
+            let at = self.invalid(h, r, lost)?;
+            if let Some((write, _)) = next.filter(|&(_, n)| n == at) {
+                let (Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Read(k) | Loss::Move(k)) =
+                    lost
+                else {
+                    bail!("unrelated loss at next receipt")
+                };
+                ensure!(
+                    matches!(h.events[write].action,
+                        Action::Write{target, input: Input::From(i)} if target.slot==s && i==k)
+                        && self.events.get(&(s, k)).is_some_and(|&(_, v)| v == at),
+                    "receipt without the interfering transfer"
+                );
+            } else {
+                ensure!(
+                    y < at && at < end && result.entry(s).or_default().insert(at, end).is_none(),
+                    "loss outside its receipt"
+                );
+            }
+        }
+        Ok(result)
+    }
+
+    fn invalid(
         &self,
         h: &Facts<'_>,
         reference: &history::Reference,

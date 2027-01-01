@@ -23,6 +23,7 @@ pub struct Gap {
     pub row: usize,
     pub full: bool,
     pub exclusive: bool,
+    pub may_be_empty: bool,
     pub borrowed_mutably: bool,
     pub borrowed_immutably: bool,
 }
@@ -32,6 +33,13 @@ fn number(el: Node<'_, '_>, key: &str) -> usize {
         .unwrap_or_else(|| panic!("missing {key} on {:?}", el.tag_name()))
         .parse()
         .unwrap()
+}
+
+fn track<'a>(el: Node<'a, '_>) -> impl Iterator<Item = usize> + 'a {
+    el.attribute("points")
+        .unwrap()
+        .split_whitespace()
+        .map(|xy| xy.split_once(',').unwrap().1.parse().unwrap())
 }
 
 fn panel<'a>(s: &'a str, kind: &str, height: i32) -> Document<'a> {
@@ -398,7 +406,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         };
         (0..u64::BITS).filter(move |i| bits & (1u64 << i) != 0)
     };
-    let mut suppliers = BTreeMap::new();
+    let mut suppliers = loans::Suppliers::new();
     let pointers: BTreeSet<_> = group
         .children()
         .filter(|n| n.attribute("data-rv-kind") == Some("header"))
@@ -440,22 +448,40 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let to = mark.attribute("data-rv-to").unwrap();
         let evidence = caption(mark, source);
         let site = evidence.pieces[0][0];
+        let shaft = mark
+            .children()
+            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+            .unwrap();
         if pointers.contains(to)
             && !occurrence(&evidence).is_some_and(|id| stars.contains(&(to, id)))
         {
+            let at = if from == to {
+                // Read the centre of the loop.
+                let top = track(shaft).min().unwrap();
+                let bottom = track(shaft).max().unwrap();
+                assert!(top < bottom);
+                (top + bottom) / 2
+            } else {
+                let at = track(shaft).next().unwrap();
+                assert!(track(shaft).all(|y| y == at));
+                at
+            };
+            let supply = loans::Supply {
+                at,
+                from,
+                issue: (event == "borrow").then_some(site),
+            };
             for visit in visits(mark) {
                 assert!(suppliers
-                    .insert((to, visit), (from, (event == "borrow").then_some(site)))
+                    .entry((to, visit))
+                    .or_default()
+                    .insert(at, supply)
                     .is_none());
             }
         }
         if event != "borrow" {
             continue;
         }
-        let shaft = mark
-            .children()
-            .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
-            .unwrap();
         match shaft.attribute("stroke-width") {
             Some("4") => {
                 exclusive_issues.insert(site);
@@ -475,6 +501,23 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         .filter(|n| n.attribute("data-rv-kind") == Some("dot"))
     {
         let text = dot.attribute("data-tooltip-text").unwrap();
+        if text.contains(" is assigned an immutable reference to a string literal.") {
+            let to = dot.attribute("data-rv-var").unwrap();
+            let at = number(dot.first_element_child().unwrap(), "cy");
+            assert!(pointers.contains(to));
+            for visit in visits(dot) {
+                let supply = loans::Supply {
+                    at,
+                    from: "literal",
+                    issue: None,
+                };
+                assert!(suppliers
+                    .entry((to, visit))
+                    .or_default()
+                    .insert(at, supply)
+                    .is_none());
+            }
+        }
         let loan = text.starts_with("Rust borrows ") && text.contains(" for ");
         let receipt = text.contains(" gets the mutable reference from L");
         if !loan && !receipt && !text.ends_with(" moves out of the block.") {
@@ -529,9 +572,19 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             format!("{y} gets the mutable reference from L{}.", key[0][0])
         );
         assert!(visits(sender).eq(visits(receiver)));
+        let y = number(receiver.first_element_child().unwrap(), "cy");
+        let at = number(sender.first_element_child().unwrap(), "cy");
+        assert!(at < y);
         for visit in visits(receiver) {
+            let supply = loans::Supply {
+                at,
+                from,
+                issue: loan.then_some(key[0]),
+            };
             assert!(suppliers
-                .insert((to, visit), (from, loan.then_some(key[0])))
+                .entry((to, visit))
+                .or_default()
+                .insert(y, supply)
                 .is_none());
         }
         if loan {
@@ -955,6 +1008,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         full: read,
                         exclusive,
+                        may_be_empty: question.may_be_empty,
                         borrowed_mutably: question.active_mut,
                         borrowed_immutably: question.active_shared,
                     });
@@ -1167,11 +1221,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(tail.contains("match") && tail.contains('('));
                     Some(Notice::MatchWithReference)
                 }
-                Some(Notice::SecondReference) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains('=') || tail.contains("if") || tail.contains("match"));
-                    Some(Notice::SecondReference)
-                }
                 Some(Notice::PatternBinding) => {
                     let tail = &normalized[f.heading.end..];
                     assert!(
@@ -1273,9 +1322,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             }
             Notice::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
-            }
-            Notice::SecondReference => {
-                "a variable initialized with a reference gets another assignment"
             }
             Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
             Notice::PatternFields => {

@@ -18,20 +18,20 @@ struct Watch {
 #[derive(Default, Debug)]
 pub(super) struct Watches(BTreeMap<usize, Watch>);
 
+impl Evidence {
+    pub(in crate::steps::replay) fn checks_edits(&self) -> bool {
+        !self.edits.0.is_empty()
+    }
+}
+
 impl Watches {
     pub(super) fn new(
         w: &Walk<'_, '_>,
         first: &BTreeMap<Id, invalidations::Conflict>,
     ) -> Check<Self> {
         let mut watches = Self::default();
-        if w.visits.is_empty() {
-            // A single definition per name on a single word has
-            // only the actual derivations tested by losses.
-            if !w.evidence.joint.is_empty() {
-                return Err(bad(0, "alternative source on a single path"));
-            }
-            return Ok(watches);
-        }
+        // With several installations the first conflict can be
+        // retrospective even in a straight-line function.
         for (slot, var) in w.outline.vars.iter().enumerate() {
             let Some(set) = w.origins.get(&var.local) else {
                 continue;
@@ -42,8 +42,8 @@ impl Watches {
                 };
                 if !w
                     .carriers
-                    .values()
-                    .any(|c| c.receipt.is_some() && c.trail.contains(index))
+                    .all()
+                    .any(|(_, c)| c.receipt.is_some() && c.trail.contains(index))
                 {
                     return Err(bad(issue, "unwatched named loan"));
                 }
@@ -153,7 +153,7 @@ pub(in crate::steps::replay) fn check(
     program: &lowered::Program,
     proofs: &mut Paths<Proof>,
 ) -> Check<()> {
-    if proofs.iter().all(|p| p.value.loans.edits.0.is_empty()) {
+    if !proofs.iter().any(|p| p.value.loans.checks_edits()) {
         return Ok(());
     }
     let table = facts.location_table.as_ref().ok_or(Error::Order)?;
@@ -212,7 +212,12 @@ pub(in crate::steps::replay) fn check(
                     break;
                 }
                 let issue = w.issue;
-                let Borrow { source, access, .. } = h.events[issue].action else {
+                let Borrow {
+                    source,
+                    access,
+                    receipt,
+                } = h.events[issue].action
+                else {
                     return Err(Error::Operand);
                 };
                 let connected = if w.until.is_some() {
@@ -229,7 +234,14 @@ pub(in crate::steps::replay) fn check(
                     }
                     for (k, (line, cuts)) in group.iter().enumerate() {
                         if cuts.contains_key(&visit)
-                            && h.gaps.iter().any(|g| g.first == *line && g.cut > issue)
+                            && h.gaps.iter().any(|g| {
+                                g.first == *line
+                                    && g.cut > issue
+                                    && g.active
+                                        .iter()
+                                        .zip(&g.slots)
+                                        .any(|(&s, a)| s == slot && a.state == State::Full(receipt))
+                            })
                         {
                             refused_here |= 1 << k;
                         }

@@ -1,5 +1,4 @@
-//! Positive witnesses for notices. Some obstructions suffice even
-//! without a written if or match. Keep that minimum separately.
+//! Positive witnesses for notices in bodies with a written choice.
 //!
 //! The membership reader is entitled to stop, e.g. at the type of
 //! an enclosing block. Look for a sufficient obstacle in source
@@ -31,13 +30,7 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         nesting: Default::default(),
         expanded: HashSet::new(),
         file,
-        initialized: body
-            .params
-            .iter()
-            .filter_map(|p| holders::binding(p.pat))
-            .collect(),
         part: false,
-        independent: None,
         types: tcx.typeck(def),
         choice: false,
         first: None,
@@ -65,11 +58,7 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
             .map(|e| e.hir_id);
     }
     scan.visit_expr(body.value);
-    if scan.choice {
-        scan.first
-    } else {
-        scan.independent
-    }
+    scan.choice.then_some(scan.first).flatten()
 }
 
 struct Search<'a, 'tcx> {
@@ -77,9 +66,7 @@ struct Search<'a, 'tcx> {
     nesting: expressions::Nesting,
     expanded: HashSet<rustc_span::ExpnId>,
     file: &'a File,
-    initialized: HashSet<hir::HirId>,
     part: bool,
-    independent: Option<Obstacle>,
     types: &'tcx TypeckResults<'tcx>,
     choice: bool,
     first: Option<Obstacle>,
@@ -108,9 +95,6 @@ impl Search<'_, '_> {
                     *slot = Some(Obstacle { site, kind })
                 }
             };
-            if matches!(kind, Notice::SecondReference) {
-                insert(&mut self.independent)
-            }
             insert(&mut self.first);
         }
     }
@@ -211,7 +195,6 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
         {
             self.record(l.pat.span, Notice::Destructure);
         }
-        self.binding(l);
         if let Some(e) = l.init {
             if !e.span.from_expansion() {
                 if let E::Assign(_, rhs, _) = e.kind {

@@ -1325,7 +1325,15 @@ impl<'tcx> Machine<'_, 'tcx> {
                     )?;
                     *target
                 }
-                T::Return => break,
+                T::Return => {
+                    for slot in (0..body.arg_count).rev() {
+                        let v = &self.outline.vars[slot];
+                        if v.mutable && v.kind.is_mutable_reference() {
+                            self.record(v.scope.end - 1, v.scope.last, Retire { slot });
+                        }
+                    }
+                    break;
+                }
                 _ => return Err(Error::Order),
             };
         }
@@ -1437,8 +1445,8 @@ pub(super) fn check(
     loans::coverage(tcx, &facts, &mut proofs)?;
     if proofs.len() > 1 {
         control::join(&verified, program, &mut proofs)?;
-        loans::edits::check(&facts, program, &mut proofs)?;
     }
+    loans::edits::check(&facts, program, &mut proofs)?;
     for (history, proof) in proposed.pair(&proofs).ok_or(Error::Choices)? {
         agree(history, &proof.observed)?;
     }

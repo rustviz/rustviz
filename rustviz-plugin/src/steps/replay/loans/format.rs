@@ -383,7 +383,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
                             .carriers
-                            .get(&input.source)
+                            .at(input.source, start)
                             .ok_or(bad(start, "format source"))?;
                         if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
                             return Err(bad(start, "format receipt"));

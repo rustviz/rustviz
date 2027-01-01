@@ -318,7 +318,8 @@ fn selection(hidden: &BTreeMap<Px, bool>, at: Px, state: Access) -> Access {
 fn strokes(
     grid: &Grid,
     x: Px,
-    invalid: Option<Px>,
+    invalid: &BTreeMap<Px, Px>,
+    extra: &BTreeMap<usize, &branch::Gap>,
     states: BTreeMap<Px, Option<Access>>,
     col: &Column,
     strokes: Vec<Mark<'_>>,
@@ -332,7 +333,7 @@ fn strokes(
             stops.insert(y);
         }
     };
-    if let Some(y) = invalid {
+    for &y in invalid.keys() {
         stop(y);
     }
     let hidden = lookup(grid, col)?;
@@ -358,7 +359,11 @@ fn strokes(
             .next_back()
             .and_then(|(_, v)| *v)
             .context("stroke outside lifetime")?;
-        let state = if invalid.is_some_and(|y| y <= a) {
+        let mut state = if invalid
+            .range(..=a)
+            .next_back()
+            .is_some_and(|(_, &next)| a < next)
+        {
             Access::None
         } else {
             selection(&hidden, a, state)
@@ -367,9 +372,19 @@ fn strokes(
         let full = match role {
             Role::Answer(g) => {
                 ensure!(mark.kind == "line", "wrong insertion interval");
-                ensure!(state == g.state, "wrong state at gap");
+                let word = if let Some(ext) = extra.get(&g.first) {
+                    ensure!(
+                        state == ext.actual && ext.state == g.state && ext.last == g.last,
+                        "wrong pre-edit state"
+                    );
+                    state = ext.state;
+                    &ext.word
+                } else {
+                    ensure!(state == g.state, "wrong state at gap");
+                    &g.word
+                };
                 mark.dates(g.first - 1, g.last)?;
-                mark.caption()?.verify(grid, [&g.word])?;
+                mark.caption()?.verify(grid, [word])?;
                 true
             }
             Role::Scope(decl, word) => {
@@ -753,10 +768,17 @@ fn signs(
     Ok(())
 }
 
-fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> Result<Bounds> {
+fn body(
+    file: &File,
+    grid: &mut Grid,
+    member: &Member<'_>,
+    group: Element<'_>,
+    width: Px,
+) -> Result<Bounds> {
     let owner = member.owner;
     let h = &member.visits[0];
     let contract = &member.contracts[0];
+    let extended = branch::Gap::collect(file, member.f, &[(h, contract)], &member.forks)?;
     let mut tag = Tag::open(group, "g")?;
     tag.expect("data-rv-owner", owner.to_string())?;
     tag.finish()?;
@@ -818,25 +840,26 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     // A self-transfer dates the move at the arrow and the write
     // at the dot. Either date may be required by another column.
     arrows(grid, &mut geo, owner, contract, routes)?;
+    let mut losses = geo.losses(h, &contract.omitted)?;
     for (slot, mut states, paths) in lines {
         geo.joined_loans(slot, &mut states)?;
-        let invalid = h
-            .shared
-            .references
-            .values()
-            .find(|r| r.slot == slot)
-            .and_then(|r| r.lost.map(|lost| geo.invalid(h, r, lost)))
-            .transpose()?;
+        let invalid = losses.remove(&slot).unwrap_or_default();
+        let extra = extended
+            .range((slot, 0)..=(slot, usize::MAX))
+            .map(|(&(_, k), v)| (k, v))
+            .collect();
         strokes(
             grid,
             geo.columns[&slot],
-            invalid,
+            &invalid,
+            &extra,
             states,
             &contract.columns[slot],
             paths,
         )
         .with_context(|| format!("lines of column {slot}"))?;
     }
+    ensure!(losses.is_empty(), "unpaid loss on missing column");
     signs(grid, &mut geo, owner, contract, glyphs)?;
     geo.finish(width)
 }
@@ -861,7 +884,7 @@ pub(super) fn inspect(
             sizes.push((group.range().len(), m.owner));
         }
         let area = if m.visits.len() == 1 {
-            body(grid, m, group, width)
+            body(file, grid, m, group, width)
         } else {
             branch::read(file, grid, m, group, width)
         }

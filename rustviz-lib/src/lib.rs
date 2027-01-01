@@ -540,7 +540,6 @@ pub enum Notice {
     TestChoice,
     CalculationChoice,
     AssignmentValue,
-    SecondReference,
     PatternBinding,
     PatternFields,
     BlockAssignment,
