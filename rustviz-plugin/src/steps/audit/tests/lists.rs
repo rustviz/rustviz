@@ -281,16 +281,24 @@ fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
         publish(tcx, &file, &records, draw()).unwrap();
         for (before, after) in [
             (
-                "push_str borrows the contents through title immutably.",
                 "title is copied into push_str.",
+                "push_str borrows the contents through title immutably.",
             ),
             (
                 "sort borrows books mutably until it returns.",
                 "sort reserves a mutable borrow of books.",
             ),
             (
-                "contains borrows the contents through books immutably.",
-                "contains borrows the contents through page immutably.",
+                "books is copied into contains.",
+                "page is copied into contains.",
+            ),
+            (
+                "push_str immutably reborrows what b points to until it returns.",
+                "b is copied into push_str.",
+            ),
+            (
+                "sort mutably reborrows what pages points to until it returns.",
+                "sort immutably reborrows what pages points to until it returns.",
             ),
             (
                 "sort has returned, so this immutable borrow of a ends here.",
@@ -305,7 +313,9 @@ fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
         }
 
         // Change both histories and the ordinary expression tree.
-        // A Copy instead of the second view would now agree with all three.
+        // All three could now omit the second conversion. Its
+        // public copy arrow is due even with no conversion.
+        let original = draw().timeline_panel;
         let r = records.iter_mut().find(|r| r.name == "same_pages").unwrap();
         let written::Action::Let {
             value: Some(expr), ..
@@ -334,6 +344,7 @@ fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
             assert_eq!(views.remove(&1), Some(history::View::Slice));
         }
         let wrong = page::render(&file, &records);
+        assert_eq!(wrong.timeline_panel, original);
         assert!(wrong
             .timeline_panel
             .contains("books is copied into starts_with."));

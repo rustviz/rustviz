@@ -613,32 +613,7 @@ impl Contract {
                             ensure!(self.columns[q].kind == *shared, "changed shared target");
                             Claim::SameValue(self.name(dest).into(), who)
                         }
-                        Call(i) => {
-                            let Action::Call {
-                                ref args,
-                                ref views,
-                                ..
-                            } = h.events[i].action
-                            else {
-                                bail!("missing call")
-                            };
-                            let position = args
-                                .iter()
-                                .position(|a| *a == Input::From(id))
-                                .context("unsupplied argument")?;
-                            match views.get(&position) {
-                                Some(history::View::Text | history::View::Slice) => {
-                                    Claim::ShareContents {
-                                        call: self.name(dest).into(),
-                                        pointer: who,
-                                    }
-                                }
-                                Some(history::View::MutableSlice) => {
-                                    bail!("mutable view through shared reference")
-                                }
-                                None => Claim::Copy(who, target),
-                            }
-                        }
+                        Call(_) => Claim::Copy(who, target),
                         _ => bail!("missing shared destination"),
                     }
                 }

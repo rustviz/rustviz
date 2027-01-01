@@ -860,12 +860,6 @@ impl Reader<'_> {
                 self.take(format!("{x} moves"))?;
                 self.destination(to)?;
             }
-            ShareContents { call, pointer } => {
-                self.take(call)?;
-                self.take(" borrows the contents through ")?;
-                self.take(pointer)?;
-                self.take(" immutably")?;
-            }
             SameValue(q, r) => {
                 self.take(q)?;
                 self.take(" and ")?;

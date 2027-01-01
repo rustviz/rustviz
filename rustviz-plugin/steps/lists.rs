@@ -776,12 +776,50 @@ fn lending_the_contents_still_borrows_the_original_owner() {
         "sort borrows books mutably until it returns.",
         "sort has returned, so this immutable borrow of a ends here.",
         "sort has returned, so this immutable borrow of b ends here.",
-        "push_str borrows the contents through title immutably.",
-        "contains borrows the contents through books immutably.",
+        "title is copied into push_str.",
+        "books is copied into contains.",
         "page is copied into contains.",
         "reverse borrows the temporary Vec&lt;String&gt; mutably until it returns.",
     ] {
         assert!(xml.contains(line), "{line}");
     }
     assert!(!xml.contains("sort reserves"));
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    for (text, width, dash, count) in [
+        ("last is copied into +.", "2", None, 1),
+        ("title is copied into push_str.", "2", None, 1),
+        ("books is copied into starts_with.", "2", None, 2),
+        (
+            "push_str immutably reborrows what b points to until it returns.",
+            "2",
+            Some("5 3"),
+            1,
+        ),
+        (
+            "sort mutably reborrows what pages points to until it returns.",
+            "4",
+            Some("5 3"),
+            1,
+        ),
+        (
+            "push_str borrows last immutably until it returns.",
+            "2",
+            Some("5 3"),
+            1,
+        ),
+    ] {
+        let arrows = doc.descendants().filter(|n| {
+            n.attribute("data-rv-kind") == Some("arrow")
+                && n.attribute("data-tooltip-text") == Some(text)
+        });
+        assert_eq!(arrows.clone().count(), count, "{text}");
+        for arrow in arrows {
+            let line = arrow
+                .descendants()
+                .find(|s| s.attribute("class") == Some("shaft arrow-shaft"))
+                .unwrap();
+            assert_eq!(line.attribute("stroke-width"), Some(width), "{text}");
+            assert_eq!(line.attribute("stroke-dasharray"), dash, "{text}");
+        }
+    }
 }
