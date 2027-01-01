@@ -270,3 +270,77 @@ fn a_later_assignment_limits_the_claim_about_last_use() {
         }
     });
 }
+
+#[test]
+fn a_shared_view_has_a_position_even_when_both_arguments_have_the_same_name() {
+    use crate::steps::written;
+    with_compiler("20/borrowing_contents", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (before, after) in [
+            (
+                "push_str borrows the contents through title immutably.",
+                "title is copied into push_str.",
+            ),
+            (
+                "sort borrows books mutably until it returns.",
+                "sort reserves a mutable borrow of books.",
+            ),
+            (
+                "contains borrows the contents through books immutably.",
+                "contains borrows the contents through page immutably.",
+            ),
+            (
+                "sort has returned, so this immutable borrow of a ends here.",
+                "reverse has returned, so this immutable borrow of a ends here.",
+            ),
+        ] {
+            let mut wrong = draw();
+            assert!(wrong.timeline_panel.contains(before));
+            wrong.timeline_panel = wrong.timeline_panel.replace(before, after);
+            Document::parse(&wrong.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, wrong).is_err());
+        }
+
+        // Change both histories and the ordinary expression tree.
+        // A Copy instead of the second view would now agree with all three.
+        let r = records.iter_mut().find(|r| r.name == "same_pages").unwrap();
+        let written::Action::Let {
+            value: Some(expr), ..
+        } = &mut r.written.as_mut().ok().unwrap().body.statements[1].action
+        else {
+            panic!()
+        };
+        let written::Form::Call { views, .. } = &mut expr.form else {
+            panic!()
+        };
+        assert_eq!(views.remove(&1), Some(history::View::Slice));
+        for h in [
+            r.values.as_mut().unwrap().as_mut().unwrap().single_mut(),
+            &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed,
+        ] {
+            let Action::Call { views, .. } = &mut h.events[10].action else {
+                panic!()
+            };
+            assert_eq!(views.remove(&1), Some(history::View::Slice));
+        }
+        let wrong = page::render(&file, &records);
+        assert!(wrong
+            .timeline_panel
+            .contains("books is copied into starts_with."));
+        let err = publish(tcx, &file, &records, wrong).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong call conversion"),
+            "{err:#}"
+        );
+    });
+}

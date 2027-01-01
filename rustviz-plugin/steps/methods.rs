@@ -110,7 +110,15 @@ fn either_reader_can_exclude_a_borrowed_result_or_a_pointer_taken_as_self() {
     let taken = &callers[5]["values"]["Ok"];
     assert_eq!(taken["events"][1]["mode"], "Move");
     assert_eq!(taken["events"][2]["args"], json!([{"From":1}]));
-    for r in callers[1..5].iter().chain(&callers[6..9]) {
+    let conversion = callers[7];
+    assert_eq!(conversion["name"], "conversion");
+    assert_eq!(conversion["decision"], "Inside");
+    assert_eq!(
+        conversion["values"]["Ok"]["events"][3]["views"],
+        json!({"0":"Text"})
+    );
+    assert!(conversion["proof"]["Ok"].is_object());
+    for r in callers[1..5].iter().chain([&callers[6], &callers[8]]) {
         assert_eq!(r["decision"], "Outside", "{}", r["name"]);
         assert!(r["written"]["Err"].is_object());
         assert_eq!(r["lowered"]["Err"]["reason"], "Call", "{}", r["name"]);

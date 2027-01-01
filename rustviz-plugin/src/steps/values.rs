@@ -496,6 +496,7 @@ impl Frame<'_> {
                         path: *path,
                         definition: definition.clone(),
                         parameters: vec![],
+                        views: Default::default(),
                         args: inputs,
                         result: e.ty.clone(),
                         format: Some(format.clone()),
@@ -510,6 +511,7 @@ impl Frame<'_> {
                 path,
                 definition,
                 parameters,
+                views,
                 args,
                 text,
             } => {
@@ -518,8 +520,20 @@ impl Frame<'_> {
                 if text.is_some() {
                     inputs.push(Input::Constant);
                 }
-                for arg in args {
+                for (i, arg) in args.iter().enumerate() {
                     let value = self.eval(arg)?;
+                    if views.get(&i) == Some(&super::history::View::MutableSlice) {
+                        let Input::From(id) = value.input else {
+                            return Err(Error::MissingResult);
+                        };
+                        self.forward(
+                            id,
+                            super::written::Forwarding {
+                                kind: BorrowKind::Reserved,
+                                storage: None,
+                            },
+                        );
+                    }
                     if let Some(last) = value.row {
                         row = row.max(last);
                     }
@@ -536,6 +550,7 @@ impl Frame<'_> {
                         path: *path,
                         definition: definition.clone(),
                         parameters: parameters.clone(),
+                        views: views.clone(),
                         format: None,
                         args: inputs,
                         result: e.ty.clone(),

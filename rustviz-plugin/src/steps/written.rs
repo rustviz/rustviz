@@ -6,11 +6,12 @@ mod format;
 mod operators;
 mod parameters;
 mod vector;
+mod views;
 
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Shape};
+use super::history::{Access, BorrowKind, Constant, Field, Shape, View, Views};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -226,6 +227,8 @@ pub(super) enum Form {
         definition: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         parameters: Vec<Vec<usize>>,
+        #[serde(skip_serializing_if = "Views::is_empty")]
+        views: Views,
         args: Vec<Expr>,
         // Only the standard String constructor receives an immediate
         // literal directly here. Other references are ordinary args.
@@ -808,6 +811,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.charge(path);
         let definition = self.cx.def_path_str(id);
+        let mut views = Views::new();
         let (args, text) = match role {
             DefKind::Fn => {
                 let spelled_drop = matches!(q, hir::QPath::Resolved(_, p)
@@ -825,7 +829,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .enumerate()
+                    .map(|(i, arg)| self.argument(arg, i, &mut views))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -895,6 +900,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.parameters(id, params, f.span)?
             },
             args,
+            views,
             text,
         })
     }

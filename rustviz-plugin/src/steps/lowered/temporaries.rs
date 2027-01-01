@@ -7,6 +7,7 @@ use mir::{visit::Visitor, Local, Location};
 
 #[derive(Default)]
 pub(in crate::steps) struct Program {
+    pub views: super::views::Program,
     pub borrows: BTreeMap<Location, (Location, Site)>,
     pub ends: BTreeMap<Location, (Local, Site)>,
     pub pointers: BTreeSet<Local>,
@@ -55,7 +56,18 @@ impl Program {
                 loans.push((loc, p.local, pointer));
             }
         }
-        if loans.is_empty() {
+        if loans.is_empty()
+            && !path.iter().any(|&l| {
+                b.terminator_loc(l.block) == l
+                    && matches!(
+                        b[l.block].terminator().kind,
+                        T::Call {
+                            call_source: mir::CallSource::OverloadedOperator,
+                            ..
+                        }
+                    )
+            })
+        {
             return Ok(out);
         }
 
@@ -68,6 +80,8 @@ impl Program {
                 uses.visit_terminator(bb.terminator(), loc);
             }
         }
+        out.views = super::views::Program::read(tcx, b, path, &uses.0)?;
+        out.support.extend(&out.views.storage);
         let mut owners = BTreeSet::new();
         for (address, owner, pointer) in loans {
             let at = b.source_info(address).span;
@@ -98,7 +112,8 @@ impl Program {
                 },
                 _ => None,
             };
-            if assigned != Some(owner) || b.source_info(producer).span != at {
+            let span = b.source_info(producer).span;
+            if assigned != Some(owner) {
                 return Err(bad);
             }
             let site = if let Some(v) = vectors.calls.get(&producer) {
@@ -106,22 +121,27 @@ impl Program {
             } else if let Some(&(i, Role::Deliver)) = forms.steps.get(&producer) {
                 forms.calls[i].site
             } else {
-                file.written(at)?
+                file.written(span)?
             };
             out.borrows.insert(address, (producer, site));
 
-            // The address goes directly to one argument position.
+            // A written & can have a longer span. A private reborrow
+            // in that case must be the input of an accounted conversion.
             let &[start, set, send, stop] = uses.0.get(&pointer).ok_or(bad)?.as_slice() else {
                 return Err(bad);
             };
+            let converted = out.views.inputs.contains(&send)
+                && matches!(stmt(send),Some(S::Assign(a)) if matches!(a.1,Rvalue::Ref(_,mir::BorrowKind::Shared,p)
+                    if p.local==pointer && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])));
+            let direct = b.terminator_loc(send.block) == send
+                && matches!(&b[send.block].terminator().kind,T::Call{args,..}
+                    if args.iter().any(|a|matches!(a.node,Operand::Move(p) if p.as_local()==Some(pointer))));
             if set != address
                 || !matches!(stmt(start),Some(S::StorageLive(l)) if *l==pointer)
                 || !matches!(stmt(stop),Some(S::StorageDead(l)) if *l==pointer)
                 || b.source_info(start).span != at
                 || b.local_decls[pointer].source_info.span != at
-                || b.terminator_loc(send.block) != send
-                || !matches!(&b[send.block].terminator().kind,T::Call{args,..}
-                  if args.iter().any(|a|matches!(a.node,Operand::Move(p) if p.as_local()==Some(pointer))))
+                || !(direct && span == at || converted && at.contains(span.source_callsite()))
             {
                 return Err(bad);
             }
@@ -173,7 +193,10 @@ impl Program {
             let mut seen = Occurrences::default();
             seen.visit_basic_block_data(block, bb);
             for l in seen.0.keys() {
-                if out.pointers.contains(l) {
+                if out.pointers.contains(l)
+                    || out.views.private.contains_key(l)
+                    || out.views.private.values().any(|s| s == l)
+                {
                     return Err((Cleanup, b.span));
                 }
                 if owners.contains(l) {

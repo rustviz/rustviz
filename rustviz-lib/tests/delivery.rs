@@ -648,7 +648,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "contents",
             include_str!("../../rustviz-plugin/steps/16/contents.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "permissions",
@@ -833,7 +833,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "method_limits",
             include_str!("../../rustviz-plugin/steps/methods/method_limits.rs"),
-            (3, 0, 14),
+            (4, 0, 13),
         ),
         (
             "taking",

@@ -222,11 +222,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Lend { .. }
                         if c.origin.is_none()
                             && c.root.is_none()
-                            && self
-                                .evidence
-                                .temporaries
-                                .get(&operand)
-                                .is_some_and(|w| c.trail == [w.index]) =>
+                            && self.evidence.temporaries.get(&operand).is_some_and(|w| {
+                                c.trail.iter().copied().eq(std::iter::once(w.index).chain(
+                                    self.evidence
+                                        .forwarded
+                                        .get(&operand)
+                                        .into_iter()
+                                        .flatten()
+                                        .map(|p| p.index),
+                                ))
+                            }) =>
                     {
                         if self
                             .saved

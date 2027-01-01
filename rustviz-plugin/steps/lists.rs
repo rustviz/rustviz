@@ -743,3 +743,45 @@ fn a_literal_keeps_its_position_without_spending_an_arrow() {
         }
     }
 }
+
+#[test]
+fn lending_the_contents_still_borrows_the_original_owner() {
+    let rows = inside("20/borrowing_contents");
+    let sorted = history(&rows, "sort_titles");
+    for i in [7, 10] {
+        let events = &sorted["events"];
+        assert_eq!(events[i]["access"]["kind"], "Mutable");
+        assert_eq!(
+            sorted["shared"]["forwarded"][i.to_string()],
+            json!([{"kind":"Reserved","cut":i+1}])
+        );
+        assert_eq!(events[i + 2]["views"], json!({"0":"MutableSlice"}));
+    }
+    let ends = sorted["shared"]["ends"].as_array().unwrap();
+    for issue in [2, 3] {
+        let end = ends.iter().find(|e| e["issue"] == issue).unwrap();
+        assert_eq!(end["after"], 11);
+        assert_eq!(end["by"]["Argument"]["operand"], 10);
+    }
+    let proof = &rows.iter().find(|r| r["name"] == "sort_titles").unwrap()["proof"]["Ok"]["loans"];
+    assert_eq!(proof["activations"], json!({"3":[4,2],"5":[6,2]}));
+    let both = &history(&rows, "same_pages")["events"];
+    assert_eq!(both[5]["views"], json!({"0":"Slice"}));
+    assert_eq!(both[10]["views"], json!({"0":"Slice","1":"Slice"}));
+    let text = &history(&rows, "show_title")["events"];
+    assert_eq!(text[6]["mode"], "Share");
+    assert_eq!(text[8]["views"], json!({"1":"Text"}));
+    let xml = panel("20/borrowing_contents");
+    for line in [
+        "sort borrows books mutably until it returns.",
+        "sort has returned, so this immutable borrow of a ends here.",
+        "sort has returned, so this immutable borrow of b ends here.",
+        "push_str borrows the contents through title immutably.",
+        "contains borrows the contents through books immutably.",
+        "page is copied into contains.",
+        "reverse borrows the temporary Vec&lt;String&gt; mutably until it returns.",
+    ] {
+        assert!(xml.contains(line), "{line}");
+    }
+    assert!(!xml.contains("sort reserves"));
+}

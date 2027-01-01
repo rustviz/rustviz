@@ -82,6 +82,17 @@ pub(super) enum Operator {
     Ge,
 }
 
+/// A view is consumed by one argument. Its address still names the
+/// supplier before the standard Deref or DerefMut conversion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum View {
+    Text,
+    Slice,
+    MutableSlice,
+}
+
+pub(super) type Views = std::collections::BTreeMap<usize, View>;
+
 /// The head links to the written name (possibly an alias) or to the
 /// opening parenthesis. The result type identifies the definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -264,6 +275,8 @@ pub(super) enum Action {
         /// Zero means an independent formal. Omit when no positions tie.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         parameters: Vec<Vec<usize>>,
+        #[serde(skip_serializing_if = "Views::is_empty")]
+        views: Views,
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<super::formatting::Format>,
         args: Vec<Input>,

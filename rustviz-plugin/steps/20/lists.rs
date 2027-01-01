@@ -164,3 +164,22 @@ fn table() {
 fn pages() {
     let numbers = vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 }
+
+fn sort_titles(a: String, b: String) {
+    let mut books = vec![&a, &b];
+    books.sort();
+    let shelf = vec![a, b];
+}
+
+fn find(books: Vec<String>, book: String) -> bool {
+    books.contains(&book)
+}
+
+fn add_surname(mut first: String, last: String) {
+    first.push_str(&last);
+    let names = vec![first, last];
+}
+
+fn make_label(first: String, last: &String) -> String {
+    first + last
+}

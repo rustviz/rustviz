@@ -180,6 +180,7 @@ impl Basis<'_> {
                     path: _,
                     definition: _,
                     parameters: _,
+                    views: _,
                     format: _,
                     args: _,
                     result: _,

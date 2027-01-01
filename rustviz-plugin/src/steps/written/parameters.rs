@@ -37,6 +37,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         todo.push(inner);
                     }
                     ty::Adt(_, p) => todo.extend(p.iter().rev().filter_map(|a| a.as_type())),
+                    ty::Slice(item) => todo.push(item),
                     ty::Tuple(fields) => todo.extend(fields.iter().rev()),
                     ty::Param(p) => {
                         let actual = args[p.index as usize].expect_ty();

@@ -481,11 +481,19 @@ impl Outline {
         // and its projection can establish the mode and the place.
         for &e in &syntax.potential {
             if matches!(e.kind, E::Path(..))
-                && matches!(
+                && types.expr_ty(e).is_ref()
+                && !types.expr_adjustments(e).is_empty()
+                && (matches!(
                     types.expr_ty(e).kind(),
                     rustc_middle::ty::Ref(_, _, hir::Mutability::Mut)
-                )
-                && !types.expr_adjustments(e).is_empty()
+                ) || types.expr_adjustments(e).iter().any(|a| {
+                    matches!(
+                        a.kind,
+                        rustc_middle::ty::adjustment::Adjust::Deref(
+                            rustc_middle::ty::adjustment::DerefAdjustKind::Overloaded(_)
+                        )
+                    )
+                }))
             {
                 syntax.addresses.push(e);
             }
@@ -552,6 +560,11 @@ impl Outline {
         };
         let mut places = HashSet::new();
         for address in syntax.addresses {
+            if !named_place(address) {
+                // A fresh whole is identified by its producing instruction.
+                // It has no name for this queue.
+                continue;
+            }
             places.insert(address.hir_id);
             borrows.push_back(place(address)?.place);
         }

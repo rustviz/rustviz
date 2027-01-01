@@ -31,6 +31,9 @@ such as `vec![a, b]` each name supplies a separate position.
 [References in a list](steps/20-borrowed-lists.md) can keep several
 owners borrowed. Compare the lines of a and b in
 [add_a_book](steps/20/lists.rs) before and after `v.len()`.
+In [a repetition](steps/20-repetition.md), compare `vec![word; 3]`
+with `vec![word; 0]`. Both take word, even though the second
+list is empty.
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
 [borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
@@ -72,6 +75,11 @@ compare `println!("{}", book.len() + 1)`, `println!("{}", book.clone())`
 and [printing a list directly](steps/20/display_lists.rs).
 A [comparison](steps/20-comparisons.md) such as `first == second`
 borrows two Strings. Try moving both of them into a list afterwards.
+With [a borrow of the contents](steps/20-call-conversions.md),
+compare `first + &last` with `first.push_str(&last)`.
+Both borrow last. Only the first takes ownership of first.
+In [sort_titles](steps/20/borrowing_contents.rs), sorting the list of
+references needs both books until the call returns.
 
 [Compare two functions named `drop`](steps/19/which_calls.rs).
 The standard `drop` gets an explanation. A call to the lesson's own

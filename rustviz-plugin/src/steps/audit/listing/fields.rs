@@ -1,6 +1,7 @@
 //! A producer and its consumer can agree on a truncated source
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
+mod views;
 use super::*;
 use crate::steps::history::{Action, Constructor, Field};
 use rustc_hir::{
@@ -155,7 +156,8 @@ pub(super) fn inspect(
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row, _))) = returns.range(head.start..head.end).next() {
+            if let Some((_, &(path, row, call))) = returns.range(head.start..head.end).next() {
+                views::check(tcx, types, e, call)?;
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"

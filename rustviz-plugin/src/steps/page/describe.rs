@@ -1233,6 +1233,19 @@ impl Book<'_> {
         self.transfer(row, from, Port::Column(owner), false, word, dots);
     }
 
+    fn contents(&self, dest: Port, input: Id) -> Option<String> {
+        let Port::Function(call) = dest else {
+            return None;
+        };
+        let Call { views, args, .. } = &self.h.events[call].action else {
+            return None;
+        };
+        views
+            .keys()
+            .any(|&i| args.get(i) == Some(&Input::From(input)))
+            .then(|| self.body.calls[&call].0.clone())
+    }
+
     fn supply(&mut self, id: Id, from: Port, token: Site, ty: &Kind) {
         let row = self.h.events[id].row;
         let moved = ty.moves();
@@ -1325,6 +1338,11 @@ impl Book<'_> {
                 ) = (dest, &self.h.events[id].action)
                 {
                     Claim::SameValue(self.body.columns[q].label.clone(), name)
+                } else if let Some(call) = self.contents(dest, id) {
+                    Claim::ShareContents {
+                        call,
+                        pointer: name,
+                    }
                 } else {
                     Claim::Copy(name, to)
                 }

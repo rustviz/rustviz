@@ -40,6 +40,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err(err);
         }
+        let mut views = Views::new();
         let first = self.receiver(left, params[0].expect_ty())?;
         let second = if comparison {
             let arg = self.receiver(right, params[1].expect_ty())?;
@@ -48,7 +49,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             arg
         } else {
-            self.expr(right, Use::Argument)?
+            self.argument(right, 1, &mut views)?
         };
         let args = vec![first, second];
         let path = self.file.written(span)?;
@@ -58,6 +59,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             definition: tcx.def_path_str(id),
             parameters: self.parameters(id, params, e.span)?,
             args,
+            views,
             text: None,
         })
     }

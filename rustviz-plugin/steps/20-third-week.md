@@ -45,3 +45,12 @@ twenty now draw. The four remaining programs that do
 not use brackets all need a conversion. In two of them
 the receiver becomes a slice of elements. In the other
 two a borrowed String supplies a str.
+
+## After borrowing the contents
+
+[Conversions at a call](20-call-conversions.md) add add_surname,
+join_names, reverse_pages and sort_numbers. Fifteen of twenty
+draw. The five that use brackets remain outside this branch.
+In [borrowing_contents](20/borrowing_contents.rs) compare sort
+with pop. Both borrow the same vector. Only pop starts with a
+reservation on the vector itself.

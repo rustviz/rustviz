@@ -126,20 +126,6 @@ pub(super) fn origins<'tcx>(
             reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
-    for c in w.carriers.values() {
-        let actual = &reach[component(c.region)?.as_usize()];
-        let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
-        let expected = match &c.origin {
-            Some(Origin::Issue(k)) => Some(k),
-            Some(Origin::Parameter(_) | Origin::Literal) | None => None,
-        };
-        if supplier != expected
-            || actual.len() != c.trail.len()
-            || actual != &c.trail.iter().copied().collect::<BTreeSet<_>>()
-        {
-            return Err(bad(c.first, "unrelated loan"));
-        }
-    }
     for &r in &raw.universal_region {
         if !reach[component(r.as_usize())?.as_usize()].is_empty() {
             return Err(bad(0, "loan reaches a universal region"));
@@ -167,6 +153,33 @@ pub(super) fn origins<'tcx>(
         let issues = &reach[component(r)?.as_usize()];
         if !issues.is_empty() {
             result.entry(l).or_default().extend(issues);
+        }
+    }
+    for (&local, c) in &w.carriers {
+        let actual = &reach[component(c.region)?.as_usize()];
+        let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
+        let expected = match &c.origin {
+            Some(Origin::Issue(k)) => Some(k),
+            Some(Origin::Parameter(_) | Origin::Literal) | None => None,
+        };
+        let address: BTreeSet<_> = c.trail.iter().copied().collect();
+        // A view of a list of references has a second route from
+        // each element to its outer lifetime via the Deref call.
+        // Each extra dependency must already be required by this
+        // local's interior and by the actual input's interior.
+        let redundant = |issue: &usize| {
+            w.views.private.get(&local).is_some_and(|input| {
+                [input, &local]
+                    .iter()
+                    .all(|l| result.get(*l).is_some_and(|set| set.contains(issue)))
+            })
+        };
+        if supplier != expected
+            || address.len() != c.trail.len()
+            || !address.is_subset(actual)
+            || !actual.difference(&address).all(redundant)
+        {
+            return Err(bad(c.first, "unrelated loan"));
         }
     }
     for &(_, r) in &raw.drop_of_var_derefs_origin {

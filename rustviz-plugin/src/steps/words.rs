@@ -652,6 +652,10 @@ pub enum Claim {
     Move(String, To),
     Copy(String, To),
     SameValue(String, String),
+    ShareContents {
+        call: String,
+        pointer: String,
+    },
     OutOfBlock {
         source: String,
         name: String,
@@ -1140,6 +1144,7 @@ impl Claim {
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
             Copy(x, to) => format!("{x} is copied {}.", to.phrase()),
             SameValue(q, r) => format!("{q} and {r} point to the same value."),
+            ShareContents{call,pointer} => format!("{call} borrows the contents through {pointer} immutably."),
             OutOfBlock { source, name, loan } => match loan {
                 None => format!("{source} moves out of the block."),
                 Some(a) if a.through => format!("Rust borrows through {source} for {name}."),

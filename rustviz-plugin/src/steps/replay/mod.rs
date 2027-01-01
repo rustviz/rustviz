@@ -550,7 +550,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                 row: Some(site.last),
             });
         }
-        let outer = site(self.file, span)?;
+        // A generated reborrow can still have the expansion span.
+        // The private location and exact pointer are checked below.
         let mut share = false;
         if access.through {
             if self.outline.named(place.local).is_none() {
@@ -570,6 +571,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // A bare shared path may have a type-directed
                 // reborrow. Distinguish a written borrow / method
                 // receiver by the token contained in this Ref.
+                let outer = site(self.file, span)?;
                 if !self
                     .outline
                     .borrows
@@ -581,6 +583,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                 share = true;
             }
         }
+        let outer = site(self.file, span)?;
         let source = self.outline.borrows.pop_front().ok_or(Error::Operand)?;
         if self.outline.named(place.local) != Some(source.slot)
             || source.token.start < outer.start
@@ -874,6 +877,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     path: op.path,
                     definition: op.definition.clone(),
                     parameters: vec![],
+                    views: Default::default(),
                     format: Some(op.format.clone()),
                     args,
                     result: op.result.clone(),
@@ -1074,6 +1078,17 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let rustc_middle::ty::FnDef(id, params) = *c.const_.ty().kind() else {
                         return Err(Error::Operand);
                     };
+                    let views = &self.program.temporaries.views;
+                    if views.calls.contains_key(&loc) {
+                        let [arg] = &args[..] else {
+                            return Err(Error::Operand);
+                        };
+                        let value = self.operand(&arg.node, arg.span)?;
+                        self.store(*destination, value, t.source_info.span)?;
+                        bb = *target;
+                        continue;
+                    }
+                    let views = views.arguments.get(&loc).cloned().unwrap_or_default();
                     let definition = self.tcx.def_path_str(id);
                     let reference_call = self
                         .tcx
@@ -1119,6 +1134,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                                 vec![]
                             },
                             format: None,
+                            views,
                             args: inputs,
                             result,
                         },

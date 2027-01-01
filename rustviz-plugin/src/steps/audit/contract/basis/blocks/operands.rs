@@ -209,6 +209,7 @@ impl Scan<'_> {
                 path,
                 definition,
                 parameters,
+                views,
                 args,
                 text,
             } => {
@@ -220,15 +221,22 @@ impl Scan<'_> {
                     args.windows(2).all(|p| p[0].site.end <= p[1].site.start),
                     "ordinary call argument order"
                 );
+                use history::View;
+                ensure!(
+                    views.keys().all(|&i| i < args.len()) && (text.is_none() || views.is_empty()),
+                    "conversion without an operand"
+                );
                 for (index, arg) in args.iter().enumerate() {
-                    if let Form::Lend { value, access } = &arg.form {
+                    let view = views.get(&index);
+                    let input = if let Form::Lend { value, access } = &arg.form {
                         let Kind::Value(v) = &value.ty else {
                             bail!("pointer as temporary")
                         };
                         ensure!(
                             matches!((&arg.ty, access.kind),
-                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved) if t==v)
+                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved | BorrowKind::Mutable) if t==v)
                                 && (index == 0
+                                    || view.is_some()
                                     || (index == 1
                                         && args.len() == 2
                                         && args[0].site.end <= path.start
@@ -236,16 +244,42 @@ impl Scan<'_> {
                                         && access.kind == BorrowKind::Shared)),
                             "wrong temporary receiver"
                         );
-                        inputs.push(self.owner(value, *access, arg.site)?);
+                        self.owner(value, *access, arg.site)?
                     } else {
-                        inputs.push(self.expression(arg)?);
+                        self.expression(arg)?
+                    };
+                    if let Some(view) = view {
+                        let Input::From(id) = input else {
+                            bail!("constant view")
+                        };
+                        match view {
+                            View::MutableSlice => {
+                                ensure!(
+                                    matches!(self.basis.events[id].action, Borrow { access, .. } | Lend { access, .. }
+                                    if access.kind == BorrowKind::Mutable),
+                                    "missing mutable access before conversion"
+                                );
+                                self.adjust(
+                                    id,
+                                    Forwarding {
+                                        kind: BorrowKind::Reserved,
+                                        storage: None,
+                                    },
+                                    id + 1,
+                                )?;
+                            }
+                            View::Slice | View::Text => {
+                                ensure!(matches!(arg.ty, Kind::Shared(_)), "missing shared view");
+                            }
+                        }
                     }
+                    inputs.push(input);
                 }
                 let borrowed = args.iter().any(|x| x.ty.has_lifetimes());
                 let id = self.call(e, *path, definition, borrowed)?;
                 ensure!(
                     matches!(&self.basis.events[id].action,
-                    Action::Call { format: None, args, parameters: groups, .. } if *args == inputs && groups == parameters),
+                    Action::Call { format: None, args, parameters: groups, views: supplied, .. } if *args == inputs && groups == parameters && views == supplied),
                     "wrong ordinary call"
                 );
                 return Ok(Input::From(id));
@@ -299,13 +333,14 @@ impl Scan<'_> {
                 let Action::Call {
                     format: Some(shape),
                     args: inputs,
+                    views,
                     ..
                 } = &self.basis.events[id].action
                 else {
                     bail!("missing format tuple")
                 };
                 ensure!(
-                    shape == format && *inputs == fields,
+                    shape == format && *inputs == fields && views.is_empty(),
                     "wrong format argument"
                 );
                 return Ok(Input::From(id));

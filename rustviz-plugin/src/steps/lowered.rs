@@ -3,6 +3,7 @@
 mod aggregate;
 mod borrowing;
 pub(super) mod temporaries;
+pub(super) mod views;
 pub(super) use borrowing::access;
 pub(super) mod invocation;
 pub(super) mod types;
@@ -313,7 +314,19 @@ fn interface<'tcx>(
     let erased = tcx.instantiate_bound_regions_with_erased(bound);
     let mut lifetimes = BTreeSet::new();
     for (&t, &input) in sig.inputs().iter().zip(erased.inputs()) {
-        classify(tcx, file, input, at)?;
+        // A slice pointer has no public local. For every such
+        // argument the storage scan requires a whole Vec supplier.
+        match *input.kind() {
+            ty::Ref(_, t, _) if method && t.is_slice() => {
+                let ty::Slice(item) = *t.kind() else {
+                    return Err((Type, at));
+                };
+                classify(tcx, file, item, at)?;
+            }
+            _ => {
+                classify(tcx, file, input, at)?;
+            }
+        }
         for p in t.walk() {
             if let Some(r) = p.as_region() {
                 if method && matches!(r.kind(), ty::ReErased | ty::ReVar(_)) {
@@ -676,7 +689,8 @@ fn instructions<'tcx>(
             {
                 continue;
             }
-            let temporary = temps.borrows.contains_key(&loc);
+            let temporary =
+                temps.borrows.contains_key(&loc) || temps.views.reborrows.contains(&loc);
             if !temporary {
                 statement(tcx, file, b, s, cleanup)?;
             }
@@ -710,7 +724,8 @@ fn instructions<'tcx>(
             }
         }
         let last = b.terminator_loc(bb);
-        if temps.support.contains(&last)
+        if temps.views.calls.contains_key(&last)
+            || temps.support.contains(&last)
             || forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
@@ -867,6 +882,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             && !formats.results.contains(&l)
             && !vectors.scratch.contains(&l)
             && !temporaries.pointers.contains(&l)
+            && !temporaries.views.private.contains_key(&l)
         {
             return Err((Expansion, at));
         }
@@ -891,7 +907,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         // value. Only the complete checked arithmetic sequence may
         // use a projection of an overflow pair.
         if named || !d.ty.is_never() {
-            let kind = classify(tcx, file, d.ty, at)?;
+            let source = temporaries.views.private.get(&l).copied().unwrap_or(l);
+            let kind = classify(tcx, file, b.local_decls[source].ty, at)?;
             // A classification cannot excuse itself from these checks.
             // Ask for every public declaration, including scalar, tuple,
             // reference, return and scratch types.

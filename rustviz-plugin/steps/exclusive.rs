@@ -173,13 +173,17 @@ fn silent_inputs_cannot_cross_a_possible_mutation() {
             ("independent", "Inside"),
             ("inspect", "Inside"),
             ("shared", "Inside"),
-            ("append", "Outside"),
+            ("append", "Inside"),
         ]
     );
     assert_eq!(rows[1]["written"]["Err"]["reason"], "ChangedOperand");
     let h = &rows[5]["values"]["Ok"];
     assert_eq!(gap(h, 23)[0]["through"], json!({"read":true,"write":false}));
     assert_eq!(gap(h, 26)[0]["through"]["write"], true);
+    let events = rows[6]["values"]["Ok"]["events"].as_array().unwrap();
+    let view = events.iter().find(|e| e["views"].is_object()).unwrap();
+    assert_eq!(view["views"], json!({"1":"Text"}));
+    assert!(rows[6]["proof"]["Ok"].is_object());
 }
 
 #[test]

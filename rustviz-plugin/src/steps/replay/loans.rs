@@ -9,6 +9,7 @@ mod enclosed;
 mod format;
 mod invalidations;
 mod relations;
+mod views;
 
 use super::{Check, Error, Machine, Outline};
 use crate::steps::{
@@ -205,6 +206,7 @@ struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
+    views: &'a crate::steps::lowered::views::Program,
     packed: Vec<format::Held>,
     path: &'a [Location],
     points: &'a [usize],
@@ -252,6 +254,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         killed: BTreeMap::new(),
         outline: &m.outline,
         formats: &m.program.formats,
+        views: &m.program.temporaries.views,
         packed: vec![],
         path: &m.path,
         points: &m.points,
@@ -632,6 +635,14 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
         }
         for (i, &loc) in self.path.iter().enumerate() {
+            if let Some(&(source, dest)) = self.views.calls.get(&loc) {
+                let point = table.mid_index(loc).as_usize();
+                if uses.get(&source) != Some(&(i, i)) || !defs.contains(&(dest, point)) {
+                    return Err(bad(i, "view argument and result"));
+                }
+                self.conversion(tcx, i, point, input, &regions, source, dest)?;
+                continue;
+            }
             let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
                 continue;
             };

@@ -54,7 +54,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         access: Access,
         forward: Option<Forwarding>,
     ) -> Check<Expr> {
-        let site = self.file.written(e.span)?;
         let ty = kind(
             self.cx,
             self.file,
@@ -62,6 +61,18 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty_adjusted(e),
             e.span,
         )?;
+        self.lent_as(e, source, access, forward, ty)
+    }
+
+    pub(super) fn lent_as(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        source: Place,
+        access: Access,
+        forward: Option<Forwarding>,
+        ty: Kind,
+    ) -> Check<Expr> {
+        let site = self.file.written(e.span)?;
         self.charge(source.token);
         // Reborrowing through a shared pointer has a region edge but
         // no new issue. Its value still has the same supplier.
@@ -194,6 +205,36 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
+    pub(super) fn lend_temporary(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        ty: Kind,
+        mode: BorrowKind,
+    ) -> Check<Expr> {
+        let value = self.expr(e, Use::Receiver)?;
+        if !value.ty.marked_result()
+            || !matches!(
+                value.form,
+                Form::Build { .. } | Form::Call { .. } | Form::Format { .. }
+            )
+        {
+            return Err((Adjustment, e.span));
+        }
+        *self.transfers.entry(value.site.last).or_default() += 1;
+        Ok(Expr {
+            site: value.site,
+            ungrouped: value.ungrouped,
+            ty,
+            form: Form::Lend {
+                value: Box::new(value),
+                access: Access {
+                    kind: mode,
+                    through: false,
+                },
+            },
+        })
+    }
+
     pub(super) fn receiver(&mut self, e: &hir::Expr<'tcx>, self_ty: Ty<'tcx>) -> Check<Expr> {
         // Take a closed Self by value exactly as a first argument.
         // In particular no implicit dereference can supply a copy.
@@ -217,15 +258,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             _ => e.span.from_expansion(),
         };
         if constructed && !self.types.expr_ty(e).is_ref() {
-            let value = self.expr(e, Use::Receiver)?;
-            if !value.ty.marked_result()
-                || !matches!(
-                    value.form,
-                    Form::Build { .. } | Form::Call { .. } | Form::Format { .. }
-                )
-            {
-                return Err((Adjustment, e.span));
-            }
             let ty = kind(
                 self.cx,
                 self.file,
@@ -233,19 +265,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.types.expr_ty_adjusted(e),
                 e.span,
             )?;
-            *self.transfers.entry(value.site.last).or_default() += 1;
-            return Ok(Expr {
-                site: value.site,
-                ungrouped: value.ungrouped,
-                ty,
-                form: Form::Lend {
-                    value: Box::new(value),
-                    access: Access {
-                        kind: mode,
-                        through: false,
-                    },
-                },
-            });
+            return self.lend_temporary(e, ty, mode);
         }
         source(self.cx, e.hir_id, e.span)?;
         if base.is_str() && mode == BorrowKind::Shared && matches!(e.kind, E::Lit(_)) {
@@ -312,9 +332,14 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Call, e.span));
         }
 
-        let mut args = vec![self.receiver(receiver, self_ty)?];
+        let mut views = Views::new();
+        let first = match self.view(receiver, Some(self_ty), 0, &mut views)? {
+            Some(value) => value,
+            None => self.receiver(receiver, self_ty)?,
+        };
+        let mut args = vec![first];
         for a in rest {
-            args.push(self.expr(a, Use::Argument)?);
+            args.push(self.argument(a, args.len(), &mut views)?);
         }
         let path = self.file.written(segment.ident.span)?;
         self.charge(path);
@@ -323,6 +348,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             definition: self.cx.def_path_str(id),
             parameters: self.parameters(id, params, e.span)?,
             text: None,
+            views,
             args,
         })
     }
