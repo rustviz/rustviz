@@ -172,3 +172,32 @@ inputs](20/list_inputs.rs) cover the allocation identity, uses of
 the same name on either side of an assignment, ordinary calls
 inside formatting, alias paths, a replacement through a pointer
 and a temporary which drops.
+
+## Count the transfers that need room
+
+The old charge for each construction input in
+[14](14-construction.md) can refuse twenty numbers or a three
+by three table. It charges a variable twice for the one arrow
+from its place to a position. The page says that too much
+happens on one line. Rustc accepts the program and the drawing
+of the twenty numbers needs only a receipt.
+
+Use the same units for all constructions. A written literal
+has no transfer. A name or a borrow already pays for its arrow
+at its token. A call and a completed inner construction have
+already paid for the sign that delivers their result. The
+construction still costs one unit at completion. Keep the
+extra input charge for a calculation or a result from a block,
+assignment or update. Even a constant emerging from a block
+can require a mark. All ordinary charges of operations inside
+those expressions remain.
+
+On the source side count each delivery that needs the extra
+unit. At publication enumerate unmarked literals by their
+confirmed extent, distinguish the producers that paid for
+their transfers and charge all remaining positions. Compare
+the busiest line and the decision against the unchanged
+limit of sixteen. No position can disappear from the record
+or from the order, count, type and literal comparisons merely
+because it is free in this accounting. The independent
+instruction and output size bounds are unchanged.
