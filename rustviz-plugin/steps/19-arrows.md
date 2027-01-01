@@ -37,122 +37,145 @@ supplied to a [construction](14-construction.md) has the diamond
 as its destination. These dispositions are disjoint from the
 premise above. No admission, event, loan end or permission changes.
 
-## D · Meeting at a sign
+## D · Which argument is which?
 
-Place the transfers in order. A meeting needs consecutive **event**
-indices on the same drawing row. A statement break, block close or
-loan end at their cut forbids it. Keep construction payments and
-release marks separate, including a transfer that also closes a
-loan. These tests use the full history even for an
-[excerpt](15-excerpts.md). An arrow between calls keeps its whole
-component, including both call occurrences. Removing an unrelated
-component cannot create adjacency or free an occupied side.
+In one body read the arrows **into calls** from top to bottom.
+**On one height, arrivals from columns come first, in any order,
+then the other arrivals from left to right.** On one written row
+the pairs clear of columns also follow one another from left to
+right across heights. This keeps separate pairs in order even
+with a column argument between them. Follow each arrowhead.
+Returns to a variable, the caller or a previous lender are
+outside this comparison.
 
-The [placement](../src/steps/page/layout/calls.rs) starts with
-one transfer. A column input into a call, or a result sent from
-one call to another, leaves its receiving sign available. Extend
-the run at that sign only.
+**Order lemma.** Fix one occurrence q. Restrict the history to
+the supplies of operands of q with incoming arrows. This gives
+exactly those operand positions in increasing order. Indeed,
+start with the receiver if any. Reservation supplies the operand
+at issue, even if the call uses the loan only much later. Finish
+evaluating each argument before starting the next. By expression
+induction its supply lies within that evaluation. For a block use
+the supply of the tail. This can be before some of the block's
+drops and still precedes the next argument. For a nested call p
+apply the induction to its arguments and then take p's result.
+A scalar with no incoming arrow drops out of the restriction.
+No step orders a call by the start of its name. In
+`f(g(a(), b()), c())`, with all four arrows present, read a to g,
+b to g, g to f, c to f. For [formatting](12-formatting.md) use
+the argument tuple. A placeholder in the text need not have
+that position or even be the only use of an argument.
 
-1. If the next arrow carries this call's result to another,
-   the new sign takes over as the available end.
-2. If it brings a second call's result into the same call, the
-   two arguments occupy both sides of the receiving sign. Stop.
-3. If the run consists solely of arrows between calls, it may
-   meet the final call's result arrow to a column or the caller.
-   End the run here. Place the preceding signs to its right.
+Thus restriction gives the reading for each q, with the explicit
+exception for two column sources. In [different_widths](19/call_order.rs)
+the thick shaft precedes the thin one on line 10 and follows it on
+line 11. On line 16 s supplies the first input, next to its own
+column. On line 17 t supplies the second and must be lower than
+the pair for corner. In [fixed](19/arrivals.rs) y can stand to
+the right of x. Both arguments identify themselves by column.
 
-**Which argument is which?** In [different_widths](19/call_order.rs)
-the String moves and the pair is copied. On line 10 the thick
-shaft must be on the left and on line 11 it must be on the
-right. In each case the first supplier is to the left of the
-receiving sign and the second to the right. Extend this order
-back through the calls supplying the first argument, as on
-line 12. In other words, traverse this entire free run from the
-left. Only the last arrow points against the traversal.
+**Sharing.** Place each transfer between calls in free space to
+the right of the columns. Draw it rightwards. Only two such
+transfers may meet at a ƒ, and they must meet exactly when all
+of the following hold.
 
-A variable already identifies an operand by its column. As in
-every column input, the call is to the left of that column.
-On line 16 the first input leaves s and the second arrives from
-the opposite side. On line 17 the second leaves t. The earlier
-pair has its own sign for pin. On line 21 follow the path from
-s through keep. In these cases the column fixes the side. All
-runs other than the free two-input case above still extend left.
+1. They take a result from p to q, then from q to another call.
+   The first is q's only incoming arrow in the entire body.
+2. The event indices satisfy `p + 1 = q` and both arrows have
+   the same drawing row.
+3. No loan end, block close or statement break lies at that cut.
 
-Otherwise start afresh. Thus inside a run at most one transfer
-touches a column or the caller and it is at an end. No run has
-to fit between two fixed positions. All other meetings identify
-just the common function sign. They never collapse two transfers,
-their dates or their captions. In [forward](5/forward.rs) the
-assignment on line 7 and even the unmarked `num` on line 21
-prevent the earlier input from joining its result. At the two
-[scope exits](8/operands.rs) on lines 35 and 39 the inner and
-outer `pass` respectively need two signs.
+Count every arrow supplying q, including those from columns and
+diamonds. Use the full event indices and cuts in an
+[excerpt](15-excerpts.md). An arrow between calls keeps its
+whole component, including every input to either call. Thus
+restriction can neither remove a competing input nor create
+adjacency.
 
-**Room.** Extend an existing arm outwards by 44 units for each
-additional sign. Each step leaves 24 between two hit targets of
-radius 10. Take the largest required extension separately on each
-side of a column. A run without a column goes into fresh space at
-the right, allowing for the turn to the caller if any. The
-horizontal interiors are disjoint by monotonicity of the sign
-positions even when the last arrow points against the others. Their union
-including the common endpoints is a single interval. Apply the
-ordinary occupied-interval test to this interval as a unit. Only
-the ordinary transfer can bring dots. A fresh track therefore
-suffices by the [placement argument](delivery-proof.md). Each
-step consumes a moment. There are at most two sign occurrences
-per arrow before sharing. The same page and body limits apply.
+The single input condition alone would not suffice. On line 9
+of [arrivals](19/arrivals.rs) sharing the ƒ next to s would pull
+the second pair to the left of Ada's. An outgoing result to a
+variable could do the same from the far end. Keep all such signs
+separate. On line 47 keep is the middle sign of a chain of three.
+On line 51 the block closes between deliveries. On line 60 both
+deliveries precede the close. On line 56 the other input to full
+is on the preceding line and still counts.
 
-## E and F · Necessity as well as permission
+**Room.** The [writer](../src/steps/page/layout/calls.rs) counts
+incoming arrows and identifies continuations before placement.
+On each drawing row keep the right edge of all space used so far,
+initially the edge of the columns. Each new pair fits to its
+right. Leave 5 units at either end, 10 on either side of each ƒ
+and 24 for the shaft. A continuation takes only 44 more units.
+The common endpoint is the immediately preceding rightmost sign.
+No other moment can have intervened. Any other effect would need
+an intervening event or cut, and the two events in question are
+calls supplying results, with no construction, column change or
+joint return of their own. Thus the preceding track is open and
+the continuation has empty interior in common with all earlier
+intervals. Only the common endpoint needs a single sign.
 
-Every owed transfer has its own checked endpoints, event, row,
-mode, caption, links, hit shaft, visible shaft and head. Reading
-the two ends of a horizontal 24-unit shaft and extending each by
-10 recovers the two centres. At a centre require one sign for
-the indicated call. Two claims at one centre require the same
-call and consecutive event indices. Three cannot fit since two
-would use the same side and overlap. A spare sign must pay an
-independently owed unused result. All such results must be paid.
+For an input from a column start a new track if a free input
+already occupies the current one. Apply the ordinary
+[placement test](delivery-proof.md) for other conflicts. A fresh
+track always suffices. In particular the fixed arm beside a
+column never has to accommodate a chain. Each step consumes one
+moment and each arrow needs at most two signs. The existing page
+and body limits apply.
 
-The [reader](../src/steps/audit/tracks/calls.rs) has no runs or
-arm reservations. Require direct call suppliers in argument order
-to be increasing in both event number and source position. The
-arguments are disjoint source expressions evaluated from left to
-right. A nested call inside an argument is dealt with under its
-own consumer. Comparing names, widths or colours cannot establish
-this order.
+## E and F · Reading back the order
 
-Inspect the measured arrows in event order. A column input offers
-its target. A preceding arrow between calls offers its target
-unless it already brought a second input. Apply the cut and
-incidence tests to this predecessor. If it offers the matching
-call, require the meeting. Otherwise start afresh. Determine
-exhaustion by the identities of the receivers, independently of
-which side the arrows come from.
+Start from operands in the [contract](../src/steps/audit/contract.rs).
+Check increasing supplier indices before the call, including
+calculated arguments. For direct call suppliers also check increasing
+source positions. These are disjoint siblings. Comparing positions
+of nested calls from different levels would be invalid. Charge each
+transfer once, with both occurrence identities, event, row, mode,
+caption and source links. The instruction comparison establishes
+the operands. The order lemma connects their positions to this
+sequence. Neither spelling nor colour witnesses identity.
 
-At a continuation require equal direction. At a second input
-on a path without a column, compare the two supplier centres
-with the common receiver centre, requiring first supplier,
-receiver and second supplier strictly from left to right. With a column input require the ordinary leftward
-path and the second input from the other side. At a path end
-with no second input require an ordinary leftward transfer and
-any owed meeting with the result to a column or caller. With
-neither attachment the least coordinate must clear the columns.
-Separate free groups for the same call on one row also occur
-from left to right, since each uses fresh space at the edge.
-Reject any meeting left over. This proves both the availability
-invariant for the next arrow and the order above.
+Recover centres from the measured hit shaft, visible shaft and
+head. A transfer between calls must be horizontal, 24 units
+rightward. Extend it by 10 at each end. A centre claimed twice
+needs the same call and neighbouring event indices. Require
+exactly one sign there. Three arrows cannot meet since two would
+use the same side and overlap. An extra sign can pay only a
+separately owed unused result. Require every such payment.
 
-The dates on the arrows still occur in the global ordering test.
-For example, moving an entire detached pair with both signs,
-captions and hit areas intact can put a result above one of its
-arguments. [Deliberate changes](../src/steps/audit/tests/calls.rs)
-test this error and also the converse, separating two correctly
-dated arrows that owe a common endpoint.
+The [reader](../src/steps/audit/tracks/calls.rs) visits transfers
+in supplier order, independently of paint order. Tabulate the
+full list of incoming arrows per call. Require nondecreasing
+vertical coordinates down the page. On a common height require
+strictly increasing receiving coordinates for successive arrivals
+unless both come from columns. Every fixed arrival stands left of
+its own column. Every free pair must clear the last column to the
+right. Thus after the first free arrival a return to any column
+input would already fail at its first such step. Adjacent
+comparisons suffice for the claim about **every** pair.
+
+Also keep the right limit of the last measured free pair on each
+row. Include pairs involving a diamond, retaining their own
+direction and radii. A new pair must clear this limit strictly,
+even on another height. At a required continuation demand a
+measured meeting with the unique predecessor instead. The shaft
+must still go rightwards, so this updates the limit strictly in
+both cases. Reject any meeting left over. This proves the sharing
+rule in both directions and rules out exchanging whole groups
+even across different consumers. [Tests](../src/steps/audit/tests/calls.rs)
+move complete pairs with their hit areas intact, join and separate
+signs, and exchange operands in both histories.
+
+**Limits of reading without hovers.** The order does not partition
+disconnected pairs by receiving call, count arguments with no
+arrow, identify a repeated spelling or order two independent
+column inputs. Read the underlined occurrences for these questions.
+The x coordinate of a result beside a variable says nothing about
+when the arguments were delivered.
 
 ## At a later path split
 
 The rule is per path. Identify both occurrences and the numbered
-operand **on that path**. End a run at every split and join, even
+operand **on that path**. End a chain at every split and join, even
 at a common row or spelling. If only one endpoint lies on an arm,
 show the complete pair on the supplying path, with the receiving
 call's identity and the same path condition. Start the receiving

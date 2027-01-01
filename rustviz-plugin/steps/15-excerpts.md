@@ -132,8 +132,8 @@ its whole shared sign, its reasons and its links. The same is true
 of each newly required occurrence. Induction on the length of a walk
 forces every vertex reachable from K. A component disjoint from Q has
 no author request. Thus no further deletion is authorized. In
-[joint](15/groups.rs) the arrow from t to relay meets the arrow
-from relay to take at a single sign. The second arrow says
+[joint](15/groups.rs) the arrow from t to relay and the arrow
+from relay to take have separate signs for the same call. The second arrow says
 “relay moves a String into take.” A test for t's name on x alone
 would miss that sentence. A test of only immediate neighbors would
 miss the last move in `chain`.

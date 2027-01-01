@@ -4,7 +4,8 @@ use super::*;
 
 // Translate the two coordinates of both polylines, the head and
 // the two signs of a horizontal transfer, including the hit areas.
-fn shift(xml: &mut String, arrow: Element<'_>, signs: [Element<'_>; 2], dx: Px, dy: Px) {
+type Edits = Vec<(std::ops::Range<usize>, String)>;
+fn shift(arrow: Element<'_>, signs: [Element<'_>; 2], dx: Px, dy: Px) -> Edits {
     let mut edits = vec![];
     for mark in [arrow, signs[0], signs[1]] {
         for attr in mark.children().flat_map(|e| e.attributes()) {
@@ -36,6 +37,9 @@ fn shift(xml: &mut String, arrow: Element<'_>, signs: [Element<'_>; 2], dx: Px, 
         }
     }
     assert_eq!(edits.len(), 11);
+    edits
+}
+fn apply(xml: &mut String, mut edits: Edits) {
     edits.sort_by_key(|e| e.0.start);
     for (range, new) in edits.into_iter().rev() {
         xml.replace_range(range, &new);
@@ -87,12 +91,14 @@ fn the_pair_dates_the_result_even_with_a_free_place_on_an_earlier_track() {
                 })
                 .unwrap()
         };
-        shift(
+        apply(
             &mut page.timeline_panel,
-            arrow,
-            [sign("data-rv-var"), sign("data-rv-to")],
-            0,
-            input - write,
+            shift(
+                arrow,
+                [sign("data-rv-var"), sign("data-rv-to")],
+                0,
+                input - write,
+            ),
         );
         let err = publish(tcx, &file, &records, page).unwrap_err();
         assert!(
@@ -155,7 +161,7 @@ fn both_calls_and_the_transfer_remain_obligatory() {
 
 #[test]
 fn individually_correct_arrows_do_not_authorize_a_detached_pair() {
-    with_compiler("19/between_calls", |tcx, mut file| {
+    with_compiler("19/arrivals", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let mut p = page::render(&file, &records);
@@ -164,25 +170,24 @@ fn individually_correct_arrows_do_not_authorize_a_detached_pair() {
         let find = |kind, name| {
             doc.descendants()
                 .find(|n| {
-                    n.attribute("data-rv-line") == Some("12")
+                    n.attribute("data-rv-line") == Some("47")
                         && n.attribute("data-rv-kind") == Some(kind)
                         && n.attribute("data-rv-label") == Some(name)
                 })
                 .unwrap()
         };
-        let arrow = find("arrow", "String::from");
-        let from = find("fn", "String::from");
-        let to = find("fn", "push");
-        // Shift the pair intact into the ample free space on the
-        // right. Restore a sign for the reservation in its old place
-        // with a fresh serial. Both arrows now work in isolation.
-        shift(&mut p.timeline_panel, arrow, [from, to], 216, 0);
-        let mut copy = original[to.range()].to_owned();
+        let arrow = find("arrow", "keep");
+        let from = find("fn", "keep");
+        let to = find("fn", "take");
+        // Move the second pair away and leave a fresh sign for
+        // the first transfer. Each would be fine on its own.
+        apply(&mut p.timeline_panel, shift(arrow, [from, to], 52, 0));
+        let mut copy = original[from.range()].to_owned();
         let insert = {
             let moved = Document::parse(&p.timeline_panel).unwrap();
             let group = moved
                 .descendants()
-                .find(|n| n.attribute("data-rv-owner") == to.attribute("data-rv-body"))
+                .find(|n| n.attribute("data-rv-owner") == from.attribute("data-rv-body"))
                 .unwrap();
             let next = group
                 .children()
@@ -190,8 +195,8 @@ fn individually_correct_arrows_do_not_authorize_a_detached_pair() {
                 .count();
             first(
                 &mut copy,
-                to.attribute("data-rv-id").unwrap(),
-                &format!("b{}m{next}", to.attribute("data-rv-body").unwrap()),
+                from.attribute("data-rv-id").unwrap(),
+                &format!("b{}m{next}", from.attribute("data-rv-body").unwrap()),
             );
             group.last_element_child().unwrap().range().end
         };
@@ -204,56 +209,179 @@ fn individually_correct_arrows_do_not_authorize_a_detached_pair() {
     });
 }
 
-// Exchange the two suppliers of a label. Keep the identities, hit
-// areas, widths, heads, captions, links and shared receiver intact.
+struct Pair<'a> {
+    left: Px,
+    y: Px,
+    arrow: Element<'a>,
+    ends: [Element<'a>; 2],
+}
+
+impl Pair<'_> {
+    fn translate(&self, dx: Px, dy: Px) -> Edits {
+        shift(self.arrow, self.ends, dx, dy)
+    }
+}
+
+fn pairs<'a>(doc: &'a Document<'_>, row: &str) -> Vec<Pair<'a>> {
+    let marks = |kind| {
+        doc.descendants().filter(move |n| {
+            n.attribute("data-rv-line") == Some(row) && n.attribute("data-rv-kind") == Some(kind)
+        })
+    };
+    marks("arrow")
+        .filter(|n| {
+            ["data-rv-var", "data-rv-to"]
+                .into_iter()
+                .all(|key| n.attribute(key).unwrap().starts_with('f'))
+        })
+        .map(|arrow| {
+            let p = arrow
+                .first_element_child()
+                .unwrap()
+                .attribute("points")
+                .unwrap()
+                .split([' ', ','])
+                .map(|q| q.parse::<Px>().unwrap())
+                .collect::<Vec<_>>();
+            let [a, y, b, _] = p[..] else { panic!() };
+            let sign = |x: Px| {
+                marks("fn")
+                    .find(|n| {
+                        let t = n.last_element_child().unwrap();
+                        t.attribute("x").unwrap().parse::<Px>().unwrap() == x
+                            && t.attribute("y").unwrap().parse::<Px>().unwrap() == y + 6
+                    })
+                    .unwrap()
+            };
+            Pair {
+                left: a - 10,
+                y,
+                arrow,
+                ends: [sign(a - 10), sign(b + 10)],
+            }
+        })
+        .collect()
+}
+
+// Exchange two pairs, leaving their identities, sizes and hit
+// areas intact. Even the taller example keeps all vertical dates.
 #[test]
 fn the_visible_order_is_owed_even_if_every_arrow_is_true() {
-    with_compiler("19/call_order", |tcx, mut file| {
+    for (lesson, rows) in [
+        ("19/call_order", &["10", "11"][..]),
+        ("19/arrivals", &["17", "21", "42"][..]),
+    ] {
+        with_compiler(lesson, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let draft = || page::render(&file, &records);
+            publish(tcx, &file, &records, draft()).unwrap();
+            let original = draft().timeline_panel;
+            let doc = Document::parse(&original).unwrap();
+            let reject = |edits| {
+                let mut page = draft();
+                apply(&mut page.timeline_panel, edits);
+                let err = publish(tcx, &file, &records, page).unwrap_err();
+                let why = format!("{err:#}");
+                assert!(
+                    why.contains("reversed call inputs")
+                        || why.contains("reversed or overlapping free pairs"),
+                    "{why}"
+                );
+            };
+            for &row in rows {
+                let all = pairs(&doc, row);
+                let (a, b) = (&all[0], all.last().unwrap());
+                let dx = b.left - a.left;
+                assert!(dx > 0);
+                let mut edits = a.translate(dx, 0);
+                edits.extend(b.translate(-dx, 0));
+                reject(edits);
+                if row == "17" {
+                    // The first free pair now stands to the right
+                    // of a later column input on the same track.
+                    // Even the order of the free pairs is intact.
+                    assert!(a.y < b.y);
+                    reject(a.translate(0, b.y - a.y));
+                }
+            }
+        })
+    }
+}
+
+#[test]
+fn another_input_or_a_close_prevents_a_continuation() {
+    with_compiler("19/arrivals", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let draft = || page::render(&file, &records);
-        publish(tcx, &file, &records, draft()).unwrap();
         let original = draft().timeline_panel;
         let doc = Document::parse(&original).unwrap();
-        for row in ["10", "11"] {
-            let mut edits = Vec::new();
-            for kind in ["arrow", "fn"] {
-                let ends: Vec<_> = doc
-                    .descendants()
-                    .filter(|n| {
-                        n.attribute("data-rv-line") == Some(row)
-                            && n.attribute("data-rv-kind") == Some(kind)
-                            && matches!(
-                                n.attribute("data-rv-label"),
-                                Some("String::from" | "corner")
-                            )
-                    })
-                    .collect();
-                let [a, b] = ends[..] else { panic!() };
-                for (p, q) in a.children().zip(b.children()) {
-                    for key in ["x", "points", "transform"] {
-                        if let (Some(l), Some(r)) = (p.attribute_node(key), q.attribute_node(key)) {
-                            // The polygon's local points are identical.
-                            // Only its transform moves the head.
-                            if l.value() != r.value() {
-                                edits.push((l.range_value(), r.value()));
-                                edits.push((r.range_value(), l.value()));
-                            }
-                        }
-                    }
-                }
+        // Extra argument on the same row, intervening close,
+        // extra argument on the preceding row.
+        for row in ["21", "51", "56"] {
+            let all = pairs(&doc, row);
+            let [.., a, b] = all.as_slice() else { panic!() };
+            let common = a.ends[1];
+            assert_eq!(
+                common.attribute("data-rv-var"),
+                b.ends[0].attribute("data-rv-var")
+            );
+            assert_eq!(a.y, b.y);
+            let mut edits = b.translate(a.left + 44 - b.left, 0);
+            // Keep the second copy at the joint. Delete the first
+            // copy and close the gap in the serial numbers.
+            edits.push((common.range(), String::new()));
+            for n in common.next_siblings().skip(1) {
+                let id = n.attribute_node("data-rv-id").unwrap();
+                let (body, k) = id.value().split_once('m').unwrap();
+                edits.push((
+                    id.range_value(),
+                    format!("{body}m{}", k.parse::<usize>().unwrap() - 1),
+                ));
             }
-            assert_eq!(edits.len(), 10);
             let mut page = draft();
-            edits.sort_by_key(|e| e.0.start);
-            for (range, value) in edits.into_iter().rev() {
-                page.timeline_panel.replace_range(range, value);
-            }
+            apply(&mut page.timeline_panel, edits);
             let err = publish(tcx, &file, &records, page).unwrap_err();
             assert!(
-                format!("{err:#}").contains("reversed call arguments"),
-                "{err:#}"
+                format!("{err:#}").contains("reversed or overlapping free pairs"),
+                "{row}: {err:#}"
             );
         }
-    });
+    })
+}
+
+#[test]
+fn two_named_columns_still_owe_their_actual_argument_positions() {
+    with_compiler("19/arrivals", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "fixed").unwrap();
+        let source = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let replay = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        for h in [source, replay] {
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Call { args, .. } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            args.swap(0, 1);
+        }
+        let page = page::render(&file, &records);
+        let err = publish(tcx, &file, &records, page).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("call operands outside event order"),
+            "{err:#}"
+        );
+    })
 }

@@ -1,108 +1,72 @@
-//! Require the meeting points, reading the actual arrowheads.
-//! Determine availability from the checked arguments before looking
-//! at direction. Two inputs exhaust a sign, whichever way they point.
+//! A transfer keeps its place even if both ends name calls with
+//! identical spelling. Read the geometry back in delivery order.
 use super::*;
 
 impl Geometry {
     pub(super) fn calls(&mut self, c: &Contract) -> Result<()> {
         use Subject::*;
-        let mut attached = false;
-        let mut closed = false;
-        let mut left = Px::MAX;
-        let mut prior_input = BTreeMap::new();
-        for (&id, &(x, u)) in &self.passing {
-            let tr = &c.transfers[&id];
-            let (Call(source), Call(target)) = (tr.from, tr.to) else {
-                bail!("missing call endpoints")
-            };
-            // The argument ledger establishes the two identities.
-            // A height, a source range or a spelling cannot do it.
-            ensure!(
-                source == id && id < target && tr.word.fact == Fact::Event(id),
-                "wrong call argument"
-            );
-            let neighbor = |n: Id| {
-                let t = c.transfers.get(&n)?;
-                let cut = id.max(n);
-                (t.row == tr.row
-                    && t.word.fact == Fact::Event(n)
-                    && !self.barriers.contains(&cut)
-                    && !self.joined.contains_key(&(cut - 1))
-                    && !matches!(
-                        t.word.claim,
-                        Claim::Contribute { .. } | Claim::Finish { .. } | Claim::Fresh(..)
-                    ))
-                .then_some(t)
-            };
-            // A column input, or the still free end of the previous
-            // transfer. Test which call it names, in either role.
-            let prior = id.checked_sub(1).and_then(neighbor).filter(|t| {
-                (t.to == tr.from || t.to == tr.to)
-                    && (matches!(t.from, Slot(_))
-                        || (!closed && self.passing.contains_key(&(id - 1))))
-            });
-            closed = prior.is_some_and(|t| t.to == tr.to);
-            if let Some(t) = prior {
-                let Call(common) = t.to else { unreachable!() };
+        let mut inputs = BTreeMap::<Id, Vec<Id>>::new();
+        let mut previous = None;
+        for (&id, t) in &c.transfers {
+            if let Call(q) = t.to {
+                let (_, x) = self.endpoints[&id];
+                let y = self.order[&(id, usize::MAX, 0)];
+                let fixed = matches!(t.from, Slot(_));
+                // Columns are all to the left of free pairs. It
+                // suffices to compare neighbouring arrivals. A run
+                // of columns may permute only within that space.
                 ensure!(
-                    self.meetings.remove(&id) == Some(common),
+                    id < q
+                        && previous.is_none_or(|(v, u, column)| {
+                            v < y || (v == y && (column && fixed || u < x))
+                        }),
+                    "reversed call inputs"
+                );
+                previous = Some((y, x, fixed));
+                inputs.entry(q).or_default().push(id);
+            }
+        }
+
+        // Only the result of a call with a single incoming arrow
+        // can depart from the very sign where that input arrived.
+        // Decide this from all the obligations, across all rows.
+        let mut edge = BTreeMap::new();
+        for (&id, t) in &c.transfers {
+            let (Call(_) | Build(..), Call(_) | Build(..)) = (t.from, t.to) else {
+                continue;
+            };
+            let (a, b) = self.endpoints[&id];
+            let (left, right) = if a < b {
+                (a - cut(t.from), b + cut(t.to))
+            } else {
+                (b - cut(t.to), a + cut(t.from))
+            };
+            let shares = match (t.from, t.to, inputs.get(&id).map(Vec::as_slice)) {
+                (Call(_), Call(_), Some(&[p])) => {
+                    let prior = &c.transfers[&p];
+                    matches!(prior.from, Call(_))
+                        && prior.row == t.row
+                        && p + 1 == id
+                        && !self.barriers.contains(&id)
+                }
+                _ => false,
+            };
+            if shares {
+                ensure!(
+                    self.meetings.remove(&id) == Some(id),
                     "separated consecutive calls"
                 );
-                if matches!(t.from, Slot(_)) {
-                    attached = true;
-                } else {
-                    let (a, b) = self.passing[&(id - 1)];
-                    if closed && !attached {
-                        // A common receiver with no column to name
-                        // either operand. Source order was established
-                        // at the call, independently of the drawing.
-                        ensure!(a < b && b == u && u < x, "reversed call arguments");
-                    } else if !closed {
-                        ensure!(b == x && (a < b) == (x < u), "folded call path");
-                    }
-                }
             } else {
-                attached = false;
-                left = Px::MAX;
+                let bound = edge
+                    .get(&t.row)
+                    .copied()
+                    .or_else(|| self.columns.last_key_value().map(|(_, x)| x + 52));
+                ensure!(
+                    bound.is_none_or(|x| x < left),
+                    "reversed or overlapping free pairs"
+                );
             }
-            if attached {
-                ensure!((x < u) == closed, "wrong side of column input");
-                continue;
-            }
-            left = left.min(x).min(u);
-
-            // Ordinary nested calls run towards the left. Only the
-            // final pair of suppliers above can reverse the path.
-            if !closed {
-                if let Some(t) = neighbor(id + 1) {
-                    if self.passing.contains_key(&(id + 1)) && (t.from == tr.to || t.to == tr.to) {
-                        continue;
-                    }
-                    if t.from == tr.to && matches!(t.to, Slot(_) | Caller) {
-                        ensure!(x > u, "wrong side of call result");
-                        ensure!(
-                            self.meetings.remove(&(id + 1)) == Some(target),
-                            "detached call result"
-                        );
-                        continue;
-                    }
-                }
-                ensure!(x > u, "wrong side of call sign");
-            }
-            // Separate, unanchored groups for the same receiver
-            // are also read from left to right on one row.
-            ensure!(
-                prior_input
-                    .insert((target, tr.row), x)
-                    .is_none_or(|prev| prev < left),
-                "reversed separate arguments"
-            );
-            ensure!(
-                self.columns
-                    .last_key_value()
-                    .is_none_or(|(_, &last)| last + 52 < left - 10),
-                "call pair among columns"
-            );
+            edge.insert(t.row, right);
         }
         ensure!(self.meetings.is_empty(), "unexpected shared sign");
         Ok(())

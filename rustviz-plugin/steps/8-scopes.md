@@ -106,7 +106,8 @@ The [drawing](../src/steps/page/describe.rs) dates each closing group
 immediately after the corresponding drops, before the next event.
 Even with no drop it separates two function signs. On equal cuts the
 [page reader](../src/steps/audit/tracks.rs) orders closes by brace
-position. The two one-line calls in `operands` exercise both boundaries.
+position. Lines 51 and 60 of [arrivals](19/arrivals.rs) put the
+close between the two transfers and after both, respectively.
 
 A full hidden slot has round dots. Missing and moved ones retain short
 dashes. At insertion intervals their hovers link both declarations. The [caption reader](../src/steps/audit/captions.rs)

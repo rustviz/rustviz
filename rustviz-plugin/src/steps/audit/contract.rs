@@ -990,7 +990,16 @@ impl Contract {
                         (spelling(fragment(file, *path).context("call path")?), *path),
                     );
                     let mut previous = None;
+                    let mut previous_path = None;
                     for arg in args {
+                        let (Input::From(k) | Input::Computed(k)) = arg else {
+                            continue;
+                        };
+                        ensure!(
+                            *k < i && previous.is_none_or(|p| p < *k),
+                            "call operands outside event order"
+                        );
+                        previous = Some(*k);
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
                             if let Call { path, .. } = h.events[*k].action {
@@ -998,12 +1007,12 @@ impl Contract {
                                 // nested calls *within* one argument can be
                                 // written in the reverse of execution order.
                                 ensure!(
-                                    previous.is_none_or(|(p, byte)| p < *k && byte < path.start),
+                                    previous_path.is_none_or(|byte| byte < path.start),
                                     "call operands outside source order"
                                 );
-                                previous = Some((*k, path.start));
+                                previous_path = Some(path.start);
                             }
-                        } else if let Input::Computed(k) = arg {
+                        } else {
                             Self::calculated(h, *k, i, &mut seen)?;
                         }
                     }

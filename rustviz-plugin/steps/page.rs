@@ -76,7 +76,7 @@ fn an_unkept_result_has_a_column_and_an_onward_move_has_an_arrow() {
     let page = draw("4/book");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     assert_eq!(marks(&timeline, "temporary").count(), 1);
-    calls::through(
+    calls::from_column(
         &timeline,
         "19",
         "s moves into keep.",
@@ -204,14 +204,22 @@ fn nested_results_stand_by_the_call_they_feed() {
     let page = draw("2/results");
     let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
     for row in ["8", "12", "16"] {
-        let sign = |name| {
-            let mark = marks(&timeline, "fn").find(|&n| at(n, row, name)).unwrap();
-            let text = mark.last_element_child().unwrap();
-            let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
-            (coord("x"), coord("y"))
+        let signs = |name| {
+            marks(&timeline, "fn")
+                .filter(move |&n| at(n, row, name))
+                .map(|mark| {
+                    let text = mark.last_element_child().unwrap();
+                    let coord = |key: &str| text.attribute(key).unwrap().parse::<usize>().unwrap();
+                    (coord("x"), coord("y"))
+                })
+                .collect::<Vec<_>>()
         };
-        let (x, y) = sign("id");
-        assert_eq!(sign("String::from"), (x + 44, y));
+        let from = signs("String::from");
+        assert_eq!(from.len(), 1);
+        let (x, y) = from[0];
+        let ends = signs("id");
+        assert_eq!(ends.len(), 2);
+        assert!(ends.contains(&(x + 44, y)));
     }
 }
 
@@ -830,26 +838,23 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
 }
 
 #[test]
-fn a_close_without_a_drop_still_separates_two_signs() {
+fn the_column_and_caller_each_have_their_own_sign() {
     let p = draw("8/operands");
     let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
-    // The earlier close separates an input from its result on
-    // L35. On L39 it separates the two results instead.
-    for (line, repeated) in [("35", 9), ("39", 4)] {
-        let signs = marks(&doc, "fn")
+    // L35 has a column, one pair and the return. On L39
+    // the two pairs continue through the inner call before
+    // the block closes. The outer sign still occurs twice.
+    for (line, expected) in [("35", &[4, 4, 9, 9][..]), ("39", &[4, 4, 22][..])] {
+        let mut starts = marks(&doc, "fn")
             .filter(|&n| at(n, line, "pass"))
+            .map(|n| {
+                let info = details(n);
+                assert_eq!(info["items"].as_array().unwrap().len(), 1);
+                info["pieces"][0][0][1].as_u64().unwrap()
+            })
             .collect::<Vec<_>>();
-        assert_eq!(signs.len(), 3);
-        assert_eq!(
-            signs
-                .iter()
-                .filter(|&&s| details(s)["pieces"][0][0][1] == repeated)
-                .count(),
-            2
-        );
-        assert!(signs
-            .iter()
-            .all(|&n| details(n)["items"].as_array().unwrap().len() == 1));
+        starts.sort_unstable();
+        assert_eq!(starts, expected);
     }
 }
 
@@ -2218,7 +2223,7 @@ fn skip_is_closed_under_every_mark_link_and_name() {
     assert!(group("preserved")
         .children()
         .any(|n| n.attribute("data-rv-kind") == Some("temporary")));
-    calls::through(
+    calls::from_column(
         &timeline,
         "15",
         "t moves into relay.",

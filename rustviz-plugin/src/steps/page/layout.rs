@@ -161,6 +161,7 @@ struct Plan {
 #[derive(Default)]
 struct Track {
     closed: bool,
+    free_input: bool,
     spans: BTreeMap<usize, usize>,
     dots: BTreeMap<usize, Dot>,
     arrows: Vec<Route>,
@@ -172,12 +173,25 @@ struct Track {
 // left arm at two distinct inclinations. Free signs go at the edge
 // of this body, even on a page with a much wider neighbor.
 impl Route {
-    fn new(a: Arrow, x: &[usize], edge: &mut usize) -> Self {
+    fn new(a: Arrow, x: &[usize], edge: &mut usize, continuation: bool) -> Self {
         use Port::*;
         let (start, end) = match (a.from, a.to) {
             (Column(s), Column(t)) => (x[s], x[t]),
             (Function(_) | Build(..) | Caller, Column(t)) => (x[t] + arm(a.from, &a), x[t]),
             (Column(s), Function(_) | Build(..) | Caller) => (x[s], x[s] - arm(a.to, &a)),
+            (Function(_), Function(_)) => {
+                // All such pairs are free. On a continuation the
+                // preceding endpoint is still the rightmost sign.
+                let room = CALL_RADIUS + 5;
+                let start = if continuation {
+                    *edge - room
+                } else {
+                    *edge + room
+                };
+                let end = start + 2 * CALL_RADIUS + 24;
+                *edge = end + room;
+                (start, end)
+            }
             (Build(..), Caller) => {
                 let end = *edge + 10;
                 let start = end + arm(a.from, &a);
@@ -202,6 +216,11 @@ impl Route {
             start,
             end,
         }
+    }
+
+    // A delivery to a call is tied to a column or free at the right.
+    fn input(&self) -> Option<Port> {
+        matches!(self.arrow.to, Port::Function(_)).then_some(self.arrow.from)
     }
 
     fn extent(&self) -> (usize, usize) {
@@ -257,12 +276,12 @@ impl Track {
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
-    fn busy(&self, ink: &calls::Ink, x: &[usize]) -> bool {
+    fn busy(&self, dots: &[Dot], route: Option<&Route>, x: &[usize]) -> bool {
         // A release can follow the inspection of a completed let.
         // Even an unrelated drop inside the initializer must stand
         // above it. Do not coalesce the next effect into it either.
         // A direct call borrow ends with just a dot on the owner.
-        if Self::separate(&ink.dots) || self.closed {
+        if Self::separate(dots) || self.closed {
             return true;
         }
         let crosses = |lo, hi| {
@@ -271,7 +290,14 @@ impl Track {
                 .next_back()
                 .is_some_and(|(_, &b)| b > lo)
         };
-        if let Some((lo, hi)) = ink.extent {
+        if let Some(r) = route {
+            // A column input following a free one would put the
+            // later arrival on its left. Two columns carry their
+            // own names and need no such separation.
+            if self.free_input && matches!(r.input(), Some(Port::Column(_))) {
+                return true;
+            }
+            let (lo, hi) = r.extent();
             if crosses(lo, hi)
                 || self
                     .dots
@@ -282,7 +308,7 @@ impl Track {
                 return true;
             }
         }
-        ink.dots.iter().any(|d| {
+        dots.iter().any(|d| {
             let at = x[d.slot];
             // A receipt can lead a chain but cannot join one in
             // progress. This includes literal writes without arrows.
@@ -294,13 +320,20 @@ impl Track {
         })
     }
 
-    fn add(&mut self, ink: calls::Ink, x: &[usize]) {
+    fn add(
+        &mut self,
+        dots: Vec<Dot>,
+        route: Option<Route>,
+        signs: Vec<Sign>,
+        x: &[usize],
+        edge: &mut usize,
+    ) {
         // Sibling arguments may share a track. A result or
         // replacement must stand below the last of them.
         self.closed = self.closed
-            || Self::separate(&ink.dots)
-            || ink.routes.iter().any(|r| !r.arrow.returns.is_empty());
-        for mut d in ink.dots {
+            || Self::separate(&dots)
+            || route.as_ref().is_some_and(|r| !r.arrow.returns.is_empty());
+        for mut d in dots {
             let at = x[d.slot];
             if let Some(previous) = self.dots.get_mut(&at) {
                 previous.words.append(&mut d.words);
@@ -310,11 +343,24 @@ impl Track {
                 self.dots.insert(at, d);
             }
         }
-        self.signs.extend(ink.signs);
-        if let Some((lo, hi)) = ink.extent {
-            self.spans.insert(lo, hi);
+        for sign in signs {
+            let at = match &route {
+                Some(r) if sign.port == r.arrow.to => r.end,
+                Some(r) => r.start,
+                None => {
+                    let room = radius(sign.port) + 5;
+                    *edge += 2 * room;
+                    *edge - room
+                }
+            };
+            self.signs.push((at, sign));
         }
-        self.arrows.extend(ink.routes);
+        if let Some(r) = route {
+            self.free_input |= matches!(r.input(), Some(Port::Function(_) | Port::Build(..)));
+            let (lo, hi) = r.extent();
+            self.spans.insert(lo, hi);
+            self.arrows.push(r);
+        }
     }
 }
 
@@ -322,39 +368,55 @@ impl Plan {
     fn build(mut body: Body, history: &History, rows: &mut [Row], left: usize) -> (Self, usize) {
         let mut right = left;
         let mut x = vec![];
-        let runs = calls::runs(std::mem::take(&mut body.moments), history);
-        let mut extra = vec![(0, 0); body.columns.len()];
         let mut arms = vec![52; body.columns.len()];
-        for r in &runs {
-            r.reserve(&mut arms, &mut extra);
+        for a in body.moments.iter().filter_map(|m| m.arrow.as_ref()) {
+            use Port::*;
+            if let (Column(s), p @ (Build(..) | Function(_)))
+            | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
+            {
+                arms[s] = arms[s].max(arm(p, a) + radius(p) + 4);
+            }
         }
-        for (slot, ((col, pad), space)) in body.columns.iter().zip(extra).zip(arms).enumerate() {
+        for (slot, (col, space)) in body.columns.iter().zip(arms).enumerate() {
             if body.omitted.contains(&slot) {
                 x.push(0);
                 continue;
             }
             // Allow a 16px cell for bold fallback fonts at 14px.
             let half = (8 * col.label.width() + 4).max(space);
-            x.push(right + pad.0 + half);
-            right += 2 * half + pad.0 + pad.1;
+            x.push(right + half);
+            right += 2 * half;
         }
         let end = right;
         rows[body.top].header |= right > left;
         let mut bands: BTreeMap<usize, Vec<Track>> = BTreeMap::new();
         let mut extras = BTreeMap::new();
-        for run in runs {
-            let row = run.first().row;
-            let single = run.first().construction();
-            let edge = extras.entry(row).or_insert(end);
-            let ink = run.place(&x, edge);
-            let tracks = bands.entry(row).or_default();
-            if tracks.last().is_none_or(|t| single || t.busy(&ink, &x)) {
+        let continuations = calls::continuations(&body.moments, history);
+        for (i, mut m) in std::mem::take(&mut body.moments).into_iter().enumerate() {
+            let single = m.construction();
+            let edge = extras.entry(m.row).or_insert(end);
+            let continuation = continuations.contains(&i);
+            let route = m.arrow.map(|a| {
+                if continuation {
+                    m.signs.retain(|s| s.port != a.from);
+                }
+                Route::new(a, &x, edge, continuation)
+            });
+            let tracks = bands.entry(m.row).or_default();
+            if tracks
+                .last()
+                .is_none_or(|t| single || t.busy(&m.dots, route.as_ref(), &x))
+            {
+                debug_assert!(!continuation);
                 tracks.push(Track {
                     closed: single,
                     ..Track::default()
                 });
             }
-            tracks.last_mut().unwrap().add(ink, &x);
+            tracks
+                .last_mut()
+                .unwrap()
+                .add(m.dots, route, m.signs, &x, edge);
             right = right.max(*edge);
         }
         for (&row, tracks) in &bands {

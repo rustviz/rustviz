@@ -61,8 +61,9 @@ pub(super) struct Geometry {
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
     signs: BTreeMap<Px, BTreeMap<Px, Px>>,
     pending: BTreeMap<Point, (Subject, Id)>,
-    /// Endpoints of each delivered call result, in source and target order.
-    passing: BTreeMap<Id, (Px, Px)>,
+    // Measured centres in source and target order. Event order
+    // can differ from the document order of the arrow elements.
+    endpoints: BTreeMap<Id, (Px, Px)>,
     /// Later of two successive transfers meeting at one sign -> call.
     meetings: BTreeMap<Id, Id>,
 }
@@ -141,7 +142,7 @@ impl Geometry {
             spans: BTreeMap::new(),
             signs: BTreeMap::new(),
             pending: BTreeMap::new(),
-            passing: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
             meetings: BTreeMap::new(),
         })
     }
@@ -422,32 +423,24 @@ impl Geometry {
                 let (x, y) = self.axis(d, id)?;
                 ((x + arm(t.from, &t.word.claim), y), x)
             }
-            (Call(source), Call(_)) => {
+            (Call(source), Call(target)) => {
                 let [(x, y), (u, v)] = points[..] else {
                     bail!("bent call transfer")
                 };
                 ensure!(
-                    id == source && v == y && (u - x).abs() == 24,
-                    "short or misplaced call transfer"
+                    id == source
+                        && id < target
+                        && t.word.fact == Fact::Event(id)
+                        && v == y
+                        && u - x == 24,
+                    "short, reversed or misplaced call transfer"
                 );
-                let inset = (u - x).signum() * 10;
-                let (a, b) = (x - inset, u + inset);
-                ensure!(
-                    self.passing.insert(id, (a, b)).is_none(),
-                    "repeated call transfer"
-                );
-                ((a, y), b)
+                ((x - 10, y), u + 10)
             }
             (Build(..), Call(_) | Build(..)) | (Call(_), Build(..)) => {
                 let &(x, y) = points.first().context("empty sign transfer")?;
                 let a = x + cut(t.from);
                 let b = x - 24 - cut(t.to);
-                ensure!(
-                    self.columns
-                        .last_key_value()
-                        .is_none_or(|(_, &c)| c + 52 < b - cut(t.to)),
-                    "signs among columns"
-                );
                 ((a, y), b)
             }
             (Literal | Call(_) | Build(..), Caller) => {
@@ -468,6 +461,10 @@ impl Geometry {
             }
             _ => bail!("invalid endpoints"),
         };
+        ensure!(
+            self.endpoints.insert(id, (a, b)).is_none(),
+            "repeated transfer"
+        );
         self.date(id, y)?;
         let (lo, hi, angle) = if a == b {
             let outline = [
