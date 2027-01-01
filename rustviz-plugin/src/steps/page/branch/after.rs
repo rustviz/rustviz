@@ -89,12 +89,12 @@ impl After {
     // Gather every continuation paying the end at this operation.
     fn following(&mut self, h: &History) {
         let mut next = BTreeMap::new();
-        let mut writes = h.shared.references.iter().rev().peekable();
+        let mut writes = h.events.iter().enumerate().rev().peekable();
         for end in h.shared.ends.iter().rev() {
             let when = end.at(&h.turns);
-            while let Some((&id, r)) = writes.next_if(|&(&k, _)| (k, usize::MAX) > when) {
-                if let Action::Write { target, .. } = h.events[id].action {
-                    next.insert(r.slot, target.token);
+            while let Some((_, event)) = writes.next_if(|&(k, _)| (k, usize::MAX) > when) {
+                if let Action::Write { target, .. } = event.action {
+                    next.insert(target.slot, target.token);
                 }
             }
             let mut note = |s| {

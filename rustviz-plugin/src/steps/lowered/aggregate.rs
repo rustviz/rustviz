@@ -25,14 +25,16 @@ pub(super) fn check<'tcx>(
             Operand::Constant(c)
                 if c.user_ty.is_none()
                     && !c.span.from_expansion()
-                    && scalar(tcx, c.const_.ty()).is_some()
-                    && c.const_.try_to_scalar_int().is_some() =>
+                    && ((scalar(tcx, c.const_.ty()).is_some()
+                        && c.const_.try_to_scalar_int().is_some())
+                        || matches!(c.const_,mir::Const::Val(mir::ConstValue::Slice{..},t)
+                    if matches!(t.kind(),ty::Ref(_,s,m) if !m.is_mut() && s.is_str()))) =>
             {
                 ()
             }
             _ => return Err((UnsupportedOperand, at)),
         }
-        if arg.ty(&b.local_decls, tcx) != expected {
+        if !same(tcx, arg.ty(&b.local_decls, tcx), expected) {
             return Err((Type, at));
         }
         Ok(())
@@ -45,7 +47,8 @@ pub(super) fn check<'tcx>(
         }
         (&mir::AggregateKind::Adt(id, index, params, annotation, None), ty::Adt(d, actual))
             if id == d.did()
-                && actual == params
+                && tcx.erase_and_anonymize_regions(actual)
+                    == tcx.erase_and_anonymize_regions(params)
                 && (d.is_struct() || d.is_enum())
                 && (id.is_local()
                     || Some(id) == tcx.lang_items().option_type()
@@ -58,7 +61,7 @@ pub(super) fn check<'tcx>(
             }
             if let Some(i) = annotation {
                 let a = b.user_type_annotations.get(i).ok_or(bad)?;
-                if a.inferred_ty != result || a.span != at {
+                if !same(tcx, a.inferred_ty, result) || a.span != at {
                     return Err(bad);
                 }
             }

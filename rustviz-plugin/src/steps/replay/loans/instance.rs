@@ -63,6 +63,20 @@ impl Boundary {
         expected.extend((1..=body).map(|fr| [STATIC, fr]));
         expected.extend((0..body).map(|fr| [fr, body]));
         expected.extend(assumptions.iter().copied());
+        // In &Vec<&T>, every inner reference must outlive the
+        // enclosing reference. These are implied by well-formedness,
+        // not extra where clauses to report in the declaration.
+        for t in sig.skip_binder().inputs() {
+            if let ty::Ref(outer, inside, _) = *t.kind() {
+                for inner in inside.walk().filter_map(|a| a.as_region()) {
+                    let from = Self::universal(early, inner)?;
+                    let to = Self::universal(early, outer)?;
+                    if from != to {
+                        expected.insert([from, to]);
+                    }
+                }
+            }
+        }
         let actual = input
             .known_placeholder_subset
             .iter()
@@ -115,7 +129,7 @@ pub(super) struct Instance {
     pub(super) outlives: Vec<[usize; 2]>,
 }
 
-fn item_region(r: ty::Region<'_>, i: usize) -> Check<usize> {
+pub(super) fn item_region(r: ty::Region<'_>, i: usize) -> Check<usize> {
     match r.kind() {
         ty::ReStatic => Ok(STATIC),
         ty::ReVar(v) => Ok(v.as_usize()),
@@ -135,7 +149,7 @@ impl Instance {
         let mut outlives = vec![];
         // External operations are the independently recognized closed
         // operations. They introduce no early-bound lifetime parameter.
-        if def.is_local() {
+        if def.is_local() && params.iter().all(|p| p.as_region().is_some()) {
             for arg in params.iter() {
                 let r = arg.as_region().ok_or(bad(i, "not a lifetime argument"))?;
                 let region = item_region(r, i)?;
@@ -158,8 +172,16 @@ impl Instance {
     }
 
     pub(super) fn bind(&mut self, t: ty::Ty<'_>, vid: usize, i: usize) -> Check<()> {
-        if let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), r) = reference(t, i)?.kind()
-        {
+        self.bind_region(reference(t, i)?, vid, i)
+    }
+
+    pub(super) fn bind_region(
+        &mut self,
+        lifetime: ty::Region<'_>,
+        vid: usize,
+        i: usize,
+    ) -> Check<()> {
+        if let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), r) = lifetime.kind() {
             let consistent = match self.late.insert(r.var.as_usize(), vid) {
                 Some(old) => old == vid,
                 None => self.private.insert(vid),
@@ -167,8 +189,7 @@ impl Instance {
             if !consistent {
                 return Err(bad(i, "inconsistent signature instance"));
             }
-        }
-        if self.region(t, i)? != vid {
+        } else if item_region(lifetime, i)? != vid {
             return Err(bad(i, "wrong input region"));
         }
         Ok(())

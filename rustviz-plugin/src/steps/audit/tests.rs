@@ -7,6 +7,8 @@ use history::History;
 mod answers;
 mod claims;
 mod fields;
+mod lists;
+mod ordinary_calls;
 mod positions;
 
 fn first(s: &mut String, old: &str, new: &str) {
@@ -1938,6 +1940,9 @@ fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
         let mut original = read(tcx, &mut file);
         evidence(tcx, &file, &mut original, Trace::Page);
         for ty in [Kind::Mutable(Ground::String), Kind::Shared(Ground::String)] {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
             let r = records.iter_mut().find(|r| r.name == "greeting").unwrap();
             let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
             let observed = &mut r
@@ -4221,6 +4226,7 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
             assert_eq!(*result, Kind::STRING);
             *result = Kind::Value(Ground::Whole(std::rc::Rc::new(Whole {
                 name: "Option<String>".into(),
+                invariant: vec![],
                 definitions: vec![],
                 transfer: Transfer::MoveWithDrop,
             })));
@@ -4229,7 +4235,7 @@ fn two_matching_accounts_still_have_to_describe_the_right_contents() {
         assert_eq!(original, p.timeline_panel);
         let err = publish(tcx, &file, &records, p).unwrap_err();
         assert!(
-            format!("{err:#}").contains("wrong contents delivered"),
+            format!("{err:#}").contains("wrong call at written expression"),
             "{err:#}"
         );
         change(&mut records[i], |h| {
@@ -4466,17 +4472,12 @@ fn the_reservation_needs_the_other_readers_even_on_matching_histories() {
 }
 
 #[test]
-fn an_omission_needs_the_actual_function_or_the_list_arm() {
+fn an_omission_needs_the_actual_function() {
     use crate::steps::{Exclusion, Reason::*};
     for (lesson, name, token, reason) in [
         ("19/which_calls", "return_ticket", "library::drop", DropCall),
-        (
-            "19/which_calls",
-            "empty",
-            "vec![ /* later */ ]",
-            VectorElements,
-        ),
-        ("15/which_vec", "repeat", "std::vec![s; 0]", VectorElements),
+        ("19/which_calls", "empty", "vec![ /* later */ ]", DropCall),
+        ("15/which_vec", "repeat", "std::vec![s; 0]", DropCall),
     ] {
         with_compiler(lesson, move |tcx, mut file| {
             let mut records = read(tcx, &mut file);
@@ -5138,6 +5139,36 @@ fn a_copy_between_stars_needs_both_accesses_and_their_owners() {
     });
 }
 
+#[test]
+fn the_short_reborrow_the_parent_and_the_older_reader_have_distinct_ends() {
+    with_compiler("methods/clear", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (true_text, false_text) in [
+            (
+                "clear mutably reborrows what s points to until it returns.",
+                "clear borrows text mutably until it returns.",
+            ),
+            (
+                "clear has returned, so this mutable borrow of text ends here.",
+                "clear has returned, so this mutable borrow of s ends here.",
+            ),
+            (
+                "What s points to was borrowed mutably on L5, so you can’t use old.",
+                "What s points to was borrowed mutably on L4, so you can’t use old.",
+            ),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(true_text));
+            p.timeline_panel = p.timeline_panel.replace(true_text, false_text);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{false_text}");
+        }
+    });
+}
+
 mod paths;
 mod short_circuit;
 mod temporary_loans;
@@ -5320,30 +5351,20 @@ fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
         evidence(tcx, &file, &mut records, Trace::Page);
         let p = page::render(&file, &records);
         publish(tcx, &file, &records, p).unwrap();
-        let r = &mut records[2];
-        let good = r.obstacle.unwrap();
-        let text = r#"println!("{}", n)"#;
-        let start = r.heading.end + file.text[r.heading.end..].find(text).unwrap();
-        assert!(start < good.site.start);
-        let earlier = file.range(start, start + text.len()).unwrap();
-        for bad in [
-            None,
-            Some(Obstacle {
-                site: earlier,
-                ..good
-            }),
-            Some(Obstacle {
-                kind: Notice::VectorElements,
-                ..good
-            }),
-        ] {
-            records[2].obstacle = bad;
+        // Even a calculated field is now ordinary. It cannot
+        // justify a notice at either of the two print invocations.
+        let r = &records[2];
+        assert!(r.obstacle.is_none());
+        for text in [r#"println!("{}", n)"#, r#"println!("{}", list.len())"#] {
+            let heading = records[2].heading;
+            let start = heading.end + file.text[heading.end..].find(text).unwrap();
+            let site = file.range(start, start + text.len()).unwrap();
+            records[2].obstacle = Some(Obstacle {
+                kind: Notice::DropCall,
+                site,
+            });
             let p = page::render(&file, &records);
-            let err = publish(tcx, &file, &records, p).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("wrong obstacle"),
-                "{bad:?} {err:#}"
-            );
+            assert!(publish(tcx, &file, &records, p).is_err());
         }
     });
 }

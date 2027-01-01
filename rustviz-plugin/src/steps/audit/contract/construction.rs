@@ -4,11 +4,11 @@
 //! of their own, even ones without any input.
 use super::*;
 use crate::steps::{
-    history::{Constructor, Element, Literal},
-    words::{Assembly, Delivery, Product, Supply},
+    history::{Constructor, Element, Initialization, Literal},
+    words::{Assembly, Delivery, Product, Repetition, Supply},
 };
 
-fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
+fn product(name: impl Fn(Slot) -> String, h: &Facts<'_>, id: Id) -> Result<Product> {
     let Action::Build {
         shape,
         fields,
@@ -23,6 +23,91 @@ fn product(h: &Facts<'_>, id: Id) -> Result<Product> {
         Constructor::EmptyVector => {
             ensure!(fields.is_empty() && drops(result), "invalid empty vector");
             Product::EmptyVector(result.clone())
+        }
+        Constructor::List => {
+            ensure!(!fields.is_empty() && drops(result), "invalid list");
+            Product::List(result.clone(), fields.len())
+        }
+        Constructor::Repeat {
+            element,
+            initialization,
+        } => {
+            let [_, count] = fields.as_slice() else {
+                bail!("repeat requires one value and one length")
+            };
+            let length = match &count.element {
+                Element::Produced(_) => None,
+                Element::Constant {
+                    value:
+                        history::Constant {
+                            value:
+                                Literal::Scalar {
+                                    ty: Kind::Value(Ground::Usize),
+                                    bits,
+                                },
+                            ..
+                        },
+                    ..
+                } => Some(u128::from_str_radix(bits, 16).context("invalid length")?),
+                _ => bail!("length must be a usize"),
+            };
+            let input = &fields[0].element;
+            let loop_used = match initialization {
+                Initialization::Clone => Some(true),
+                Initialization::Fill => Some(false),
+                Initialization::TestZero => match input {
+                    Element::Constant {
+                        value:
+                            history::Constant {
+                                value: Literal::Scalar { bits, .. },
+                                ..
+                            },
+                        ..
+                    } => Some(u128::from_str_radix(bits, 16).context("missing scalar bits")? != 0),
+                    _ => None,
+                },
+            };
+            let effect = match (length, loop_used) {
+                (Some(0), _) => {
+                    if drops(element) {
+                        Repetition::Dropped
+                    } else {
+                        Repetition::Evaluated
+                    }
+                }
+                (Some(1), _) => Repetition::Kept,
+                (None, None) if drops(element) => Repetition::DropIfEmpty,
+                (_, None | Some(false)) => Repetition::LengthOnly,
+                (None, Some(true)) => Repetition::CloneForLength,
+                (Some(n), Some(true)) => {
+                    let source = match input {
+                        Element::Produced(k)
+                            if Some(*k) == id.checked_sub(1)
+                                && matches!(element, Kind::Value(_)) =>
+                        {
+                            match h.events[*k].action {
+                                Action::Read {
+                                    source,
+                                    mode: Mode::Move | Mode::Copy,
+                                    ..
+                                } => Some(name(source.slot)),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    };
+                    Repetition::Clones {
+                        count: n - 1,
+                        source,
+                    }
+                }
+            };
+            Product::Repeat {
+                effect,
+                vector: result.clone(),
+                element: element.clone(),
+                length,
+            }
         }
         Constructor::Tuple | Constructor::Struct => Product::Plain(result.clone()),
     })
@@ -53,7 +138,10 @@ impl Contract {
                 c.fresh.remove(&id);
                 let identity = Sentence::at(
                     Fact::ResultType(id),
-                    Claim::ResultType(number, product(h, id)?),
+                    Claim::ResultType(
+                        number,
+                        product(|slot| member.f.bindings[slot].label.clone(), h, id)?,
+                    ),
                     shape.head,
                 );
                 c.builds.insert(
@@ -200,6 +288,11 @@ impl Contract {
             let field = &a.field;
             let position = match (&shape.constructor, &field.name) {
                 (Constructor::Tuple, None) => format!("element {}", field.index),
+                (Constructor::List, None) => format!("element {n}"),
+                (Constructor::Repeat { .. }, None) => ["value to repeat", "length"]
+                    .get(n)
+                    .context("unexpected repetition argument")?
+                    .to_string(),
                 (_, Some(s)) => format!("field {s}"),
                 (_, None) => format!("field {}", field.index),
             };
@@ -214,7 +307,8 @@ impl Contract {
                     if self.direct_literals.contains(&(id, n)) {
                         continue;
                     }
-                    let supply = if matches!(value.value, Literal::Scalar { .. }) {
+                    let supply = if matches!(value.value, Literal::Scalar { .. } | Literal::Text(_))
+                    {
                         Supply::Block
                     } else {
                         Supply::Unit
@@ -233,6 +327,28 @@ impl Contract {
                     ensure!(*k < id && seen.insert(*k), "reused field input");
                     let e = &h.events[*k];
                     let (origin, supply, port, moves) = match &e.action {
+                        Action::Borrow { source, access, .. } => {
+                            ensure!(
+                                access.kind != BorrowKind::Reserved,
+                                "reserved construction input"
+                            );
+                            let weakened = h
+                                .shared
+                                .forwarded
+                                .get(k)
+                                .and_then(|s| s.last())
+                                .is_some_and(|step| step.kind == BorrowKind::Shared);
+                            (
+                                source.token,
+                                Supply::Address {
+                                    owner: self.columns[source.slot].label.clone(),
+                                    access: *access,
+                                    weakened,
+                                },
+                                Some(Subject::Slot(source.slot)),
+                                false,
+                            )
+                        }
                         Action::Load {
                             source,
                             implicit: false,
@@ -250,8 +366,8 @@ impl Contract {
                             let b = &self.columns[source.slot];
                             let by_move = takes(&b.kind);
                             ensure!(
-                                !reference(&b.kind)
-                                    && matches!(mode, Mode::Copy | Mode::Move)
+                                (matches!(mode, Mode::Copy | Mode::Move)
+                                    || *mode == Mode::Share && matches!(b.kind, Kind::Shared(_)))
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
                             );
@@ -272,7 +388,31 @@ impl Contract {
                             let port = Subject::Call(*k);
                             (
                                 *path,
-                                Supply::Call(self.name(port).to_owned(), result.clone()),
+                                if reference(result) {
+                                    let word =
+                                        self.results.get(k).context("missing returned address")?;
+                                    let Claim::ReferenceResult {
+                                        call,
+                                        owners,
+                                        form,
+                                        to: crate::steps::words::Receipt::Part,
+                                        ..
+                                    } = &word.claim
+                                    else {
+                                        bail!("not a returned contribution")
+                                    };
+                                    Supply::Reference {
+                                        call: call.clone(),
+                                        owners: owners.clone(),
+                                        mutable: matches!(result, Kind::Mutable(_)),
+                                        slice: matches!(
+                                            form,
+                                            crate::steps::words::ResultForm::Converted
+                                        ),
+                                    }
+                                } else {
+                                    Supply::Call(self.name(port).to_owned(), result.clone())
+                                },
                                 Some(port),
                                 takes(result),
                             )
@@ -301,14 +441,22 @@ impl Contract {
             let claim = Claim::Contribute {
                 from: supply,
                 position,
-                product: product(h, id)?,
+                product: product(|slot| self.columns[slot].label.clone(), h, id)?,
                 assembly: if let Subject::Build(_, number) = to {
                     Assembly::Number(number)
                 } else {
                     Assembly::Binding(self.name(to).into())
                 },
             };
-            let word = Sentence::at(fact, claim, origin)
+            let mut word = Sentence::at(fact, claim, origin);
+            if let Fact::Event(k) = fact {
+                if let Action::Call { ref requires, .. } = h.events[k].action {
+                    for r in requires {
+                        word = word.to(Some(r.site));
+                    }
+                }
+            }
+            let word = word
                 .to(field.label)
                 .to(Some(shape.head))
                 .to(binding)
@@ -392,7 +540,7 @@ impl Contract {
         else {
             bail!("missing build")
         };
-        let product = product(h, id)?;
+        let product = product(|slot| self.columns[slot].label.clone(), h, id)?;
         if let Destination::Binding(write, p, drop) = dest {
             ensure!(
                 write > id

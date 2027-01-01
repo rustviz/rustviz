@@ -33,18 +33,35 @@ impl Conflicts {
 
 pub(super) type Hits = BTreeMap<Id, (Id, Loss)>;
 
-pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check<(Shared, Hits)> {
-    let mut shared = Shared::default();
+#[derive(Default)]
+pub(super) struct ConflictsAt {
+    pub hits: Hits,
+    pub removed: BTreeMap<Id, Id>,
+}
+
+pub(super) fn predict(
+    f: &Function,
+    events: &[Event],
+    closes: &[Close],
+    forwarded: BTreeMap<Id, Vec<Forward>>,
+) -> Check<(Shared, ConflictsAt)> {
+    let mut shared = Shared {
+        forwarded,
+        ..Shared::default()
+    };
     if !f.bindings.iter().any(|b| b.ty.is_reference())
         && !events.iter().any(|e| {
             matches!(e.action, Borrow { .. })
                 || matches!(&e.action, Call { result, .. } if result.is_reference())
         })
     {
-        return Ok((shared, Hits::new()));
+        return Ok((shared, ConflictsAt::default()));
     }
     let mut latest = vec![None; f.bindings.len()];
     let mut replaced = BTreeMap::new();
+    // A use by name cannot reach a receipt once it gives up this
+    // slot, whether or not that change involves a destructor.
+    let mut removed = BTreeMap::new();
     // A borrowed temporary also has a slot, after the named ones.
     let mut pending: Vec<Conflicts> = (0..latest.len() + f.discards.len())
         .map(|_| Conflicts::default())
@@ -100,7 +117,12 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     },
                 );
                 operands.insert(id, Origin::Issue(id));
-                continue;
+                // A reborrow uses the old pointer now, even if no
+                // other binding ever receives the new address.
+                if parent.is_none() {
+                    continue;
+                }
+                (source.slot, *receipt)
             }
             Complete { call } => {
                 let Call { args, format, .. } = &events[*call].action else {
@@ -127,7 +149,11 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                                 Loss::Activation(*call),
                             );
                         }
-                        if format.is_some() && f.bindings[source.slot].ty.is_reference() {
+                        if !access.through
+                            && f.bindings
+                                .get(source.slot)
+                                .is_some_and(|b| b.ty.is_reference())
+                        {
                             let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
                             issues.extend(r.origin.issues(&shared.results));
                         }
@@ -176,6 +202,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 if latest[*slot].take() != Some(*value) {
                     return Err(Error::Carrier);
                 }
+                removed.insert(*value, id);
                 pending[*slot].access(&mut losses, id, Loss::Replace(id));
                 continue;
             }
@@ -186,6 +213,9 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             } => {
                 let slot = *slot;
                 let old = latest[slot].replace(id);
+                if let Some(prior) = old {
+                    removed.insert(prior, id);
+                }
                 if !f.bindings[slot].ty.is_reference() {
                     if old.is_some() {
                         if f.bindings[slot].ty.needs_drop() {
@@ -242,6 +272,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                         if latest[slot].take() != Some(*receipt) {
                             return Err(Error::Carrier);
                         }
+                        removed.insert(*receipt, id);
                         Loss::Move(id)
                     }
                     Mode::Copy | Mode::Share | Mode::Discriminant | Mode::Field(_) => {
@@ -287,7 +318,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 pending[target.slot].access(&mut losses, id, Loss::Replace(id));
                 (target.slot, *receipt)
             }
-            Inspect { slot, receipt } => (*slot, *receipt),
+            Inspect { slot, receipt } if f.bindings[*slot].ty.is_reference() => (*slot, *receipt),
             Return {
                 input: Input::From(k),
             } if f.result.is_mutable_reference() => {
@@ -306,6 +337,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             return Err(Error::Carrier);
         }
     }
+    super::enclosed::requirements(f, events, &mut shared)?;
     let mut ends = vec![events.len(); latest.len()];
     for c in closes {
         for &s in &c.slots {
@@ -355,7 +387,13 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         r.conflicts = conflicts.into_iter().collect();
         r.obstruct(issue, cause);
     }
-    Ok((shared, losses))
+    Ok((
+        shared,
+        ConflictsAt {
+            hits: losses,
+            removed,
+        },
+    ))
 }
 
 // A slot receipt answers "is it initialized?". A different history
@@ -394,7 +432,10 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                             source,
                             receipt,
                             access,
-                        } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
+                        } if access.kind != BorrowKind::Shared
+                            && !shared.weakens(k)
+                            && !e.action.saved_pointer(k) =>
+                        {
                             if access.through {
                                 shared.referent(receipt).ok_or(Error::Carrier)?
                             } else {

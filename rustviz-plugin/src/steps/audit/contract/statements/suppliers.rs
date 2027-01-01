@@ -69,6 +69,7 @@ impl Delivery {
 }
 
 pub(super) struct Wording<'a> {
+    pub builds: &'a BTreeMap<Id, Diamond>,
     pub file: &'a File,
     pub f: &'a Function,
     pub h: &'a Facts<'a>,
@@ -220,15 +221,19 @@ impl Wording<'_> {
             let exclusive = access.kind == BorrowKind::Mutable;
             let expected = match d.by {
                 Holder::Named { slot, receipt } => {
-                    let r = &h.shared.references[&receipt];
+                    let r = h.shared.references.get(&receipt);
                     indirect |= exclusive
-                        && (r.origin != Origin::Issue(d.issue)
+                        && (r.is_none_or(|r| r.origin != Origin::Issue(d.issue))
                             || !matches!(f.bindings[slot].ty, Kind::Mutable(_)));
                     if !by_name.insert(slot) {
                         continue;
                     }
                     let label = &f.bindings[slot].label;
-                    let supplier = Delivery::of(h, receipt)?.signature(access.through);
+                    let supplier = if r.is_some() {
+                        Delivery::of(h, receipt)?.signature(access.through)
+                    } else {
+                        None
+                    };
                     match supplier {
                         Some(call) if exclusive && a.demands.len() == 1 => {
                             signature = Some(self.name(call)?);
@@ -250,6 +255,17 @@ impl Wording<'_> {
                         continue;
                     }
                     self.name(call)?
+                }
+                Holder::Contribution { build, .. } => {
+                    indirect |= exclusive;
+                    if !by_call.insert(build) {
+                        continue;
+                    }
+                    self.builds
+                        .get(&build)
+                        .context("assembly without name")?
+                        .label
+                        .clone()
                 }
                 Holder::Lifetime { slot, argument, .. } => {
                     if let Some((_, call)) = argument {

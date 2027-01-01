@@ -287,8 +287,12 @@ impl Accesses {
                     let State::Full(receipt) = a.state else {
                         unreachable!()
                     };
-                    let r = &h.shared.references[&receipt];
-                    if matches!(r.origin, history::Origin::Result(_)) {
+                    if let Some(r) = h
+                        .shared
+                        .references
+                        .get(&receipt)
+                        .filter(|r| matches!(r.origin, history::Origin::Result(_)))
+                    {
                         for &(issue, change) in &r.conflicts {
                             if Some(change) != r.lost {
                                 continue;

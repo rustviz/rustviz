@@ -17,6 +17,16 @@ pub(super) struct Held {
     pub start: usize,
     pub until: usize,
     pub index: usize,
+    // Public addresses (and their inner paths) can span a
+    // statement break. The array and private scalars cannot
+    // constrain any name at that break.
+    pub by: Option<Holder>,
+}
+
+impl Held {
+    pub fn live(&self, step: usize) -> bool {
+        self.start < step && step <= self.until
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -26,6 +36,11 @@ pub(in crate::steps) struct Proof {
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) array: Option<Witness>,
+    /// One private address per producing call, even for repeated placeholders.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    scalars: BTreeMap<Id, Witness>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    temporaries: BTreeMap<Id, Witness>,
     transfers: Vec<Transfer>,
 }
 
@@ -289,7 +304,39 @@ impl Storage {
     }
 }
 
+impl Proof {
+    pub(super) fn private(&self) -> impl Iterator<Item = &Witness> {
+        self.temporaries.values().chain(self.scalars.values())
+    }
+}
+
 impl<'tcx> Walk<'_, 'tcx> {
+    // The sink consumes the arguments. Its delivered result may
+    // follow deaths of temporary inputs in the macro's block.
+    pub(super) fn format_boundary(
+        &self,
+        h: &History,
+        op: &Expansion,
+        steps: &BTreeMap<Location, usize>,
+    ) -> Check<(Id, Id)> {
+        let step = steps[&op.sink];
+        let id = self
+            .events(steps[&op.deliver])
+            .next()
+            .ok_or(bad(step, "missing delivery"))?;
+        if !matches!(h.events[id].action,Call{path,format:Some(_),..} if path==op.path) {
+            return Err(bad(step, "wrong format result"));
+        }
+        let boundary = if op.addresses.is_empty() {
+            id
+        } else {
+            self.events(step)
+                .find(|&i| matches!(h.events[i].action,Complete{call} if call==id))
+                .ok_or(bad(step, "missing format boundary"))?
+        };
+        Ok((boundary, id))
+    }
+
     pub(super) fn formatting(
         &mut self,
         tcx: TyCtxt<'tcx>,
@@ -319,28 +366,17 @@ impl<'tcx> Walk<'_, 'tcx> {
             if program.steps.get(&op.sink) != Some(&(id, Role::Consume)) {
                 return Err(bad(until, "wrong format consumer"));
             }
-            let call = self
-                .events(until)
-                .find(
-                    |&k| matches!(h.events[k].action,Call{path,format:Some(_),..} if path==op.path),
-                )
-                .ok_or(bad(until, "format sink"))?;
+            let (_, call) = self.format_boundary(h, op, &slots.steps)?;
             let Call { args, .. } = &h.events[call].action else {
                 unreachable!()
             };
-            if args.len() != op.addresses.len()
-                || args.is_empty() != op.pack.is_none()
-                || !args.is_empty()
-                    && !self
-                        .events(until)
-                        .any(|k| matches!(h.events[k].action,Complete{call:c} if c==call))
-            {
+            if args.len() != op.addresses.len() || args.is_empty() != op.pack.is_none() {
                 return Err(bad(until, "format operands"));
             }
             let inputs = args
                 .iter()
                 .map(|a| match *a {
-                    Input::From(k) => Ok(k),
+                    Input::From(k) | Input::Computed(k) => Ok(k),
                     _ => Err(bad(until, "format input")),
                 })
                 .collect::<Check<Vec<_>>>()?;
@@ -355,6 +391,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                 sink: position(op.sink),
                 formal,
                 array: None,
+                scalars: BTreeMap::new(),
+                temporaries: BTreeMap::new(),
                 transfers: vec![],
             };
             let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
@@ -362,23 +400,62 @@ impl<'tcx> Walk<'_, 'tcx> {
                 for (j, (input, k)) in op.addresses.iter().zip(inputs).enumerate() {
                     let at = slots.definitions[&input.local];
                     let start = slots.steps[&at];
-                    if program.steps.get(&at) != Some(&(id, Role::Address(j)))
-                        || start >= until
-                        || !self.events(start).contains(&k)
-                    {
+                    if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
                         return Err(bad(start, "format address"));
                     }
                     let (index, outer, event) = self.reserve(h, start, issues)?;
-                    if event != Some(k) {
-                        return Err(bad(start, "format issue"));
-                    }
+                    let by = event.map(|operand| Holder::Argument { operand, call });
                     self.packed.push(Held {
                         start,
                         until,
                         index,
+                        by,
                     });
-                    self.last_operand.record(call, k, &[index]);
+                    let events = self.events(start);
                     let mut from = vec![outer];
+                    let mut regions = vec![];
+                    tcx.for_each_free_region(&b.local_decls[input.source].ty, |r| {
+                        regions.push(vid(r))
+                    });
+                    from.extend(regions.into_iter().collect::<Check<Vec<_>>>()?);
+                    if let Some(t) = program.temporaries.get(&input.source) {
+                        // The private address of a whole has a public
+                        // loan arrow. Its inner positions still have
+                        // to reach this field of the tuple.
+                        let expected = if t.whole {
+                            events == (k..k + 1)
+                                && matches!(h.events[k].action, Lend{value,..} if value+1==k)
+                        } else {
+                            events.is_empty() && events.start == k + 1
+                        };
+                        let witnesses = if t.whole {
+                            &mut proof.temporaries
+                        } else {
+                            &mut proof.scalars
+                        };
+                        if event.is_some()
+                            || !expected
+                            || !hidden.insert(index)
+                            || witnesses
+                                .insert(
+                                    k,
+                                    Witness {
+                                        index,
+                                        reserve: position(at),
+                                        owner: None,
+                                    },
+                                )
+                                .is_some()
+                        {
+                            return Err(bad(start, "format temporary issue"));
+                        }
+                        slots.copy(&mut proof, input.local, &from)?;
+                        continue;
+                    }
+                    if event != Some(k) || !events.contains(&k) {
+                        return Err(bad(start, "format issue"));
+                    }
+                    self.last_operand.record(call, k, &[index]);
                     let mut needed = vec![k];
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
@@ -388,14 +465,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                         if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
                             return Err(bad(start, "format receipt"));
                         }
-                        from.push(c.region);
-                        let origin = c.origin.ok_or(bad(start, "unnamed format input"))?;
-                        needed.extend(origin.issues(&h.shared.results));
+                        if from.get(1) != Some(&c.region) {
+                            return Err(bad(start, "format reference region"));
+                        }
+                        needed.extend(c.issues(&h.shared.results));
                         if let Some(all) = self.origins.get(&input.source) {
                             self.packed.extend(all.iter().map(|&index| Held {
                                 start,
                                 until,
                                 index,
+                                by,
                             }));
                             self.last_operand.record(call, k, all);
                         }
@@ -430,6 +509,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     start,
                     until,
                     index,
+                    by: None,
                 });
                 proof.array = Some(Witness {
                     index,
@@ -506,6 +586,42 @@ fn formatting_needs_every_private_loan_and_each_argument_path() {
             if regions.use_of_var_derefs_origin != raw.use_of_var_derefs_origin {
                 assert_eq!(check(&regions), "format use regions");
             }
+        }
+    });
+}
+
+#[test]
+fn each_formatted_scalar_needs_its_own_issue() {
+    use super::{prove, Error, Machine};
+    use crate::steps::{compiler_test::with_compiler, lowered};
+    with_compiler("everyday/printing_calls", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "label")
+            .unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+        let mut h = machine.trace().unwrap();
+        let raw = machine.facts.input_facts.as_deref().unwrap();
+        let good = prove(&machine, raw, &mut h).unwrap();
+        let computed = &good.formatting[0].scalars;
+        assert_eq!(computed.len(), 2);
+        // Leave the earlier borrow for len, the capture and the
+        // array untouched. Remove only one private address.
+        for value in computed.values() {
+            let mut missing = raw.clone();
+            missing
+                .loan_issued_at
+                .retain(|&(_, l, _)| l.as_usize() != value.index);
+            assert_eq!(missing.loan_issued_at.len() + 1, raw.loan_issued_at.len());
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&machine, &missing, &mut h),
+                Err(Error::Loan {
+                    reason: "issue facts",
+                    ..
+                })
+            ));
         }
     });
 }

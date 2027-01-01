@@ -1,19 +1,33 @@
-//! Recover the vector invocation from the actual callee at a
-//! normal-path terminator. A generated scratch retains the same
-//! expansion mark from its declaration through its defining call.
+//! Index a resolved invocation by its own instructions on the
+//! ordinary path. Storage and potential drops still go through
+//! replay. Only a proved box allocation and forward are private.
+mod boxed;
+
 use super::Invocation;
 use crate::steps::{
     lowered::{self, invocation},
     Check, File, Kind,
     Reason::*,
-    Site, TyCtxt,
+    Site, Span, TyCtxt,
 };
 use rustc_middle::{
     mir::{self, Body, Local, Location, Operand, StatementKind as S, TerminatorKind as T},
-    ty,
+    ty::{self, Ty},
 };
-use rustc_span::BytePos;
+use rustc_span::{BytePos, Spanned, Symbol};
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(in crate::steps) enum Arm {
+    Empty(ty::UserTypeAnnotationIndex),
+    List {
+        allocation: ty::UserTypeAnnotationIndex,
+        store: Location,
+    },
+    Repeat {
+        element: Kind,
+        initialization: crate::steps::history::Initialization,
+    },
+}
 
 pub(in crate::steps) struct Creation {
     pub invocation: Invocation,
@@ -21,26 +35,248 @@ pub(in crate::steps) struct Creation {
     pub path: Site,
     pub to: Local,
     pub result: Kind,
-    pub annotation: ty::UserTypeAnnotationIndex,
+    pub arm: Arm,
 }
 
 #[derive(Default)]
 pub(in crate::steps) struct Program {
     pub calls: BTreeMap<Location, Creation>,
-    // Each generated live marker to the one defining call and end.
-    pub storage: BTreeMap<Location, (Location, Location)>,
+    pub support: BTreeSet<Location>,
+    /// Every private instruction and storage marker must occur on
+    /// exactly the visits on which the constructor returns.
+    visits: BTreeMap<Location, Location>,
     pub scratch: BTreeSet<Local>,
+    pub boxes: BTreeSet<Local>,
+    pub private: BTreeSet<Location>,
+    pub arrays: BTreeMap<Location, Location>,
+}
+
+struct Function<'a, 'tcx> {
+    id: rustc_hir::def_id::DefId,
+    params: ty::GenericArgsRef<'tcx>,
+    args: &'a [Spanned<Operand<'tcx>>],
+    to: Local,
+    result: Ty<'tcx>,
+    annotation: Option<ty::UserTypeAnnotationIndex>,
+}
+
+struct Reader<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    inv: Invocation,
+}
+
+impl<'a, 'tcx> Reader<'a, 'tcx> {
+    fn same(&self, a: Ty<'tcx>, b: Ty<'tcx>) -> bool {
+        self.tcx.erase_and_anonymize_regions(a) == self.tcx.erase_and_anonymize_regions(b)
+    }
+
+    fn function(&self, loc: Location) -> Check<Function<'a, 'tcx>> {
+        let b = self.body;
+        let at = b.source_info(loc).span;
+        let bad = (Call, at);
+        let T::Call {
+            func: Operand::Constant(c),
+            args,
+            destination,
+            fn_span,
+            target: Some(_),
+            call_source: mir::CallSource::Normal,
+            ..
+        } = &b[loc.block].terminator().kind
+        else {
+            return Err(bad);
+        };
+        let ty::FnDef(id, params) = *c.const_.ty().kind() else {
+            return Err(bad);
+        };
+        if b.terminator_loc(loc.block) != loc
+            || id.is_local()
+            || self.tcx.crate_name(id.krate).as_str() != "alloc"
+            || [at, c.span, *fn_span]
+                .iter()
+                .any(|s| s.ctxt().outer_expn() != self.inv.id)
+            || !destination.projection.is_empty()
+        {
+            return Err(bad);
+        }
+        if let Some(index) = c.user_ty {
+            let a = b.user_type_annotations.get(index).ok_or(bad)?;
+            if a.span != c.span
+                || !self.same(a.inferred_ty, c.const_.ty())
+                || !matches!(a.user_ty.value.kind, ty::UserTypeKind::TypeOf(d, _) if d == id)
+            {
+                return Err(bad);
+            }
+        }
+        let to = destination.local;
+        let result = b.local_decls[to].ty;
+        let sig = self
+            .tcx
+            .fn_sig(id)
+            .instantiate(self.tcx, params)
+            .skip_norm_wip()
+            .skip_binder();
+        if !self.same(sig.output(), result)
+            || sig.inputs().len() != args.len()
+            || sig
+                .inputs()
+                .iter()
+                .zip(args)
+                .any(|(&t, arg)| !self.same(t, arg.node.ty(&b.local_decls, self.tcx)))
+        {
+            return Err(bad);
+        }
+        Ok(Function {
+            id,
+            params,
+            args,
+            to,
+            result,
+            annotation: c.user_ty,
+        })
+    }
+
+    // All non-immediates must be moves from distinct unnamed slots.
+    // The first read at the public name determines copy versus move.
+    fn input(&self, op: &Operand<'tcx>, slots: &mut BTreeSet<Local>) -> Check<()> {
+        let b = self.body;
+        match op {
+            Operand::Move(p)
+                if p.projection.is_empty()
+                    && p.local.index() > b.arg_count
+                    && !b.local_decls[p.local].is_user_variable()
+                    && slots.insert(p.local) =>
+            {
+                Ok(())
+            }
+            Operand::Constant(c)
+                if c.user_ty.is_none()
+                    && !c.span.from_expansion()
+                    && ((lowered::scalar(self.tcx, c.const_.ty()).is_some()
+                        && c.const_.try_to_scalar_int().is_some())
+                        || (matches!(c.const_.ty().kind(), ty::Ref(_, text, m) if text.is_str() && !m.is_mut())
+                            && matches!(
+                                c.const_,
+                                mir::Const::Val(mir::ConstValue::Slice { .. }, _)
+                            ))) =>
+            {
+                Ok(())
+            }
+            _ => Err((UnsupportedOperand, self.inv.span)),
+        }
+    }
+
+    fn read(
+        &self,
+        file: &File,
+        program: &mut Program,
+        operations: &[Location],
+        bangs: &mut BTreeSet<BytePos>,
+        slots: &mut BTreeSet<Local>,
+    ) -> Check<()> {
+        let tcx = self.tcx;
+        let inv = self.inv;
+        let bad = (Call, inv.span);
+        let (&end, prefix) = operations.split_last().ok_or(bad)?;
+        let f = self.function(end)?;
+        let tokens = invocation::Tokens::envelope(file, inv.span)?;
+        if !bangs.remove(&tokens.bang) {
+            return Err((Expansion, inv.span));
+        }
+        let result = lowered::classify(tcx, file, f.result, inv.span)?;
+        let ty::Adt(d, params) = *f.result.kind() else {
+            return Err(bad);
+        };
+        if !tcx.is_diagnostic_item(rustc_span::sym::Vec, d.did()) {
+            return Err(bad);
+        }
+        let item = params.type_at(0);
+        let is = |name| tcx.get_diagnostic_item(Symbol::intern(name)) == Some(f.id);
+        let arm = match (prefix, f.args) {
+            ([], [])
+                if tokens.empty()
+                    && lowered::container(tcx, self.body, f.id, f.params, f.args, f.result) =>
+            {
+                Arm::Empty(f.annotation.ok_or(bad)?)
+            }
+            ([], [value, count])
+                if is("vec_from_elem")
+                    && !tokens.empty()
+                    && f.annotation.is_none()
+                    && f.params.len() == 1
+                    && self.same(f.params.type_at(0), item) =>
+            {
+                self.input(&value.node, slots)?;
+                self.input(&count.node, slots)?;
+                Arm::Repeat {
+                    element: lowered::classify(tcx, file, item, inv.span)?,
+                    initialization: super::repeat::initialization(tcx, f.params.type_at(0))
+                        .ok_or(bad)?,
+                }
+            }
+            (&[alloc, store, forward], [arg])
+                if is("box_assume_init_into_vec_unsafe")
+                    && !tokens.empty()
+                    && f.annotation.is_none()
+                    && f.params.len() == 2
+                    && self.same(f.params.type_at(0), item) =>
+            {
+                let n = f.params.const_at(1).try_to_target_usize(tcx).ok_or(bad)?;
+                let allocation = self.boxed(
+                    [alloc, store, forward],
+                    &arg.node,
+                    (item, n),
+                    program,
+                    slots,
+                )?;
+                program.arrays.insert(store, end);
+                Arm::List { allocation, store }
+            }
+            _ => return Err(bad),
+        };
+        let op = Creation {
+            invocation: inv,
+            site: file.written(inv.span)?,
+            path: tokens.path,
+            to: f.to,
+            result,
+            arm,
+        };
+        if self.body.local_decls[f.to]
+            .source_info
+            .span
+            .from_expansion()
+        {
+            self.scratch(f.to, program)?;
+        }
+        if program.calls.insert(end, op).is_some() {
+            return Err(bad);
+        }
+        Ok(())
+    }
+
+    fn scratch(&self, l: Local, program: &mut Program) -> Check<()> {
+        let d = &self.body.local_decls[l];
+        if l.index() <= self.body.arg_count
+            || d.is_user_variable()
+            || d.source_info.span.ctxt().outer_expn() != self.inv.id
+            || !program.scratch.insert(l)
+        {
+            return Err((Expansion, self.inv.span));
+        }
+        Ok(())
+    }
 }
 
 impl Program {
-    pub(in crate::steps) fn parts(&self) -> impl Iterator<Item = (Location, Location)> + '_ {
-        self.calls.keys().map(|&call| (call, call)).chain(
-            self.storage
-                .iter()
-                .flat_map(|(&start, &(call, end))| [(start, call), (end, call)]),
-        )
+    pub(in crate::steps) fn invocation(&self, at: Location) -> Option<Site> {
+        self.visits.get(&at).map(|call| self.calls[call].site)
     }
 
+    pub(in crate::steps) fn parts(&self) -> impl Iterator<Item = (Location, Location)> + '_ {
+        self.visits.iter().map(|(&at, &call)| (at, call))
+    }
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
@@ -52,106 +288,78 @@ impl Program {
         if bangs.is_empty() {
             return Ok(program);
         }
-        let mut waiting = BTreeMap::new();
-        let mut ready = BTreeMap::new();
+        let mut groups = BTreeMap::new();
+        let mut path = Vec::new();
         for &n in normal {
-            let bb = mir::BasicBlock::from_usize(n);
-            let block = &body[bb];
-            for (statement_index, stmt) in block.statements.iter().enumerate() {
+            let block = mir::BasicBlock::from_usize(n);
+            let bb = &body[block];
+            for statement_index in 0..=bb.statements.len() {
                 let loc = Location {
-                    block: bb,
+                    block,
                     statement_index,
                 };
-                let at = stmt.source_info.span;
-                match stmt.kind {
-                    S::StorageLive(l) if at.from_expansion() => {
-                        let Some(inv) = invocation::vector(tcx, at)? else {
-                            continue;
-                        };
-                        let decl = &body.local_decls[l];
-                        if l.index() <= body.arg_count
-                            || decl.is_user_variable()
-                            || decl.source_info.span.ctxt().outer_expn() != inv.id
-                            || !program.scratch.insert(l)
-                            || waiting.insert(l, (inv.id, loc)).is_some()
-                        {
-                            return Err((Expansion, at));
-                        }
-                    }
-                    S::StorageDead(l) if program.scratch.contains(&l) => {
-                        let (start, call) = ready.remove(&l).ok_or((UnsupportedStatement, at))?;
-                        if program.storage.insert(start, (call, loc)).is_some() {
-                            return Err((UnsupportedStatement, at));
-                        }
-                    }
-                    _ => (),
+                path.push(loc);
+                let at = body.source_info(loc).span;
+                if !at.from_expansion() {
+                    continue;
                 }
-            }
-            let t = block.terminator();
-            let at = t.source_info.span;
-            if !at.from_expansion() {
-                continue;
-            }
-            let Some(inv) = invocation::vector(tcx, at)? else {
-                continue;
-            };
-            let T::Call {
-                func: Operand::Constant(c),
-                args,
-                destination,
-                fn_span,
-                target: Some(_),
-                call_source: mir::CallSource::Normal,
-                ..
-            } = &t.kind
-            else {
-                return Err((Call, at));
-            };
-            let to = destination.local;
-            let decl = &body.local_decls[to];
-            let ty::FnDef(id, params) = *c.const_.ty().kind() else {
-                return Err((Call, at));
-            };
-            let annotation = c.user_ty.ok_or((Call, at))?;
-            let a = body
-                .user_type_annotations
-                .get(annotation)
-                .ok_or((Call, at))?;
-            if !args.is_empty()
-                || !destination.projection.is_empty()
-                || c.span.ctxt().outer_expn() != inv.id
-                || fn_span.ctxt().outer_expn() != inv.id
-                || a.span != c.span
-                || a.inferred_ty != c.const_.ty()
-                || !matches!(a.user_ty.value.kind,ty::UserTypeKind::TypeOf(d,_) if d == id)
-                || !lowered::container(tcx, body, id, params, args, decl.ty)
-            {
-                return Err((Call, at));
-            }
-            if decl.source_info.span.from_expansion() {
-                let (id, start) = waiting.remove(&to).ok_or((Expansion, at))?;
-                if id != inv.id || ready.insert(to, (start, body.terminator_loc(bb))).is_some() {
+                let Some(inv) = invocation::vector(tcx, at)? else {
+                    continue;
+                };
+                let (reader, ops) = groups
+                    .entry(inv.span.lo())
+                    .or_insert_with(|| (Reader { tcx, body, inv }, vec![]));
+                if reader.inv.id != inv.id {
                     return Err((Expansion, at));
                 }
-            }
-            let tokens = invocation::Tokens::empty(file, inv.span)?;
-            if !bangs.remove(&tokens.bang) {
-                return Err((Expansion, inv.span));
-            }
-            let op = Creation {
-                invocation: inv,
-                site: file.written(inv.span)?,
-                path: tokens.path,
-                to,
-                result: lowered::classify(tcx, file, decl.ty, at)?,
-                annotation,
-            };
-            if program.calls.insert(body.terminator_loc(bb), op).is_some() {
-                return Err((Call, at));
+                match bb.statements.get(statement_index).map(|s| &s.kind) {
+                    Some(S::StorageLive(_) | S::StorageDead(_)) => (),
+                    // An autoref of the completed vector inherits
+                    // its generated span. The ordinary loan and
+                    // storage readers must still claim it.
+                    Some(S::Assign(pair)) if matches!(pair.1, mir::Rvalue::Ref(..)) => (),
+                    None if matches!(bb.terminator().kind, T::Drop { .. }) => (),
+                    _ => ops.push(loc),
+                }
             }
         }
-        if !waiting.is_empty() || !ready.is_empty() {
-            return Err((UnsupportedStatement, body.span));
+        let mut slots = BTreeMap::new();
+        for (_, (reader, ops)) in groups {
+            let mut inputs = BTreeSet::new();
+            reader.read(file, &mut program, &ops, bangs, &mut inputs)?;
+            for l in inputs {
+                if slots.insert(l, reader.inv.id).is_some() {
+                    return Err((UnsupportedOperand, reader.inv.span));
+                }
+            }
+        }
+        program.storage(body, &path, slots)?;
+        let calls = program
+            .calls
+            .iter()
+            .map(|(&call, c)| (c.invocation.id, call))
+            .collect::<std::collections::HashMap<_, _>>();
+        for loc in path {
+            let span = body.source_info(loc).span;
+            let owner = match body[loc.block]
+                .statements
+                .get(loc.statement_index)
+                .map(|s| &s.kind)
+            {
+                Some(S::StorageLive(l) | S::StorageDead(l)) if program.scratch.contains(l) => {
+                    body.local_decls[*l].source_info.span.ctxt().outer_expn()
+                }
+                _ if program.calls.contains_key(&loc)
+                    || program.support.contains(&loc)
+                    || program.private.contains(&loc)
+                    || program.arrays.contains_key(&loc) =>
+                {
+                    span.ctxt().outer_expn()
+                }
+                _ => continue,
+            };
+            let call = *calls.get(&owner).ok_or((Expansion, span))?;
+            program.visits.insert(loc, call);
         }
         Ok(program)
     }
@@ -187,28 +395,28 @@ fn each_zero_input_call_must_belong_to_its_own_invocation() {
         };
         assert!(accepts(original.clone()));
         assert_eq!(chain.vectors.calls.len(), 2);
-        assert_eq!(chain.vectors.storage.len(), 2);
-        // Keep all calls and both live markers but take away
-        // the block containing the private StorageDead markers.
-        // The topological list alone would still match.
-        let mut kept = chain.normal.single().unwrap().clone();
-        let end = chain
+        let markers = chain
             .vectors
-            .storage
-            .values()
-            .map(|&(_, end)| end)
-            .find(|p| chain.vectors.calls.keys().all(|c| c.block != p.block))
+            .parts()
+            .filter_map(|(at, _)| {
+                let stmt = original[at.block].statements.get(at.statement_index)?;
+                matches!(stmt.kind, S::StorageDead(_)).then_some(at)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(markers.len(), 2);
+        let mut kept = chain.normal.single().unwrap().clone();
+        let end = markers
+            .iter()
+            .find(|p| chain.vectors.calls.keys().all(|q| p.block != q.block))
             .unwrap();
-        kept.retain(|&block| block != end.block.index());
+        kept.retain(|&n| n != end.block.index());
         let short = crate::steps::Paths::straight(kept);
         let (why, span) =
             lowered::same_visits(original, &short, chain.vectors.parts()).unwrap_err();
         assert_eq!(why, Call);
-        assert!(chain
-            .vectors
-            .storage
-            .values()
-            .any(|&(_, dead)| dead.block == end.block && original.source_info(dead).span == span));
+        assert!(markers
+            .iter()
+            .any(|&dead| dead.block == end.block && original.source_info(dead).span == span));
         let locations: Vec<_> = chain.vectors.calls.keys().copied().collect();
         let (first, second) = (locations[0], locations[1]);
         let a = &chain.vectors.calls[&first];

@@ -1180,7 +1180,7 @@ fn one_operation_consumes_each_materialized_operand_once() {
             ("observe", "Inside"),
             ("guarded", "Inside"),
             ("inverted", "Inside"),
-            ("text", "Outside"),
+            ("text", "Inside"),
             ("bits", "Outside"),
             ("converted", "Outside")
         ]
@@ -1191,6 +1191,12 @@ fn one_operation_consumes_each_materialized_operand_once() {
         .filter_map(|v| v["operator"].as_str())
         .collect::<Vec<_>>();
     assert_eq!(codes, ["Eq", "Ne", "Lt", "Ge", "Gt", "Le"]);
+    let text = &p[4]["values"]["Ok"]["events"];
+    assert_eq!(text[2]["op"], "Borrow");
+    assert_eq!(text[3]["op"], "Borrow");
+    assert_eq!(text[5]["op"], "Call");
+    assert_eq!(text[5]["args"], json!([{"From":2},{"From":3}]));
+    assert_eq!(text[5]["result"], "Bool");
     assert!(e
         .iter()
         .filter(|v| v["op"] == "Compute")
@@ -1788,7 +1794,7 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
             ("replace", "Inside"),
             ("compare", "Inside"),
             ("reference", "Inside"),
-            ("number", "Outside")
+            ("number", "Inside")
         ]
     );
     let replace = &methods[3]["values"]["Ok"];
@@ -1804,6 +1810,11 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
+    // The method rule includes Clone on a scalar. Its receiver
+    // is borrowed just as for String, even though the result copies.
+    let scalar = &methods[6]["values"]["Ok"];
+    assert_eq!(scalar["shared"]["loans"].as_object().unwrap().len(), 1);
+    assert_eq!(scalar["shared"]["ends"].as_array().unwrap().len(), 1);
     let reader = &methods[5]["values"]["Ok"];
     assert_eq!(reader["events"][1]["mode"], "Share");
     assert_eq!(reader["shared"]["loans"], json!({}));
@@ -1938,13 +1949,15 @@ fn formatting_an_owned_result_keeps_the_borrow_before_the_drop() {
             ("consume", "Inside"),
             ("together", "Inside"),
             ("indirect", "Outside"),
-            ("expression", "Outside")
+            ("expression", "Inside")
         ]
     );
-    for r in &rows[4..] {
-        assert_eq!(r["written"]["Err"]["reason"], "Expansion");
-        assert_eq!(r["lowered"]["Err"]["reason"], "Expansion");
+    for side in ["written", "lowered"] {
+        assert_eq!(rows[4][side]["Err"]["reason"], "Expansion");
     }
+    let expr = &rows[5]["values"]["Ok"]["events"];
+    assert_eq!(expr[2]["operator"], "Add");
+    assert_eq!(expr[4]["args"], json!([{"Computed":2}]));
     let h = &rows[1]["values"]["Ok"];
     assert_eq!(
         ops(h)[1..8],
@@ -2191,10 +2204,13 @@ mod coercions;
 mod constraints;
 mod construction;
 mod dereference;
+mod everyday;
 mod exclusive;
 mod fields;
 mod indexing;
 mod joined;
+mod lists;
+mod methods;
 mod mutable_results;
 mod pointers;
 mod reborrows;

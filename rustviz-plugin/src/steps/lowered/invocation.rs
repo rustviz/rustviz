@@ -15,6 +15,38 @@ fn standard(tcx: TyCtxt<'_>, id: DefId, krate: &str, name: &str) -> bool {
         && Some(id) == tcx.get_diagnostic_item(Symbol::intern(name))
 }
 
+fn written(tcx: TyCtxt<'_>, mut parent: ExpnId) -> bool {
+    while parent != ExpnId::root() {
+        let data = parent.expn_data();
+        if data.parent != ExpnId::root() && data.call_site.ctxt().outer_expn() == data.parent {
+            let emitter = data.parent.expn_data();
+            let Some(outer) = emitter.macro_def_id else {
+                return false;
+            };
+            let Some(inner) = data.macro_def_id else {
+                return false;
+            };
+            let Some((_, _, _, newline)) = printing(tcx, outer) else {
+                return false;
+            };
+            if !emitter.call_site.ctxt().is_root() || !arguments(tcx, inner, newline) {
+                return false;
+            }
+            parent = emitter.parent;
+            continue;
+        }
+        if !data.call_site.ctxt().is_root()
+            || !data
+                .macro_def_id
+                .is_some_and(|d| standard(tcx, d, "alloc", "vec_macro"))
+        {
+            return false;
+        }
+        parent = data.parent;
+    }
+    true
+}
+
 pub(in crate::steps) fn vector(tcx: TyCtxt<'_>, at: Span) -> Check<Option<vectors::Invocation>> {
     let id = at.ctxt().outer_expn();
     let data = id.expn_data();
@@ -24,7 +56,7 @@ pub(in crate::steps) fn vector(tcx: TyCtxt<'_>, at: Span) -> Check<Option<vector
     {
         return Ok(None);
     }
-    if data.parent != ExpnId::root() || !data.call_site.ctxt().is_root() {
+    if !written(tcx, data.parent) || !data.call_site.ctxt().is_root() {
         return Err((Expansion, at));
     }
     Ok(Some(vectors::Invocation {
@@ -43,23 +75,36 @@ pub(in crate::steps) struct Invocation {
     delegated: bool,
 }
 
+fn printing(tcx: TyCtxt<'_>, emitted: DefId) -> Option<(&'static str, &'static str, Sink, bool)> {
+    [
+        ("std", "print_macro", Sink::Out, false),
+        ("std", "eprint_macro", Sink::Error, false),
+        ("std", "println_macro", Sink::Out, true),
+        ("std", "eprintln_macro", Sink::Error, true),
+        ("alloc", "format_macro", Sink::String, false),
+    ]
+    .into_iter()
+    .find(|&(krate, item, _, _)| standard(tcx, emitted, krate, item))
+}
+
+fn arguments(tcx: TyCtxt<'_>, d: DefId, newline: bool) -> bool {
+    if newline {
+        !d.is_local()
+            && tcx.crate_name(d.krate).as_str() == "core"
+            && tcx.item_name(d).as_str() == "format_args_nl"
+    } else {
+        standard(tcx, d, "core", "format_args_macro")
+    }
+}
+
 impl Invocation {
     pub fn read(tcx: TyCtxt<'_>, at: Span) -> Check<Self> {
         let emitter = at.ctxt().outer_expn();
         let direct = emitter.expn_data();
         let err = (Expansion, at);
         let emitted = direct.macro_def_id.ok_or(err)?;
-        let (krate, stem, sink, newline) = [
-            ("std", "print_macro", Sink::Out, false),
-            ("std", "eprint_macro", Sink::Error, false),
-            ("std", "println_macro", Sink::Out, true),
-            ("std", "eprintln_macro", Sink::Error, true),
-            ("alloc", "format_macro", Sink::String, false),
-        ]
-        .into_iter()
-        .find(|&(krate, item, _, _)| standard(tcx, emitted, krate, item))
-        .ok_or(err)?;
-        let delegated = direct.parent != ExpnId::root();
+        let (krate, stem, sink, newline) = printing(tcx, emitted).ok_or(err)?;
+        let delegated = !written(tcx, direct.parent);
         let (definition, span) = if delegated {
             // The only allowed second layer is the print/eprint
             // called by the corresponding empty line macro.
@@ -70,7 +115,7 @@ impl Invocation {
             };
             let outer = direct.parent.expn_data();
             let def = outer.macro_def_id.ok_or(err)?;
-            if outer.parent != ExpnId::root()
+            if !written(tcx, outer.parent)
                 || direct.call_site.ctxt().outer_expn() != direct.parent
                 || !standard(tcx, def, krate, name)
             {
@@ -124,13 +169,7 @@ impl Invocation {
             return Err(err);
         }
         let d = args.macro_def_id.ok_or(err)?;
-        let ok = if self.newline {
-            !d.is_local()
-                && tcx.crate_name(d.krate).as_str() == "core"
-                && tcx.item_name(d).as_str() == "format_args_nl"
-        } else {
-            standard(tcx, d, "core", "format_args_macro")
-        };
+        let ok = arguments(tcx, d, self.newline);
         ok.then_some(at.ctxt()).ok_or(err)
     }
 }
@@ -174,7 +213,7 @@ pub(in crate::steps) fn constructor(tcx: TyCtxt<'_>, d: DefId, record: bool) -> 
         }
         rustc_hir::LangItem::FormatArgument
     } else {
-        if !matches!(name.as_str(), "from_str" | "new") {
+        if !matches!(name.as_str(), "from_str" | "from_str_nonconst" | "new") {
             return None;
         }
         rustc_hir::LangItem::FormatArguments
@@ -186,11 +225,11 @@ pub(in crate::steps) struct Tokens {
     pub path: Site,
     pub bang: BytePos,
     pub template: Option<Site>,
-    explicit: Vec<Site>,
+    operands: Vec<(K, Site)>,
 }
 
 impl Tokens {
-    fn parse(file: &File, span: Span, empty: bool) -> Check<Self> {
+    pub fn envelope(file: &File, span: Span) -> Check<Self> {
         let err = (Expansion, span);
         let site = file.original_site(span).ok_or(err)?;
         let mut at = site.start;
@@ -231,64 +270,95 @@ impl Tokens {
             | [(K::OpenBracket, _), body @ .., (K::CloseBracket, _)] => body,
             _ => return Err(err),
         };
-        let mut answer = Self {
+        Ok(Self {
             path: file.range(words[0].1.start, bang.end).ok_or(err)?,
             bang: span.lo() + BytePos((bang.start - site.start) as u32),
             template: None,
-            explicit: vec![],
-        };
-        if empty {
-            return body.is_empty().then_some(answer).ok_or(err);
+            operands: body.to_vec(),
+        })
+    }
+
+    pub fn empty(&self) -> bool {
+        self.operands.is_empty()
+    }
+
+    pub fn read(file: &File, inv: Invocation) -> Check<Self> {
+        let err = (Expansion, inv.span);
+        let mut answer = Self::envelope(file, inv.span)?;
+        if inv.delegated {
+            return answer.empty().then_some(answer).ok_or(err);
         }
+        let tokens = std::mem::take(&mut answer.operands);
+        let body = tokens.as_slice();
         let body = match body {
             [args @ .., (K::Comma, _)] => args,
             fields => fields,
         };
-        let mut chunks = body.split(|t| t.0 == K::Comma);
-        let Some(
-            [(
-                K::Literal {
-                    kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
-                    ..
-                },
-                template,
-            )],
-        ) = chunks.next()
+        let [(
+            K::Literal {
+                kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
+                ..
+            },
+            template,
+        ), written @ ..] = body
         else {
             return Err(err);
         };
         answer.template = Some(*template);
-        for chunk in chunks {
-            let name = match chunk {
-                [(K::Ident | K::RawIdent, n)]
-                | [(K::Ident | K::RawIdent, _), (K::Eq, _), (K::Ident | K::RawIdent, n)] => *n,
-                _ => return Err(err),
-            };
-            answer.explicit.push(name);
-        }
+        answer.operands.extend_from_slice(written);
         Ok(answer)
     }
 
-    pub fn read(file: &File, inv: Invocation) -> Check<Self> {
-        Self::parse(file, inv.span, inv.delegated)
-    }
-
-    pub fn empty(file: &File, span: Span) -> Check<Self> {
-        Self::parse(file, span, true)
-    }
-
-    pub fn accepts(&self, sites: impl Iterator<Item = Site>) -> bool {
-        let operands = sites.collect::<Vec<_>>();
-        let Some(captures) = operands.strip_prefix(self.explicit.as_slice()) else {
-            return false;
-        };
-        // rustc_builtin_macros falls back to the full literal when
-        // a capture has no finer source span.
-        captures.iter().all(|s| {
-            self.template.is_some_and(|lit| {
-                *s == lit || (lit.start < s.start && s.start < s.end && s.end < lit.end)
-            })
-        })
+    // The operand list here has already lost its trailing comma.
+    // Peel off captures first, then the addresses in reverse order.
+    // A gap before an actual operand must be fully accounted for.
+    pub fn inlined(
+        &self,
+        file: &File,
+        sites: impl DoubleEndedIterator<Item = (Site, bool)>,
+    ) -> Option<Vec<Site>> {
+        let mut written = self.operands.as_slice();
+        let mut refs = sites.rev().peekable();
+        while let Some(&(site, temporary)) = refs.peek() {
+            if !self
+                .template
+                .is_some_and(|lit| lit.start <= site.start && site.end <= lit.end)
+            {
+                break;
+            }
+            if temporary {
+                return None;
+            }
+            refs.next();
+        }
+        let mut missing = vec![];
+        while let Some(&(_, last)) = written.last() {
+            if refs.peek().is_some_and(|(s, _)| s.end == last.end) {
+                let (site, temporary) = refs.next()?;
+                let cut = written.partition_point(|(_, s)| s.start < site.start);
+                let (before, arg) = written.split_at(cut);
+                if arg.first()?.1.start != site.start
+                    || (!temporary && !matches!(arg, [(K::Ident | K::RawIdent, _)]))
+                {
+                    return None;
+                }
+                written = match before {
+                    [prev @ .., (K::Comma, _)]
+                    | [prev @ .., (K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _)] => prev,
+                    _ => return None,
+                }
+            } else {
+                let comma = written.iter().rposition(|(k, _)| *k == K::Comma)?;
+                let field = match &written[comma + 1..] {
+                    [(K::Ident | K::RawIdent, _), (K::Eq, _), arg @ ..] => arg,
+                    arg => arg,
+                };
+                missing.push(crate::steps::formatting::literal(file, field)?);
+                written = &written[..comma];
+            }
+        }
+        missing.reverse();
+        refs.next().is_none().then_some(missing)
     }
 
     pub fn record(&self, file: &File, index: usize, op: Symbol, span: Span) -> Check<Record> {

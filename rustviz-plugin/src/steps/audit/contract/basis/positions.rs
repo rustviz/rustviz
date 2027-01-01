@@ -1,0 +1,333 @@
+//! Pull the prerequisites of a use back through the typed operations.
+//! A receipt uses the lifetime positions of its declaration. At an
+//! installation we must therefore consider every supplier of that
+//! declaration, including ones later in the text.
+use super::*;
+use chains::Sources;
+use history::{Action::*, Constant, Constructor, Element, Literal};
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Position {
+    Binding(Slot, usize),
+    Operand(Id, usize),
+    Formal(Id, usize),
+}
+use Position::*;
+
+#[derive(Default)]
+struct Inverse {
+    requires: BTreeMap<Position, Vec<Position>>,
+    sources: BTreeMap<Position, Id>,
+}
+
+impl Inverse {
+    fn connect(&mut self, destination: Position, source: Position, invariant: bool) {
+        self.requires.entry(destination).or_default().push(source);
+        if invariant {
+            self.requires.entry(source).or_default().push(destination);
+        }
+    }
+
+    fn collect(&self, s: &Sources, cells: impl Iterator<Item = Position>) -> Vec<Id> {
+        let mut walk: Vec<_> = cells.collect();
+        let mut seen = BTreeSet::new();
+        let mut loans = BTreeSet::new();
+        while let Some(p) = walk.pop() {
+            if seen.insert(p) {
+                if let Some(issue) = self.sources.get(&p) {
+                    loans.extend(s.paths[issue].iter().copied());
+                }
+                if let Some(sources) = self.requires.get(&p) {
+                    walk.extend(sources);
+                }
+            }
+        }
+        loans.into_iter().collect()
+    }
+}
+
+#[derive(Default)]
+struct Shape {
+    outer: usize,
+    invariant: Vec<bool>,
+}
+
+impl Shape {
+    fn read(t: &Kind) -> Self {
+        let (base, pointer, mutable) = match t {
+            Kind::Value(v) => (v, 0, false),
+            Kind::Shared(v) => (v, 1, false),
+            Kind::Mutable(v) => (v, 1, true),
+        };
+        let mut invariant = vec![false; pointer];
+        if let Ground::Whole(w) = base {
+            invariant.extend(w.invariant.iter().map(|&b| b || mutable));
+        }
+        Self {
+            outer: pointer,
+            invariant,
+        }
+    }
+    fn width(&self) -> usize {
+        self.invariant.len()
+    }
+}
+
+impl Basis<'_> {
+    pub(super) fn positions(
+        &self,
+        s: &Sources,
+        forwarded: &BTreeMap<Id, Vec<Forward>>,
+    ) -> Result<BTreeMap<Id, history::Held>> {
+        let types: Vec<_> = self.f.bindings.iter().map(|b| Shape::read(&b.ty)).collect();
+        let mut shapes: Vec<_> = self
+            .events
+            .iter()
+            .map(|e| match &e.action {
+                Call { result, .. } | Load { result, .. } | Build { result, .. } => {
+                    Shape::read(result)
+                }
+                Read { source, .. } => Shape::read(&self.f.bindings[source.slot].ty),
+                _ => Shape::default(),
+            })
+            .collect();
+        if types.iter().chain(&shapes).all(|t| t.width() == t.outer) {
+            return Ok(BTreeMap::new());
+        }
+        let shared = |id| {
+            forwarded
+                .get(&id)
+                .is_some_and(|a| a.iter().any(|step| step.kind == BorrowKind::Shared))
+        };
+        let mut graph = Inverse::default();
+        let mut consumers = BTreeMap::new();
+        for (i, e) in self.events.iter().enumerate() {
+            match &e.action {
+                Lend { value, access, .. } => {
+                    let mut invariant = vec![false];
+                    for (n, &cell) in shapes[*value].invariant.iter().enumerate() {
+                        let both = cell || access.kind != BorrowKind::Shared && !shared(i);
+                        graph.connect(Operand(i, n + 1), Operand(*value, n), both);
+                        invariant.push(both);
+                    }
+                    shapes[i] = Shape {
+                        outer: 1,
+                        invariant,
+                    };
+                }
+                Borrow { source, access, .. } => {
+                    let slot = source.slot;
+                    let base = &types[slot];
+                    let grant = access.kind != BorrowKind::Shared && !shared(i);
+                    let prefix = 1 + if access.through { 0 } else { base.outer };
+                    let mut out = Shape {
+                        outer: prefix,
+                        invariant: vec![false; prefix],
+                    };
+                    graph.sources.insert(Operand(i, 0), i);
+                    let inner = match &self.f.bindings[slot].ty {
+                        Kind::Value(v) | Kind::Shared(v) | Kind::Mutable(v) => v,
+                    };
+                    if let Ground::Whole(ty) = inner {
+                        for (n, &fixed) in ty.invariant.iter().enumerate() {
+                            out.invariant.push(grant || fixed);
+                            graph.connect(
+                                Operand(i, n + prefix),
+                                Binding(slot, n + base.outer),
+                                grant || fixed,
+                            );
+                        }
+                    }
+                    shapes[i] = out;
+                }
+                Read { source, .. } | Load { source, .. } => {
+                    let offset = usize::from(matches!(e.action, Load { .. }));
+                    for (n, &inv) in shapes[i].invariant.iter().enumerate() {
+                        graph.connect(Operand(i, n), Binding(source.slot, n + offset), inv);
+                    }
+                }
+                Write {
+                    target,
+                    input: Input::From(k),
+                }
+                | Store {
+                    target,
+                    input: Input::From(k),
+                    ..
+                } => {
+                    let offset = usize::from(matches!(e.action, Store { .. }));
+                    let t = &shapes[*k];
+                    ensure!(
+                        t.width() + offset == types[target.slot].width(),
+                        "store lifetime arity"
+                    );
+                    for (n, &inv) in t.invariant.iter().enumerate() {
+                        graph.connect(Binding(target.slot, n + offset), Operand(*k, n), inv);
+                    }
+                    if offset == 0 {
+                        consumers.insert(
+                            *k,
+                            (
+                                Holder::Named {
+                                    slot: target.slot,
+                                    receipt: i,
+                                },
+                                i,
+                            ),
+                        );
+                    }
+                }
+                Build { shape, fields, .. } => {
+                    // Read tuple positions from the right. All written
+                    // vector inputs address the single element type.
+                    let total = shapes[i].width();
+                    let tuple = matches!(shape.constructor, Constructor::Tuple);
+                    let mut cursor = total;
+                    for part in fields.iter().rev() {
+                        let n = match &part.element {
+                            Element::Constant {
+                                value:
+                                    Constant {
+                                        value: Literal::Text(_),
+                                        ..
+                                    },
+                                ..
+                            } => 1,
+                            Element::Constant { .. } => 0,
+                            Element::Produced(k) => shapes[*k].width(),
+                        };
+                        let base = if tuple {
+                            cursor = cursor
+                                .checked_sub(n)
+                                .context("overlapping tuple lifetimes")?;
+                            cursor
+                        } else {
+                            ensure!(n == total || n == 0, "wrong lifetime count for position");
+                            0
+                        };
+                        if let Element::Produced(k) = part.element {
+                            for j in 0..n {
+                                graph.connect(
+                                    Operand(i, base + j),
+                                    Operand(k, j),
+                                    shapes[i].invariant[base + j],
+                                );
+                            }
+                            consumers.insert(
+                                k,
+                                (
+                                    Holder::Contribution {
+                                        operand: k,
+                                        build: i,
+                                    },
+                                    i,
+                                ),
+                            );
+                        }
+                    }
+                    ensure!(!tuple || cursor == 0, "missing lifetime position");
+                }
+                Call {
+                    args,
+                    requires,
+                    parameters,
+                    views,
+                    ..
+                } => {
+                    for supplier in requires {
+                        if let Input::From(operand) = args[supplier.position] {
+                            ensure!(
+                                shapes[i].outer == 1 && shapes[operand].outer > 0,
+                                "non-pointer supplier"
+                            );
+                            graph.connect(Operand(i, 0), Operand(operand, 0), false);
+                        }
+                    }
+                    if !parameters.is_empty() {
+                        ensure!(parameters.len() == args.len() + 1, "formal count");
+                        let output = &parameters[args.len()];
+                        ensure!(output.len() == shapes[i].width(), "result lifetime count");
+                        for (n, &p) in output.iter().enumerate() {
+                            ensure!(p != 0, "returned independent lifetime");
+                            graph.connect(Operand(i, n), Formal(i, p), shapes[i].invariant[n]);
+                        }
+                    }
+                    for (index, arg) in args.iter().enumerate() {
+                        let Input::From(k) = *arg else { continue };
+                        consumers.insert(
+                            k,
+                            (
+                                Holder::Argument {
+                                    operand: k,
+                                    call: i,
+                                },
+                                self.completion(i).unwrap_or(i),
+                            ),
+                        );
+                        let Some(row) = parameters.get(index) else {
+                            continue;
+                        };
+                        let offset = usize::from(matches!(
+                            views.get(&index),
+                            Some(history::View::SavedPointer)
+                        ));
+                        ensure!(
+                            offset == 0 || row.first() == Some(&0),
+                            "saved pointer needs an independent lifetime"
+                        );
+                        let row = &row[offset..];
+                        ensure!(row.len() == shapes[k].width(), "argument lifetime count");
+                        for (n, &p) in row.iter().enumerate() {
+                            if p != 0 {
+                                graph.connect(Formal(i, p), Operand(k, n), shapes[k].invariant[n]);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut held = BTreeMap::new();
+        for (slot, changes) in s.changes.iter().enumerate() {
+            let t = &types[slot];
+            if t.width() == t.outer {
+                continue;
+            }
+            let issues = graph.collect(s, (t.outer..t.width()).map(|p| Binding(slot, p)));
+            if issues.is_empty() {
+                continue;
+            }
+            for &(_, state) in changes {
+                let State::Full(receipt) = state else {
+                    continue;
+                };
+                let by = Holder::Named { slot, receipt };
+                let last = s.last.get(&receipt).copied().unwrap_or(receipt);
+                held.insert(
+                    receipt,
+                    history::Held {
+                        by,
+                        last,
+                        issues: issues.clone(),
+                    },
+                );
+            }
+        }
+        for (k, (by, last)) in consumers {
+            let first = if matches!(by, Holder::Contribution { .. }) {
+                0
+            } else {
+                shapes[k].outer
+            };
+            let issues = graph.collect(s, (first..shapes[k].width()).map(|p| Operand(k, p)));
+            if !issues.is_empty() {
+                ensure!(k < last, "consumption before production");
+                ensure!(
+                    held.insert(k, history::Held { by, last, issues }).is_none(),
+                    "receipt also a saved input"
+                );
+            }
+        }
+        Ok(held)
+    }
+}

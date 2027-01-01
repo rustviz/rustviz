@@ -276,13 +276,30 @@ impl Links {
                         continue;
                     };
                     for arg in args {
-                        let history::Input::From(id) = *arg else {
-                            bail!("missing formatting address")
-                        };
-                        let history::Action::Borrow { source, .. } = h.events[id].action else {
-                            bail!("format operand")
-                        };
                         let lit = shape.template.context("missing format string")?;
+                        let id = match *arg {
+                            history::Input::Computed(i) => {
+                                ensure!(
+                                    matches!(&h.events[i].action,history::Action::Compute{site,result,..}
+                                if site.start>=lit.end && scalar(result)),
+                                    "invalid calculated field"
+                                );
+                                continue;
+                            }
+                            history::Input::From(id) => id,
+                            history::Input::Constant => bail!("missing formatting address"),
+                        };
+                        let source = match &h.events[id].action {
+                            history::Action::Lend { site, .. } if site.start >= lit.end => continue,
+                            history::Action::Borrow { source, .. } => source,
+                            history::Action::Call {
+                                path,
+                                format: None,
+                                result,
+                                ..
+                            } if path.start >= lit.end && scalar(result) => continue,
+                            _ => bail!("format operand"),
+                        };
                         if source.token.start < lit.end {
                             ensure!(
                                 source.token.start >= lit.start
@@ -328,8 +345,10 @@ impl Links {
                             }
                             let mut at = path.start;
                             let mut count = 0;
+                            let operator =
+                                matches!(raw, "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "+=");
                             for token in tokenize(raw, FrontmatterAllowed::No) {
-                                if matches!(token.kind, K::Ident | K::RawIdent) {
+                                if operator || matches!(token.kind, K::Ident | K::RawIdent) {
                                     add(at, Subject::Call(id));
                                     count += 1;
                                 }
@@ -358,6 +377,13 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
         }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
+            K::Eq | K::Bang | K::Lt | K::Gt | K::Plus
+                if subjects
+                    .as_ref()
+                    .is_some_and(|v| v.iter().all(|(_, s)| matches!(s, Subject::Call(_)))) =>
+            {
+                "fn"
+            }
             K::OpenBracket | K::CloseBracket if subjects.is_some() => {
                 ensure!(
                     matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)),

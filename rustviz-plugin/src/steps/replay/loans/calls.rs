@@ -350,16 +350,14 @@ impl<'tcx> Walk<'_, 'tcx> {
             {
                 continue; // e.g. String::from with a literal
             }
-            let sig = tcx
-                .fn_sig(id)
-                .instantiate(tcx, params)
-                .skip_norm_wip()
-                .skip_binder();
+            let binder = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+            let shape = tcx.instantiate_bound_regions_with_erased(binder);
+            let sig = binder.skip_binder();
             if sig.inputs().len() != args.len() || loc.statement_index != block.statements.len() {
                 return Err(bad(i, "wrong signature"));
             }
             for (k, (&t, arg)) in sig.inputs().iter().zip(args).enumerate() {
-                let ty::Ref(r, pointee, mutability) = *t.kind() else {
+                let ty::Ref(r, _, _) = *t.kind() else {
                     continue;
                 };
                 let f = actual.next().ok_or(bad(i, "missing formal demand"))?;
@@ -367,7 +365,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     || f.at != position(loc)
                     || f.argument != k
                     || f.span != arg.span
-                    || !matches!(*arg.node.ty(&b.local_decls, tcx).kind(),ty::Ref(_,p,m) if p==pointee && m==mutability)
+                    || tcx.erase_and_anonymize_regions(arg.node.ty(&b.local_decls, tcx))
+                        != tcx.erase_and_anonymize_regions(shape.inputs()[k])
                 {
                     return Err(bad(i, "wrong formal demand"));
                 }
@@ -481,7 +480,14 @@ impl<'tcx> Walk<'_, 'tcx> {
             .instantiate(tcx, params)
             .skip_norm_wip()
             .skip_binder();
-        if end.is_some() != sig.inputs().iter().any(|t| t.is_ref()) {
+        if end.is_some()
+            != args.iter().any(|a| {
+                a.node
+                    .ty(&b.local_decls, tcx)
+                    .walk()
+                    .any(|p| p.as_region().is_some())
+            })
+        {
             return Err(bad(i, "reference arguments"));
         }
         if args.len() != sig.inputs().len() {
@@ -522,7 +528,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if matches!(
                         b.local_decls[p.local].ty.kind(),
                         ty::Ref(_, _, mir::Mutability::Mut)
-                    ) {
+                    ) && c.origin.is_some()
+                    {
                         let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
                         self.writes.entry(call).or_default().push(root);
                     }
@@ -536,6 +543,49 @@ impl<'tcx> Walk<'_, 'tcx> {
                 _ => return Err(bad(i, "argument operand")),
             };
             let region = edges.target(actual, mid, i)?;
+            // A type argument on a method can already identify
+            // the inner lifetime. A nested late binder on a local
+            // function instead instantiates a fresh formal per
+            // position, with an edge from the operand at this call.
+            if let ty::Ref(r, inside, mode) = *formal.kind() {
+                if matches!(r.kind(), ty::ReBound(..)) {
+                    let ty::Ref(_, given, _) = *arg.node.ty(&b.local_decls, tcx).kind() else {
+                        return Err(bad(i, "missing address"));
+                    };
+                    let mut supplied = given.walk().filter_map(|a| a.as_region());
+                    for lifetime in inside.walk().filter_map(|a| a.as_region()) {
+                        let actual = supplied.next().ok_or(bad(i, "missing inner region"))?;
+                        let source = super::instance::item_region(actual, i)?;
+                        let inner = if matches!(lifetime.kind(), ty::ReBound(..)) {
+                            let mut targets = edges
+                                .outgoing
+                                .get(&source)
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|&(v, p)| (p == mid).then_some(v));
+                            let target =
+                                targets.next().ok_or(bad(i, "missing inner constraint"))?;
+                            if targets.next().is_some() {
+                                return Err(bad(i, "ambiguous inner constraint"));
+                            }
+                            instance.bind_region(lifetime, target, i)?;
+                            required.here.push([source, target]);
+                            if mode.is_mut() {
+                                required.here.push([target, source]);
+                            }
+                            target
+                        } else {
+                            super::instance::item_region(lifetime, i)?
+                        };
+                        if inner != region {
+                            required.here.push([inner, region]);
+                        }
+                    }
+                    if supplied.next().is_some() {
+                        return Err(bad(i, "extra inner region"));
+                    }
+                }
+            }
             instance.bind(formal, region, i)?;
             required.here.push([actual, region]);
             actuals.push((argument, region, origin));
@@ -551,6 +601,48 @@ impl<'tcx> Walk<'_, 'tcx> {
                 continue;
             }
             let (local, c) = carrier.ok_or(bad(i, "expected argument carrier"))?;
+            // A private pointer slot has its own shared issue.
+            // The visible input is the value stored in the slot.
+            let base = self
+                .temporaries
+                .addresses
+                .locals
+                .get(&local)
+                .copied()
+                .flatten();
+            let c = if let Some(slot) = base.filter(|l| self.outline.named(*l).is_none()) {
+                let w = self
+                    .evidence
+                    .pointer_slots
+                    .get(&slot.index())
+                    .ok_or(bad(i, "missing outer address"))?;
+                let pointer = self
+                    .carriers
+                    .first(slot)
+                    .ok_or(bad(i, "missing private pointer"))?;
+                let start = pointer.last.ok_or(bad(i, "unused private pointer"))?;
+                if c.trail.as_slice() != [w.index]
+                    || position(self.path[start]) != w.reserve
+                    || c.origin.is_some()
+                    || pointer.operand != c.operand
+                    || c.first <= start
+                {
+                    return Err(bad(i, "different saved pointer"));
+                }
+                if let Input::From(operand) = *input {
+                    self.last_operand.record(call, operand, &pointer.trail);
+                    self.packed
+                        .extend(pointer.trail.iter().map(|&index| super::format::Held {
+                            start,
+                            until: i,
+                            index,
+                            by: Some(Holder::Argument { operand, call }),
+                        }));
+                }
+                pointer
+            } else {
+                c
+            };
             let Input::From(operand) = *input else {
                 return Err(bad(i, "lost argument"));
             };
@@ -562,6 +654,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             match h.events[operand].action {
                 Borrow { .. } if c.origin == Some(Origin::Issue(operand)) => {}
+                Call { .. } if c.origin == Some(Origin::Result(operand)) => {}
                 Lend { .. }
                     if c.origin.is_none()
                         && c.root.is_none()
@@ -587,16 +680,16 @@ impl<'tcx> Walk<'_, 'tcx> {
                     continue;
                 }
 
-                Call { .. } if c.origin == Some(Origin::Result(operand)) => {}
                 Read {
                     source,
-                    mode: Mode::Copy | Mode::Share,
+                    mode: ref mode @ (Mode::Copy | Mode::Share | Mode::Move),
                     receipt,
-                } if h
-                    .shared
-                    .references
-                    .get(&receipt)
-                    .is_some_and(|r| Some(r.origin) == c.origin && r.slot == source.slot) => {}
+                } if (*mode == Mode::Move)
+                    == self.outline.vars[source.slot].kind.is_mutable_reference()
+                    && h.shared
+                        .references
+                        .get(&receipt)
+                        .is_some_and(|r| Some(r.origin) == c.origin && r.slot == source.slot) => {}
                 _ => return Err(bad(i, "argument supplier")),
             }
             // The saved local can carry a demand on another arrival
@@ -611,15 +704,40 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(i, "reused operand"));
                 }
             }
-            let origin = c.origin.ok_or(bad(i, "unknown reference input"))?;
-            let issues = origin.issues(&h.shared.results);
+            let mut issues = c.issues(&h.shared.results).to_vec();
+            if let Some(base) = base.filter(|l| self.outline.named(*l).is_some()) {
+                let [issue] = issues[..] else {
+                    return Err(bad(i, "pointer issue"));
+                };
+                let loan = h.shared.loans.get(&issue).ok_or(bad(i, "pointer loan"))?;
+                let start = self.points[operand] - 1;
+                let pointer = self
+                    .carriers
+                    .at(base, start)
+                    .ok_or(bad(i, "pointer source"))?;
+                if self.outline.named(base) != Some(loan.owner)
+                    || pointer.receipt != Some(loan.receipt)
+                    || !self.live.uses(base, self.path[start])
+                {
+                    return Err(bad(start, "pointer receipt"));
+                }
+                if !pointer.issues(&h.shared.results).is_empty() {
+                    issues.extend_from_slice(pointer.issues(&h.shared.results));
+                    self.packed
+                        .extend(pointer.trail.iter().map(|&index| super::format::Held {
+                            start,
+                            until: i,
+                            index,
+                            by: Some(Holder::Argument { operand, call }),
+                        }));
+                    self.last_operand.record(call, operand, &pointer.trail);
+                }
+            }
+
             if issues.is_empty() {
                 continue;
             }
-            let pending = Waiting {
-                call,
-                issues: issues.to_vec(),
-            };
+            let pending = Waiting { call, issues };
             if h.shared.arguments.insert(operand, pending).is_some() {
                 return Err(bad(i, "reused argument"));
             }
@@ -648,8 +766,8 @@ impl<'tcx> Walk<'_, 'tcx> {
             let permanent = edges.suppliers(&instance.private, 0, mid);
             for (position, region, origin) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
+                    let origin = origin.ok_or(bad(i, "temporary escapes in result"))?;
                     selected.push(position);
-                    let origin = origin.ok_or(bad(i, "temporary in a returned reference"))?;
                     if let Input::From(k) = inputs[position] {
                         leaves.extend(h.shared.contributors(k));
                     }

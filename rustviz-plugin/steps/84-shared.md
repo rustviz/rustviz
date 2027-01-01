@@ -117,3 +117,37 @@ including when it borrows a produced value. written,
 written/boolean, written/branches and written/borrowing use
 this table. audit/tests/positions changes each such role
 without changing the page.
+
+## Joining 20-joined
+
+These are the files reconciled between the two parents or
+changed for the combined rules. Unchanged files from the
+lists branch are available through the second parent. The
+new module audit/storage checks that a loan and the matching
+end are in order and agree about destruction.
+
+| Existing files in src/steps | Reason |
+| --- | --- |
+| mod, barriers/expressions, audit/barriers, audit/barriers/expressions | Keep both sets of registrations and retire notices for the expressions now accepted. |
+| written, written/boolean, written/borrowing, written/branches, written/construction, written/format, written/views, roles/rules | Dispatch an actual element, view, printed input or comparison operand in its position. Keep each nested choice in the same count. |
+| history, values, values/carriers, values/choices, values/enclosed | Combine the requirements of references and contents in one installation. Preserve the occurrence and lifetime of each saved value. |
+| lowered, lowered/borrowing, lowered/temporaries | Verify storage on each visit, including addresses of addresses, promotions and private owners. |
+| replay/mod, replay/outline, replay/boolean, replay/construction, replay/control, replay/places | Follow actual operands through the selected calls, calculations and constructors. Consume ends before the next choice. |
+| replay/loans, replay/loans/activation, replay/loans/calls, replay/loans/enclosed, replay/loans/format, replay/loans/pointer_arguments, replay/loans/pointers, replay/loans/relations, replay/loans/views | Verify the active definition, interior lifetimes and call argument on the walk that visits them. Combine restrictions and find the last holder at the right date. |
+| page/branch, page/branch/after, page/branch/gaps, page/describe, page/describe/construction, page/describe/loss, page/describe/results | Describe surviving loans and losses through lists. Date each release by the next assignment to the name. Include calls waiting on a private loan. |
+| page/layout, page/model, page/project, words | Fit temporary owners and their marks in the existing columns. Keep step 68's wording for later writes. |
+| audit/contract, audit/contract/basis, audit/contract/basis/blocks, audit/contract/basis/blocks/calls, audit/contract/basis/blocks/operands, audit/contract/basis/blocks/order | Check each operation, loan, consumer, end and result before reading the picture. |
+| audit/contract/basis/chains, audit/contract/basis/conflicts, audit/contract/basis/contents, audit/contract/basis/coverage, audit/contract/basis/family, audit/contract/basis/intervals, audit/contract/basis/permissions | Derive each interval and conflict from its installation. Combine intersecting intervals across direct and contained lifetimes and across visits. |
+| audit/contract/conclusion, audit/contract/loans, audit/contract/loans/conflicts, audit/contract/references/claims, audit/contract/references/claims/basic, audit/contract/references/claims/ends, audit/contract/statements, audit/contract/statements/suppliers | Recover the end, remaining requirements, next write, edit or loss independently. |
+| audit/listing/cost, audit/listing/fields, audit/listing/fields/temporaries, audit/witnesses/holders, audit/witnesses/holders/lifetimes | Read selections, receiver and argument positions, scopes and lifetimes from compiler evidence. |
+| audit/mod, audit/captions, audit/marks, audit/marks/branch, audit/marks/branch/family, audit/marks/branch/family/gaps, audit/speech, audit/tracks | Check the combined sentences, links, times and order on each leg and at a join. |
+| audit/tests, audit/tests/answers/sentences | Retain the two sets of changes to copies of the evidence and the page. |
+
+In rustviz-plugin/steps, 75-roles.md records the position of
+an array element. check.rs, branches.rs and page/notices.rs
+register the combined expectations. lists.rs and methods.rs
+check the exact loans behind a reservation. In rustviz-lib/tests
+the common/page, common/page/loans and common/page/loans/edits
+modules follow loans inside lists and calls using the same
+public links. delivery.rs counts and names the combined
+examples that reach the library.

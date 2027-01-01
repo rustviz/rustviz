@@ -1,7 +1,7 @@
 //! What belongs in a picture, before choosing coordinates. A word
 //! always names its evidence and the exact tokens to underline.
 use super::*;
-use crate::steps::words::{Borrowing, Claim};
+use crate::steps::words::{Borrowing, Claim, Supply};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Fact {
@@ -195,7 +195,12 @@ impl Arrow {
             | Claim::Returned { access, .. }
             | Claim::Borrow { access, .. }
             | Claim::Away { access, .. }
-            | Claim::Release { access, .. } => Some(access),
+            | Claim::Release { access, .. }
+            | Claim::AssemblyEnd { access, .. }
+            | Claim::Contribute {
+                from: Supply::Address { access, .. },
+                ..
+            } => Some(access),
             Claim::ReturnBorrow(_) => Some(Borrowing {
                 kind: super::super::words::BorrowKind::Mutable,
                 through: true,

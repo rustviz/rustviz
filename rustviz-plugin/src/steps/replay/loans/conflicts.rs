@@ -98,6 +98,6 @@ impl Walk<'_, '_> {
                 value.obstruct(issue, hit.cause)
             }
         }
-        Ok(())
+        self.barriers(h, &first)
     }
 }

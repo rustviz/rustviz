@@ -9,14 +9,18 @@ mod construction;
 mod format;
 mod indexing;
 mod interface;
+mod operators;
+mod parameters;
+mod pointers;
 use interface::signature;
 mod vector;
+mod views;
 
 use super::expansion::Invocation;
 use super::roles::Entry;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Shape, SliceRange};
+use super::history::{Access, BorrowKind, Constant, Field, Shape, SliceRange, View, Views};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use super::{Interfaces, Signature};
@@ -197,6 +201,15 @@ pub(super) enum Outgoing {
     Shared,
 }
 
+// Only the first variant lends a named place to the formatter.
+// The second lends private storage after the call has finished.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(super) enum FormatInput {
+    Variable(Place),
+    Produced(Box<Expr>),
+}
+
 #[derive(Serialize)]
 pub(super) struct Alternative {
     pub label: super::history::Label,
@@ -270,12 +283,16 @@ pub(super) enum Form {
     Format {
         path: Site,
         definition: String,
-        args: Vec<Place>,
+        args: Vec<FormatInput>,
         format: super::formatting::Format,
     },
     Call {
         path: Site,
         definition: String,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<Vec<usize>>,
+        #[serde(skip_serializing_if = "Views::is_empty")]
+        views: Views,
         args: Vec<Expr>,
         /// The binding supplying String::as_str, by borrow or copy.
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -406,6 +423,7 @@ struct WrittenTypes<'tcx> {
     // An underscore alone in angle brackets can stand for either
     // a type or a constant. Only the declaration can settle it.
     type_arguments: std::collections::HashSet<hir::HirId>,
+    elided: Vec<LocalDefId>,
 }
 
 impl<'tcx> WrittenTypes<'tcx> {
@@ -413,6 +431,7 @@ impl<'tcx> WrittenTypes<'tcx> {
         Self {
             tcx,
             type_arguments: Default::default(),
+            elided: Vec::new(),
         }
     }
 }
@@ -436,6 +455,9 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
 
     fn visit_lifetime(&mut self, lt: &'hir hir::Lifetime) -> Self::Result {
         if lt.syntax == hir::LifetimeSyntax::Implicit {
+            if let hir::LifetimeKind::Param(id) = lt.kind {
+                self.elided.push(id)
+            }
             ControlFlow::Continue(())
         } else {
             ControlFlow::Break(lt.ident.span)
@@ -514,6 +536,33 @@ impl<'hir> Visitor<'hir> for WrittenTypes<'_> {
     }
 }
 
+// Count all elided positions, including those under a container.
+// Method parameters already supplied by Self have erased lifetimes.
+// An output tied to an input by the binder belongs to returned borrows.
+fn independent_inputs(sig: ty::PolyFnSig<'_>) -> bool {
+    let mut seen = BTreeSet::new();
+    for &t in sig.skip_binder().inputs() {
+        for r in t.walk().filter_map(|arg| arg.as_region()) {
+            match r.kind() {
+                ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound)
+                    if seen.insert(bound.var) => {}
+                ty::ReErased => {}
+                _ => return false,
+            }
+        }
+    }
+    seen.len() == sig.bound_vars().len()
+        && !sig
+            .skip_binder()
+            .output()
+            .walk()
+            .filter_map(|a| a.as_region())
+            .any(|r| !r.is_erased())
+}
+
+// A caller needs the callee's interface, even when its body uses
+// operations outside this lesson. Do not recursively check callees.
+
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
     match t.kind {
         hir::TyKind::Ref(..) | hir::TyKind::Infer(()) => Ok(()),
@@ -529,10 +578,11 @@ enum Use {
     Element,
     Return,
     Finish,
-    Receiver,
     MethodStatement(Site),
     Field,
     Argument,
+    // The receiver checker already consumed the autoref.
+    Receiver,
     Arithmetic,
 }
 
@@ -964,10 +1014,19 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             _ => return Err((Call, f.span)),
         };
+        let ty::FnDef(_, params) = *self.types.expr_ty(f).kind() else {
+            return Err((Call, f.span));
+        };
         Ok(Form::Call {
             path,
             definition,
+            parameters: if text.is_some() {
+                vec![]
+            } else {
+                self.parameters(id, params, f.span)?
+            },
             args,
+            views: Default::default(),
             selected: vec![],
             slice_of: None,
             range: None,
@@ -1171,8 +1230,8 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
         use hir::BinOpKind as B;
         use Operator as O;
-        if self.types.type_dependent_def_id(e.hir_id).is_some() {
-            return Err((Expression, e.span));
+        if let Some(id) = self.types.type_dependent_def_id(e.hir_id) {
+            return self.operator(e, id);
         }
         let (op, left, right, compound) = match e.kind {
             E::Unary(hir::UnOp::Neg, arg) => {
@@ -1286,7 +1345,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             Entry::Value(I::Statement | I::Tail) => enclosing.ok_or((MissingSource, e.span))?,
             Entry::Value(I::Field) => Use::Field,
             Entry::Value(I::Return) => Use::Return,
-            Entry::Value(I::Calculation) => Use::Arithmetic,
+            // A trait operator evaluates a receiver and an
+            // argument after resolving the signature.
+            Entry::Value(I::Calculation) => enclosing.unwrap_or(Use::Arithmetic),
             Entry::Value(I::Element) => Use::Element,
             // A freshly produced temporary is evaluated before
             // lending it. Its adjustments belong to the loan.
@@ -1298,13 +1359,31 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((MissingSource, e.span));
             }
         };
+        let base = self.pending.len();
+        let expr = self.operand(e, usage)?;
+        // A whole result has a transfer even when forwarded to another
+        // call. A scalar result may have no intervening sign at all.
+        if matches!(
+            usage,
+            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_) | Use::Element
+        ) || expr.ty.marked_result()
+            || (expr.ty.is_reference() && matches!(expr.form, Form::Call { .. }))
+        {
+            self.finish(base)?;
+        }
+        Ok(expr)
+    }
+
+    fn operand(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
+            if usage != Use::Receiver && !self.types.expr_adjustments(e).is_empty() {
+                return Err((Adjustment, e.span));
+            }
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
                 Invocation::Vector(inv) => self.vector(e, inv),
             };
         }
-        let base = self.pending.len();
         let ty = kind(
             self.cx,
             self.file,
@@ -1523,16 +1602,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                     }
                 }
             }
-        }
-        // A whole result has a transfer even when forwarded to another
-        // call. A scalar result may have no intervening sign at all.
-        if matches!(
-            usage,
-            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_) | Use::Element
-        ) || ty.marked_result()
-            || (ty.is_reference() && matches!(form, Form::Call { .. }))
-        {
-            self.finish(base)?;
         }
         if usage == Use::Element {
             let Kind::Value(ground) = &ty else {

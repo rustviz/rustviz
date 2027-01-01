@@ -1,8 +1,7 @@
 //! The enclosing tests, operands and standard invocations matter
 //! even when the membership walk stopped at a type further out.
 use super::*;
-use crate::steps::{expansion, formatting, vectors, written};
-use rustc_lexer::{LiteralKind, TokenKind as K};
+use crate::steps::written;
 use rustc_span::{ExpnId, Symbol};
 use Notice::*;
 
@@ -37,22 +36,8 @@ impl Search<'_, '_> {
                 }
                 self.nesting.tests.insert(t.hir_id);
             }
-            E::Unary(hir::UnOp::Not | hir::UnOp::Neg, _) => self.nesting.enter(CalculationChoice),
-            E::Binary(op, l, r) => {
-                self.nesting.enter(CalculationChoice);
-                use hir::BinOpKind::*;
-                let text = |x: &hir::Expr<'_>| {
-                    let t = self.types.expr_ty(x).peel_refs();
-                    t.is_str()
-                        || matches!(t.kind(), ty::Adt(adt, _) if self.tcx.is_lang_item(adt.did(),hir::LangItem::String))
-                };
-                if matches!(op.node, Eq | Ne | Lt | Le | Gt | Ge)
-                    && self.types.type_dependent_def_id(e.hir_id).is_some()
-                    && text(l)
-                    && text(r)
-                {
-                    self.record(e.span, StringComparison)
-                }
+            E::Unary(hir::UnOp::Neg | hir::UnOp::Not, _) | E::Binary(..) => {
+                self.nesting.enter(CalculationChoice)
             }
             E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs) => {
                 if matches!(e.kind, E::AssignOp(..)) {
@@ -93,42 +78,6 @@ impl Search<'_, '_> {
                 && self.types.expr_ty(e).is_never()
             {
                 self.record(d.call_site, Unreachable)
-            }
-        }
-        if !self.expanded.insert(at.ctxt().outer_expn()) {
-            return;
-        }
-        let Ok(inv) = expansion::Invocation::read(self.tcx, at) else {
-            return;
-        };
-        let span = inv.span();
-        let Ok(tokens) = expansion::Tokens::read(self.file, span) else {
-            return;
-        };
-        match inv {
-            expansion::Invocation::Vector(_) => match vectors::contents(self.file, &tokens) {
-                Some(vectors::Contents::List) => self.record(span, VectorElements),
-                Some(vectors::Contents::Repeat) => self.record(span, VectorRepeat),
-                None => {}
-            },
-            expansion::Invocation::Format(_) => {
-                let [(
-                    K::Literal {
-                        kind: LiteralKind::Str { .. } | LiteralKind::RawStr { .. },
-                        ..
-                    },
-                    _,
-                ), rest @ ..] = tokens.body.as_slice()
-                else {
-                    return;
-                };
-                if formatting::Tokens::names(self.file, rest).is_none_or(|names| {
-                    names
-                        .iter()
-                        .any(|&s| matches!(self.file.snippet(s), "true" | "false"))
-                }) {
-                    self.record(span, FormatArgument);
-                }
             }
         }
     }

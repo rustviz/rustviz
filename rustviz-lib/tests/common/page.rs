@@ -519,6 +519,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
+    let mut inputs = BTreeMap::<_, Vec<_>>::new();
     let mut exclusive_issues = BTreeSet::new();
     let mut suppliers = loans::Suppliers::new();
     let pointers: BTreeSet<_> = group
@@ -566,6 +567,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             .children()
             .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
             .unwrap();
+        for visit in visits(mark) {
+            inputs.entry((to, visit)).or_default().push(loans::Supply {
+                at: track(shaft).min().unwrap(),
+                from,
+                issue: (event == "borrow").then_some(site),
+            });
+        }
         if pointers.contains(to)
             && !occurrence(&evidence).is_some_and(|id| stars.contains(&(to, id)))
         {
@@ -925,6 +933,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         issues,
         exclusive: exclusive_issues,
         suppliers,
+        inputs,
+        containers: BTreeSet::new(),
         returns,
         types: BTreeMap::new(),
     };
@@ -1153,6 +1163,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     panic!("declaration on several rows")
                 };
                 let reference = details.items[0].text.starts_with(&format!("{name}: &"));
+                if !reference
+                    && details.items[0]
+                        .text
+                        .split(", which ")
+                        .next()
+                        .unwrap()
+                        .contains('&')
+                {
+                    loans.containers.insert(slot);
+                }
                 let pointer = details.items[0].text.starts_with(&format!("{name}: &mut "));
                 if reference {
                     let title = &details.items[0].text;
@@ -1540,11 +1560,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     | Notice::WildValue
                     | Notice::SingleCase
                     | Notice::UnitArgument
-                    | Notice::FormatArgument
-                    | Notice::VectorRepeat
                     | Notice::Unreachable
-                    | Notice::EmptyTest
-                    | Notice::StringComparison
                     | Notice::NotPosition
                     | Notice::TestChoice
                     | Notice::CalculationChoice
@@ -1616,10 +1632,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains("drop"));
                     Some(Notice::DropCall)
                 }
-                Some(Notice::VectorElements) => {
-                    assert!(normalized[f.heading.end..].contains("vec"));
-                    Some(Notice::VectorElements)
-                }
                 Some(Notice::Substitution) => {
                     assert!(normalized.chars().any(|c|matches!(c,'\0'..='\u{8}'|'\u{b}'|'\u{c}'|'\u{e}'..='\u{1f}'|'\u{fffe}'|'\u{ffff}')));
                     Some(Notice::Substitution)
@@ -1666,13 +1678,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
-            Notice::FormatArgument => {
-                "this version needs a variable name for each formatting argument"
-            }
-            Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
             Notice::Unreachable => "this version doesn’t show `unreachable!`",
-            Notice::EmptyTest => "the `is_empty` method comes from another crate",
-            Notice::StringComparison => "this version doesn’t show comparisons of strings",
             Notice::NotPosition => {
                 "this version shows `!` only when it reverses the whole `if` test"
             }
@@ -1708,8 +1714,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::MutableBlock => "a block gives a mutable reference",
             Notice::DropCall if names.len() == 1 => "it calls `drop`",
             Notice::DropCall => "each calls `drop`",
-            Notice::VectorElements if names.len() == 1 => "it uses `vec!` with elements",
-            Notice::VectorElements => "each uses `vec!` with elements",
             Notice::Repeated | Notice::DropHint => panic!("single-file 2024 example"),
             Notice::Substitution => "some characters in this file can’t be shown exactly",
             Notice::Crowded => "too much happens on one line",

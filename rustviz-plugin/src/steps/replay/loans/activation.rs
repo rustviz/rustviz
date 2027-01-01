@@ -95,7 +95,29 @@ impl Walk<'_, '_> {
                 observed.insert(k);
             }
         }
+        for p in self.lifetimes.iter().filter(|p| p.live(i)) {
+            for &index in &self.interior[&p.local] {
+                if !earlier.contains(&index) {
+                    continue;
+                }
+                let slot = self
+                    .outline
+                    .named(p.local)
+                    .ok_or(bad(i, "anonymous earlier reader"))?;
+                let receipt = p.receipt.ok_or(bad(i, "no reader receipt"))?;
+                let issue = *self
+                    .issued
+                    .get(&index)
+                    .ok_or(bad(i, "private earlier reader"))?;
+                names.push(Demand {
+                    issue,
+                    by: Holder::Named { slot, receipt },
+                });
+                observed.insert(index);
+            }
+        }
         names.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
+        names.dedup();
         if observed != earlier || h.shared.at_reservation.insert(id, names).is_some() {
             return Err(bad(i, "shared loan census"));
         }
@@ -106,12 +128,16 @@ impl Walk<'_, '_> {
         let set = &self.facts.borrow_set;
         let mut expected = BTreeMap::<usize, Location>::new();
         for (&local, &holder) in &self.saved {
-            let Holder::Argument { operand, call } = holder else {
-                return Err(bad(0, "call argument"));
+            let operand = match holder {
+                Holder::Argument { operand, .. } | Holder::Contribution { operand, .. } => operand,
+                _ => return Err(bad(0, "unsaved operand")),
             };
             let mut reservation = match h.events[operand].action {
                 Action::Borrow { access, .. } if access.kind == BorrowKind::Reserved => {
                     Some(self.evidence.issues[&operand].index)
+                }
+                Action::Lend { access, .. } if access.kind == BorrowKind::Reserved => {
+                    Some(self.evidence.lent[&operand].index)
                 }
                 _ => None,
             };
@@ -131,7 +157,14 @@ impl Walk<'_, '_> {
                 }
             }
             if let Some(index) = reservation {
-                let step = self.points[call] - 1;
+                // The operand walk identified the one instruction
+                // which consumes this saved pointer, including the
+                // array assembly before a vector's completion.
+                let c = self
+                    .carriers
+                    .first(local)
+                    .ok_or(bad(0, "reservation carrier"))?;
+                let step = c.last.ok_or(bad(0, "unconsumed reservation"))?;
                 let activate = self.path[step];
                 let Some((_, data)) = set.location_map().get_index(index) else {
                     return Err(bad(step, "missing reservation"));

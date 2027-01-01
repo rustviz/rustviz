@@ -25,6 +25,8 @@ dereference and has a different lifetime argument. It stays outside,
 as do computed operands and forwarded expansions. At this step all
 formatters come from the library. [Step 15](15-printing.md) also
 admits the program's own implementations for closed whole types.
+[Printing call results](printing-calls.md) extends this rule with
+private addresses and statement breaks inside later arguments.
 The claim assumes the pinned compiler and standard library and
 concerns normal returns. A formatter, count conversion or write
 can fail. The page makes no prediction of the text printed.

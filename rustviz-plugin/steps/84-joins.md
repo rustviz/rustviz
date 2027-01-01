@@ -226,3 +226,136 @@ distinctive evidence for each list, conversion and comparison
 on just the visits reaching it. Use the existing position
 table to choose their readers. No second set of positions
 is needed for short-circuit expressions in those inputs.
+
+## Storage on an edge
+
+The list reader expects several possible deaths of an unnamed
+pointer but just one end of its unnamed owner. The latter fails
+for the producer in [before_else](81/which_end.rs). On one
+normal continuation the subject survives into the block. On
+the other it is gone before the else block begins.
+
+Use a single inventory of touches for private storage. The
+checked topological order contains each normal visit as a
+subsequence. A slot has one live instruction, one producer
+and one consuming operation. For an owner that operation
+is the loan. For an address it is a passage to its consumer.
+Require this prefix on exactly the same nonempty set of visits.
+Restrict the remaining touches to each visit in order.
+Require precisely Dead for a pointer or a value without drop
+glue, and Drop followed by Dead at the same span otherwise.
+Require every touch on at least one normal visit and none on a
+visit without the prefix. Give the end to Drop if present and
+to Dead otherwise. Unwinding still has its own accounting.
+
+## Who owes the end
+
+Use the compiler's destruction scopes for ordinary operands.
+The method receiver, written argument and operands of a trait
+operation are all actual inputs in HIR. Strip written addresses
+to find the owner. Read the required first access and later
+adjustments separately, as for a named argument. Pair the
+producer with this input, then use the owner's temporary scope
+and drop glue to put the end in the ordered inventory. Sorting
+by the end of the enclosing statement alone would give the
+wrong answer inside a right operand.
+
+A format invocation has an additional input list in the compiler
+expansion. The printed-expression reader checks those addresses,
+including which occurrences supplied them. The generated package
+has its own consumer. Its operands can be released between that
+consumer and the outer call result. Require its completions in
+the same inventory of ends. On all paths compare every end,
+including the ones without drop glue, with that inventory.
+
+## A demand is about one loan
+
+A list can carry more than one lifetime. A pointer to that list
+also needs the outer address. Read off the named receipts and
+pending operands for *each* loan, keeping the written holder
+as part of the demand. A single holder can keep several loans
+until different dates. Two contributions of the same loan to
+the same holder at the same place count once. An arrival that
+does not use the installed value still has to reach a dispatch
+if another continuation of that prefix uses it.
+
+On the page side collect intervals independently from the sources
+of lifetime positions, the received value of each reference,
+the operations and all continuations. Mix the intervals before
+finding the connected component at issuance. Checking each
+kind of carrier first would miss an interval joined to the
+issuance only by a different kind. The page reader sweeps from
+the last start backwards. Keep the last endpoint of each
+component, clip on loss of the base, and check the end against
+the result of the forward reading. A conflict in a later
+component can bar reconnection to an earlier one. Check the
+earliest blocker of an installation across both outer and
+inner lifetimes, then stop the printed cut at its next receipt.
+
+## First combined census
+
+There were 232 formerly drawn functions refused before any
+compiler comparison. I had assumed that the vector reader took
+responsibility for all the generated array. It reads the shell
+and asks the position table about each *actual element*. An
+array element is an ingredient, like a tuple position. Enabling
+that edge gives no new reader to the outer array on its own.
+Every logical field also consumes one contribution.
+
+A named pointer’s final use cannot be looked up while the
+definitions are still arriving. Check its latest definition
+and the compiler's actual use at the operand. Compute end
+dates once definitions are complete. The outer region of a
+declared but as yet empty slot remains an outer region even
+without a local definition. Only the other positions can
+impose a demand from the contents.
+
+A call has already taken the original address when an argument
+changes its base. The restriction on the old name ends there.
+An end on a replacement records that original demand. Check
+whether the demand reaches the call boundary even in that case.
+For format operands the boundary can precede the result by
+more than one instruction due to the ends just described.
+
+The inventory of private addresses of references covers the
+whole body. Check transfer at each actual assignment on a walk.
+An address under a skipped comparison has no assignment, loan or
+carrier on that walk. The address reader has already required a
+single definition and use, and a matching storage interval on
+every walk that enters it. Conversely, an ignored match subject
+can constrain the lifetime of a slot that has no current value.
+Keep its name available to explain the end even without a receipt.
+
+A loan can reach a name inside a list as well as through a
+reference. Ask both questions about the installation before
+saying it carries a loan. Distinguish a later access to the
+value from a mere mention in both cases. This difference
+determines whether a sentence about another use is true.
+
+The first combined test changed both accounts to give a Copy
+value a destructor. The compiler listing would refuse the page,
+but the operation check alone accepted the change. It had lost
+its local check when the statement-wide ending queue was
+removed. An invariant independent of the location of the scope
+is still available. Each validated loan of an unnamed value
+has one end with that value's drop glue. At a common close,
+release the most recently scheduled first. Storage is scheduled
+at entry (outer before inner), destruction at completion
+(inner before outer). A discarded statement result is consumed
+before any release due at the statement end. Check these
+constraints on the operations themselves as well as requiring
+an independently located scope and consumer in the listing.
+
+Two precision checks at the join exposed distinct dates.
+
+* `vec![n].pop();` returns a Copy option. Its Unused event
+  records the disposal after the expression's cleanup. It has
+  no destructor. In `vec![title].pop();` the option owns a
+  String and its destructor runs before that cleanup. Compare
+  the destruction order only when there is destruction.
+* `let mut best = Some(&a); best = Some(&b);` can use best
+  again. The first loan's release speaks about uses before
+  the new value. Search all writes to this slot, including a
+  write that installs no reference. The drawing walks writes
+  backwards. The page check looks forward in all continuations
+  sharing the prefix.

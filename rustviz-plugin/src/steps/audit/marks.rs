@@ -560,13 +560,7 @@ fn arrows(
                 "init_ref_param"
             } else if matches!(t.word.fact, Fact::Release(_) | Fact::ReleaseAt(..)) {
                 "end_borrow"
-            } else if matches!(
-                t.word.claim,
-                Claim::Borrow { .. }
-                    | Claim::CallBorrow { .. }
-                    | Claim::FieldBorrow { .. }
-                    | Claim::ReturnBorrow(_)
-            ) {
+            } else if tracks::borrow(&t.word.claim).is_some() {
                 "borrow"
             } else if matches!(
                 &t.word.claim,
@@ -661,7 +655,9 @@ fn diamond(
     )?;
     let row = if let Some(event) = geo.sign(port, x, y)? {
         let t = &c.transfers[&event];
-        let identity = (t.from == port).then_some(&descriptor.identity);
+        // A return of a loan can also start here. Only the
+        // outgoing value carries the identity of this construction.
+        let identity = (t.from == port && event == id).then_some(&descriptor.identity);
         mark.caption()?
             .verify(grid, std::iter::once(&t.word).chain(identity))?;
         t.row

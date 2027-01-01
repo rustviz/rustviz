@@ -58,10 +58,7 @@ impl Application<'_> {
                     detached = true;
                     continue;
                 };
-                detached |= !h
-                    .issues(&h.shared.references[&id].origin)?
-                    .iter()
-                    .any(|head| h.paths[head].contains(&end.issue));
+                detached |= !h.carries(id, end.issue)?;
             }
         }
         let (owner, still) = match (&end.point, &word.claim) {
@@ -171,6 +168,26 @@ impl Application<'_> {
                                     && self.reads_through[*slot] > *line)
                                 .map(qualifier),
                     "wrong reference at last use"
+                );
+                (owner, still)
+            }
+            (
+                history::End::Use(history::LastUse {
+                    by: Holder::Contribution { build, .. },
+                    after,
+                }),
+                Claim::AssemblyEnd {
+                    number,
+                    access,
+                    owner,
+                    still,
+                },
+            ) => {
+                ensure!(
+                    build == after
+                        && *access == kind
+                        && self.builds.get(build).is_some_and(|d| d.number == *number),
+                    "wrong assembly at release"
                 );
                 (owner, still)
             }

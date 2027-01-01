@@ -125,12 +125,13 @@ fn resolve_the_macro_even_if_its_name_and_output_match() {
             ("both", "Inside"),
             ("indirect", "Outside"),
             ("namesake", "Outside"),
-            ("repeat", "Outside"),
+            ("repeat", "Inside"),
             ("after", "Inside")
         ]
     );
     assert_eq!(lists(&rows[1]["values"]["Ok"]).len(), 2);
-    for row in &rows[2..5] {
+    assert!(rows[4]["proof"]["Ok"].is_object());
+    for row in &rows[2..4] {
         assert!(row["written"]["Err"].is_object(), "{row}");
         assert!(row["lowered"]["Err"].is_object(), "{row}");
     }

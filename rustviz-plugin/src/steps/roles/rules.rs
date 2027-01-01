@@ -118,7 +118,7 @@ impl Role {
             Self::Key if form == Form::Struct => Entry::Range,
             Self::Key => Value(I::Argument),
             Self::Receiver => Entry::Receiver,
-            Self::Field | Self::Tuple(_) => Value(I::Field),
+            Self::Field | Self::Tuple(_) | Self::Array(_) => Value(I::Field),
             Self::Left | Self::Right | Self::Negated | Self::Increment => Value(I::Calculation),
             Self::Callee | Self::Pointer | Self::Projection | Self::Object
                 if form == Form::Path =>
@@ -136,8 +136,7 @@ impl Role {
             Self::Address => Entry::Address,
             Self::Guard => Exclude(Reason::Match),
             Self::BreakValue | Self::Yielded | Self::Become => Exclude(Reason::Branch),
-            Self::Array(_)
-            | Self::Repeated
+            Self::Repeated
             | Self::Base
             | Self::Cast
             | Self::Used

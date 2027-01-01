@@ -1,8 +1,81 @@
 //! A direct invocation has a resolved definition and a written
 //! envelope. Both readers account for the bang of each envelope.
 use super::{formatting, vectors, Check, File, Reason::Expansion, Site, Span, TyCtxt};
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    ExprKind as E,
+};
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
 use rustc_span::BytePos;
+
+// A vector has complete expressions at the boundary of its
+// generated array or as arguments of from_elem. This traversal is
+// only for lexical visitors, which have no interest in the box.
+// A formatting invocation re-enters written producers under the tuple. Keep all
+// generated bindings, calls and blocks out of the lexical visitors.
+// The two readers separately establish which operands are legal.
+pub(super) fn visit_written_inputs<'tcx>(
+    outer: &'tcx hir::Expr<'tcx>,
+    visitor: &mut impl Visitor<'tcx, Result = ()>,
+) {
+    if let E::Call(_, args) = outer.kind {
+        let inputs = match args {
+            [hir::Expr {
+                kind:
+                    E::Call(
+                        _,
+                        [_, hir::Expr {
+                            kind: E::Array(items),
+                            ..
+                        }],
+                    ),
+                ..
+            }] => Some(*items),
+            [_, _] => Some(args),
+            _ => None,
+        };
+        if let Some(inputs) = inputs {
+            for input in inputs {
+                visitor.visit_expr(input);
+            }
+            return;
+        }
+    }
+    struct Roots<'a, V>(&'a mut V);
+    impl<'tcx, V: Visitor<'tcx, Result = ()>> Visitor<'tcx> for Roots<'_, V> {
+        fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+            if e.span.from_expansion() {
+                // A direct macro operand has an expanded root of
+                // its own, even though its invocation was written.
+                if let E::AddrOf(_, _, arg) = e.kind {
+                    if arg.span.from_expansion()
+                        && !arg.span.ctxt().outer_expn_data().call_site.from_expansion()
+                        && matches!(arg.kind, E::Call(..))
+                    {
+                        self.0.visit_expr(arg);
+                        return;
+                    }
+                }
+                intravisit::walk_expr(self, e);
+            } else if matches!(
+                e.kind,
+                E::Call(..)
+                    | E::MethodCall(..)
+                    | E::Binary(..)
+                    | E::Unary(hir::UnOp::Neg, _)
+                    | E::Tup(..)
+                    | E::Struct(..)
+            ) {
+                self.0.visit_expr(e);
+            }
+        }
+
+        fn visit_ty(&mut self, _: &'tcx hir::Ty<'tcx, hir::AmbigArg>) {}
+        fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
+    }
+    intravisit::walk_expr(&mut Roots(visitor), outer);
+}
 
 pub(super) enum Invocation {
     Format(formatting::Invocation),
@@ -28,7 +101,6 @@ impl Invocation {
 
 pub(super) struct Tokens {
     pub path: Site,
-    pub name: Site,
     pub bang: BytePos,
     pub body: Vec<(K, Span)>,
 }
@@ -74,14 +146,12 @@ impl Tokens {
         ) {
             return Err(error);
         }
-        let name = file.written(path.last().ok_or(error)?.1)?;
         let path = file.written(path[0].1.to(*bang))?;
         let bang = bang.lo();
         words.pop();
         words.drain(..i + 2);
         Ok(Self {
             path,
-            name,
             bang,
             body: words,
         })

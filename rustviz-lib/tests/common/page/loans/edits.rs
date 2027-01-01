@@ -209,7 +209,7 @@ impl Question<'_> {
             let primary = |site: &Bytes| at(&translated(site), true);
             let secondary = |site: &Bytes| at(&translated(site), false);
             let on_edit = at(&inserted, true);
-            if (!self.invalid.is_empty() || self.moved_pointer)
+            if (!self.invalid.is_empty() || self.moved_holder)
                 && !on_edit
                 && matches!(
                     code,
@@ -309,10 +309,10 @@ impl Question<'_> {
                     continue;
                 }
                 match code {
-                    "E0382" if self.moved_pointer && self.spent.is_empty() => spent = true,
+                    "E0382" if self.moved_holder && self.spent.is_empty() => spent = true,
                     "E0381" if self.may_be_empty && !self.read => empty = true,
                     "E0382" if !self.spent.is_empty() => {
-                        spent |= self.moved_pointer;
+                        spent |= self.moved_holder;
                         let before = moved.len();
                         for (i, site) in self.spent.iter().enumerate() {
                             if secondary(site) {
@@ -325,7 +325,7 @@ impl Question<'_> {
                         if !self.read
                             && self.invalid.is_empty()
                             && self.spent.is_empty()
-                            && !self.moved_pointer => {}
+                            && !self.moved_holder => {}
                     "E0596" if mutable && self.fixed && !pointed => {}
                     "E0499" if mutable && self.active.iter().any(secondary) => loan = true,
                     "E0503"
@@ -343,7 +343,7 @@ impl Question<'_> {
                 }
             }
         }
-        assert_eq!(spent, self.moved_pointer, "{}", context());
+        assert_eq!(spent, self.moved_holder, "{}", context());
         if self.may_be_empty && !self.spent.is_empty() {
             // On this compiler a reachable move takes priority over
             // missing initialization. Demand the exact move sites on

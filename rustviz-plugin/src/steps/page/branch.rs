@@ -471,9 +471,15 @@ impl Plan {
                     }
                 }
             }
-            for r in h.shared.references.values() {
-                if let Some(history::Loss::Activation(call)) = r.lost {
-                    let slot = h.shared.loans[&r.obstacle().unwrap()].owner;
+            let losses = h
+                .shared
+                .references
+                .values()
+                .filter_map(|r| Some((r.obstacle()?, r.lost?)))
+                .chain(h.shared.blocked.values().map(|b| (b.issue, b.cause)));
+            for (issue, cause) in losses {
+                if let history::Loss::Activation(call) = cause {
+                    let slot = h.shared.loans[&issue].owner;
                     if let Fact::Event(_) = describe::loss::activation(h, slot, call).0 {
                         let Action::Call { path, .. } = h.events[call].action else {
                             unreachable!()
@@ -481,7 +487,7 @@ impl Plan {
                         result.starts.insert(path.start);
                     }
                 }
-                if let Some(history::Loss::Read(id)) = r.lost {
+                if let history::Loss::Read(id) = cause {
                     if let Action::Read { source, .. } = h.events[id].action {
                         result
                             .marked_reads

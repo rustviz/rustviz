@@ -276,7 +276,7 @@ impl JointEvidence {
                     ..
                 } => {
                     ensure!(
-                        reference(&b.ty) && name == &a.name,
+                        b.ty.has_lifetimes() && name == &a.name,
                         "wrong invalid reference"
                     );
                     if let Some(call) = via {

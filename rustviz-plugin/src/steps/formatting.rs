@@ -1,7 +1,9 @@
 //! Common vocabulary and trusted identities for standard formatting.
 //! The two readers recover the addresses and records separately.
+mod folded;
 pub(super) mod instructions;
 use super::{Check, File, Reason::*, Site};
+pub(super) use folded::literal;
 use rustc_hir::{def::DefKind, def_id::DefId};
 use rustc_lexer::{LiteralKind, TokenKind as K};
 use rustc_middle::ty::{self, TyCtxt};
@@ -13,6 +15,9 @@ pub(super) struct Format {
     pub template: Option<Site>,
     /// One record per (argument, formatter), in the compiler's order.
     pub records: Vec<Record>,
+    /// A whole written argument absent from the compiler's tuple.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inlined: Vec<Site>,
     pub bytes: usize,
 }
 
@@ -66,11 +71,11 @@ impl Invocation {
         let info = emitter.expn_data();
         let (mut definition, sink, newline) = standard(tcx, emitter, at)?;
         let mut span = info.call_site;
-        let blank = info.parent != ExpnId::root();
+        let blank = !super::vectors::written_parent(tcx, info.parent);
         if blank {
             let (outer, channel, line) = standard(tcx, info.parent, at)?;
             let parent = info.parent.expn_data();
-            if parent.parent != ExpnId::root()
+            if !super::vectors::written_parent(tcx, parent.parent)
                 || span.ctxt().outer_expn() != info.parent
                 || channel != sink
                 || !line
@@ -123,22 +128,28 @@ impl Invocation {
         ) {
             return Err((Expansion, span));
         }
-        let inner = mark.call_site.ctxt().outer_expn_data();
-        let d = inner.macro_def_id.ok_or((Expansion, span))?;
-        if d.is_local()
-            || inner.parent != self.emitter
-            || inner.call_site.ctxt().outer_expn() != self.emitter
-            || tcx.crate_name(d.krate).as_str() != "core"
-            || if self.newline {
-                tcx.item_name(d).as_str() != "format_args_nl"
-            } else {
-                !tcx.is_diagnostic_item(Symbol::intern("format_args_macro"), d)
-            }
-        {
+        if argument_parent(tcx, mark.call_site.ctxt().outer_expn()) != Some(self.emitter) {
             return Err((Expansion, span));
         }
         Ok(ctx)
     }
+}
+
+// The parent of a written macro in an argument is format_args,
+// whose own parent must be the corresponding standard emitter.
+pub(super) fn argument_parent(tcx: TyCtxt<'_>, id: ExpnId) -> Option<ExpnId> {
+    let inner = id.expn_data();
+    let d = inner.macro_def_id?;
+    let (_, _, newline) = standard(tcx, inner.parent, inner.call_site).ok()?;
+    let ok = if newline {
+        tcx.item_name(d).as_str() == "format_args_nl"
+    } else {
+        tcx.is_diagnostic_item(Symbol::intern("format_args_macro"), d)
+    };
+    (ok && !d.is_local()
+        && inner.call_site.ctxt().outer_expn() == inner.parent
+        && tcx.crate_name(d.krate).as_str() == "core")
+        .then_some(inner.parent)
 }
 
 pub(super) fn constructor(tcx: TyCtxt<'_>, d: DefId, record: bool) -> Option<Symbol> {
@@ -175,7 +186,7 @@ pub(super) fn constructor(tcx: TyCtxt<'_>, d: DefId, record: bool) -> Option<Sym
                 | "from_usize"
         )
     } else {
-        matches!(name.as_str(), "new" | "from_str")
+        matches!(name.as_str(), "new" | "from_str" | "from_str_nonconst")
     };
     allowed.then_some(name)
 }
@@ -184,7 +195,7 @@ pub(super) struct Tokens {
     pub path: Site,
     pub bang: BytePos,
     pub template: Option<Site>,
-    explicit: Vec<Site>,
+    rest: Vec<(K, Site)>,
 }
 
 impl Tokens {
@@ -197,7 +208,7 @@ impl Tokens {
             path: header.path,
             bang: header.bang,
             template: None,
-            explicit: vec![],
+            rest: vec![],
         };
         if inv.blank {
             if !rest.is_empty() {
@@ -216,41 +227,74 @@ impl Tokens {
             return Err(error);
         };
         parsed.template = Some(file.written(*lit)?);
-        parsed.explicit = Self::names(file, args).ok_or(error)?;
+        for &(kind, at) in args {
+            parsed.rest.push((kind, file.written(at)?));
+        }
         Ok(parsed)
     }
 
-    // After the literal each written value is one name. An
-    // optional label and a final trailing comma are harmless.
-    pub(super) fn names(file: &File, mut args: &[(K, Span)]) -> Option<Vec<Site>> {
-        let mut explicit = vec![];
-        while !args.is_empty() {
-            args = match args {
-                [(K::Comma, _)] => break,
-                [(K::Comma, _), (K::Ident | K::RawIdent, _), (K::Eq, _), more @ ..] => more,
-                [(K::Comma, _), more @ ..] => more,
-                _ => return None,
-            };
-            let [(K::Ident | K::RawIdent, name), more @ ..] = args else {
-                return None;
-            };
-            explicit.push(file.written(*name).ok()?);
-            args = more;
+    pub fn plain(&self) -> Symbol {
+        match self.rest.as_slice() {
+            [] | [(K::Comma, _)] => rustc_span::sym::from_str,
+            _ => rustc_span::sym::from_str_nonconst,
         }
-        Some(explicit)
     }
 
-    pub fn accepts(&self, args: impl Iterator<Item = Site>) -> bool {
-        let mut args = args;
-        for &site in &self.explicit {
-            if args.next() != Some(site) {
-                return false;
+    // Consume written arguments forwards. A surviving expression
+    // can contain commas. A folded one is just a literal, possibly
+    // inside references and parentheses. Captures come last.
+    pub fn partition(
+        &self,
+        file: &File,
+        args: impl Iterator<Item = (Site, bool)>,
+    ) -> Option<Vec<Site>> {
+        let mut rest = self.rest.as_slice();
+        let mut surviving = args.peekable();
+        let mut folded = vec![];
+        while !matches!(rest, [] | [(K::Comma, _)]) {
+            let [(K::Comma, _), tail @ ..] = rest else {
+                return None;
+            };
+            rest = tail;
+            // A written comparison such as x == y also starts with
+            // an identifier and an equals token.
+            if let [(K::Ident | K::RawIdent, name), (K::Eq, _), more @ ..] = rest {
+                if !surviving
+                    .peek()
+                    .is_some_and(|(site, _)| site.start == name.start)
+                {
+                    rest = more;
+                }
+            }
+            let start = rest.first()?.1.start;
+            if surviving
+                .peek()
+                .is_some_and(|(site, _)| site.start == start)
+            {
+                let (site, expression) = surviving.next()?;
+                let len = rest.partition_point(|(_, s)| s.end <= site.end);
+                let (inside, tail) = rest.split_at(len);
+                if inside.last()?.1.end != site.end
+                    || (!expression && !matches!(inside, [(K::Ident | K::RawIdent, _)]))
+                {
+                    return None;
+                }
+                rest = tail;
+            } else {
+                let len = rest.iter().take_while(|(k, _)| *k != K::Comma).count();
+                let (constant, tail) = rest.split_at(len);
+                folded.push(literal(file, constant)?);
+                rest = tail;
             }
         }
-        args.all(|site| {
-            self.template
-                .is_some_and(|s| s.start <= site.start && site.end <= s.end)
-        })
+        surviving
+            .all(|(site, expression)| {
+                !expression
+                    && self
+                        .template
+                        .is_some_and(|s| s.start <= site.start && site.end <= s.end)
+            })
+            .then_some(folded)
     }
 
     pub fn record(&self, file: &File, argument: usize, name: Symbol, at: Span) -> Check<Record> {

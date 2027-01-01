@@ -92,8 +92,11 @@ pub(in crate::steps) fn signature<'tcx>(
             .or_default()
             .push(formal(a, at)?);
     }
-    let lifetime = |t: Ty<'tcx>| {
-        if !classify(tcx, file, t, at)?.is_reference() {
+    // Keep names for the formal graph. A type query must not see
+    // the late-bound regions outside the signature's binder.
+    let erased = tcx.instantiate_bound_regions_with_erased(binder);
+    let lifetime = |t: Ty<'tcx>, shape: Ty<'tcx>| {
+        if !classify(tcx, file, shape, at)?.is_reference() {
             return Ok(None);
         }
         let ty::Ref(r, _, _) = *t.kind() else {
@@ -104,9 +107,13 @@ pub(in crate::steps) fn signature<'tcx>(
     let inputs = sig
         .inputs()
         .iter()
-        .map(|&t| lifetime(t))
+        .zip(erased.inputs())
+        .map(|(&t, &shape)| lifetime(t, shape))
         .collect::<Check<Vec<_>>>()?;
-    let output = lifetime(sig.output())?;
+    let output = lifetime(sig.output(), erased.output())?;
+    if sig.output().walk().filter_map(|a| a.as_region()).count() > usize::from(output.is_some()) {
+        return Err((Type, at));
+    }
     if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
         // Match a single late-bound region on the direct mutable input.
         let mut pointers = sig.inputs().iter().filter(|t| t.is_ref());

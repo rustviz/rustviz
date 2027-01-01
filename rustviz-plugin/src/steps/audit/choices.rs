@@ -36,50 +36,6 @@ pub(super) fn drop_call(
         )
 }
 
-// Only the list arm of the standard macro uses the private
-// constructor, even when the repetition count happens to be zero.
-pub(super) fn vector(
-    tcx: TyCtxt<'_>,
-    types: &TypeckResults<'_>,
-    file: &File,
-    locate: &dyn Fn(Span) -> Option<Site>,
-    e: &hir::Expr<'_>,
-) -> Option<(Notice, Span)> {
-    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-    let E::Call(func, args) = e.kind else {
-        return None;
-    };
-    let inv = crate::steps::lowered::invocation::vector(tcx, e.span).ok()??;
-    let rustc_middle::ty::FnDef(call, _) = *types.expr_ty(func).kind() else {
-        return None;
-    };
-    let id = inv.id.expn_data().macro_def_id?;
-    if id.krate != call.krate {
-        return None;
-    }
-    let (item, notice) = match args {
-        [_] => ("box_assume_init_into_vec_unsafe", Notice::VectorElements),
-        [_, _] => ("vec_from_elem", Notice::VectorRepeat),
-        _ => return None,
-    };
-    if tcx.get_diagnostic_item(rustc_span::Symbol::intern(item)) != Some(call) {
-        return None;
-    }
-    let text = fragment(file, locate(inv.span)?)?;
-    let mut i = 0;
-    let mut previous = "";
-    for token in tokenize(text, FrontmatterAllowed::No) {
-        let start = i;
-        i += token.len as usize;
-        match token.kind {
-            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => {}
-            K::Bang => return matches!(previous, "vec" | "r#vec").then_some((notice, inv.span)),
-            _ => previous = &text[start..i],
-        }
-    }
-    None
-}
-
 struct Scan<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     file: &'a File,
@@ -207,16 +163,6 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
         if self.found {
             return;
         }
-        // Only the list notice uses a generated callee as evidence.
-        // Its expansion must lead back to the exact written invocation.
-        if self.reason == Reason::VectorElements {
-            self.found = vector(self.tcx, self.types, self.file, self.locate, e)
-                .is_some_and(|(why, span)| why == Notice::VectorElements && self.at(span));
-            if !self.found {
-                intravisit::walk_expr(self, e);
-            }
-            return;
-        }
         if e.span.from_expansion() {
             return;
         }
@@ -293,7 +239,6 @@ pub(super) fn inspect(
         | Reason::Match
         | Reason::MutableBlock
         | Reason::DropCall
-        | Reason::VectorElements
         | Reason::BlockAssignment
         | Reason::IfArgument
         | Reason::MatchArgument

@@ -2,6 +2,7 @@
 //! expression. Recover written inputs by their HIR occurrences,
 //! including the fields for which no separate mark is needed.
 mod temporaries;
+mod views;
 use super::*;
 use crate::steps::history::{
     Action, Constructor, Field, Input, Label, Logical, Mode, Operator, SliceRange,
@@ -31,6 +32,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
             self.0.push(e);
+            crate::steps::expansion::visit_written_inputs(e, self);
             return;
         }
         if matches!(
@@ -101,7 +103,15 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        let calls = visit(file, types, &syntax, &path.value, result.as_ref(), &locate)?;
+        let calls = visit(
+            tcx,
+            file,
+            types,
+            &syntax,
+            &path.value,
+            result.as_ref(),
+            &locate,
+        )?;
         temporaries::inspect(tcx, file, types, &calls, h, &path.value.positions, &locate)?;
     }
     Ok(())
@@ -443,6 +453,7 @@ fn subscript<'tcx>(
 }
 
 fn visit<'tcx>(
+    tcx: TyCtxt<'tcx>,
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
@@ -465,7 +476,6 @@ fn visit<'tcx>(
         );
     }
     let mut inversions = std::collections::HashSet::new();
-    let mut outside = Vec::<Site>::new();
     let mut mentions = events.iter().filter_map(|e| match e.action {
         Action::Mention {
             source, pattern, ..
@@ -484,7 +494,12 @@ fn visit<'tcx>(
             );
         }
         let span = match &event.action {
-            Action::Build { shape, site, .. } if shape.constructor != Constructor::EmptyVector => {
+            Action::Build { shape, site, .. }
+                if matches!(
+                    shape.constructor,
+                    Constructor::Tuple | Constructor::Struct | Constructor::Variant { .. }
+                ) =>
+            {
                 *site
             }
             Action::Compute { site, .. } => *site,
@@ -527,6 +542,11 @@ fn visit<'tcx>(
         let Some(at) = locate(e.span.source_callsite()) else {
             continue;
         };
+        // The inventory is common to the function, but each call,
+        // load and producer belongs only to the visits executing it.
+        if !super::entered(h, at) {
+            continue;
+        }
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
                 if let Some((_, &(name, row))) = loads.range(ptr.start..ptr.end).next() {
@@ -557,13 +577,38 @@ fn visit<'tcx>(
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
-            _ if e.span.from_expansion() => Some(at),
+            _ if e.span.from_expansion() => returns.contains_key(&at.start).then_some(at),
             E::Call(f, _) => locate(f.span),
             E::MethodCall(s, ..) => locate(s.ident.span),
+            E::Binary(..) | E::AssignOp(..) if types.type_dependent_def_id(e.hir_id).is_some() => {
+                let span = match e.kind {
+                    E::Binary(op, ..) => op.span,
+                    E::AssignOp(op, ..) => op.span,
+                    _ => unreachable!(),
+                };
+                let operator = locate(span).context("unlocated operator")?;
+                let &(path, _, action) = returns
+                    .get(&operator.start)
+                    .context("operator without completion")?;
+                let def = types
+                    .type_dependent_def_id(e.hir_id)
+                    .context("missing definition")?;
+                ensure!(path == operator, "wrong operator extent");
+                let actual = crate::steps::lowered::classify(tcx, file, types.expr_ty(e), e.span)
+                    .map_err(|_| anyhow::anyhow!("unknown operator result"))?;
+                ensure!(
+                    matches!(&events[action].action,
+                    Action::Call{definition,args,result,format:None,..} if definition==&tcx.def_path_str(def)
+                    && args.len()==2 && *result==actual),
+                    "wrong operator result or definition"
+                );
+                Some(operator)
+            }
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row, _))) = returns.range(head.start..head.end).next() {
+            if let Some((_, &(path, row, call))) = returns.range(head.start..head.end).next() {
+                views::check(tcx, file, types, e, &events[call].action, h, &locate)?;
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"
@@ -571,17 +616,11 @@ fn visit<'tcx>(
                 returns.remove(&path.start);
             }
         }
-        if e.span.from_expansion() {
-            continue;
-        }
-        if outside
-            .iter()
-            .any(|s| s.start <= at.start && at.end <= s.end)
-        {
-            continue;
-        }
         if let Some(head) = callee {
             calls.push((head, e));
+        }
+        if e.span.from_expansion() {
+            continue;
         }
         let logical = match e.kind {
             E::Binary(op, ..) if op.node == hir::BinOpKind::And => Some(Logical::And),
@@ -634,11 +673,6 @@ fn visit<'tcx>(
                     suppliers.remove(&s.start) == Some(s),
                     "incomplete arm value"
                 );
-            }
-            for (i, a) in t.fork.arms.iter().enumerate() {
-                if i != t.arm {
-                    outside.extend(a.body);
-                }
             }
         }
         let boolean = logical.map(Operator::Logical).or_else(|| {

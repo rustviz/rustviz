@@ -23,9 +23,36 @@ fn accounting(
 ) {
     assert_eq!(
         (r.drawn, r.author, r.bodies),
-        (drawn, author, drawn + author + omitted)
+        (drawn, author, drawn + author + omitted),
+        "{name}"
     );
     assert!(r.marks > 0);
+    let expected: &[&str] = match name {
+        "zero_times" => &["nothing", "written", "zero"],
+        "conditions" => &["reversed", "earlier", "string", "method", "number"],
+        "print_length" => &["length", "together", "both", "text"],
+        "method_limits" => &[
+            "Card::tied",
+            "Card::fixed",
+            "first",
+            "one_lifetime",
+            "literal",
+            "takes_card",
+            "conversion",
+            "returns_pointer",
+            "last",
+        ],
+        _ => &[],
+    };
+    if !expected.is_empty() {
+        let actual: Vec<_> = rv
+            .inventory()
+            .iter()
+            .filter(|f| f.drawn)
+            .map(|f| f.name.as_str())
+            .collect();
+        assert_eq!(actual, expected, "{name}");
+    }
     match name {
         "lines" => {
             assert!(!r.gaps.iter().any(|g| g.name == "price" && g.row < 6));
@@ -277,14 +304,14 @@ fn accounting(
             assert!(gap(r, "文字", 18));
         }
         "pointer_calls" => {
-            use rustviz_lib::Notice::{DropCall, VectorElements};
+            use rustviz_lib::Notice::DropCall;
             let reasons: Vec<_> = rv
                 .inventory()
                 .iter()
                 .filter_map(|row| row.notice.as_ref())
                 .collect();
-            assert_eq!(reasons, [&DropCall, &VectorElements]);
-            assert_eq!(rv.notes().len(), 2);
+            assert_eq!(reasons, [&DropCall]);
+            assert_eq!(rv.notes().len(), 1);
         }
         "reasons" => {
             let rows = rv
@@ -2043,17 +2070,17 @@ fn moves_and_omissions_reach_the_library() {
         (
             "zero_times",
             include_str!("../../rustviz-plugin/steps/50/zero_times.rs"),
-            (1, 0, 3),
+            (3, 0, 1),
         ),
         (
             "conditions",
             include_str!("../../rustviz-plugin/steps/50/conditions.rs"),
-            (4, 0, 3),
+            (5, 0, 2),
         ),
         (
             "print_length",
             include_str!("../../rustviz-plugin/steps/50/print_length.rs"),
-            (1, 0, 3),
+            (4, 0, 0),
         ),
         (
             "one_call",
@@ -2693,7 +2720,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "comparisons",
             include_str!("../../rustviz-plugin/steps/9/comparisons.rs"),
-            (4, 0, 3),
+            (5, 0, 2),
         ),
         (
             "contributions",
@@ -2753,7 +2780,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "methods",
             include_str!("../../rustviz-plugin/steps/11/methods.rs"),
-            (6, 0, 1),
+            (7, 0, 0),
         ),
         (
             "returns",
@@ -2768,7 +2795,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "formatting",
             include_str!("../../rustviz-plugin/steps/12/formatting.rs"),
-            (4, 0, 2),
+            (5, 0, 1),
         ),
         (
             "templates",
@@ -2798,7 +2825,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "whole_limits",
             include_str!("../../rustviz-plugin/steps/13/whole_limits.rs"),
-            (3, 0, 12),
+            (4, 0, 11),
         ),
         (
             "constants",
@@ -2898,12 +2925,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "pointer_calls",
             include_str!("../../rustviz-plugin/steps/19/which_calls.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "which_vec",
             include_str!("../../rustviz-plugin/steps/15/which_vec.rs"),
-            (3, 0, 3),
+            (4, 0, 2),
         ),
         (
             "change",
@@ -3094,6 +3121,66 @@ fn moves_and_omissions_reach_the_library() {
             "past_storage",
             include_str!("../../rustviz-plugin/steps/19/last_use.rs"),
             (5, 0, 0),
+        ),
+        (
+            "clear",
+            include_str!("../../rustviz-plugin/steps/methods/clear.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "editing",
+            include_str!("../../rustviz-plugin/steps/methods/editing.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "waiting_methods",
+            include_str!("../../rustviz-plugin/steps/methods/waiting_methods.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "pop",
+            include_str!("../../rustviz-plugin/steps/methods/pop.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "resolution",
+            include_str!("../../rustviz-plugin/steps/methods/resolution.rs"),
+            (4, 0, 3),
+        ),
+        (
+            "interfaces",
+            include_str!("../../rustviz-plugin/steps/methods/interfaces.rs"),
+            (5, 0, 3),
+        ),
+        (
+            "method_limits",
+            include_str!("../../rustviz-plugin/steps/methods/method_limits.rs"),
+            (9, 0, 8),
+        ),
+        (
+            "taking",
+            include_str!("../../rustviz-plugin/steps/everyday/taking.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "by_value",
+            include_str!("../../rustviz-plugin/steps/everyday/by_value.rs"),
+            (2, 0, 7),
+        ),
+        (
+            "measure",
+            include_str!("../../rustviz-plugin/steps/everyday/measure.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "printing_calls",
+            include_str!("../../rustviz-plugin/steps/everyday/printing_calls.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "print_limits",
+            include_str!("../../rustviz-plugin/steps/everyday/print_limits.rs"),
+            (7, 0, 3),
         ),
         (
             "tokens",

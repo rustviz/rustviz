@@ -3,13 +3,15 @@
 mod aggregate;
 pub(super) mod indexing;
 mod interface;
-pub(super) use borrowing::access;
+pub(super) mod pointers;
+pub(super) mod temporaries;
+pub(super) mod views;
+pub(super) use borrowing::{access, pushed_clone};
 mod borrowing;
 mod flow;
 use super::{Interfaces, Lifetime, Signature};
 use flow::blocks;
 use interface::signature;
-pub(super) mod temporaries;
 mod transfers;
 pub(super) use transfers::{Definition, Source};
 pub(super) mod invocation;
@@ -27,6 +29,16 @@ use rustc_middle::ty::{self, Ty};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
+fn visits(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> Vec<u64> {
+    let mut ways = vec![0u64; b.basic_blocks.len()];
+    for (i, path) in paths.iter().enumerate() {
+        for &n in &path.value {
+            ways[n] |= 1 << i;
+        }
+    }
+    ways
+}
+
 /// The checked topological sequence contains every ordinary walk
 /// as a subsequence. Every part of a macro expansion, even a private
 /// storage marker, must be reached exactly with its defining call.
@@ -40,12 +52,7 @@ pub(super) fn same_visits(
     if parts.peek().is_none() {
         return Ok(());
     }
-    let mut ways = vec![0u64; b.basic_blocks.len()];
-    for (i, path) in paths.iter().enumerate() {
-        for &n in &path.value {
-            ways[n] |= 1 << i;
-        }
-    }
+    let ways = visits(b, paths);
     let mut paid = BTreeSet::new();
     for (at, call) in parts {
         let mask = ways[at.block.index()];
@@ -64,9 +71,9 @@ pub(super) struct Program {
     #[serde(skip)]
     pub formats: Formats,
     #[serde(skip)]
-    pub vectors: Vectors,
-    #[serde(skip)]
     pub temporaries: temporaries::Program,
+    #[serde(skip)]
+    pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
     #[serde(skip)]
     pub definitions: Paths<Vec<Definition>>,
@@ -90,7 +97,9 @@ impl Program {
         if let Some(&(id, _)) = self.formats.steps.get(&loc) {
             Some(self.formats.calls[id].site)
         } else {
-            self.vectors.calls.get(&loc).map(|v| v.site)
+            self.vectors
+                .invocation(loc)
+                .or_else(|| self.temporaries.borrows.get(&loc).map(|&(_, site)| site))
         }
     }
 }
@@ -396,6 +405,75 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     Err((Type, at))
 }
 
+// Every late-bound input occurs once, including positions in
+// products. A method can also have a previously instantiated element
+// parameter. Its lifetime must not stand for one of these binders.
+fn interface<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    bound: ty::PolyFnSig<'tcx>,
+    at: Span,
+    method: bool,
+) -> Check<()> {
+    let sig = bound.skip_binder();
+    if !sig.is_fn_trait_compatible() {
+        return Err((Header, at));
+    }
+    let erased = tcx.instantiate_bound_regions_with_erased(bound);
+    let mut lifetimes = BTreeSet::new();
+    for (&t, &input) in sig.inputs().iter().zip(erased.inputs()) {
+        // A slice pointer has no public local. For every such
+        // argument the storage scan requires a whole Vec supplier.
+        match *input.kind() {
+            ty::Ref(_, t, m) if method && !m.is_mut() && t.is_ref() => {
+                classify(tcx, file, t, at)?;
+            }
+            ty::Ref(_, t, _) if method && t.is_slice() => {
+                let ty::Slice(item) = *t.kind() else {
+                    return Err((Type, at));
+                };
+                classify(tcx, file, item, at)?;
+            }
+            _ => {
+                classify(tcx, file, input, at)?;
+            }
+        }
+        for p in t.walk() {
+            if let Some(r) = p.as_region() {
+                if method && matches!(r.kind(), ty::ReErased | ty::ReVar(_)) {
+                    continue;
+                }
+                let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), arg) = r.kind() else {
+                    return Err((Generic, at));
+                };
+                if !lifetimes.insert(arg.var) {
+                    return Err((Call, at));
+                }
+            }
+        }
+    }
+    if lifetimes.len() != bound.bound_vars().len() {
+        return Err((Generic, at));
+    }
+    let result = classify(tcx, file, erased.output(), at)?;
+    if result.is_reference()
+        || sig.output().walk().any(|p| {
+            p.as_region()
+                .is_some_and(|r| !method || !matches!(r.kind(), ty::ReErased | ty::ReVar(_)))
+        })
+    {
+        return Err((Type, at));
+    }
+    Ok(())
+}
+
+// The borrowed MIR renumbers even the inner lifetime positions
+// of otherwise identical operands. This comparison is only about
+// type structure. Check the lifetime relations in replay::loans.
+fn same<'tcx>(tcx: TyCtxt<'tcx>, a: Ty<'tcx>, b: Ty<'tcx>) -> bool {
+    tcx.erase_and_anonymize_regions(a) == tcx.erase_and_anonymize_regions(b)
+}
+
 fn place(p: Place<'_>, at: Span) -> Check<()> {
     if p.projection.is_empty() {
         Ok(())
@@ -541,7 +619,7 @@ fn statement<'tcx>(
                 }
                 Rvalue::Use(o) => {
                     operand(tcx, file, b, o, at)?;
-                    if o.ty(&b.local_decls, tcx) != result && !result.is_ref() {
+                    if !same(tcx, o.ty(&b.local_decls, tcx), result) {
                         return Err((Type, at));
                     }
                     Ok(())
@@ -622,7 +700,7 @@ pub(super) fn container<'tcx>(
         return false;
     };
     if actual.len() != 2
-        || actual[0].as_type() != Some(element)
+        || !actual[0].as_type().is_some_and(|t| same(tcx, t, element))
         || !matches!(actual[1].as_type().map(|a| a.kind()),
             Some(ty::Adt(a,p)) if Some(a.did()) == tcx.lang_items().global_alloc_ty() && p.is_empty())
     {
@@ -633,13 +711,13 @@ pub(super) fn container<'tcx>(
         .instantiate(tcx, params)
         .skip_norm_wip()
         .skip_binder();
-    sig.output() == dest
+    same(tcx, sig.output(), dest)
         && match args {
             [arg] => {
                 Some(id) == tcx.get_diagnostic_item(rustc_span::sym::box_new)
                     && Some(adt.did()) == tcx.lang_items().owned_box()
                     && sig.inputs() == [element]
-                    && arg.node.ty(&b.local_decls, tcx) == element
+                    && same(tcx, arg.node.ty(&b.local_decls, tcx), element)
             }
             [] => {
                 Some(id) == tcx.get_diagnostic_item(rustc_span::Symbol::intern("vec_new"))
@@ -693,6 +771,10 @@ fn instructions<'tcx>(
 ) -> Check<Interfaces> {
     let mut interfaces = Interfaces::new();
     let mut receivers = BTreeMap::new();
+    // A loan of a temporary has no named receiving column for
+    // a continuation. Follow it through the private adjustments.
+    let mut borrowed_temporaries = temps.pointers.clone();
+    let from_temporary = |set: &BTreeSet<mir::Local>, arg: &Operand<'_>| matches!(arg,Operand::Copy(p)|Operand::Move(p) if set.contains(&p.local));
     for &n in normal.iter().chain(cleanup) {
         let bb = mir::BasicBlock::from_usize(n);
         let block = &b[bb];
@@ -704,38 +786,54 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
-            let support = forms.steps.contains_key(&loc)
+            let support = temps.support.contains(&loc)
+                || forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
-                || vectors.storage.contains_key(&loc)
-                || temps.support.contains(&loc);
+                || vectors.support.contains(&loc)
+                || vectors.arrays.contains_key(&loc)
+                || vectors.private.contains(&loc);
             if controls.contains(&loc) && support {
                 return Err((Branch, s.source_info.span));
             }
             if controls.contains(&loc) || support {
                 continue;
             }
-            statement(tcx, file, b, s, cleanup)?;
+            if temps.addresses.promotions.contains(&loc) {
+                continue;
+            }
+            let temporary = temps.borrows.contains_key(&loc)
+                || temps.views.reborrows.contains(&loc)
+                || temps.addresses.definitions.contains(&loc);
+            if !temporary {
+                statement(tcx, file, b, s, cleanup)?;
+            }
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
+                if matches!(&pair.1, Rvalue::Use(Operand::Constant(c))
+                    if matches!(c.const_.ty().kind(),ty::Ref(_,inner,mir::Mutability::Not) if inner.is_str()))
+                    && !b.local_decls[dst].is_user_variable()
+                    && pair.0.projection.is_empty()
+                {
+                    receivers.insert(dst, borrowing::Receiver::literal());
+                }
+                if matches!(pair.1,Rvalue::Ref(_,_,p) if borrowed_temporaries.contains(&p.local))
+                    || matches!(&pair.1,Rvalue::Use(arg) if from_temporary(&borrowed_temporaries,arg))
+                {
+                    borrowed_temporaries.insert(dst);
+                }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(
-                        tcx,
-                        b,
-                        dst,
-                        kind,
-                        p,
-                        loc,
-                        &mut receivers,
-                        temps.borrows.contains_key(&loc),
-                    )?;
+                    borrowing::check(tcx, b, dst, kind, p, loc, temporary, &mut receivers)?;
                 }
             }
         }
         let last = b.terminator_loc(bb);
-        if forms.steps.contains_key(&last)
+        if temps.views.calls.contains_key(&last)
+            || temps.support.contains(&last)
+            || forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
-            || temps.support.contains(&last)
+            || vectors.support.contains(&last)
+            || vectors.private.contains(&last)
         {
             continue;
         }
@@ -759,7 +857,13 @@ fn instructions<'tcx>(
             };
             place(*destination, at)?;
             let result = b.local_decls[destination.local].ty;
-            if matches!(call_source, mir::CallSource::OverloadedOperator) {
+            let declared = id
+                .is_local()
+                .then(|| signature(tcx, file, id, at).ok())
+                .flatten();
+            if *call_source == mir::CallSource::OverloadedOperator
+                && !borrowing::binary(tcx, tcx.parent(id), params)
+            {
                 if let [receiver, key] = &args[..] {
                     indexing::check(tcx, b, id, params, &receiver.node, &key.node, result, at)?;
                     operand(tcx, file, b, &key.node, key.span)?;
@@ -768,11 +872,7 @@ fn instructions<'tcx>(
                 let [arg] = &args[..] else {
                     return Err((Call, at));
                 };
-                // A temporary whose direct consumer is an implicit
-                // Deref needs the returned slice checked to its own
-                // consumer. Only the tracked clone has that suffix.
-                if !matches!(arg.node,Operand::Move(p) if p.projection.is_empty()
-                    && !temps.pointers.contains(&p.local))
+                if !matches!(arg.node,Operand::Move(p) if p.projection.is_empty())
                     || !string_deref(
                         tcx,
                         id,
@@ -785,16 +885,25 @@ fn instructions<'tcx>(
                 {
                     return Err((Call, at));
                 }
-            } else if id.is_local()
+                if from_temporary(&borrowed_temporaries, &arg.node) {
+                    borrowed_temporaries.insert(destination.local);
+                }
+                receivers.insert(destination.local, borrowing::Receiver::slice());
+            } else if declared.is_some()
                 || container(tcx, b, id, params, args, result)
                 || borrowing::str_call(tcx, b, id, params, args, result)
-                || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
+                || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
             {
-                if id.is_local() {
+                if let Some(declared) = declared {
                     if params.iter().any(|arg| arg.as_region().is_none()) {
                         return Err((Call, at));
                     }
-                    let declared = signature(tcx, file, id, at).map_err(|_| (Call, at))?;
+                    if declared.selected.iter().any(|&i| {
+                        args.get(i)
+                            .is_none_or(|arg| from_temporary(&borrowed_temporaries, &arg.node))
+                    }) {
+                        return Err((Call, at));
+                    }
                     interfaces.insert(id.index.as_u32(), declared);
                 }
                 for arg in args.iter() {
@@ -858,7 +967,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
 
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
-    let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
+    let (formats, temporaries) = Formats::read(tcx, file, facts, &normal, &mut bangs, &vectors)?;
     let conditions = flow::conditions::Conditions::read(tcx, id, file, &mut bangs)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
@@ -899,7 +1008,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         return Err((Name, b.span));
     }
     for (l, d) in b.local_decls.iter_enumerated() {
-        if formats.private.contains_key(&l) {
+        if formats.private.contains_key(&l) || vectors.boxes.contains(&l) {
             continue;
         }
         let at = d.source_info.span;
@@ -911,7 +1020,12 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         {
             continue;
         }
-        if at.from_expansion() && !formats.results.contains(&l) && !vectors.scratch.contains(&l) {
+        if at.from_expansion()
+            && !formats.results.contains(&l)
+            && !vectors.scratch.contains(&l)
+            && !temporaries.pointers.contains(&l)
+            && !temporaries.views.private.contains_key(&l)
+        {
             return Err((Expansion, at));
         }
         let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
@@ -936,13 +1050,28 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
         // value. Only the complete checked arithmetic sequence may
         // use a projection of an overflow pair.
         if named || !d.ty.is_never() {
-            let kind = classify(tcx, file, d.ty, at)?;
+            let source = temporaries.views.private.get(&l).copied().unwrap_or(l);
+            // No public Kind has two outer pointers. Check both
+            // types, and the properties of the actual private local.
+            let env = ty::TypingEnv::post_analysis(tcx, id);
+            let erased = tcx.erase_and_anonymize_regions(d.ty);
+            if temporaries.addresses.locals.contains_key(&l) {
+                let ty::Ref(_, inner, mir::Mutability::Not) = *d.ty.kind() else {
+                    return Err((Type, at));
+                };
+                if named
+                    || !classify(tcx, file, inner, at)?.is_reference()
+                    || erased.needs_drop(tcx, env)
+                    || !tcx.type_is_copy_modulo_regions(env, erased)
+                {
+                    return Err((Type, at));
+                }
+                continue;
+            }
+            let kind = classify(tcx, file, b.local_decls[source].ty, at)?;
             // A classification cannot excuse itself from these checks.
             // Ask for every public declaration, including scalar, tuple,
             // reference, return and scratch types.
-            let env = ty::TypingEnv::post_analysis(tcx, id);
-            // MIR regions are local indices and must not enter incremental query keys.
-            let erased = tcx.erase_and_anonymize_regions(d.ty);
             let aggregate = d.ty.is_adt() || matches!(d.ty.kind(),ty::Tuple(ts) if !ts.is_empty());
             if erased.needs_drop(tcx, env) != kind.needs_drop()
                 || tcx.type_is_copy_modulo_regions(env, erased) == kind.moves()
@@ -957,8 +1086,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts, conditions)?;
     same_visits(b, &routes.paths, formats.parts().chain(vectors.parts()))?;
-    let temporaries =
-        temporaries::Program::read(tcx, file, b, &routes.paths, &normal, &formats, &vectors)?;
+    temporaries.storage.verify(b, &routes.paths)?;
     let mut interfaces = instructions(
         tcx,
         file,
@@ -974,8 +1102,8 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     let definitions = transfers::read(b, &routes.paths, &formats)?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Program {
-        temporaries,
         interfaces,
+        temporaries,
         formats,
         vectors,
         arithmetic,

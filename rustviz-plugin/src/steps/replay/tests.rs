@@ -1560,6 +1560,40 @@ fn a_named_copy_can_finish_at_the_access_itself() {
 }
 
 #[test]
+fn two_calls_on_string_named_clear_must_keep_their_selected_items() {
+    crate::steps::compiler_test::with_compiler("methods/resolution", |tcx, file| {
+        let observe = |name: &str, replacement| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut machine = Machine::from_compiler(tcx, &file, def, &chain).unwrap();
+            let call = machine.outline.calls.values_mut().next().unwrap();
+            let item = call.definition.unwrap();
+            if let Some(other) = replacement {
+                call.definition = Some(other);
+            }
+            (item, machine.observe(chain.normal.single().unwrap()))
+        };
+        let (inherent, first) = observe("erase", None);
+        let (selected, second) = observe("measuring::measure", None);
+        first.unwrap();
+        second.unwrap();
+        assert_eq!(tcx.item_name(inherent), tcx.item_name(selected));
+        assert_ne!(inherent, selected);
+        assert!(matches!(
+            observe("measuring::measure", Some(inherent)).1,
+            Err(Error::Operand)
+        ));
+        assert!(matches!(
+            observe("previous", None).1,
+            Err(Error::ChangedOperand { read: 1, .. })
+        ));
+    });
+}
+
+#[test]
 fn one_target_name_even_for_a_replacing_drop_and_its_store() {
     use crate::steps::{compiler_test::with_compiler, values, written};
     with_compiler("70/targets", |tcx, file| {

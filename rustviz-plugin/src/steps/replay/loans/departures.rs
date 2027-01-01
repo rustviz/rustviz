@@ -63,7 +63,7 @@ impl Index {
             };
             let slot = source.slot;
             let v = &m.outline.vars[slot];
-            if !v.kind.is_reference() {
+            if !v.kind.has_lifetimes() {
                 continue;
             }
             let at = step

@@ -72,3 +72,40 @@ All twenty ran again. Twelve drew completely. Only spare_label
 changed status, as predicted. Menu still needs the conversion
 at `&side` on line 14. The commonest specific notice is still
 comparison of text.
+
+## Both sets after joining the lists
+
+Before trying the joined plugin, I expected the two text
+comparisons to work, all twelve earlier drawings to remain,
+and the same eighteen complete list examples. I was less
+sure of the conversion in menu. I compiled and ran the twenty
+files above and each function of
+[third_week](20/third_week.rs) as its own main program. All
+forty compiled and ran on the pin. For a complete drawing I
+count every function in the file, including the helpers.
+
+The result was **15 of 20 decisions and 18 of 20 list programs**.
+username, answer and menu now draw. The program need not
+supply a separate name for the reference conversion in
+`menu.push_str(&side)`. The saved earlier input and the
+address that goes to the method have separate evidence.
+
+| Program | First obstacle in the joined version |
+| --- | --- |
+| [page_number](83/page_number.rs) | L2 binds page inside a let chain. The next test needs that new name. |
+| [garden](83/garden.rs) | L15 reads mint.dry and mint.days as values of individual fields. L16 also prints mint.name. |
+| [reading_list](83/reading_list.rs) | L10 copies a reference out of books[index]. The vector literal itself now works. |
+| [shopping](83/shopping.rs) | L6 starts a for loop consuming the basket. |
+| [word_game](83/word_game.rs) | L3 can return from guess early. |
+| total_score | L5 of the standalone program adds three indexed values. |
+| last_seat | L6 of the standalone program adds one to an indexed value. |
+
+There is no repeated first obstacle within the decision set.
+The commonest across the forty is using an indexed item as
+a value in a new expression or taking a reference value out
+of the list, three programs. The list reader can already
+explain a number read into a name. The two additions need
+the lifetime of an indexed operand within a calculation,
+and the title needs the lifetime of the copied reference.
+These are precise causes found by checking the source. The
+page sometimes gives the more general Outside notice.

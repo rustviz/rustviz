@@ -11,6 +11,7 @@ struct Application<'a> {
     file: &'a File,
     f: &'a Function,
     h: &'a Facts<'a>,
+    builds: &'a BTreeMap<Id, Diamond>,
     columns: &'a [Column],
     transfers: &'a BTreeMap<Id, Transfer>,
     reads_through: &'a [usize],
@@ -35,6 +36,13 @@ impl Application<'_> {
         let action = user.map(|i| &self.h.events[i].action);
         match (to, action) {
             (Receipt::Unused, None) | (Receipt::Caller, Some(Action::Return { .. })) => Ok(None),
+            (Receipt::Part, Some(Action::Build { shape, fields, .. }))
+                if fields
+                    .iter()
+                    .any(|c| matches!(c.element,history::Element::Produced(j) if j==k)) =>
+            {
+                Ok(Some(shape.head))
+            }
             (Receipt::Argument(name), Some(Action::Call { path, .. }))
                 if *name == self.name(*path)? =>
             {
@@ -53,21 +61,43 @@ impl Application<'_> {
     }
 
     fn result(&self, k: Id, word: &Sentence) -> Result<()> {
-        let Claim::ReferenceResult {
-            to,
-            brackets,
-            form,
-            call,
-            owners,
-            alternatives,
-        } = &word.claim
-        else {
-            bail!("missing result claim")
+        let contribution = matches!(word.claim, Claim::Contribute { .. });
+        let (to, form, call, owners, brackets) = match &word.claim {
+            Claim::ReferenceResult {
+                to,
+                brackets,
+                form,
+                call,
+                owners,
+                alternatives,
+            } => {
+                ensure!(
+                    alternatives.is_empty(),
+                    "alternative at a single call occurrence"
+                );
+                ensure!(!matches!(to, Receipt::Part), "missing contribution");
+                (to, form, call, owners, Some(*brackets))
+            }
+            Claim::Contribute {
+                from:
+                    crate::steps::words::Supply::Reference {
+                        call,
+                        mutable,
+                        slice,
+                        owners,
+                    },
+                ..
+            } => {
+                let form = match (mutable, slice) {
+                    (false, false) => &ResultForm::Original,
+                    (true, false) => &ResultForm::Mutable,
+                    (false, true) => &ResultForm::Converted,
+                    _ => bail!("mutable slice result"),
+                };
+                (&Receipt::Part, form, call, owners, None)
+            }
+            _ => bail!("missing result claim"),
         };
-        ensure!(
-            alternatives.is_empty(),
-            "alternative at a single call occurrence"
-        );
         let Action::Call {
             path,
             result,
@@ -80,16 +110,27 @@ impl Application<'_> {
         };
         let h = self.h;
         ensure!(
-            *call == self.name(*path)? && *brackets == self.file.snippet(*path).starts_with('['),
+            *call == self.name(*path)?
+                && brackets.is_none_or(|b| b == self.file.snippet(*path).starts_with('[')),
             "wrong function returning a reference"
         );
         let target = self.target(k, to)?;
         // The operand sites have already been matched to the complete
         // HIR expressions. Do not collapse two uses of the same value.
-        let sites = std::iter::once(*path)
-            .chain(target)
-            .chain(requires.iter().map(|r| r.site));
-        ensure!(sites.eq(word.sites.iter().copied()), "wrong result links");
+        let inputs = requires.iter().map(|r| r.site);
+        if contribution {
+            let prefix = std::iter::once(*path).chain(inputs);
+            ensure!(
+                prefix.eq(word.sites.iter().take(1 + requires.len()).copied())
+                    && word
+                        .sites
+                        .contains(&target.context("no enclosing constructor")?),
+                "wrong contribution links"
+            );
+        } else {
+            let sites = std::iter::once(*path).chain(target).chain(inputs);
+            ensure!(sites.eq(word.sites.iter().copied()), "wrong result links");
+        }
         let mut seen = BTreeSet::new();
         let mut labels = owners.iter();
         for issue in h.issues(&Origin::Result(k))? {
@@ -123,6 +164,84 @@ impl Application<'_> {
         Ok(())
     }
 
+    // The loan of a temporary is not a second issue against the
+    // variable that supplied its value. Match it to its own column.
+    fn temporary(&self, k: Id, word: &Sentence) -> Result<()> {
+        let h = self.h;
+        let (loan, call, back) = match &h.events[k].action {
+            Action::Lend { .. } => {
+                let arrow = self.transfers.get(&k).context("missing temporary input")?;
+                let Subject::Call(call) = arrow.to else {
+                    bail!("temporary destination")
+                };
+                (k, call, false)
+            }
+            Action::Complete { call } => {
+                let Action::Call { args, .. } = &h.events[*call].action else {
+                    bail!("no consumer")
+                };
+                let Some(Input::From(loan)) = args.first() else {
+                    bail!("no receiver")
+                };
+                (*loan, *call, true)
+            }
+            _ => bail!("no loan of a temporary"),
+        };
+        let Action::Lend {
+            value,
+            access,
+            site,
+        } = h.events[loan].action
+        else {
+            bail!("wrong temporary")
+        };
+        let Subject::Slot(s) = self
+            .transfers
+            .get(&value)
+            .context("missing temporary value")?
+            .to
+        else {
+            bail!("missing owner")
+        };
+        let Action::Call { path, ref args, .. } = h.events[call].action else {
+            bail!("no call")
+        };
+        let owner = &self.columns[s].label;
+        let name = self.name(path)?;
+        let expected = if back {
+            ensure!(
+                access.kind == BorrowKind::Reserved && word.sites == [path, site],
+                "wrong activation"
+            );
+            Claim::Returned {
+                access,
+                owner: owner.clone(),
+                call: name,
+                unused: false,
+                still: None,
+            }
+        } else {
+            ensure!(
+                args.contains(&Input::From(loan)) && word.sites == [site, path],
+                "wrong consumer"
+            );
+            Claim::CallBorrow {
+                access,
+                owner: owner.clone(),
+                call: name,
+                as_slice: h.shared.slices.contains(&loan),
+                weakened: h.weakened.contains(&loan),
+                readers: None,
+                still: None,
+                result: None,
+                separate_end: false,
+                joined: false,
+            }
+        };
+        ensure!(word.claim == expected, "wrong loan of temporary");
+        Ok(())
+    }
+
     fn argument(&self, k: Id, word: &Sentence) -> Result<()> {
         let h = self.h;
         let saved = h
@@ -138,7 +257,7 @@ impl Application<'_> {
             as_slice,
             result,
             weakened,
-            closes,
+            separate_end: closes,
             joined,
             readers,
             still,
@@ -158,6 +277,12 @@ impl Application<'_> {
         else {
             bail!("not a borrow")
         };
+        // A fresh issue can reach the result only through this
+        // operand. Every argument must last through the call itself.
+        ensure!(
+            result.is_some() == issues.is_some_and(|v| v.contains(&k)),
+            "wrong continuation of argument"
+        );
         ensure!(
             self.columns
                 .get(source.slot)
@@ -165,19 +290,11 @@ impl Application<'_> {
                 && *call == self.name(path)?
                 && *access == kind
                 && *as_slice == h.shared.slices.contains(&k)
-                && *weakened == h.shared.weakens(k)
-                && *closes
-                    == h.shared.ends.iter().any(|e| e.issue == k
-                        && e.last().is_some_and(
-                            |u| u.after < saved.call && matches!(u.by, Holder::Storage { .. })
-                        )),
+                && *weakened == h.weakened.contains(&k)
+                && *closes == (result.is_none() && h.shared.ends.iter().any(|e|
+                    e.issue==k && !matches!(e.last(),Some(history::LastUse{by:Holder::Argument{call,..},..}) if call==saved.call)
+                        && !matches!(e.last(),Some(history::LastUse{by:Holder::Replaced{last:history::Requirement::Use(at),..},..}) if at+1==saved.call))),
             "wrong borrow for call"
-        );
-        // A fresh issue can reach the result only through this
-        // operand. Every argument must last through the call itself.
-        ensure!(
-            result.is_some() == issues.is_some_and(|v| v.contains(&k)),
-            "wrong continuation of argument"
         );
         self.readers(k, readers)?;
         match word.fact {
@@ -292,6 +409,7 @@ impl Contract {
             file,
             f,
             h,
+            builds: &self.builds,
             columns: &self.columns,
             transfers: &self.transfers,
             reads_through,
@@ -347,18 +465,13 @@ impl Contract {
                     check.result(k, word)?;
                     shown.insert(k);
                 }
-                (Fact::Event(k), Claim::CallBorrow { .. })
-                    if matches!(h.events[k].action, Action::Lend { .. }) =>
+                (Fact::Event(k), Claim::CallBorrow { .. } | Claim::Returned { .. })
+                    if matches!(
+                        h.events[k].action,
+                        Action::Lend { .. } | Action::Complete { .. }
+                    ) =>
                 {
-                    // use_input checked the private column and sentence.
-                    // A private issue has no named repayment or result.
-                    let t = self.transfers.get(&k).context("missing private borrow")?;
-                    ensure!(
-                        !h.shared.arguments.contains_key(&k)
-                            && matches!(t.to, Subject::Call(call) if matches!(&h.events[call].action,
-                            Action::Call { args, .. } if args.contains(&Input::From(k)))),
-                        "wrong private borrow"
-                    );
+                    check.temporary(k, word)?
                 }
                 (Fact::Event(k) | Fact::Direct(k, _), claim)
                     if matches!(word.fact, Fact::Direct(..))

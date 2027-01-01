@@ -28,7 +28,17 @@ impl Contract {
                 );
                 let b = &f.bindings[s];
                 interval
-                    .assertions(&Wording { file, f, h }, s, gap.cut, a)
+                    .assertions(
+                        &Wording {
+                            file,
+                            f,
+                            h,
+                            builds: &self.builds,
+                        },
+                        s,
+                        gap.cut,
+                        a,
+                    )
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
                 // Additional demands, even on a single visit, owe
                 // the joint conclusion in marks::branch::family::gaps.
@@ -133,6 +143,7 @@ impl Interval {
                 name == label && free && occupied && hidden == Some((spelling, by)) && no_use
             }
             Line::Invalid {
+                carried,
                 name,
                 hidden,
                 cause,
@@ -145,12 +156,21 @@ impl Interval {
                 let State::Full(receipt) = a.state else {
                     bail!("missing pointer")
                 };
-                let reference = h
-                    .shared
-                    .references
-                    .get(&receipt)
-                    .context("missing invalid reference")?;
-                let issue = reference.obstacle().context("missing cause of loss")?;
+                let issue = if *carried {
+                    let stop = h
+                        .shared
+                        .blocked
+                        .get(&receipt)
+                        .context("missing lifetime conflict")?;
+                    ensure!(Some(stop.cause) == a.invalid, "wrong lifetime conflict");
+                    stop.issue
+                } else {
+                    h.shared
+                        .references
+                        .get(&receipt)
+                        .and_then(history::Reference::obstacle)
+                        .context("missing cause of loss")?
+                };
                 let slot = h.shared.loans[&issue].owner;
                 let subject = &f.bindings[slot];
                 let (reason, indirect, date) = words.loss(loss, slot)?;
@@ -160,7 +180,12 @@ impl Interval {
                     && *cause == reason
                     && *through == indirect
                     && *line == date
-                    && *via == words.owners(receipt, issue)?
+                    && *via
+                        == if *carried {
+                            None
+                        } else {
+                            words.owners(receipt, issue)?
+                        }
                     && no_use
                     && a.demands.is_empty()
             }

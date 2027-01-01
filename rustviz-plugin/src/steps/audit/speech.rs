@@ -6,7 +6,7 @@ use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Alternative, Assembly, BorrowDate, BorrowKind, BorrowedPlace, Borrowing, Change, Continuation,
     Delivery, Exit, Ground, Hidden, Join, Line, NextValue, Pointee, Product, ReadFor, Receipt,
-    Referent, Remaining, Restriction, ResultForm, Supply, To, WriteFrom,
+    Referent, Remaining, Repetition, Restriction, ResultForm, Supply, To, WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -84,7 +84,11 @@ pub(super) fn temporary(t: &Kind, n: usize) -> String {
 
 fn base(product: &Product) -> &Kind {
     match product {
-        Product::EmptyVector(t) | Product::Plain(t) | Product::Variant(t, _) => t,
+        Product::EmptyVector(t)
+        | Product::Plain(t)
+        | Product::Variant(t, _)
+        | Product::List(t, _)
+        | Product::Repeat { vector: t, .. } => t,
     }
 }
 
@@ -177,11 +181,80 @@ impl Reader<'_> {
         }
     }
 
+    fn length(&mut self, t: &Kind, count: Option<u128>) -> Result<()> {
+        if count == Some(0) {
+            self.take("an empty ")?;
+            return self.take(spelled(t));
+        }
+        self.noun(t, false, false)?;
+        if let Some(n) = count {
+            self.take(" with ")?;
+            if n == 1 {
+                self.take("one element")?;
+            } else {
+                self.take(format!("{n} elements"))?;
+            }
+        }
+        Ok(())
+    }
+
     fn product(&mut self, p: &Product) -> Result<()> {
         match p {
             Product::EmptyVector(t) => {
                 self.take("an empty ")?;
                 self.take(spelled(t))
+            }
+            Product::List(t, n) => self.length(t, Some(*n as u128)),
+            Product::Repeat {
+                vector,
+                element,
+                length,
+                effect,
+            } => {
+                self.length(vector, *length)?;
+                match effect {
+                    Repetition::Dropped => self.take(". vec! drops the supplied value"),
+                    Repetition::Evaluated => self.take(". vec! still evaluates the value once"),
+                    Repetition::Kept => self.take(". vec! keeps the supplied value"),
+                    Repetition::Clones { count, source } => {
+                        self.take(". ")?;
+                        match *count {
+                            1 => self.take("One of them is a clone")?,
+                            2 => self.take("Two of them are clones")?,
+                            n => self.take(format!("{n} of them are clones"))?,
+                        }
+                        self.take(" of ")?;
+                        if let Some(name) = source {
+                            return self.take(name);
+                        }
+                        self.take("the supplied ")?;
+                        self.take(if string(element) {
+                            "String"
+                        } else if matches!(element, Kind::Shared(_)) {
+                            "reference"
+                        } else {
+                            "value"
+                        })
+                    }
+                    Repetition::CloneForLength => {
+                        self.take(". ")?;
+                        if drops(element) {
+                            self.take("At length zero, vec! drops the ")?;
+                            if string(element) {
+                                self.take("String. Otherwise it keeps the String")?;
+                            } else {
+                                self.take("supplied value. Otherwise it keeps that value")?;
+                            }
+                        } else {
+                            self.take("For a nonempty list, vec! keeps the supplied value")?;
+                        }
+                        self.take(" and clones it for the other positions")
+                    }
+                    Repetition::LengthOnly => Ok(()),
+                    Repetition::DropIfEmpty => {
+                        self.take(". At length zero, vec! drops the supplied value")
+                    }
+                }
             }
             Product::Plain(t) => self.noun(t, false, false),
             Product::Variant(t, v) => {
@@ -309,9 +382,23 @@ impl Reader<'_> {
             self.take("What ")?;
             self.take(owner)?;
             self.take(" points to")
+        } else if owner.starts_with("the temporary ") {
+            self.take("The ")?;
+            self.take(&owner[4..])
         } else {
             self.take(owner)
         }
+    }
+
+    fn kept(&mut self, names: &[String], target: &str, through: bool) -> Result<()> {
+        self.list(names)?;
+        self.take(if names.len() == 1 {
+            " keeps "
+        } else {
+            " keep "
+        })?;
+        self.target(target, through)?;
+        self.take(" borrowed")
     }
 
     fn demands(
@@ -322,30 +409,37 @@ impl Reader<'_> {
         hidden: bool,
     ) -> Result<()> {
         if !readers.is_empty() {
-            if limit.lifetime {
+            if limit.carried {
+                self.kept(readers, x, limit.through)?;
+                self.take(" immutably")?;
+                if let Some(name) = &limit.element_lifetime {
+                    self.take(" because Rust uses one lifetime for the elements of ")?;
+                    self.take(name)?;
+                }
+            } else if limit.lifetime {
                 self.take("Rust still needs the immutable borrow of ")?;
                 self.target(x, limit.through)?;
                 self.take(" for ")?;
+                self.list(readers)?;
             } else {
                 self.subject(x, limit.through)?;
                 self.take(" is borrowed immutably by ")?;
-            }
-            if !limit.lifetime
-                && readers
+                if readers
                     .windows(2)
                     .any(|p| p[0].contains(" (from ") != p[1].contains(" (from "))
-            {
-                self.take(&readers[0])?;
-                for (i, name) in readers.iter().enumerate().skip(1) {
-                    self.take(if i + 1 == readers.len() {
-                        ", and by "
-                    } else {
-                        ", by "
-                    })?;
-                    self.take(name)?;
+                {
+                    self.take(&readers[0])?;
+                    for (i, name) in readers.iter().enumerate().skip(1) {
+                        self.take(if i + 1 == readers.len() {
+                            ", and by "
+                        } else {
+                            ", by "
+                        })?;
+                        self.take(name)?;
+                    }
+                } else {
+                    self.list(readers)?;
                 }
-            } else {
-                self.list(readers)?;
             }
         }
         if let Some((y, mode)) = &limit.mutable {
@@ -365,7 +459,10 @@ impl Reader<'_> {
                     self.target(x, limit.through)?;
                 }
                 BorrowKind::Mutable => {
-                    if limit.lifetime {
+                    if limit.carried {
+                        self.kept(y, x, limit.through)?;
+                        self.take(" mutably")?;
+                    } else if limit.lifetime {
                         self.take("Rust still needs the mutable borrow of ")?;
                         self.target(x, limit.through)?;
                         self.take(" for ")?;
@@ -592,16 +689,59 @@ impl Reader<'_> {
         assembly: &Assembly,
     ) -> Result<()> {
         match from {
+            Supply::Address {
+                owner,
+                access,
+                weakened,
+            } => {
+                if *weakened {
+                    ensure!(
+                        access.kind == BorrowKind::Mutable,
+                        "weakening a shared borrow"
+                    );
+                    self.subject(owner, access.through)?;
+                    self.take(" is borrowed mutably. An immutable reference goes")?;
+                } else {
+                    self.take(match access.kind {
+                        BorrowKind::Shared => "An immutable reference to ",
+                        BorrowKind::Mutable => "A mutable reference to ",
+                        BorrowKind::Reserved => bail!("reservation in a position"),
+                    })?;
+                    self.target(owner, access.through)?;
+                    self.take(" goes")?;
+                }
+            }
             Supply::Through(p) => self.copied(p, None)?,
             Supply::Move(x) => self.take(format!("{x} moves"))?,
             Supply::Copy(x) => self.take(format!("{x} is copied"))?,
-            Supply::Call(f, t) => self.take(format!("The result of {f} {}", verb(t)))?,
+            Supply::Call(f, t) => {
+                ensure!(matches!(t, Kind::Value(_)), "missing returned address");
+                self.take(format!("The result of {f} {}", verb(t)))?
+            }
+            Supply::Reference {
+                call,
+                mutable,
+                slice,
+                ..
+            } => {
+                match (mutable, slice) {
+                    (false, false) => self.take("The immutable reference")?,
+                    (false, true) => self.take("A slice through the reference")?,
+                    (true, false) => self.take("The mutable reference")?,
+                    _ => bail!("mutable slice adjustment"),
+                }
+                self.take(format!(" from {call}"))?;
+                self.take(if *mutable { " moves" } else { " goes" })?;
+            }
             Supply::Calculation => self.take("The result of this calculation goes")?,
             Supply::Block => self.take("The result of this block goes")?,
             Supply::Unit => self.take("The unit value () goes")?,
             Supply::Built(n, t) => self.take(format!("◇{n} is complete. It {}", verb(t)))?,
         }
         self.take(" into ")?;
+        if let Product::Repeat { .. } = product {
+            self.take("vec! for ")?;
+        }
         match assembly {
             Assembly::Binding(name) => self.take(name)?,
             Assembly::Number(n) => {
@@ -613,7 +753,15 @@ impl Reader<'_> {
         if let (Assembly::Binding(_), Product::Variant(_, v)) = (assembly, product) {
             self.take(format!(" of {v}"))?;
         }
-        self.take(")")
+        self.take(")")?;
+        if let Supply::Reference { owners, .. } = from {
+            if !owners.is_empty() {
+                self.take(". Using it keeps ")?;
+                self.list(owners)?;
+                self.take(" borrowed")?;
+            }
+        }
+        Ok(())
     }
 
     fn delivered(&mut self, n: usize, t: &Kind, to: &Delivery) -> Result<()> {
@@ -828,7 +976,9 @@ impl Reader<'_> {
                         self.take(format!("A slice of that String is passed to {f}"))?
                     }
                     Receipt::Caller => self.take("The caller receives a slice of that String")?,
-                    Receipt::Unused | Receipt::Element(_) => bail!("unexpected conversion"),
+                    Receipt::Unused | Receipt::Part | Receipt::Element(_) => {
+                        bail!("unexpected conversion")
+                    }
                 }
             }
             (Receipt::Binding(x), ResultForm::Mutable) => {
@@ -857,14 +1007,16 @@ impl Reader<'_> {
                     Receipt::Argument(f) => self.take(format!(" is passed to {f}"))?,
                     Receipt::Caller => self.take(" goes to the caller")?,
                     Receipt::Unused => self.take(" isn’t used")?,
-                    Receipt::Binding(_) | Receipt::Element(_) => unreachable!(),
+                    Receipt::Binding(_) | Receipt::Element(_) | Receipt::Part => {
+                        bail!("unexpected contribution")
+                    }
                 }
             }
         }
         if !owners.is_empty() || !alternatives.is_empty() {
             match to {
                 Receipt::Unused | Receipt::Element(_) => return Ok(()),
-                Receipt::Caller => bail!("local owners on an escaping result"),
+                Receipt::Caller | Receipt::Part => bail!("local owners on an escaping result"),
                 Receipt::Binding(x) if brackets => self.take(format!(". Using {x}"))?,
                 Receipt::Binding(x) => self.take(format!(". By {call}’s signature, using {x}"))?,
                 Receipt::Argument(_) => self.take(". Using it")?,
@@ -1009,6 +1161,32 @@ impl Reader<'_> {
                     bail!("delayed element copy")
                 };
                 self.take(format!(" on L{n}"))
+            }
+            Receipt::Part => {
+                ensure!(!joined && still.is_none(), "contribution already ended");
+                self.take(owner)?;
+                if access.kind == BorrowKind::Mutable {
+                    ensure!(!slice && !c.slice_result, "mutable slice");
+                    self.take(format!(
+                        " is borrowed mutably by {call}. Its result becomes part of the new value"
+                    ))?;
+                    return self.borrow_date(c.until);
+                }
+                self.take(" is borrowed immutably")?;
+                if slice {
+                    self.take(" as a string slice")?;
+                }
+                self.take(format!(" by {call}. "))?;
+                if c.slice_result {
+                    self.take("Rust takes a slice through the returned reference. That slice")?;
+                } else {
+                    self.take("Its result")?;
+                }
+                self.take(" becomes part of the new value")?;
+                self.borrow_date(c.until)?;
+                self.take(format!(
+                    ". While it’s borrowed, you can only read {owner} or borrow it immutably"
+                ))
             }
             Receipt::Binding(x) | Receipt::Argument(x) => {
                 ensure!(!joined && still.is_none(), "borrow still required");
@@ -1185,6 +1363,42 @@ impl Reader<'_> {
                 }
             }
             Invalid {
+                carried: true,
+                via,
+                name,
+                owner,
+                through,
+                cause,
+                line,
+                hidden,
+            } => {
+                ensure!(via.is_none(), "unexpected signature behind a carried loan");
+                self.take(format!("Using {name} here would keep "))?;
+                self.target(owner, *through)?;
+                self.take(" borrowed across the ")?;
+                self.take(match cause {
+                    Change::Move => "move",
+                    Change::End => "end of its scope",
+                    Change::Assignment => "assignment",
+                    Change::Update => "update",
+                    Change::Borrow => "mutable borrow",
+                    Change::Reservation => "reservation of a mutable borrow",
+                    Change::Activation(_) => "start of the mutable borrow",
+                    Change::Checked(_) => "check for a mutable borrow",
+                    Change::SharedBorrow => "immutable borrow",
+                    Change::Read => "read",
+                })?;
+                self.take(format!(" on L{line}"))?;
+                if self.offer(". You can assign ", allowed)? {
+                    self.take(name)?;
+                    self.take(" a new value")?;
+                }
+                if let Some((x, by)) = hidden {
+                    self.take(format!(". Here {x} means {by}"))?;
+                }
+            }
+            Invalid {
+                carried: false,
                 via,
                 name,
                 owner,
@@ -1560,7 +1774,7 @@ impl Reader<'_> {
                 result,
                 as_slice,
                 readers,
-                closes,
+                separate_end,
                 call,
                 owner,
                 access,
@@ -1570,12 +1784,15 @@ impl Reader<'_> {
             } => {
                 use crate::steps::words::Readers;
                 ensure!(*joined || still.is_none(), "missing possible restriction");
-                ensure!(!as_slice || access.direct_shared(), "invalid slice operand");
+                ensure!(
+                    !as_slice || access.kind == BorrowKind::Shared || *weakened,
+                    "invalid slice operand"
+                );
                 if let Some(c) = result {
                     ensure!(
                         !access.through
                             && access.kind != BorrowKind::Reserved
-                            && !closes
+                            && !separate_end
                             && !weakened
                             && readers.is_none(),
                         "unexpected result loan"
@@ -1586,7 +1803,7 @@ impl Reader<'_> {
                 if readers.is_some() {
                     ensure!(
                         access.kind == BorrowKind::Reserved
-                            && !*closes
+                            && !*separate_end
                             && !*weakened
                             && !*joined
                             && still.is_none(),
@@ -1598,10 +1815,10 @@ impl Reader<'_> {
                     self.take(" receives an immutable reference. ")?;
                     self.subject(owner, access.through)?;
                     self.take(" is borrowed mutably")?;
-                    if !closes {
+                    if !separate_end {
                         self.take(format!(" until {call} returns"))?;
                     }
-                } else if *closes {
+                } else if *separate_end {
                     self.take(" ")?;
                     self.borrowing(owner, *access)?;
                 } else if matches!(access.kind, BorrowKind::Reserved) && !joined {
@@ -1619,6 +1836,7 @@ impl Reader<'_> {
                     } else if let Some(Readers::Present {
                         holders,
                         lifetime,
+                        carried,
                         loans,
                     }) = readers
                     {
@@ -1630,19 +1848,23 @@ impl Reader<'_> {
                             self.take(", but ")?;
                         } else {
                             self.take(". That’s allowed while ")?;
-                            self.list(holders)?;
-                            self.take(if holders.len() == 1 {
-                                " borrows "
+                            if *carried {
+                                self.kept(holders, owner, access.through)?;
                             } else {
-                                " borrow "
-                            })?;
-                            self.target(owner, access.through)?;
+                                self.list(holders)?;
+                                self.take(if holders.len() == 1 {
+                                    " borrows "
+                                } else {
+                                    " borrow "
+                                })?;
+                                self.target(owner, access.through)?;
+                            }
                             self.take(", because ")?;
                         }
                         ensure!(
                             !holders.is_empty()
                                 && *loans > 0
-                                && (*lifetime || *loans <= holders.len()),
+                                && (*lifetime || *carried || *loans <= holders.len()),
                             "loan count"
                         );
                         match *loans {
@@ -1798,6 +2020,15 @@ impl Reader<'_> {
                 }
             }
             Read(x) => self.take(format!("{x} is read here"))?,
+            AssemblyEnd {
+                number,
+                owner,
+                access,
+                still,
+            } => {
+                self.take(format!("◇{number} is complete, so "))?;
+                self.end(owner, *access, *still)?;
+            }
             Release {
                 next,
                 last,
@@ -1857,8 +2088,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         }
         Notice::DropCall if several => "each calls `drop`",
         Notice::DropCall => "it calls `drop`",
-        Notice::VectorElements if several => "each uses `vec!` with elements",
-        Notice::VectorElements => "it uses `vec!` with elements",
         Notice::EarlyReturn => "this version shows `return` only at the end of the function",
         Notice::Loop => "this version doesn’t show loops",
         Notice::Generic => "this version doesn’t show functions with type or const parameters",
@@ -1878,10 +2107,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
             "this version doesn’t show a single `match` arm with a pattern other than `_`"
         }
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
-        Notice::FormatArgument => "this version needs a variable name for each formatting argument",
-        Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
         Notice::Unreachable => "this version doesn’t show `unreachable!`",
-        Notice::StringComparison => "this version doesn’t show comparisons of strings",
         Notice::TestChoice => "an `if` or `match` occurs inside another test",
         Notice::CalculationChoice => "an `if` or `match` is part of a calculation",
         Notice::AssignmentValue => {
@@ -1937,6 +2163,7 @@ mod tests {
             transfer: Behaviour::MoveWithDrop,
             name: "Vec<i32>".into(),
             definitions: vec![],
+            invariant: vec![],
         })));
         let unit = Kind::Value(Ground::Unit);
         for (claim, before, after) in [
@@ -1978,6 +2205,7 @@ mod tests {
             (Claim::Return(unit), "is returned", "is dropped"),
             (
                 replaceable(Line::Invalid {
+                    carried: false,
                     via: None,
                     through: false,
                     name: "r".into(),
@@ -2010,9 +2238,11 @@ mod tests {
             (
                 replaceable(Line::Borrowed {
                     restriction: Restriction {
+                        element_lifetime: None,
                         through: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,
+                        carried: false,
                         signature: None,
                         lifetime: false,
                     },

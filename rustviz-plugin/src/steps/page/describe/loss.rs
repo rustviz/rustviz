@@ -111,7 +111,8 @@ impl Obstruction {
 }
 
 pub(super) fn losses(file: &File, f: &Function, h: &History) -> BTreeMap<Id, Obstruction> {
-    h.shared
+    let mut losses: BTreeMap<_, _> = h
+        .shared
         .references
         .iter()
         .filter_map(|(&receipt, r)| {
@@ -119,7 +120,17 @@ pub(super) fn losses(file: &File, f: &Function, h: &History) -> BTreeMap<Id, Obs
             let issue = r.obstacle().expect("a conflict on a local loan");
             Some((receipt, Obstruction::new(file, f, h, issue, loss)))
         })
-        .collect()
+        .collect();
+    for (&receipt, barrier) in &h.shared.blocked {
+        if let history::Holder::Named { .. } = h.shared.enclosed[&receipt].by {
+            let mut obstruction = Obstruction::new(file, f, h, barrier.issue, barrier.cause);
+            if let Some(id) = barrier.bridge {
+                obstruction.dot = Fact::Event(id);
+            }
+            losses.insert(receipt, obstruction);
+        }
+    }
+    losses
 }
 
 pub(in crate::steps::page) fn extension(

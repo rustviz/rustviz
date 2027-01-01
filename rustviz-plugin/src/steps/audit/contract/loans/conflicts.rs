@@ -24,6 +24,7 @@ impl Loans<'_> {
     pub(super) fn conflicts(&self, c: &Contract) -> Result<BTreeMap<Id, Conflict>> {
         let (h, f, file) = (self.h, self.f, self.file);
         let mut results = BTreeMap::new();
+        let mut obstacles = Vec::new();
         for (&receipt, r) in &h.shared.references {
             let Some(lost) = r.lost else { continue };
             let issue = match r.origin {
@@ -42,7 +43,31 @@ impl Loans<'_> {
                 issue < receipt && r.conflicts.contains(&(issue, lost)),
                 "missing cause of expiry"
             );
-            results.insert(receipt, obstacle(file, f, h, c, r.slot, issue, lost)?);
+            if !h.shared.blocked.contains_key(&receipt) {
+                obstacles.push((receipt, r.slot, issue, lost, None));
+            }
+        }
+        for (&receipt, b) in &h.shared.blocked {
+            let held = h
+                .shared
+                .enclosed
+                .get(&receipt)
+                .context("missing lifetime holder")?;
+            let Holder::Named { slot, receipt: id } = held.by else {
+                bail!("obstacle outside a column")
+            };
+            ensure!(
+                id == receipt && held.issues.contains(&b.issue),
+                "wrong lifetime obstacle"
+            );
+            obstacles.push((receipt, slot, b.issue, b.cause, b.bridge));
+        }
+        for (receipt, slot, issue, lost, bridge) in obstacles {
+            let mut found = obstacle(file, f, h, c, slot, issue, lost)?;
+            if let Some(id) = bridge {
+                found.after = (id, usize::MAX);
+            }
+            results.insert(receipt, found);
         }
         Ok(results)
     }

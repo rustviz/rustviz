@@ -9,6 +9,7 @@ use super::super::Lifetime as Name;
 struct Lifetimes {
     declared: BTreeSet<Name>,
     used: BTreeSet<Name>,
+    contained: usize,
     outlives: BTreeMap<Name, Vec<Name>>,
 }
 
@@ -66,9 +67,17 @@ impl Lifetimes {
         } else {
             (syntax, None)
         };
-        if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_ty_unambig(inside) {
+        let mut types = WrittenTypes::new(tcx);
+        if let ControlFlow::Break(at) = types.visit_ty_unambig(inside) {
             return Err((Type, at));
         }
+        self.contained += types.elided.len();
+        self.used.extend(
+            types
+                .elided
+                .into_iter()
+                .map(|id| Name::Parameter(id.local_def_index.as_u32())),
+        );
         Ok(name)
     }
 
@@ -174,11 +183,9 @@ pub(super) fn signature(
         return Err((Header, sig.span));
     }
     lifetimes.generics(generics)?;
-    let signature = tcx
-        .fn_sig(d)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
+    let signature = tcx.instantiate_bound_regions_with_erased(
+        tcx.fn_sig(d).instantiate_identity().skip_norm_wip(),
+    );
     if signature.inputs().len() != sig.decl.inputs.len() {
         return Err((Header, sig.span));
     }
@@ -200,6 +207,9 @@ pub(super) fn signature(
         inputs.push(lifetimes.outer(tcx, syntax, &kind(tcx, file, d, t, syntax.span)?)?);
     }
     let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
+    if !result.inner_lifetimes().is_empty() {
+        return Err((Type, sig.decl.output.span()));
+    }
     let output = match sig.decl.output {
         hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
         _ => None,
@@ -236,7 +246,7 @@ pub(super) fn signature(
                 )
             })
             || inputs.iter().flatten().any(|&n| n == Name::Static)
-            || inputs.iter().flatten().count() != generics.params.len()
+            || inputs.iter().flatten().count() + lifetimes.contained != generics.params.len()
         {
             return Err((Generic, sig.span));
         }

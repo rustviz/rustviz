@@ -29,6 +29,15 @@ pub(super) struct History {
     pub exit: Vec<State>,
 }
 
+impl Action {
+    // An immutable address of a freshly reborrowed mutable pointer
+    // keeps the exclusive loan, but does not grant a write.
+    pub fn saved_pointer(&self, operand: Id) -> bool {
+        matches!(self, Self::Call{args,views,..} if views.iter().any(|(index,v)|
+            *v==View::SavedPointer && args.get(*index)==Some(&Input::From(operand))))
+    }
+}
+
 /// The subject is the actual tested operand. The extent includes the
 /// whole expression. Each alternative is identified even when empty.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -84,6 +93,10 @@ pub(super) struct Turn {
 }
 
 impl History {
+    pub fn shared_input(&self, call: Id, operand: Id) -> bool {
+        self.shared.weakens(operand) || self.events[call].action.saved_pointer(operand)
+    }
+
     /// Ends at an entrance precede the event at the same cut.
     pub fn ends_after(&self, event: Id) -> bool {
         self.shared
@@ -165,6 +178,26 @@ pub(super) enum Operator {
     Ge,
 }
 
+/// A view is consumed by one argument. Its address still names the
+/// supplier before the standard Deref or DerefMut conversion.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum View {
+    /// The callee borrows the variable holding this pointer.
+    Pointer,
+    /// An address of the fresh pointer supplied by this argument.
+    SavedPointer,
+    PromotedText {
+        site: Site,
+        text: String,
+        reborrow: bool,
+    },
+    Text,
+    Slice,
+    MutableSlice,
+}
+
+pub(super) type Views = std::collections::BTreeMap<usize, View>;
+
 /// The head links to the written name (possibly an alias) or to the
 /// opening parenthesis. The result type identifies the definition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -173,12 +206,29 @@ pub(super) struct Shape {
     pub constructor: Constructor,
 }
 
+/// Implementation selected by alloc for this repeat's element type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) enum Initialization {
+    Clone,
+    TestZero,
+    Fill,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Constructor {
     EmptyVector,
+    List,
+    /// Position zero supplies one value, position one a usize length.
+    Repeat {
+        element: Kind,
+        initialization: Initialization,
+    },
     Tuple,
     Struct,
-    Variant { index: usize, name: String },
+    Variant {
+        index: usize,
+        name: String,
+    },
 }
 
 /// A record can supply its positions in any order. A shorthand
@@ -199,6 +249,7 @@ pub(super) struct Constant {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Literal {
+    Text(String),
     Scalar { ty: Kind, bits: String },
     Unit,
     ImplicitUnit,
@@ -247,7 +298,7 @@ impl Contribution {
     // producing () or a block ending in a literal is a delivery.
     pub fn written_constant(&self) -> bool {
         matches!(&self.element, Element::Constant {
-            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } },
+            value: Constant { site, value: Literal::Unit | Literal::Scalar { .. } | Literal::Text(_) },
             ..
         } if *site == self.field.expression)
     }
@@ -357,6 +408,13 @@ pub(super) enum Action {
     Call {
         path: Site,
         definition: String,
+        /// One row per input then result, one cell per lifetime.
+        /// Equal positive cells name the same instantiated parameter.
+        /// Zero means an independent formal. Omit when no positions tie.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        parameters: Vec<Vec<usize>>,
+        #[serde(skip_serializing_if = "Views::is_empty")]
+        views: Views,
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<super::formatting::Format>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -470,6 +528,8 @@ fn prefix(slots: &[Slot]) -> bool {
 }
 
 /// Each installation begins a new receipt.
+/// Receipts, loans and ends have independent identities. One
+/// binding can receive several values with enclosed lifetimes.
 /// Each loan either reaches the caller through the return value
 /// or has exactly one local end on the walk that issues it.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
@@ -513,6 +573,13 @@ pub(super) struct Shared {
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
+    /// A lifetime requirement distinct from a pointer's own origin.
+    /// The key is the first event, a receipt or a saved operand.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub enclosed: std::collections::BTreeMap<Id, Held>,
+    /// First obstruction to extending each occupied whole.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub blocked: std::collections::BTreeMap<Id, Barrier>,
     /// Every earlier demand still needed at this reservation,
     /// including a requirement carried just by a lifetime.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -526,6 +593,24 @@ pub(super) struct Shared {
     /// permission to change an object, with unknown outcome.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Held {
+    pub by: Holder,
+    pub last: Id,
+    /// Reachable issues in issuance order, before clipping to time.
+    pub issues: Vec<Id>,
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Barrier {
+    pub issue: Id,
+    pub cause: Loss,
+    /// Extending to this earlier event already connects the current
+    /// lifetime to a stretch which crosses the conflicting operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bridge: Option<Id>,
 }
 
 /// A local object, an incoming pointer's referent, or an unknown
@@ -542,6 +627,28 @@ pub(super) struct Contents {
 }
 
 impl Shared {
+    // A named address may also keep a product's contents alive.
+    // Both demands belong to the same installed value.
+    pub fn holder_slot(&self, receipt: Id) -> Slot {
+        if let Some(r) = self.references.get(&receipt) {
+            return r.slot;
+        }
+        let Holder::Named { slot, .. } = self.enclosed[&receipt].by else {
+            unreachable!("expected a named receipt")
+        };
+        slot
+    }
+
+    pub fn carries(&self, receipt: Id, issue: Id) -> bool {
+        self.references
+            .get(&receipt)
+            .is_some_and(|r| self.required(&r.origin).any(|k| k == issue))
+            || self
+                .enclosed
+                .get(&receipt)
+                .is_some_and(|p| p.issues.contains(&issue))
+    }
+
     pub fn weakens(&self, issue: Id) -> bool {
         self.forwarded
             .get(&issue)
@@ -627,6 +734,8 @@ impl Shared {
             && self.ends.is_empty()
             && self.carried.is_empty()
             && self.arguments.is_empty()
+            && self.enclosed.is_empty()
+            && self.blocked.is_empty()
             && self.at_reservation.is_empty()
             && self.contents.is_empty()
             && self.writable.is_empty()

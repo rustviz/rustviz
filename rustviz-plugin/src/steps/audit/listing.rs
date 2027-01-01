@@ -4,8 +4,10 @@
 mod authors;
 mod cost;
 mod fields;
+mod lists;
 pub(super) use fields::expressions;
 mod names;
+mod printed;
 mod routes;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
@@ -151,6 +153,9 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
         roles::inspect(tcx, r)?;
         choices::inspect(tcx, file, r, &locate)?;
+        lists::inspect(tcx, file, r, locate).with_context(|| format!("lists for {}", r.name))?;
+        printed::inspect(tcx, file, r, locate)
+            .with_context(|| format!("printed arguments for {}", r.name))?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
             // The receiver is the only binding written with an
@@ -308,7 +313,18 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::Receiver => Notice::Receiver,
         Reason::MutableSupplier => Notice::MutableSupplier,
         Reason::DropCall => Notice::DropCall,
-        Reason::VectorElements => Notice::VectorElements,
         _ => Notice::Outside,
+    })
+}
+
+// The selected arms and their complete source extents are
+// independently checked against typed syntax by the field reader.
+fn entered(h: &crate::steps::history::History, site: Site) -> bool {
+    h.turns.iter().all(|t| {
+        t.fork.arms.iter().enumerate().all(|(i, a)| {
+            i == t.arm
+                || a.body
+                    .is_none_or(|body| site.start < body.start || body.end < site.end)
+        })
     })
 }

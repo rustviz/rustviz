@@ -47,6 +47,12 @@ impl Book<'_> {
                 let (name, site) = &self.body.calls[&i];
                 (Receipt::Argument(name.clone()), Some(*site))
             }
+            Destination::Field(build, _) => {
+                let Build { ref shape, .. } = self.h.events[build].action else {
+                    unreachable!()
+                };
+                (Receipt::Part, Some(shape.head))
+            }
             Destination::Caller => (Receipt::Caller, None),
             Destination::Unused => (Receipt::Unused, None),
             _ => unreachable!("reference result destination"),
@@ -156,10 +162,13 @@ impl Book<'_> {
             access,
             joined: false,
             as_slice: self.h.shared.slices.contains(&issue),
+            separate_end: result.is_none()
+                && !matches!(end,
+                Some(history::LastUse{by:Holder::Argument{call:consumer,..},..}) if consumer==call)
+                && !matches!(end, Some(history::LastUse{by:Holder::Replaced {last:history::Requirement::Use(k),..},..}) if matches!(self.h.events[k].action,history::Action::Complete{call:consumer} if consumer==call)),
             result,
             readers,
-            closes: end.is_some_and(|u| matches!(u.by, Holder::Storage { .. })),
-            weakened: self.h.shared.weakens(issue),
+            weakened: access.kind == BorrowKind::Mutable && self.h.shared_input(call, issue),
             still: None,
             call: name.clone(),
             owner: self.body.columns[source.slot].label.clone(),

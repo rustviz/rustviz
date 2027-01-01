@@ -27,6 +27,13 @@ impl Contract {
                         ),
                     );
                 }
+                Action::Build { shape, fields, .. } => {
+                    for field in fields {
+                        if let history::Element::Produced(k) = field.element {
+                            uses.insert(k, (Receipt::Part, Some(shape.head)));
+                        }
+                    }
+                }
                 Action::Call { path, args, .. } => {
                     let text = fragment(file, *path).context("call path")?;
                     if text.starts_with('[') && text.ends_with(']') {
@@ -88,7 +95,7 @@ impl Contract {
             }
             if mutable {
                 ensure!(
-                    matches!(to, Receipt::Binding(_) | Receipt::Unused)
+                    matches!(to, Receipt::Binding(_) | Receipt::Part | Receipt::Unused)
                         && slice_of.is_none()
                         && !shared.slices.contains(&i)
                         && requires.len() == 1,
@@ -173,7 +180,7 @@ impl Contract {
                             owner: f.bindings[source.slot].label.clone(),
                             readers: None,
                             weakened: false,
-                            closes: false,
+                            separate_end: false,
                             still: None,
                             result: Some(continuation),
                         };
@@ -450,6 +457,10 @@ impl Contract {
     pub(super) fn last_token(file: &File, f: &Function, h: &Facts<'_>, k: Id) -> Result<Site> {
         Ok(match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
+            Action::Build { ref shape, .. } => shape.head,
+            Action::Borrow { source, .. } => source.token,
+            Action::Call { path, .. } => path,
+            Action::Lend { site, .. } => site,
             Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
             Action::Read { source, .. }
             | Action::Load { source, .. }

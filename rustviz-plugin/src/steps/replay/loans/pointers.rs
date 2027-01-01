@@ -48,6 +48,11 @@ pub(in crate::steps) enum Source {
     Call,
     Local(usize),
     Reborrow(usize),
+    // A reference to a compiler temporary can forward a saved
+    // address. Preserve the identity of that inner pointer.
+    Saved(usize),
+    // Vec's Deref returns a slice used by an ordinary argument.
+    Slice(usize),
     // The private call changes &String to &str. Ordinary copies
     // and reborrows preserve the referent type.
     Conversion(usize),
@@ -150,6 +155,13 @@ impl Walk<'_, '_> {
                 let from = match &a.1 {
                     Rvalue::Ref(_, _, p)
                         if p.projection.is_empty()
+                            && ordinary(p.local)
+                            && self.outline.named(p.local).is_none() =>
+                    {
+                        Source::Saved(p.local.index())
+                    }
+                    Rvalue::Ref(_, _, p)
+                        if p.projection.is_empty()
                             || self.outline.named(p.local).is_some()
                                 && self.facts.borrow_set.location_map().contains_key(&loc) =>
                     {
@@ -184,13 +196,18 @@ impl Walk<'_, '_> {
                     let [arg] = &args[..] else {
                         return Err(bad(i, "conversion operand"));
                     };
-                    Source::Conversion(
-                        arg.node
-                            .place()
-                            .ok_or(bad(i, "conversion input"))?
-                            .local
-                            .index(),
-                    )
+                    let supplied = arg
+                        .node
+                        .place()
+                        .ok_or(bad(i, "conversion input"))?
+                        .local
+                        .index();
+                    let target = b.local_decls[destination.local].ty;
+                    if matches!(target.kind(),rustc_middle::ty::Ref(_,t,_) if t.is_slice()) {
+                        Source::Slice(supplied)
+                    } else {
+                        Source::Conversion(supplied)
+                    }
                 } else {
                     Source::Call
                 };

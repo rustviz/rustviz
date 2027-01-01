@@ -3,6 +3,7 @@
 //! order. No fixed local or basic block number has a meaning.
 use super::{Format, Sink};
 use crate::steps::lowered::invocation::{constructor, Invocation, Tokens};
+use crate::steps::vectors::instructions::Program as Vectors;
 use crate::steps::{lowered, words::Ground, Check, File, Kind, Reason::*, Site};
 use rustc_hir::def_id::DefId;
 use rustc_middle::{
@@ -20,6 +21,7 @@ pub(crate) enum Role {
     Private,
     Address(usize),
     Consume,
+    EndTemporary(Local),
     Deliver,
     Leave,
 }
@@ -28,6 +30,18 @@ pub(crate) struct Address {
     pub source: Local,
     pub token: Site,
     pub local: Local,
+    /// An intervening call can contain a statement break. This
+    /// loan must already be visible while its arguments run.
+    pub before_call: bool,
+}
+
+/// The producer remains an ordinary instruction.
+/// Its unnamed destination is lent once to this format operation.
+pub(crate) struct Temporary {
+    pub producer: Location,
+    borrow: Location,
+    pub whole: bool,
+    pub dropped: bool,
 }
 
 pub(crate) struct Pack {
@@ -51,6 +65,7 @@ pub(crate) struct Expansion {
     pub arguments: Local,
     pub format: Format,
     pub sink: Location,
+    pub deliver: Location,
     pub output: Local,
 }
 
@@ -59,6 +74,7 @@ pub(crate) struct Program {
     pub steps: BTreeMap<Location, (usize, Role)>,
     pub calls: Vec<Expansion>,
     pub private: BTreeMap<Local, usize>,
+    pub temporaries: BTreeMap<Local, Temporary>,
     pub bindings: BTreeSet<Local>,
     pub results: BTreeSet<Local>,
     pub support: BTreeSet<Location>,
@@ -127,10 +143,12 @@ struct Reader<'a, 'tcx> {
     file: &'a File,
     body: &'a Body<'tcx>,
     before: &'a [Location],
+    macro_results: &'a BTreeMap<Location, Site>,
     inv: Invocation,
     tokens: Tokens,
     ctx: SyntaxContext,
     private: BTreeSet<Local>,
+    temporaries: BTreeMap<Local, Temporary>,
     bindings: BTreeSet<Local>,
 }
 
@@ -244,7 +262,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         &mut self,
         f: &Function<'_, 'tcx>,
         shape: &mut Format,
-    ) -> Option<(Vec<(Location, Address)>, Pack)> {
+    ) -> Option<(Vec<(usize, Address)>, Pack)> {
         let [template, records] = *f.args else {
             return None;
         };
@@ -321,27 +339,122 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             return None;
         }
         let mut inputs = vec![];
-        for (val, ty) in fields.iter().zip(parts.iter()).rev() {
+        let mut before_call = false;
+        for (i, (val, ty)) in fields.iter().zip(parts.iter()).enumerate().rev() {
             let local = moved(val)?;
             let loc = *self.before.last()?;
             let source = self.address(local)?.as_local()?;
-            lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
+            let position = self.before.len();
+            let kind =
+                lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
             if !self.same(ty, self.ty(local))
                 || !self.same(pointee(self.ty(local))?, self.ty(source))
-                || !self.body.local_decls[source].is_user_variable()
-                    && !(1..=self.body.arg_count).contains(&source.index())
             {
                 return None;
             }
-            let token = self.file.original_site(self.body.source_info(loc).span)?;
+            let address = self.body.source_info(loc).span;
+            if self.body.local_decls[source].is_user_variable()
+                || (1..=self.body.arg_count).contains(&source.index())
+            {
+                let token = self.file.original_site(address)?;
+                inputs.push((
+                    position,
+                    Address {
+                        local,
+                        source,
+                        token,
+                        before_call,
+                    },
+                ));
+                continue;
+            }
+            // The last producer must supply this exact place.
+            // Candidate drops of moved inputs are still checked
+            // by replay. No retained event can intervene.
+            let producer = *self.before.iter().rev().find(|&&op| {
+                op != self.body.terminator_loc(op.block)
+                    || !matches!(
+                        self.body[op.block].terminator().kind,
+                        T::Drop { replace: false, .. }
+                    )
+            })?;
+            let block = &self.body[producer.block];
+            let dest = match block
+                .statements
+                .get(producer.statement_index)
+                .map(|s| &s.kind)
+            {
+                Some(S::Assign(a))
+                    if matches!(
+                        a.1,
+                        R::UnaryOp(..) | R::BinaryOp(..) | R::Use(O::Move(_)) | R::Aggregate(..)
+                    ) =>
+                {
+                    a.0.as_local()?
+                }
+                None => match &block.terminator().kind {
+                    T::Call {
+                        destination,
+                        target: Some(_),
+                        ..
+                    } => destination.as_local()?,
+                    _ => return None,
+                },
+                _ => return None,
+            };
+            let span = self.body.source_info(producer).span;
+            // For vec! the format address uses coordinates inside
+            // alloc. Only the producer supplies the invocation id.
+            if span.lo() != address.lo() || span.hi() != address.hi() {
+                return None;
+            }
+            let token = if let Some(&invocation) = self.macro_results.get(&producer) {
+                invocation
+            } else {
+                if span.from_expansion() {
+                    return None;
+                }
+                self.file.original_site(span)?
+            };
             inputs.push((
-                loc,
+                position,
                 Address {
                     local,
                     source,
                     token,
+                    before_call,
                 },
             ));
+            if source == mir::RETURN_PLACE
+                || kind.is_reference()
+                || dest != source
+                || self
+                    .temporaries
+                    .insert(
+                        source,
+                        Temporary {
+                            producer,
+                            borrow: loc,
+                            whole: kind.marked_result(),
+                            dropped: kind.needs_drop(),
+                        },
+                    )
+                    .is_some()
+            {
+                return None;
+            }
+            before_call = true;
+            if i != 0 {
+                // Leave the ordinary evaluation to the main walk.
+                // The previous field must have exactly the generated
+                // address we encounter next in reverse order.
+                while let Some((&op, rest)) = self.before.split_last() {
+                    if self.body.source_info(op).span.ctxt() == self.ctx {
+                        break;
+                    }
+                    self.before = rest;
+                }
+            }
         }
         inputs.reverse();
         Some((
@@ -356,7 +469,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             },
         ))
     }
-    fn package(&mut self, args: Local) -> Option<(Vec<(Location, Address)>, Option<Pack>, Format)> {
+    fn package(&mut self, args: Local) -> Option<(Vec<(usize, Address)>, Option<Pack>, Format)> {
         let (&loc, rest) = self.before.split_last()?;
         self.before = rest;
         let f = function(self.body, loc)?;
@@ -377,11 +490,16 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         let mut shape = Format {
             template: self.tokens.template,
             records: vec![],
+            inlined: vec![],
             bytes: 0,
         };
         let c = self.body.source_info(loc).span.ctxt();
         match constructor(self.tcx, f.def, false)? {
-            sym::from_str if c == pack && f.params.len() == 1 => {
+            name @ (sym::from_str | sym::from_str_nonconst)
+                if c == pack
+                    && f.params.len() == 1
+                    && (name == sym::from_str) == self.tokens.empty() =>
+            {
                 let [O::Constant(lit)] = *f.args else {
                     return None;
                 };
@@ -442,7 +560,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         output: &Function<'_, 'tcx>,
         sink: Location,
         deliver: Location,
-    ) -> Option<(Expansion, Vec<Location>)> {
+    ) -> Option<(Expansion, Vec<usize>)> {
         let [packed] = *output.args else { return None };
         if !output.params.is_empty()
             || output.span.ctxt().outer_expn() != self.inv.emitter
@@ -457,11 +575,14 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         {
             return None;
         }
-        let (inputs, pack, format) = self.package(moved(packed)?)?;
+        let (inputs, pack, mut format) = self.package(moved(packed)?)?;
         let (to, result) = self.delivery(output.dest, deliver)?;
-        if !self.tokens.accepts(inputs.iter().map(|(_, a)| a.token)) {
-            return None;
-        }
+        format.inlined = self.tokens.inlined(
+            self.file,
+            inputs
+                .iter()
+                .map(|(_, a)| (a.token, self.temporaries.contains_key(&a.source))),
+        )?;
         let (issues, addresses) = inputs.into_iter().unzip();
         let site = self.file.written(self.inv.span).ok()?;
         let expansion = Expansion {
@@ -475,6 +596,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             arguments: moved(packed)?,
             format,
             sink,
+            deliver,
             output: output.dest,
         };
         Some((expansion, issues))
@@ -485,14 +607,18 @@ impl Program {
     pub(in crate::steps) fn read<'tcx>(
         tcx: TyCtxt<'tcx>,
         file: &File,
-        b: &Body<'tcx>,
+        facts: &rustc_borrowck::consumers::BodyWithBorrowckFacts<'tcx>,
         normal: &[usize],
         bangs: &mut BTreeSet<rustc_span::BytePos>,
-    ) -> Check<Self> {
+        vectors: &Vectors,
+    ) -> Check<(Self, lowered::temporaries::Program)> {
+        let b = &facts.body;
         let mut program = Self::default();
-        if bangs.is_empty() {
-            return Ok(program);
-        }
+        let mut macro_results: BTreeMap<_, _> = vectors
+            .calls
+            .iter()
+            .map(|(&loc, v)| (loc, v.site))
+            .collect();
         let mut ops = vec![];
         let mut path = vec![];
         for &number in normal {
@@ -532,13 +658,24 @@ impl Program {
                 file,
                 body: b,
                 before: &ops[..i],
+                macro_results: &macro_results,
                 inv,
                 tokens,
                 ctx: at.ctxt(),
                 private: BTreeSet::new(),
+                temporaries: BTreeMap::new(),
                 bindings: BTreeSet::new(),
             };
-            let &finish = ops.get(i + 1).ok_or((Call, at))?;
+            // A block can destroy arguments in between. Claim each
+            // such terminator below, in storage order, or reject it.
+            let mut end = i + 1;
+            while ops.get(end).is_some_and(|&loc| {
+                loc == b.terminator_loc(loc.block)
+                    && matches!(b[loc.block].terminator().kind, T::Drop { .. })
+            }) {
+                end += 1;
+            }
+            let &finish = ops.get(end).ok_or((Call, at))?;
             let (expansion, issues) = reader
                 .read(&f, sink, finish)
                 .ok_or((UnsupportedValue, at))?;
@@ -548,19 +685,34 @@ impl Program {
                     return Err((Name, at));
                 }
             }
+            for (l, value) in reader.temporaries {
+                if program.temporaries.insert(l, value).is_some() {
+                    return Err((Name, at));
+                }
+            }
             program.bindings.extend(reader.bindings);
             program.results.insert(expansion.to);
-            let start = reader.before.len();
-            if ops[start..start + issues.len()] != issues {
-                return Err((Call, at));
+            // From the tuple through delivery all instructions
+            // belong to the invocation. Before the tuple claim
+            // exactly the recovered addresses, in field order.
+            let mut start = reader.before.len();
+            for (n, pos) in issues.into_iter().enumerate() {
+                if pos < start
+                    || pos >= i
+                    || program
+                        .steps
+                        .insert(ops[pos], (index, Role::Address(n)))
+                        .is_some()
+                {
+                    return Err((Call, at));
+                }
+                start = pos + 1;
             }
-            for (offset, &loc) in ops[start..=i + 1].iter().enumerate() {
+            for &loc in &ops[start..=end] {
                 let role = if loc == sink {
                     Role::Consume
                 } else if loc == finish {
                     Role::Deliver
-                } else if offset < issues.len() {
-                    Role::Address(offset)
                 } else {
                     Role::Private
                 };
@@ -568,11 +720,16 @@ impl Program {
                     return Err((Call, at));
                 }
             }
+            if expansion.result == Kind::STRING
+                && macro_results.insert(finish, expansion.site).is_some()
+            {
+                return Err((Call, at));
+            }
             // With no written braces, the Goto out of a match arm
             // can carry the span of the macro's own closing brace.
             // It must directly follow delivery in this invocation,
             // apart from storage, and have exactly the sink's visits.
-            if let Some(&exit) = ops.get(i + 2) {
+            if let Some(&exit) = ops.get(end + 1) {
                 if exit == b.terminator_loc(exit.block)
                     && matches!(b[exit.block].terminator().kind, T::Goto { .. })
                     && b.source_info(exit).span.ctxt().outer_expn() == inv.emitter
@@ -597,8 +754,13 @@ impl Program {
             }
             program.calls.push(expansion);
         }
-        program.storage(b, &path)?;
-        Ok(program)
+        let temps =
+            lowered::temporaries::Program::read(tcx, file, facts, &path, &mut program, vectors)?;
+        if !program.calls.is_empty() {
+            let other = vectors.support.union(&temps.support).copied().collect();
+            program.storage(b, &path, &other)?;
+        }
+        Ok((program, temps))
     }
 }
 
@@ -619,7 +781,12 @@ impl Program {
             .map(|(&at, &(index, _))| (at, self.calls[index].sink))
     }
 
-    fn storage(&mut self, b: &Body<'_>, path: &[Location]) -> Check<()> {
+    fn storage(
+        &mut self,
+        b: &Body<'_>,
+        path: &[Location],
+        other_storage: &BTreeSet<Location>,
+    ) -> Check<()> {
         use mir::visit::Visitor;
         if self.calls.iter().any(|op| {
             self.private.contains_key(&op.to)
@@ -630,19 +797,33 @@ impl Program {
         }) {
             return Err((Name, b.span));
         }
+        let owned = |l: &Local| self.private.contains_key(l) || self.temporaries.contains_key(l);
+        let mut uses = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut live = BTreeSet::new();
+        // &x can occupy a private slot even after a forwarded
+        // argument dies on return. The scope of that slot can
+        // end in the expansion after the consumer. Index the
+        // written calls whose results it has actually consumed.
+        let mut consumed = BTreeMap::<_, (Span, SyntaxContext)>::new();
         let mut visits = Touches::default();
+        // Every anonymous whole needs a unique end after this sink.
+        // Numbers leave no public storage, even when interspersed.
+        let mut pending = vec![];
         for &loc in path {
             let at = b.source_info(loc).span;
             visits.0.clear();
             let bb = &b[loc.block];
+            let role = self.steps.get(&loc).copied();
+            if matches!(role, Some((_, Role::Deliver))) && !pending.is_empty() {
+                return Err((UnsupportedValue, at));
+            }
             if let Some(s) = bb.statements.get(loc.statement_index) {
                 match s.kind {
                     S::StorageLive(l) | S::StorageDead(l)
-                        if self.private.contains_key(&l) || self.results.contains(&l) =>
+                        if owned(&l) || self.results.contains(&l) =>
                     {
-                        if let Some(&id) = self.private.get(&l) {
+                        if owned(&l) {
                             let valid = if matches!(s.kind, S::StorageLive(_)) {
                                 seen.insert(l) && live.insert(l)
                             } else {
@@ -651,24 +832,102 @@ impl Program {
                             if !valid {
                                 return Err((UnsupportedStatement, at));
                             }
-                            if self.steps.insert(loc, (id, Role::Private)).is_some() {
+                            if let Some(&id) = self.private.get(&l) {
+                                if self.steps.insert(loc, (id, Role::Private)).is_some() {
+                                    return Err((UnsupportedStatement, at));
+                                }
+                            }
+                        }
+                        if matches!(s.kind, S::StorageDead(_))
+                            && self
+                                .temporaries
+                                .get(&l)
+                                .is_some_and(|t| t.whole && !t.dropped)
+                        {
+                            let Some((expected, i, ctx)) = pending.pop() else {
+                                return Err((UnsupportedStatement, at));
+                            };
+                            if expected != l
+                                || at.ctxt() != ctx
+                                || self.steps.insert(loc, (i, Role::EndTemporary(l))).is_some()
+                            {
                                 return Err((UnsupportedStatement, at));
                             }
-                        } else {
-                            self.support.insert(loc);
                         }
+                        self.support.insert(loc);
                         continue;
+                    }
+                    S::StorageDead(l)
+                        if at.from_expansion()
+                            && !at.is_desugaring(rustc_span::DesugaringKind::RangeExpr)
+                            && !other_storage.contains(&loc) =>
+                    {
+                        let d = &b.local_decls[l];
+                        let site = d.source_info.span;
+                        if !d.ty.is_ref()
+                            || d.is_user_variable()
+                            || l.index() <= b.arg_count
+                            || site.from_expansion()
+                            || !consumed.range(..=site.lo()).next_back().is_some_and(
+                                |(_, &(call, context))| call.contains(site) && at.ctxt() == context,
+                            )
+                        {
+                            return Err((Expansion, at));
+                        }
+                        self.support.insert(loc);
                     }
                     _ => visits.visit_statement(s, loc),
                 }
             } else {
+                if let (
+                    Some((i, Role::Private)),
+                    T::Drop {
+                        place,
+                        replace: false,
+                        ..
+                    },
+                ) = (role, &bb.terminator().kind)
+                {
+                    let l = place.as_local().ok_or((Projection, at))?;
+                    if !live.contains(&l)
+                        || !self.temporaries.get(&l).is_some_and(|t| t.dropped)
+                        || pending.pop() != Some((l, i, at.ctxt()))
+                    {
+                        return Err((UnsupportedValue, at));
+                    }
+                    self.steps.insert(loc, (i, Role::EndTemporary(l)));
+                    continue;
+                }
                 visits.visit_terminator(bb.terminator(), loc);
                 if matches!(bb.terminator().kind,T::Drop{place,..} if self.results.contains(&place.local))
                 {
                     self.support.insert(loc);
                 }
             }
+            if let Some(&(i, Role::Consume)) = self.steps.get(&loc) {
+                for a in &self.calls[i].addresses {
+                    if let Some(value) = self.temporaries.get(&a.source) {
+                        if value.whole {
+                            pending.push((a.source, i, at.ctxt()));
+                        }
+                        let site = b.source_info(value.producer).span.source_callsite();
+                        if !live.contains(&a.source)
+                            || consumed.insert(site.lo(), (site, at.ctxt())).is_some()
+                        {
+                            return Err((UnsupportedOperand, at));
+                        }
+                    }
+                }
+            }
             for l in &visits.0 {
+                if let Some(value) = self.temporaries.get(l) {
+                    if !live.contains(l)
+                        || !(loc == value.producer || loc == value.borrow)
+                        || !uses.insert((*l, loc))
+                    {
+                        return Err((UnsupportedOperand, at));
+                    }
+                }
                 if let Some(i) = self.private.get(l) {
                     if !live.contains(l) || self.steps.get(&loc).map(|v| &v.0) != Some(i) {
                         return Err((UnsupportedOperand, at));
@@ -676,7 +935,10 @@ impl Program {
                 }
             }
         }
-        if !live.is_empty() || seen.len() != self.private.len() {
+        if !live.is_empty()
+            || seen.len() != self.private.len() + self.temporaries.len()
+            || uses.len() != 2 * self.temporaries.len()
+        {
             return Err((UnsupportedStatement, b.span));
         }
         for (block, bb) in b
@@ -694,10 +956,18 @@ impl Program {
                     },
                 );
             }
-            if visits.0.iter().any(|l| self.private.contains_key(l)) {
+            if visits.0.iter().any(owned) {
                 return Err((Cleanup, bb.terminator().source_info.span));
             }
             let loc = b.terminator_loc(block);
+            visits.0.clear();
+            visits.visit_terminator(bb.terminator(), loc);
+            if visits.0.iter().any(|l| self.temporaries.contains_key(l))
+                && !matches!(bb.terminator().kind,T::Drop{place,replace:false,..}
+                    if place.as_local().is_some_and(|l| self.temporaries.get(&l).is_some_and(|t|t.dropped)))
+            {
+                return Err((Cleanup, bb.terminator().source_info.span));
+            }
             if let T::Drop { place, .. } = bb.terminator().kind {
                 if let Some(&i) = self.private.get(&place.local) {
                     let op = &self.calls[i];
@@ -709,7 +979,9 @@ impl Program {
                     }
                     self.support.insert(loc);
                 }
-                if self.results.contains(&place.local) {
+                if self.results.contains(&place.local)
+                    || self.temporaries.contains_key(&place.local)
+                {
                     self.support.insert(loc);
                 }
             }
@@ -719,7 +991,7 @@ impl Program {
         let mut remaining = self.bindings.clone();
         for info in &b.var_debug_info {
             if let mir::VarDebugInfoContents::Place(p) = info.value {
-                if self.private.contains_key(&p.local)
+                if owned(&p.local)
                     && (!p.projection.is_empty()
                         || info.composite.is_some()
                         || info.source_info.span.ctxt()

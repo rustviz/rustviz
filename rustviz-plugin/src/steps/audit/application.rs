@@ -27,6 +27,12 @@ impl<'tcx> Application<'tcx> {
             E::MethodCall(seg, base, args, _) => {
                 (Head::Method(seg.ident.span), base, args.iter().collect())
             }
+            E::Binary(op, base, rhs) if types.type_dependent_def_id(e.hir_id).is_some() => {
+                (Head::Method(op.span), base, vec![rhs])
+            }
+            E::AssignOp(op, base, rhs) if types.type_dependent_def_id(e.hir_id).is_some() => {
+                (Head::Method(op.span), base, vec![rhs])
+            }
             E::Index(base, key, span) if types.type_dependent_def_id(e.hir_id).is_some() => {
                 let args = match key.kind {
                     E::Struct(_, fields, hir::StructTailExpr::None)

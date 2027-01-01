@@ -24,6 +24,8 @@ For a [string range](../steps/64-ranges.md), the written call and the checked ev
 
 A shared reference obtained by borrowing through another shared reference can have a Read with mode Share. It keeps the supplier's origin. A [mutable block result](../steps/19-pointers.md) can travel through private reborrows before installation. Both `shared.forwarded` and `proof.Ok.loans.forwarded` are indexed by the operand event, including a Read for a move. The optional `shared.at_reservation` maps each public reservation that overlaps earlier shared loans of its place to the receipts of their current users, in binding order. Two receipts can have one origin.
 
+For a [method](../steps/methods.md), element zero of `Call.args` supplies the receiver, including [by value](../steps/everyday.md). In `written.Ok` each member of `Format.args` is either a Place or a [scalar call expression](../steps/printing-calls.md) with `site`, `ty` and `form`. In the corresponding history Call the `From` input identifies the Borrow of the named place or the Call that produced the scalar. These are in tuple order, explicit inputs first, then captures. Several records can refer to one input. In `proof.Ok.loans.formatting` the optional `scalars` map gives the compiler loan `index` and `reserve` location for each private result address, keyed by the producing event. The private slot has no column or public Borrow event.
+
 A reference result has origin `Result` with the event index of its
 call. The call lists the positions and source sites in `requires`,
 including both positions when one name is used twice. The entry in

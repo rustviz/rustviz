@@ -28,7 +28,6 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
     let mut scan = Search {
         tcx,
         nesting: Default::default(),
-        expanded: HashSet::new(),
         file,
         part: false,
         types: tcx.typeck(def),
@@ -61,7 +60,6 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
 struct Search<'a, 'tcx> {
     tcx: TyCtxt<'tcx>,
     nesting: expressions::Nesting,
-    expanded: HashSet<rustc_span::ExpnId>,
     file: &'a File,
     part: bool,
     types: &'tcx TypeckResults<'tcx>,

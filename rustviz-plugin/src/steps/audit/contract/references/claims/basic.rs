@@ -15,6 +15,7 @@ impl Application<'_> {
             loans,
             holders,
             lifetime,
+            carried,
         }) = readers
         else {
             bail!("missing readers at reservation")
@@ -48,7 +49,16 @@ impl Application<'_> {
             .filter(|(k, t)| h.shared.loans[k].owner == owner && **t > (issue, usize::MAX))
             .count();
         ensure!(
-            count > 0 && *loans == count && *lifetime == linked && holders.iter().eq(names),
+            *carried
+                == receipts.iter().any(|d| h
+                    .shared
+                    .enclosed
+                    .values()
+                    .any(|p| p.by == d.by && p.issues.contains(&d.issue)))
+                && count > 0
+                && *loans == count
+                && *lifetime == linked
+                && holders.iter().eq(names),
             "wrong readers at reservation"
         );
         Ok(())

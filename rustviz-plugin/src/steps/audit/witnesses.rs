@@ -155,16 +155,24 @@ fn arguments(h: &History) -> Result<()> {
     let shared = &h.shared;
     let mut saved = BTreeMap::new();
     for (call, e) in h.events.iter().enumerate() {
-        let Call { args, format, .. } = &e.action else {
+        let Call {
+            args,
+            format,
+            views,
+            ..
+        } = &e.action
+        else {
             continue;
         };
-        for input in args {
+        for (position, input) in args.iter().enumerate() {
             let Input::From(k) = *input else { continue };
             let mut issues = Vec::new();
             let origin = match h.events[k].action {
                 Borrow { receipt, .. } => {
                     issues.push(k);
-                    if format.is_some() {
+                    if format.is_some()
+                        || matches!(views.get(&position), Some(history::View::Pointer))
+                    {
                         shared.references.get(&receipt).map(|v| v.origin)
                     } else {
                         None
@@ -284,7 +292,7 @@ fn effects(h: &History) -> BTreeMap<Id, (Id, Loss)> {
 // storage ends in reverse declaration order. Compare all causes in
 // this order, including changes with identical printed line numbers.
 fn losses(f: &Function, h: &History) -> Result<()> {
-    if h.shared.references.is_empty() {
+    if h.shared.references.is_empty() && h.shared.blocked.is_empty() {
         return Ok(());
     }
     let mut closes = BTreeMap::new();
@@ -351,7 +359,7 @@ fn losses(f: &Function, h: &History) -> Result<()> {
                 State::Full(k) => h.shared.references.get(&k).and_then(|v| v.lost),
                 _ => None,
             };
-            let past = lost.filter(|loss| match *loss {
+            let occurred = |loss: &Loss| match *loss {
                 Loss::Close(owner) => closes[&owner].block.last < gap.first,
                 Loss::Activation(k)
                 | Loss::Move(k)
@@ -361,7 +369,18 @@ fn losses(f: &Function, h: &History) -> Result<()> {
                 | Loss::Read(k)
                 | Loss::Reservation(k)
                 | Loss::Update(k) => k < gap.cut,
-            });
+            };
+            let interior = match answer.state {
+                State::Full(receipt) => h.shared.blocked.get(&receipt),
+                _ => None,
+            };
+            let past = interior
+                .filter(|b| match b.bridge {
+                    Some(at) => at < gap.cut,
+                    None => occurred(&b.cause),
+                })
+                .map(|b| b.cause)
+                .or_else(|| lost.filter(occurred));
             ensure!(
                 answer.invalid == past,
                 "wrong loss at gap (wrong cause or date of expiry)"

@@ -8,11 +8,14 @@ mod contents;
 mod definitions;
 mod departures;
 pub(super) mod edits;
+mod enclosed;
 mod format;
 mod instance;
 mod invalidations;
+mod pointer_arguments;
 pub(in crate::steps) mod pointers;
 mod relations;
+mod views;
 
 use super::{Check, Error, Kind, Machine, Outline};
 use crate::steps::{
@@ -45,9 +48,9 @@ pub(in crate::steps) struct Evidence {
     at: BTreeMap<Location, Primary>,
     #[serde(skip)]
     departures: departures::Index,
-    /// Prefix lengths through the storage ends of private bases.
+    /// Prefix lengths and source dates of storage ends of private bases.
     #[serde(skip)]
-    pub(super) private_ends: BTreeSet<usize>,
+    pub(super) private_ends: BTreeMap<usize, crate::steps::Site>,
     /// Exact transition order. Identify the corresponding
     /// public ends by issue, not by position in the two lists.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -67,6 +70,9 @@ pub(in crate::steps) struct Evidence {
     /// A temporary has a real issue but no named slot.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(in crate::steps) lent: BTreeMap<Id, Witness>,
+    /// Address of the private pointer itself, keyed by that local.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(in crate::steps) pointer_slots: BTreeMap<usize, Witness>,
     /// Each borrow of *scratch is a loan in its own right.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     forwarded: BTreeMap<Id, Vec<Witness>>,
@@ -259,6 +265,7 @@ impl Evidence {
             && self.slices.is_empty()
             && self.issues.is_empty()
             && self.lent.is_empty()
+            && self.pointer_slots.is_empty()
             && self.activations.is_empty()
             && self.forwarded.is_empty()
             && self.flows.is_empty()
@@ -318,6 +325,22 @@ struct Reborrow {
 
 fn position(loc: Location) -> [usize; 2] {
     [loc.block.index(), loc.statement_index]
+}
+
+fn literal(c: &mir::ConstOperand<'_>, i: usize) -> Check<usize> {
+    let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
+        return Err(bad(i, "literal constant"));
+    };
+    let ty::Ref(r, t, mir::Mutability::Not) = *kind.kind() else {
+        return Err(bad(i, "literal reference"));
+    };
+    let ty::ReVar(v) = r.kind() else {
+        return Err(bad(i, "literal region"));
+    };
+    if !t.is_str() {
+        return Err(bad(i, "literal type"));
+    }
+    Ok(v.as_usize())
 }
 
 fn bad(step: usize, reason: &'static str) -> Error {
@@ -400,6 +423,11 @@ struct Carrier {
 }
 
 impl Carrier {
+    // A scratch can point at an unnamed result. It has a real
+    // compiler loan, but no restriction on a named slot.
+    fn issues<'a>(&'a self, results: &'a Results) -> &'a [Id] {
+        self.origin.as_ref().map_or(&[], |o| o.issues(results))
+    }
     fn live(&self, step: usize) -> bool {
         self.first <= step && self.last.is_some_and(|last| step <= last)
     }
@@ -443,6 +471,7 @@ struct Walk<'a, 'tcx> {
     facts: &'a BodyWithBorrowckFacts<'tcx>,
     outline: &'a Outline,
     formats: &'a crate::steps::formatting::instructions::Program,
+    temporaries: &'a crate::steps::lowered::temporaries::Program,
     packed: Vec<format::Held>,
     path: &'a [Location],
     points: &'a [usize],
@@ -454,6 +483,8 @@ struct Walk<'a, 'tcx> {
     // or no corresponding actual ancestor on this visit.
     origins: BTreeMap<Local, BTreeSet<usize>>,
     saved: BTreeMap<Local, Holder>,
+    interior: BTreeMap<Local, BTreeSet<usize>>,
+    lifetimes: Vec<enclosed::Period>,
     writes: BTreeMap<Id, Vec<Slot>>,
     last_operand: LastOperand,
     /// For a loan of *r only the lifetime of that base matters to a
@@ -484,25 +515,6 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     prove(m, input, h)
 }
 
-fn literal(c: &mir::ConstOperand<'_>, i: usize) -> Check<usize> {
-    let mir::Const::Val(mir::ConstValue::Slice { .. }, kind) = c.const_ else {
-        return Err(bad(i, "literal constant"));
-    };
-    let ty::Ref(r, t, mir::Mutability::Not) = *kind.kind() else {
-        return Err(bad(i, "literal reference"));
-    };
-    let ty::ReVar(v) = r.kind() else {
-        return Err(bad(i, "literal region"));
-    };
-    if !t.is_str() {
-        return Err(bad(i, "literal type"));
-    }
-    Ok(v.as_usize())
-}
-
-// Every entry of BorrowSet must have a witness on an ordinary
-// visit. Each walk also accounts for its exact subset in suppliers.
-// A record array has its own issue even on just one arm.
 pub(super) fn coverage<'tcx>(
     tcx: TyCtxt<'tcx>,
     facts: &BodyWithBorrowckFacts<'tcx>,
@@ -523,6 +535,8 @@ pub(super) fn coverage<'tcx>(
             .issues
             .values()
             .chain(loans.lent.values())
+            .chain(loans.pointer_slots.values())
+            .chain(loans.formatting.iter().flat_map(|proof| proof.private()))
             .chain(loans.forwarded.values().flatten())
             .chain(
                 loans
@@ -592,6 +606,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         killed: BTreeMap::new(),
         outline: &m.outline,
         formats: &m.program.formats,
+        temporaries: &m.program.temporaries,
         packed: vec![],
         path: &m.path,
         points: &m.points,
@@ -599,6 +614,8 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
         universal: BTreeMap::new(),
         origins: BTreeMap::new(),
         saved: BTreeMap::new(),
+        interior: BTreeMap::new(),
+        lifetimes: Vec::new(),
         writes: BTreeMap::new(),
         last_operand: LastOperand::default(),
         dead: &m.dead,
@@ -608,6 +625,7 @@ fn prove(m: &Machine<'_, '_>, input: &PoloniusInput, h: &mut History) -> Check<E
     };
     walk.suppliers(h, input)?;
     walk.contents(h)?;
+    walk.enclosures(h, input, &m.program.vectors)?;
     walk.activations(h)?;
     let first = walk.first_conflicts(h, input)?;
     walk.intervals(m.tcx, h, &first)?;
@@ -659,17 +677,32 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(0, "unrenumbered reference"));
         };
         let index = v.as_usize();
-        if !regions
-            .locals
-            .range((l, 0)..=(l, usize::MAX))
-            .copied()
-            .eq([(l, index)])
-        {
+        if !regions.locals.contains(&(l, index)) {
             return Err(bad(0, "missing use region"));
         }
         Ok(index)
     }
 
+    fn storage_end(&self, loc: Location) -> Check<crate::steps::Site> {
+        let span = self.facts.body.source_info(loc).span;
+        if span.from_expansion()
+            && (self.formats.support.contains(&loc) || self.temporaries.support.contains(&loc))
+        {
+            // The private pointer may belong to a nested call.
+            // Its verified storage can end in the enclosing format.
+            // Only that invocation supplies a student boundary.
+            let invocation = super::site(self.file, span.source_callsite())?;
+            if !self.formats.calls.iter().any(|f| f.site == invocation) {
+                return Err(Error::Source);
+            }
+            let last = invocation.end.checked_sub(1).ok_or(Error::Source)?;
+            return self.file.range(last, invocation.end).ok_or(Error::Source);
+        }
+        super::site(self.file, span)
+    }
+
+    // The private array and scalar results need the same
+    // witnesses as named borrows. They have no borrow event.
     // The compiler also reserves a loan of the private array. It
     // needs the same witnesses as a named borrow, but has no event.
     // An unnamed owner has no entry in the map of bindings. Find it
@@ -819,9 +852,31 @@ impl<'tcx> Walk<'_, 'tcx> {
             .events(i)
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
         let Some(k) = public.next() else {
-            if self.formats.private.contains_key(&place.local) {
+            if self.formats.private.contains_key(&place.local)
+                || self.formats.temporaries.contains_key(&place.local)
+            {
                 if !access.direct_shared() {
-                    return Err(bad(i, "private array kind"));
+                    return Err(bad(i, "private format borrow"));
+                }
+            } else if let Some(&slot) = self.temporaries.addresses.saved.get(&loc) {
+                if !access.direct_shared()
+                    || place.as_local() != Some(slot)
+                    || self.outline.named(slot).is_some()
+                    || !self.events(i).is_empty()
+                    || self
+                        .evidence
+                        .pointer_slots
+                        .insert(
+                            slot.index(),
+                            Witness {
+                                index,
+                                reserve: position(loc),
+                                owner: None,
+                            },
+                        )
+                        .is_some()
+                {
+                    return Err(bad(i, "private pointer address"));
                 }
             } else if !access.through && self.outline.named(place.local).is_none() {
                 let k = self.events(i).find(|&k|
@@ -849,7 +904,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .at(place.local, i)
                     .ok_or(bad(i, "temporary supplier"))?;
                 let operand = c.operand.ok_or(bad(i, "private operand"))?;
-                self.evidence.private_ends.insert(self.killed[&index]);
+                let after = self.killed[&index];
+                let end = self.storage_end(self.path[after - 1])?;
+                self.evidence.private_ends.insert(after, end);
                 h.shared
                     .forwarded
                     .entry(operand)
@@ -860,8 +917,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         storage: if access.kind == BorrowKind::Reserved {
                             None
                         } else {
-                            let stop = self.path[self.killed[&index] - 1];
-                            Some(super::site(self.file, b.source_info(stop).span)?)
+                            Some(end)
                         },
                     });
                 self.evidence
@@ -1072,7 +1128,15 @@ impl<'tcx> Walk<'_, 'tcx> {
         for (i, &loc) in self.path.iter().enumerate() {
             let point = table.mid_index(loc).as_usize();
             let Some(s) = b[loc.block].statements.get(loc.statement_index) else {
-                if let Some(&supplier) = self.slices.get(&i) {
+                if let Some(&(source, dest)) = self.temporaries.views.calls.get(&loc) {
+                    if !self.live.uses(source, loc)
+                        || self.carriers.at(source, i).and_then(|c| c.last) != Some(i)
+                        || !defs.contains(&(dest, point))
+                    {
+                        return Err(bad(i, "view argument and result"));
+                    }
+                    self.conversion(h, tcx, i, point, input, &regions, source, dest)?;
+                } else if let Some(&supplier) = self.slices.get(&i) {
                     let (dest, origin, path) =
                         self.slice(h, &mut edges, &regions, i, point, supplier)?;
                     if !defs.contains(&(dest, point)) {
@@ -1083,7 +1147,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     // any private reborrows required to keep it valid.
                     let local = Local::from_usize(self.evidence.slices[&supplier].input);
                     let source = self.carriers.at(local, i).ok_or(bad(i, "slice source"))?;
-                    let mut c = carrier(i, region, Some(origin), Some(supplier));
+                    let mut c = carrier(i, region, origin, Some(supplier));
                     c.trail.clone_from(&source.trail);
                     c.root = source.root;
                     self.install(h, i, dest, c, path, Source::Call)?;
@@ -1241,22 +1305,48 @@ impl<'tcx> Walk<'_, 'tcx> {
                         )
                     }
                 }
+                Rvalue::Ref(_, _, p) if self.temporaries.addresses.saved.contains_key(&loc) => {
+                    value = Source::Address(p.local);
+                    let (index, region, None) = self.reserve(h, i, &issues)? else {
+                        return Err(bad(i, "public outer address"));
+                    };
+                    let inner = self
+                        .carriers
+                        .at(p.local, i)
+                        .ok_or(bad(i, "unsupplied pointer"))?;
+                    trail.push(index);
+                    (None, region, None, inner.operand)
+                }
                 Rvalue::Ref(_, _, p) => {
                     value = Source::Address(p.local);
                     let owner = self.outline.named(p.as_local().ok_or(Error::Operand)?);
                     let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
-                        return Err(bad(i, "missing public issue"));
+                        return Err(bad(i, "missing address"));
                     };
-                    trail.push(index);
-                    let lent = self.evidence.lent.contains_key(&k);
-                    if owner.is_none() != (lent || self.evidence.temporaries.contains_key(&k)) {
-                        return Err(bad(i, "unknown temporary address"));
+                    let unnamed = self.evidence.lent.contains_key(&k);
+                    if owner.is_none() != (unnamed || self.evidence.temporaries.contains_key(&k)) {
+                        return Err(bad(i, "different receiver"));
                     }
-                    ((!lent).then_some(Origin::Issue(k)), region, owner, Some(k))
+                    trail.push(index);
+                    (
+                        (!unnamed).then_some(Origin::Issue(k)),
+                        region,
+                        owner,
+                        Some(k),
+                    )
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     value = Source::Literal;
-                    (Some(Origin::Literal), literal(c, i)?, None, None)
+                    let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
+                        return Err(bad(i, "literal reference"));
+                    };
+                    let ty::ReVar(v) = r.kind() else {
+                        return Err(bad(i, "literal region"));
+                    };
+                    if !t.is_str() && !self.temporaries.addresses.promotions.contains(&loc) {
+                        return Err(bad(i, "literal type"));
+                    }
+                    (Some(Origin::Literal), v.as_usize(), None, None)
                 }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty() {
@@ -1348,7 +1438,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
         if self.evidence.slices.len() != self.slices.len()
             || self.reserved.len()
-                != self.issued.len() + hidden + forwarded + self.evidence.lent.len()
+                != self.issued.len()
+                    + hidden
+                    + forwarded
+                    + self.evidence.lent.len()
+                    + self.evidence.pointer_slots.len()
             || issues.len() != map.len()
             || self.evidence.issues.len() != self.issued.len()
             || h.shared.loans.len() != self.issued.len()
@@ -1421,7 +1515,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         i: usize,
         mid: usize,
         supplier: Id,
-    ) -> Check<(Local, Origin, Vec<usize>)> {
+    ) -> Check<(Local, Option<Origin>, Vec<usize>)> {
         let loc = self.path[i];
         let b = &self.facts.body;
         let mir::TerminatorKind::Call {
@@ -1453,16 +1547,17 @@ impl<'tcx> Walk<'_, 'tcx> {
             return Err(bad(i, "unexpected slice transfer"));
         }
         let origin = match h.events[supplier].action {
-            Borrow { .. } => Origin::Issue(supplier),
-            Call { .. } => Origin::Result(supplier),
+            Borrow { .. } => Some(Origin::Issue(supplier)),
+            Lend { .. } if self.evidence.lent.contains_key(&supplier) => None,
+            Call { .. } => Some(Origin::Result(supplier)),
             Read {
                 receipt,
-                mode: Mode::Copy | Mode::Field(_),
+                mode: Mode::Copy | Mode::Share | Mode::Field(_),
                 ..
-            } => h.shared.references[&receipt].origin,
+            } => Some(h.shared.references[&receipt].origin),
             _ => return Err(bad(i, "unexpected slice source")),
         };
-        if source.origin != Some(origin) {
+        if source.origin != origin {
             return Err(bad(i, "changed slice source"));
         }
         let region = self.region(destination.local, regions)?;
@@ -1578,12 +1673,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                     here.extend(indices);
                 }
             }
-            here.extend(
-                self.packed
-                    .iter()
-                    .filter(|p| p.start < i && i <= p.until)
-                    .map(|p| p.index),
-            );
+            here.extend(self.packed.iter().filter(|p| p.live(i)).map(|p| p.index));
+            for period in self.lifetimes.iter().filter(|p| p.live(i)) {
+                here.extend(&self.interior[&period.local]);
+            }
             self.evidence.edits.observe(i, loc, &here);
             continuous.retain(|k| here.contains(k));
             need.push(
@@ -1659,7 +1752,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             if after != demand {
                 return Err(bad(i, "generation or write"));
             }
-            // Both comparisons include the array loan. Only now can
+            // Both comparisons include private format loans. Only now can
             // we restrict the transitions to student-visible issues.
             let visible = |set: BTreeSet<usize>| {
                 set.into_iter()
@@ -1810,6 +1903,11 @@ impl<'tcx> Walk<'_, 'tcx> {
         call: Id,
         issue: Id,
     ) -> Option<Holder> {
+        if let Some(h) = shared.enclosed.get(&operand) {
+            if h.by == (Holder::Argument { operand, call }) && h.issues.contains(&issue) {
+                return Some(h.by);
+            }
+        }
         if let Some(w) = shared.arguments.get(&operand) {
             if w.call != call {
                 return None;
@@ -1876,6 +1974,34 @@ impl<'tcx> Walk<'_, 'tcx> {
                     uses: vec![], // resolved on the paths that take those instructions
                 });
             }
+            for period in &self.lifetimes {
+                let Some(receipt) = period.receipt else {
+                    continue;
+                };
+                let l = period.local;
+                if !period.live(switch)
+                    || !self.live.across(l, self.path[switch])
+                    || !self.interior[&l].contains(&self.evidence.issues[&issue].index)
+                {
+                    continue;
+                }
+                let slot = self.outline.named(l).ok_or(Error::Binding)?;
+                let uses = self.live.after(l, self.path[switch]);
+                if uses.is_empty() || period.live(v.entry) {
+                    return Err(bad(i, "no departing use of contents"));
+                }
+                self.evidence.departures.note(turn, slot, uses)?;
+                if !departed
+                    .iter()
+                    .any(|d| d.slot == slot && d.receipt == Some(receipt))
+                {
+                    departed.push(Departed {
+                        slot,
+                        receipt: Some(receipt),
+                        uses: vec![],
+                    });
+                }
+            }
             if departed.is_empty() {
                 // A switch can itself copy through a pointer. Its
                 // final use is then on the test, before the fork.
@@ -1899,7 +2025,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .rev()
             .find_map(|after| {
                 let index = self.evidence.issues[&issue].index;
-                let (slot, cut) = match h.events[after].action {
+                let (slot, receipt) = match h.events[after].action {
                     Complete { call } => {
                         let operand = self.last_operand.at(call, index)?;
                         let by = Self::argument_holder(&h.shared, &h.events, operand, call, issue)?;
@@ -1927,16 +2053,50 @@ impl<'tcx> Walk<'_, 'tcx> {
                             && c.trail.contains(&self.evidence.issues[&issue].index))
                         .then_some(LoanEnd::used(issue, after, Holder::Element { call }));
                     }
-                    Write { target, .. } => (target.slot, i + 1),
-                    Read { source, .. }
-                    | Load { source, .. }
-                    | Borrow { source, .. }
-                    | Store { target: source, .. }
-                    | DropThrough { target: source, .. }
-                    | Mention { source, .. } => (source.slot, i),
-                    Inspect { slot, .. } => (slot, i),
+                    Write { target, .. } => (target.slot, Some(after)),
+                    Read {
+                        source, receipt, ..
+                    }
+                    | Load {
+                        source, receipt, ..
+                    }
+                    | Store {
+                        target: source,
+                        receipt,
+                        ..
+                    }
+                    | DropThrough {
+                        target: source,
+                        receipt,
+                    } => (source.slot, Some(receipt)),
+                    Mention {
+                        source,
+                        former,
+                        receipt,
+                        ..
+                    } => (source.slot, former.or(receipt)),
+                    Inspect { slot, receipt } => (slot, Some(receipt)),
+                    Borrow {
+                        source, receipt, ..
+                    } => (source.slot, Some(receipt)),
+                    Build { ref fields, .. } => {
+                        let by = fields.iter().rev().find_map(|field| {
+                            let Element::Produced(k) = field.element else {
+                                return None;
+                            };
+                            let held = h.shared.enclosed.get(&k)?;
+                            held.issues.contains(&issue).then_some(held.by)
+                        })?;
+                        return Some(LoanEnd::used(issue, after, by));
+                    }
                     _ => return None,
                 };
+                if let Some(held) = receipt.and_then(|id| h.shared.enclosed.get(&id)) {
+                    if held.issues.contains(&issue) && held.last == after {
+                        return Some(LoanEnd::used(issue, after, held.by));
+                    }
+                }
+                let cut = i + usize::from(matches!(h.events[after].action, Write { .. }));
                 let local = self.outline.vars[slot].local;
                 self.origins
                     .get(&local)?
@@ -1975,16 +2135,18 @@ impl<'tcx> Walk<'_, 'tcx> {
             // reborrow before the next argument starts. Its final
             // operand has already been saved at the insertion.
             for (&local, &by) in &self.saved {
-                let Holder::Argument { operand, call } = by else {
-                    unreachable!()
+                let (operand, last) = match by {
+                    Holder::Argument { operand, call } => (operand, call - 1),
+                    Holder::Contribution { operand, build } => (operand, build),
+                    _ => unreachable!(),
                 };
-                if operand < g.cut && g.cut < call {
-                    lo = lo.max(
-                        self.carriers
-                            .first(local)
-                            .ok_or(bad(lo, "missing saved operand"))?
-                            .first,
-                    );
+                if operand < g.cut && g.cut <= last {
+                    if let Some(c) = self.carriers.first(local) {
+                        lo = lo.max(c.first);
+                    }
+                    if let Some(p) = self.lifetimes.iter().find(|p| p.local == local) {
+                        lo = lo.max(p.first);
+                    }
                 }
             }
             if lo > bracket.last {
@@ -2042,12 +2204,21 @@ impl<'tcx> Walk<'_, 'tcx> {
                     let by = if let Some(slot) = named {
                         self.named_holder(slot, index, lo)
                     } else {
-                        let Some(&Holder::Argument { operand, call }) = self.saved.get(&local)
-                        else {
-                            return Err(bad(lo, "anonymous carrier at gap"));
-                        };
-                        Self::argument_holder(&h.shared, &h.events, operand, call, issue)
-                            .ok_or(bad(lo, "unidentified operand"))?
+                        match self.saved.get(&local) {
+                            Some(&Holder::Argument { operand, call }) => {
+                                Self::argument_holder(&h.shared, &h.events, operand, call, issue)
+                                    .ok_or(bad(lo, "unidentified operand"))?
+                            }
+                            Some(&by @ Holder::Contribution { operand, .. })
+                                if h.shared
+                                    .enclosed
+                                    .get(&operand)
+                                    .is_some_and(|e| e.by == by && e.issues.contains(&issue)) =>
+                            {
+                                by
+                            }
+                            _ => return Err(bad(lo, "anonymous carrier at gap")),
+                        }
                     };
                     let owner = h.shared.loans[&issue].owner;
                     holders.entry(owner).or_default().push(Demand { issue, by });
@@ -2065,12 +2236,64 @@ impl<'tcx> Walk<'_, 'tcx> {
                     paid.insert(index);
                 }
             }
+            // A value can carry the same issue in a type
+            // position and through the ordinary pointer itself.
+            let mut need = |index, by| -> Check<()> {
+                if before.contains(&index) {
+                    let issue = self.issued[&index];
+                    let owner = h.shared.loans[&issue].owner;
+                    holders.entry(owner).or_default().push(Demand { issue, by });
+                    paid.insert(index);
+                }
+                Ok(())
+            };
+            for p in &self.lifetimes {
+                if p.first > hi || p.last < lo {
+                    continue;
+                }
+                let by = if let Some(slot) = self.outline.named(p.local) {
+                    let receipt = p.receipt.ok_or(bad(lo, "loan without receipt"))?;
+                    let pos = g
+                        .active
+                        .binary_search(&slot)
+                        .map_err(|_| bad(lo, "lifetime out of scope"))?;
+                    if g.slots[pos].state != State::Full(receipt) {
+                        return Err(bad(lo, "wrong whole value at gap"));
+                    }
+                    Holder::Named { slot, receipt }
+                } else if let Some(&by) = self.saved.get(&p.local) {
+                    by
+                } else {
+                    // A private box cannot be a second public holder.
+                    continue;
+                };
+                if !p.live(lo) || !p.live(hi) {
+                    return Err(bad(lo, "product changes within gap"));
+                }
+                for &index in &self.interior[&p.local] {
+                    need(index, by)?;
+                }
+            }
+            // An earlier format argument may already be waiting
+            // even while ordinary calls evaluate later arguments.
+            // Use the same proven transfers as the loan inventory.
+            for p in &self.packed {
+                let Some(by) = p.by else { continue };
+                if p.start >= hi || p.until < lo {
+                    continue;
+                }
+                if !p.live(lo) || !p.live(hi) {
+                    return Err(bad(lo, "format operand changes within insertion"));
+                }
+                need(p.index, by)?;
+            }
             if paid != before {
                 return Err(bad(lo, "unaccounted loan at insertion"));
             }
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
                 if let Some(mut list) = holders.remove(&slot) {
                     list.sort_by_key(|item| (item.by, std::cmp::Reverse(item.issue)));
+                    list.dedup();
                     for demand in &list {
                         let index = self.evidence.issues[&demand.issue].index;
                         let (_, loan) = self
@@ -2125,25 +2348,39 @@ impl<'tcx> Walk<'_, 'tcx> {
                             *t = false;
                         }
                     }
-                    if let Some(lost) = h.shared.references.get(&id).and_then(|r| r.lost) {
-                        let past = match lost {
-                            Loss::Move(k)
-                            | Loss::Replace(k)
-                            | Loss::Borrow(k)
-                            | Loss::Activation(k)
-                            | Loss::Read(k)
-                            | Loss::Reservation(k)
-                            | Loss::SharedBorrow(k)
-                            | Loss::Update(k) => self.points[k] <= lo,
-                            Loss::Close(s) => self.dead[&self.outline.vars[s].local] <= lo,
-                        };
-                        if past {
-                            a.invalid = Some(lost);
-                            a.read = false;
-                            a.exclusive = false;
-                            if let Some(t) = &mut a.take {
-                                *t = false;
-                            }
+                    let past = |lost| match lost {
+                        Loss::Move(k)
+                        | Loss::Replace(k)
+                        | Loss::Borrow(k)
+                        | Loss::Activation(k)
+                        | Loss::Read(k)
+                        | Loss::Reservation(k)
+                        | Loss::SharedBorrow(k)
+                        | Loss::Update(k) => self.points[k] <= lo,
+                        Loss::Close(s) => self.dead[&self.outline.vars[s].local] <= lo,
+                    };
+                    let lost = h
+                        .shared
+                        .blocked
+                        .get(&id)
+                        .filter(|b| {
+                            b.bridge
+                                .map_or_else(|| past(b.cause), |k| self.points[k] <= lo)
+                        })
+                        .map(|b| b.cause)
+                        .or_else(|| {
+                            h.shared
+                                .references
+                                .get(&id)
+                                .and_then(|r| r.lost)
+                                .filter(|&v| past(v))
+                        });
+                    if let Some(lost) = lost {
+                        a.invalid = Some(lost);
+                        a.read = false;
+                        a.exclusive = false;
+                        if let Some(t) = &mut a.take {
+                            *t = false;
                         }
                     }
                 }

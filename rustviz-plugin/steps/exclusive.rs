@@ -183,6 +183,10 @@ fn silent_inputs_cannot_cross_a_possible_mutation() {
     let h = &rows[5]["values"]["Ok"];
     assert_eq!(gap(h, 23)[0]["through"], json!({"read":true,"write":false}));
     assert_eq!(gap(h, 26)[0]["through"]["write"], true);
+    let events = rows[6]["values"]["Ok"]["events"].as_array().unwrap();
+    assert_eq!(events[7]["args"][1], json!({"From":5}));
+    assert_eq!(rows[6]["values"]["Ok"]["shared"]["slices"], json!([5]));
+    assert_eq!(append["slices"]["5"]["at"], json!([1, 3]));
 }
 
 #[test]

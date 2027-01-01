@@ -9,6 +9,7 @@ pub(super) struct Objects {
     pub contents: BTreeMap<Id, Contents>,
     pub writable: BTreeMap<Id, Vec<Contents>>,
     pub targets: BTreeMap<Id, Slot>,
+    pub weakened: BTreeSet<Id>,
 }
 
 impl Sources {
@@ -51,6 +52,7 @@ impl Basis<'_> {
         let mut latest = vec![None; f.bindings.len()];
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
+        let mut weakened = BTreeSet::new();
         // The object named beside a reference and the one reached
         // through it in a later operation must be the same.
         let mut targets = BTreeMap::new();
@@ -64,6 +66,14 @@ impl Basis<'_> {
             }
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
+        // A value-producing operation and its use have independent
+        // types. A new address has its own adjustment and slot rules.
+        let deliver = |input: &Input, ty: &Kind| -> Result<()> {
+            if let Input::From(id) = *input {
+                ensure!(supply(f, self.events, id)? == ty, "wrong receiving type");
+            }
+            Ok(())
+        };
         for (id, e) in self.events.iter().enumerate() {
             let current = |root: Slot| -> Result<Contents> {
                 let since = latest[root].context("no current contents")?;
@@ -72,9 +82,18 @@ impl Basis<'_> {
             let mut need = None;
             match &e.action {
                 Enter { slot } => latest[*slot] = Some(id),
-                Write { target, .. } => {
+                Write { target, input } => {
+                    // Receipt of a returned address is checked with its
+                    // selected obligations. The copied referent of Index
+                    // is checked at its separate read (chains::coverage).
+                    if !reference(&f.bindings[target.slot].ty)
+                        && !matches!(input,Input::From(k) if sources.results.contains_key(k))
+                    {
+                        deliver(input, &f.bindings[target.slot].ty)?;
+                    }
                     latest[target.slot] = Some(id);
                 }
+                Return { input } if !reference(&f.result) => deliver(input, &f.result)?,
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
                 Load {
                     source, receipt, ..
@@ -121,13 +140,7 @@ impl Basis<'_> {
                             };
                             ensure!(*direct == named, "missing or invented direct receipt");
                         }
-                        Store {
-                            input: Input::From(k),
-                            ..
-                        } => ensure!(
-                            supply(f, self.events, *k)? == &ty,
-                            "wrong contents delivered"
-                        ),
+                        Store { input, .. } => deliver(input, &ty)?,
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
@@ -159,23 +172,30 @@ impl Basis<'_> {
                         latest[*slot] = None
                     }
                 }
-                Call { args, .. } => {
+                Call { args, views, .. } => {
                     let mut grants = Vec::new();
-                    for input in args {
+                    for (n, input) in args.iter().enumerate() {
                         let Input::From(k) = *input else { continue };
+                        if let Borrow { access, .. } | Lend { access, .. } = self.events[k].action {
+                            let last = forwarded
+                                .get(&k)
+                                .and_then(|s| s.last())
+                                .map_or(access.kind, |s| s.kind);
+                            if last == BorrowKind::Shared
+                                || matches!(views.get(&n), Some(history::View::SavedPointer))
+                            {
+                                if access.kind == BorrowKind::Mutable {
+                                    weakened.insert(k);
+                                }
+                                continue;
+                            }
+                        }
                         let root = match self.events[k].action {
                             Borrow {
                                 source,
                                 receipt,
                                 access,
                             } => {
-                                let kind = forwarded
-                                    .get(&k)
-                                    .and_then(|v| v.last())
-                                    .map_or(access.kind, |step| step.kind);
-                                if kind == BorrowKind::Shared {
-                                    continue;
-                                }
                                 if access.through {
                                     address(receipt)?
                                 } else {
@@ -212,6 +232,7 @@ impl Basis<'_> {
         Ok(Objects {
             contents,
             writable,
+            weakened,
             targets,
         })
     }

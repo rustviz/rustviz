@@ -6,12 +6,18 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::steps::style::keyword;
 
-fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
+fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)], operator: bool) {
     let raw = xml(text);
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
-        K::Ident | K::RawIdent | K::OpenBracket | K::CloseBracket if !links.is_empty() => {
+        _ if !links.is_empty()
+            && (operator
+                || matches!(
+                    kind,
+                    K::Ident | K::RawIdent | K::OpenBracket | K::CloseBracket
+                )) =>
+        {
             let p = links[0].1;
             let code = links
                 .iter()
@@ -60,6 +66,12 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
         while links.peek().is_some_and(|((_, b), _)| *b <= at) {
             links.next();
         }
+        let operator = links.peek().is_some_and(|((a, b), _)| {
+            matches!(
+                &file.text[*a..*b],
+                "==" | "!=" | "<" | ">" | "<=" | ">=" | "+" | "+="
+            )
+        });
         let link = links
             .peek()
             .filter(|((a, b), _)| *a <= at && end <= *b)
@@ -78,7 +90,7 @@ pub(super) fn panel(file: &File, scene: &Scene, css: &str, links: &Links) -> (St
                 if t.kind == K::Whitespace && contents[line].is_empty() {
                     first[line] += part.len();
                 }
-                token(&mut contents[line], part, t.kind, link);
+                token(&mut contents[line], part, t.kind, link, operator);
             }
         }
         at = end;

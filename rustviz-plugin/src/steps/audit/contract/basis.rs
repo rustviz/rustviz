@@ -22,7 +22,9 @@ mod coverage;
 mod declarations;
 mod edits;
 mod family;
+mod intervals;
 mod permissions;
+mod positions;
 
 struct Basis<'a> {
     f: &'a Function,
@@ -65,6 +67,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub recipients: BTreeMap<Id, Option<Id>>,
     pub(super) last: BTreeMap<Id, Id>,
     pub(super) value_last: BTreeMap<Id, Id>,
+    pub weakened: BTreeSet<Id>,
 }
 
 impl<'a> Facts<'a> {
@@ -155,6 +158,10 @@ impl<'a> Facts<'a> {
                     "wrong or missing final reborrow"
                 } else if got.arguments != shared.arguments {
                     "wrong held operands"
+                } else if got.enclosed != shared.enclosed {
+                    "wrong lifetime requirements"
+                } else if got.blocked != shared.blocked {
+                    "wrong lifetime obstruction"
                 } else if got.ends != shared.ends {
                     "wrong last demand"
                 } else if got.carried != shared.carried {
@@ -218,8 +225,60 @@ impl<'a> Facts<'a> {
         ))
     }
 
+    // The event stream identifies installed values independently of
+    // the page. A reference to a collection can have two sources of
+    // conflict. The first one for the installation wins.
+    pub fn installations(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = (Id, Slot, Option<(Id, Loss)>)> + '_ {
+        self.events.iter().enumerate().filter_map(|(receipt, e)| {
+            let slot = match e.action {
+                Action::Enter { slot } => slot,
+                Action::Write { target, .. } => target.slot,
+                _ => return None,
+            };
+            let r = self.shared.references.get(&receipt);
+            if r.is_none() && !self.shared.enclosed.contains_key(&receipt) {
+                return None;
+            }
+            let obstacle = match self.shared.blocked.get(&receipt) {
+                Some(b) => Some((b.issue, b.bridge.map_or(b.cause, Loss::Replace))),
+                None => r.and_then(|r| Some((r.obstacle()?, r.lost?))),
+            };
+            Some((receipt, slot, obstacle))
+        })
+    }
+
+    pub fn obstacles(&self, slot: Slot) -> impl Iterator<Item = (Id, Loss)> + '_ {
+        self.installations()
+            .filter_map(move |(_, s, loss)| if slot == s { loss } else { None })
+    }
+    pub fn keeper_date(&self, d: &Demand) -> Option<family::When> {
+        self.through_use.get(&(d.issue, d.by)).copied()
+    }
+
     // The initializer inspection precedes every use by name. If it
     // is the last use, no later written occurrence can be owed.
+    pub(super) fn carries(&self, receipt: Id, issue: Id) -> Result<bool> {
+        if let Some(r) = self.shared.references.get(&receipt) {
+            for head in self.issues(&r.origin)? {
+                if self
+                    .paths
+                    .get(head)
+                    .context("missing issue path")?
+                    .contains(&issue)
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(self
+            .shared
+            .enclosed
+            .get(&receipt)
+            .is_some_and(|p| p.issues.contains(&issue)))
+    }
+
     pub fn named_after(&self, receipt: Id, at: Id) -> bool {
         self.last
             .get(&receipt)
@@ -258,9 +317,11 @@ impl<'a> Basis<'a> {
             contents,
             writable,
             targets,
+            weakened,
         } = self.objects(&sources, &forwarded)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
-        let later = self.later(&turns, peers, &sources)?;
+        let positions = self.positions(&sources, &forwarded)?;
+        let later = self.later(&turns, peers, &sources, &positions)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
         let chains::Coverage {
             arguments,
@@ -269,14 +330,21 @@ impl<'a> Basis<'a> {
             keepers,
             through: through_use,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all)?;
-        let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
-        let at_reservation = self.reservations(&sources, &turns, &ends, &arguments, &keepers)?;
+        } = self.coverage(&sources, &turns, &later, &all, &positions)?;
+        let (enclosed, blocked) =
+            self.obstructions(&sources, &turns, &ends, positions, &barriers, &closes)?;
+        let gaps = self.gaps(file, &breaks, &sources, &keepers, &blocked)?;
+        let at_reservation =
+            self.reservations(&sources, &turns, &ends, &arguments, &enclosed, &keepers)?;
         let carried = later
             .iter()
             .filter_map(|(&id, edge)| {
-                let r = sources.references.get(&id)?;
-                (!sources.obligations(r).is_empty()).then_some((id, edge.turn))
+                (sources
+                    .references
+                    .get(&id)
+                    .is_some_and(|r| !sources.obligations(r).is_empty())
+                    || enclosed.contains_key(&id))
+                .then_some((id, edge.turn))
             })
             .collect();
         let chains::Sources {
@@ -311,6 +379,7 @@ impl<'a> Basis<'a> {
                 indirect: BTreeMap::new(),
                 barriers: BTreeSet::new(),
                 saved: BTreeSet::new(),
+                weakened,
                 targets,
                 returned_by,
                 recipients,
@@ -321,6 +390,8 @@ impl<'a> Basis<'a> {
                     results,
                     contributing,
                     references,
+                    enclosed,
+                    blocked,
                     loans,
                     forwarded,
                     ends,

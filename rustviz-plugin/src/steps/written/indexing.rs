@@ -90,6 +90,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         let path = self.file.written(brackets)?;
         self.charge(path);
         Ok(Form::Call {
+            parameters: vec![],
+            views: Views::new(),
             path,
             definition: tcx.def_path_str(method),
             args,

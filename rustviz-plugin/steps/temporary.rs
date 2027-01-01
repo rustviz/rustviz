@@ -109,7 +109,7 @@ fn an_inside_scope_drops_the_clone_before_the_source() {
 }
 
 #[test]
-fn only_a_direct_call_statement_supplies_the_lifetime_here() {
+fn temporary_addresses_end_after_direct_calls_including_a_tail() {
     let source = r#"
 fn complete(mut s:String){s.push_str(&s.clone());}
 fn same_line(mut s:String){s.push_str(&s.clone());s.push_str(&s.clone());}
@@ -135,15 +135,15 @@ fn other(mut s:String){s.push_str(&String::from("other"));}
             ("grouped", "Inside"),
             ("through", "Inside"),
             ("stored", "Outside"),
-            ("tail", "Outside"),
+            ("tail", "Inside"),
             ("pass", "Inside"),
             ("forwarded", "Outside"),
             ("sink", "Inside"),
-            ("ordinary", "Outside"),
-            ("other", "Outside"),
+            ("ordinary", "Inside"),
+            ("other", "Inside"),
         ]
     );
-    for n in [4, 7, 9, 10] {
+    for n in [4, 7] {
         let row = &rows[n];
         assert!(
             row["written"]["Err"].is_object() && row["lowered"]["Err"].is_object(),

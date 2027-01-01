@@ -93,6 +93,32 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((pattern, selector))
     }
 
+    pub(super) fn arm(
+        &mut self,
+        e: &hir::Expr<'tcx>,
+        choice: (crate::steps::Reason, Span),
+    ) -> Check<Expr> {
+        // Each return on a common continuation must have the same
+        // support as the use. A new supplier from just this leg
+        // requires the more general rule in 20-joined.
+        let incoming: Vec<_> = self
+            .bindings
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| !b.ty.inner_lifetimes().is_empty())
+            .map(|(s, _)| (s, self.changes[s]))
+            .collect();
+        let value = self.expr(e)?;
+        if !value.ty.inner_lifetimes().is_empty()
+            || incoming
+                .into_iter()
+                .any(|(s, version)| self.changes[s] != version)
+        {
+            return Err(choice);
+        }
+        Ok(value)
+    }
+
     /// A lone wildcard does not dispatch. Only a local place
     /// is admitted there. Even {x} could need a read of x.
     pub(super) fn matching(
@@ -143,7 +169,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             rest = selector == Selector::Rest;
             arms.push(Alternative {
                 label: Label::Case { pattern, selector },
-                body: Some(self.expr(a.body)?),
+                body: Some(self.arm(a.body, (Match, at))?),
             });
         }
         // For bool and enums the finite domain also proves that the
@@ -237,8 +263,8 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             (Box::new(self.expr(operand)?), Label::Then)
         };
-        let yes = self.expr(yes)?;
-        let no = no.map(|e| self.expr(e)).transpose()?;
+        let yes = self.arm(yes, (If, at))?;
+        let no = no.map(|e| self.arm(e, (If, at))).transpose()?;
         self.choice(
             ungrouped,
             if first == Label::Then {

@@ -240,11 +240,10 @@ fn names(
             Source::Literal => (Some(Origin::Literal), None),
             Source::Borrow(_) => {
                 let k = event(proof, at, |a| matches!(a, Borrow { .. } | Lend { .. }))?;
-                let origin = if let Lend { value, access, .. } = h.events[k].action {
+                let origin = if let Lend { value, .. } = h.events[k].action {
                     let loan = proof.loans.lent.get(&k).context("missing private issue")?;
                     ensure!(
                         value + 1 == k
-                            && access.direct_shared()
                             && loan.owner.is_none()
                             && loan.reserve == location(d, k)?
                             && used_lent.insert(k),
@@ -256,6 +255,21 @@ fn names(
                 };
                 (origin, Some(k))
             }
+            Source::Saved(l) => {
+                let p = locals.get(&l).context("missing private pointer")?;
+                let w = proof
+                    .loans
+                    .pointer_slots
+                    .get(&l)
+                    .context("missing address of pointer")?;
+                ensure!(
+                    p.name.is_none()
+                        && at > 0
+                        && proof.loans.instructions.path.get(at - 1) == Some(&w.reserve),
+                    "wrong saved pointer"
+                );
+                (None, p.operand)
+            }
             Source::Call => {
                 let k = event(
                     proof,
@@ -264,7 +278,7 @@ fn names(
                 )?;
                 (Some(Origin::Result(k)), Some(k))
             }
-            Source::Local(l) | Source::Reborrow(l) | Source::Conversion(l) => {
+            Source::Local(l) | Source::Reborrow(l) | Source::Slice(l) | Source::Conversion(l) => {
                 let parent = locals.get(&l).context("undefined reference supplier")?;
                 let input = if let Some((slot, r)) = parent.name {
                     Some(event(
@@ -480,13 +494,23 @@ fn operands(
             if actual.is_empty() && extra.is_empty() {
                 continue;
             }
-            let end = call.checked_sub(1).context("missing completion")?;
+            let end = h.events[..call]
+                .iter()
+                .rposition(|e| !matches!(e.action, EndTemporary { .. }))
+                .context("missing completion")?;
+            let print = matches!(
+                e.action,
+                Call {
+                    format: Some(_),
+                    ..
+                }
+            );
             let at = calls.get(&call).context("missing call instruction")?;
             ensure!(
                 operand < end
                     && matches!(h.events[end].action, Complete { call: k } if k == call)
-                    && dates.points[end] == dates.points[call]
-                    && location(dates, call)? == *at,
+                    && (print || end + 1 == call && dates.points[end] == dates.points[call])
+                    && location(dates, end)? == *at,
                 "wrong completion"
             );
             let start = available(h, operand);
@@ -513,6 +537,82 @@ fn operands(
                     departure: None,
                 });
             }
+        }
+    }
+    Ok(())
+}
+
+// A whole can keep an issue at a position even if no variable
+// points at that issue directly. The compiler transition limits
+// which occurrences actually matter. A later assignment can tie
+// positions on both sides of a hole without reviving the loan.
+// The independent backwards pass in basis::intervals checks the
+// positions and connectivity before accepting a page.
+fn contents(proof: &Proof, held: &mut Vec<Holding>) -> Result<()> {
+    let h = &proof.observed;
+    if h.shared.enclosed.is_empty() {
+        return Ok(());
+    }
+    let dates = &proof.loans.instructions;
+    let order: BTreeMap<_, _> = dates
+        .path
+        .iter()
+        .copied()
+        .enumerate()
+        .map(|(i, p)| (p, i + 1))
+        .collect();
+    let mut limit = BTreeMap::new();
+    for t in &proof.loans.ends {
+        let &until = order.get(&t.after).context("missing last instruction")?;
+        // A primary kill on retirement limits access to the
+        // pointer slot. Its child can still need the referent.
+        limit.insert(
+            t.issue,
+            if t.after == t.before {
+                usize::MAX
+            } else {
+                until
+            },
+        );
+    }
+    for (&first, owner) in &h.shared.enclosed {
+        ensure!(
+            first <= owner.last && owner.last < h.events.len(),
+            "wrong inner lifetime"
+        );
+        for &issue in &owner.issues {
+            // The production can already carry this position
+            // while the installation is still pending.
+            let value = match h.events[first].action {
+                Write {
+                    input: Input::From(k),
+                    ..
+                }
+                | Lend { value: k, .. } => k,
+                _ => first,
+            };
+            let start = available(h, value).max(issue);
+            let departure = h
+                .shared
+                .carried
+                .get(&first)
+                .copied()
+                .filter(|&t| owner.last < h.turns[t].start);
+            let until = departure.map_or((owner.last, usize::MAX), |t| {
+                (h.turns[t].start, h.turns[t].fork.test.end)
+            });
+            if (start, usize::MAX) > until
+                || dates.points[start] > *limit.get(&issue).context("unknown inner issue")?
+            {
+                continue;
+            }
+            held.push(Holding {
+                start,
+                end: owner.last,
+                by: owner.by,
+                issues: vec![issue],
+                departure,
+            });
         }
     }
     Ok(())
@@ -653,7 +753,7 @@ fn end_row(file: &File, proof: &Proof, id: Id) -> Result<usize> {
     }
     let k = match events[receipt].action {
         Complete { call } if call > receipt => call,
-        Read { .. } | Load { .. } | Mention { .. } | Retire { .. } => receipt,
+        Read { .. } | Load { .. } | Mention { .. } | Retire { .. } | Build { .. } => receipt,
         Write {
             input: Input::From(k),
             ..
@@ -785,7 +885,7 @@ fn ends(
         } else {
             ensure!(
                 rank == usize::MAX && end == &LoanEnd::used(k, after, by),
-                "wrong last use of a loan"
+                "wrong last use of a loan (due {by:?} after {after}, received {end:?})"
             );
             let date = dates.points[after];
             ensure!(
@@ -1046,6 +1146,7 @@ pub(super) fn verify(
         }
     }
     operands(proof, &locals, &required, &mut held)?;
+    contents(proof, &mut held)?;
     let retired = retirements(file, f, proof)?;
     let limits = bindings::limits(f, proof, &retired, &required, &mut held)?;
     let last = connected(h, &held)?;

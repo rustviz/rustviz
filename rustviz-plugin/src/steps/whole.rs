@@ -67,6 +67,7 @@ fn local_path(tcx: TyCtxt<'_>, mut id: DefId) -> String {
 
 enum Head {
     Primitive,
+    Address(bool),
     Tuple,
     Local(DefId),
     String,
@@ -117,6 +118,11 @@ impl<'tcx> Graph<'tcx> {
             | ty::Int(_)
             | ty::Uint(_)
             | ty::Float(ty::FloatTy::F32 | ty::FloatTy::F64) => (Primitive, vec![]),
+            ty::Ref(_, inner, m) if !inner.is_ref() && !(m.is_mut() && inner.is_str()) => {
+                self.charge(1, at)?;
+                (Address(m.is_mut()), vec![vec![self.intern(*inner)]])
+            }
+            ty::Str => (Primitive, vec![]),
             ty::Tuple(fields) => {
                 self.charge(fields.len(), at)?;
                 (Tuple, vec![fields.iter().map(|t| self.intern(t)).collect()])
@@ -127,6 +133,12 @@ impl<'tcx> Graph<'tcx> {
                 if id.is_local() {
                     if !(d.is_struct() || d.is_enum())
                         || !args.is_empty()
+                        || d.all_fields().any(|field| {
+                            field
+                                .ty(tcx, args)
+                                .walk()
+                                .any(|arg| arg.as_type().is_some_and(Ty::is_ref))
+                        })
                         || tcx.generics_of(id).count() != 0
                         || !d.predicates(tcx).predicates.is_empty()
                         || d.destructor(tcx).is_some()
@@ -185,7 +197,7 @@ impl<'tcx> Graph<'tcx> {
         for (i, node) in self.nodes.iter().enumerate() {
             match node.head {
                 Head::Primitive | Head::String | Head::Option | Head::Vec => ready.push(i),
-                Head::Tuple | Head::Local(_) | Head::Box => {
+                Head::Tuple | Head::Local(_) | Head::Box | Head::Address(_) => {
                     for fields in &node.choices {
                         if fields.is_empty() {
                             ready.push(i);
@@ -217,24 +229,30 @@ impl<'tcx> Graph<'tcx> {
 
     // Expand tuple and library arguments, stopping at *nominal* types.
     // Even a tiny DAG of type aliases can have an enormous spelling.
-    fn describe(&self, file: &File, at: Span) -> Check<(String, Vec<u32>)> {
+    fn describe(&self, file: &File, at: Span) -> Check<(String, Vec<u32>, Vec<bool>)> {
         enum Piece {
-            Node(usize),
+            Node(usize, bool),
             Text(&'static str),
         }
         use Piece::*;
         let mut out = String::new();
         let mut definitions = vec![];
         let mut dates = 0;
-        let mut todo = vec![Node(0)];
+        let mut invariant = vec![];
+        let mut todo = vec![Node(0, false)];
         while let Some(piece) = todo.pop() {
             match piece {
                 Text(s) => out.push_str(s),
-                Node(i) => {
+                Node(i, inside_mut) => {
                     let node = &self.nodes[i];
                     match node.head {
                         Head::Primitive => out.push_str(&self.types[i].to_string()),
                         Head::String => out.push_str("String"),
+                        Head::Address(mutable) => {
+                            invariant.push(inside_mut);
+                            out.push_str(if mutable { "&mut " } else { "&" });
+                            todo.push(Node(node.choices[0][0], inside_mut || mutable));
+                        }
                         Head::Local(id) => {
                             definitions.push(id.index.as_u32());
                             let title = file
@@ -250,7 +268,7 @@ impl<'tcx> Graph<'tcx> {
                             let fields = &node.choices[0];
                             todo.push(Text(if fields.len() == 1 { ",)" } else { ")" }));
                             for (j, &k) in fields.iter().enumerate().rev() {
-                                todo.push(Node(k));
+                                todo.push(Node(k, inside_mut));
                                 if j != 0 {
                                     todo.push(Text(", "));
                                 }
@@ -263,7 +281,7 @@ impl<'tcx> Graph<'tcx> {
                                 _ => "Option<",
                             });
                             todo.push(Text(">"));
-                            todo.push(Node(node.choices[0][0]));
+                            todo.push(Node(node.choices[0][0], inside_mut));
                         }
                     }
                 }
@@ -272,7 +290,7 @@ impl<'tcx> Graph<'tcx> {
                 return Err((Reason::TypeLimit(out.len() - dates, NAME), at));
             }
         }
-        Ok((out, definitions))
+        Ok((out, definitions, invariant))
     }
 }
 
@@ -284,7 +302,7 @@ pub(super) fn classify<'tcx>(
     at: Span,
 ) -> Check<Kind> {
     let mut graph = Graph::default();
-    graph.intern(t);
+    graph.intern(tcx.erase_and_anonymize_regions(t));
     while let Some(&ty) = graph.types.get(graph.nodes.len()) {
         let node = graph.visit(tcx, ty, at)?;
         graph.nodes.push(node);
@@ -292,7 +310,8 @@ pub(super) fn classify<'tcx>(
     if !graph.inhabited() {
         return Err((Reason::Type, at));
     }
-    let (name, definitions) = graph.describe(file, at)?;
+    let (name, definitions, invariant) = graph.describe(file, at)?;
+    let t = tcx.erase_and_anonymize_regions(t);
     if !t.is_sized(tcx, env) {
         return Err((Reason::Type, at));
     }
@@ -308,6 +327,7 @@ pub(super) fn classify<'tcx>(
     Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
         name,
         definitions,
+        invariant,
         transfer,
     }))))
 }

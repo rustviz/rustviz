@@ -140,12 +140,12 @@ impl Dot {
                             Action::Drop {
                                 cause: history::Cause::Discard,
                                 ..
-                            } => change.destruction.is_some(),
+                            } => change.destruction == Some(change.order),
                             Action::EndTemporary { dropped, .. } =>
-                                dropped == change.destruction.is_some(),
+                                change.destruction == dropped.then_some(change.order),
                             _ => false,
                         },
-                    "wrong temporary end"
+                    "wrong end of temporary result"
                 );
             } else if visit.c.columns[s].result() {
                 let installed = matches!(word.claim, Claim::Install { .. });

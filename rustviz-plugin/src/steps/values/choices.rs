@@ -130,7 +130,7 @@ fn uses(f: &Function, h: &History, tests: &mut Tests) -> Check<Names> {
                 target: Place { slot, .. },
                 ..
             } => {
-                if f.bindings[slot].ty.is_reference() {
+                if f.bindings[slot].ty.has_lifetimes() {
                     let receipt = (!matches!(e.action, Empty { .. })).then_some(id);
                     names.insert(
                         id,
@@ -153,7 +153,7 @@ fn uses(f: &Function, h: &History, tests: &mut Tests) -> Check<Names> {
             Inspect { slot, .. } => (slot, f.bindings[slot].token),
             _ => continue,
         };
-        if f.bindings.get(slot).is_some_and(|b| b.ty.is_reference()) {
+        if f.bindings.get(slot).is_some_and(|b| b.ty.has_lifetimes()) {
             let birth = current.get(&slot).ok_or(Error::Carrier)?;
             names
                 .get_mut(birth)
@@ -202,8 +202,13 @@ struct Schedule {
 fn keeper(h: &History, slot: Slot, receipt: Option<Id>, i: Id) -> Holder {
     if let Some(id) = receipt {
         if h.shared
-            .obligations(h.shared.references[&id].origin)
-            .contains(&i)
+            .references
+            .get(&id)
+            .is_some_and(|r| h.shared.obligations(r.origin).contains(&i))
+            || h.shared
+                .enclosed
+                .get(&id)
+                .is_some_and(|held| held.issues.contains(&i))
         {
             return Holder::Named { slot, receipt: id };
         }
@@ -223,10 +228,13 @@ impl Schedule {
         for (turn, t) in h.turns.iter().enumerate() {
             for (&birth, sites) in &tests[&prefix] {
                 edges.insert(birth, (turn, sites));
-                if let Some(r) = h.shared.references.get(&birth) {
-                    if !h.shared.obligations(r.origin).is_empty() {
-                        later.insert(birth, turn);
-                    }
+                if h.shared
+                    .references
+                    .get(&birth)
+                    .is_some_and(|r| !h.shared.obligations(r.origin).is_empty())
+                    || h.shared.enclosed.contains_key(&birth)
+                {
+                    later.insert(birth, turn);
                 }
             }
             prefix.push(t.arm);
@@ -238,7 +246,11 @@ impl Schedule {
             let edge = edges
                 .get(&start)
                 .filter(|(turn, _)| last.is_none_or(|k| k < h.turns[*turn].start));
-            for &i in supply.get(&n.slot).into_iter().flatten() {
+            let mut needed = supply.get(&n.slot).cloned().unwrap_or_default();
+            if let Some(held) = h.shared.enclosed.get(&start) {
+                needed.extend(&held.issues);
+            }
+            for i in needed {
                 let until = if let Some(&(turn, sites)) = edge {
                     entries.entry((i, turn)).or_default().push(Departed {
                         slot: n.slot,
@@ -272,14 +284,7 @@ impl Schedule {
     // The saved inputs have to meet that exact boundary. Starting
     // the next interval at Call would leave a gap after Complete.
     fn from(h: &History, input: Id) -> Id {
-        if matches!(h.events[input].action, Call { .. })
-            && input > 0
-            && matches!(h.events[input-1].action, Complete { call } if call == input)
-        {
-            input - 1
-        } else {
-            input
-        }
+        enclosed::start(&h.events, input)
     }
 
     // A saved input keeps all its requirements until the call. This
@@ -365,6 +370,23 @@ impl Schedule {
                     }
                 }
                 _ => (),
+            }
+        }
+        // An inner position of a saved value lasts through the
+        // same consumer as the value itself. A named receipt was
+        // already considered with all its continuations above.
+        for (&first, held) in &h.shared.enclosed {
+            if matches!(held.by, Holder::Named { receipt, .. } if receipt == first) {
+                continue;
+            }
+            for &issue in &held.issues {
+                if issue <= held.last {
+                    self.intervals.entry(issue).or_default().push(Stretch {
+                        start: enclosed::start(&h.events, first),
+                        until: Requirement::Use(held.last),
+                        by: held.by,
+                    });
+                }
             }
         }
         for blocks in self.intervals.values_mut() {
@@ -503,6 +525,7 @@ impl Active<'_> {
         }
         for list in seen.values_mut() {
             list.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
+            list.dedup();
         }
         Ok(seen)
     }
@@ -511,7 +534,7 @@ impl Active<'_> {
 pub(super) fn resolve(
     f: &Function,
     paths: &mut Paths<History>,
-    hits: Vec<carriers::Hits>,
+    hits: Vec<carriers::ConflictsAt>,
 ) -> Check<()> {
     let transfers = Transfers::collect(paths)?;
     let caller_bound = transfers.caller_bound(f);
@@ -529,6 +552,20 @@ pub(super) fn resolve(
         schedule.operands(h, &supply)?;
         h.shared.ends = schedule.ends(h)?;
         h.shared.carried = schedule.later;
+        enclosed::obstructions(
+            f,
+            &h.turns,
+            &h.events,
+            &mut h.shared,
+            &h.closes,
+            &obstacles.hits,
+            &obstacles.removed,
+        );
+        // The intermediate value before its installation never
+        // occupies a slot at an editable break.
+        h.shared
+            .enclosed
+            .retain(|&k, held| !matches!(held.by, Holder::Named {receipt,..} if receipt!=k));
         let active = Active {
             turns: &h.turns,
             intervals: &schedule.intervals,
@@ -541,6 +578,18 @@ pub(super) fn resolve(
         for g in &mut h.gaps {
             let mut held = active.at((g.cut, g.first, 0))?;
             for (&slot, a) in g.active.iter().zip(&mut g.slots) {
+                a.invalid = invalidation(f, &h.shared, a.state, g.cut, g.first);
+                if a.invalid.is_some() {
+                    a.exclusive = false;
+                    a.read = false;
+                    if let Some(t) = &mut a.take {
+                        *t = false;
+                    }
+                    if let Some(t) = &mut a.through {
+                        t.read = false;
+                        t.write = false;
+                    }
+                }
                 let Some(demands) = held.remove(&slot) else {
                     continue;
                 };
@@ -592,7 +641,7 @@ pub(super) fn resolve(
         checks.push(edits::required(
             f,
             h,
-            &obstacles,
+            &obstacles.hits,
             &schedule.intervals,
             supply,
         )?);

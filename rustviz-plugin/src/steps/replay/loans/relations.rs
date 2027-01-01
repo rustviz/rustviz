@@ -161,7 +161,12 @@ pub(super) fn locations(
     let mut reads = vec![];
     let mut mentions = vec![];
     for &(l, loc) in &accesses.uses {
-        if !body.local_decls[l].ty.is_ref() {
+        if !body.local_decls[l].ty.is_ref()
+            && !w
+                .outline
+                .named(l)
+                .is_some_and(|s| !w.outline.vars[s].kind.inner_lifetimes().is_empty())
+        {
             continue;
         }
         let here = body[loc.block].statements.get(loc.statement_index);
@@ -433,6 +438,57 @@ pub(super) fn origins(
             reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
+    let tcx = w.tcx;
+    // Account for every use position, including the lifetimes of
+    // containers and the private boxes in the expansion. A direct
+    // pointer has already proved its outer region and supplier.
+    let mut actual = BTreeSet::new();
+    for (l, d) in w.facts.body.local_decls.iter_enumerated() {
+        tcx.for_each_free_region(&d.ty, |r| {
+            if let ty::ReVar(v) = r.kind() {
+                actual.insert((l, v.as_usize()));
+            }
+        });
+    }
+    if actual != regions.locals {
+        return Err(bad(0, "use lifetime inventory"));
+    }
+    let inner = super::pointer_arguments::transfers(w, tcx, raw)?;
+    for (&l, &r) in &inner {
+        let expected = w.temporaries.addresses.locals[&l]
+            .and_then(|source| w.origins.get(&source))
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>();
+        if !actual.contains(&(l, r)) || reach[component(r)?.as_usize()] != expected {
+            return Err(bad(
+                w.carriers
+                    .first(l)
+                    .ok_or(bad(0, "missing pointer address"))?
+                    .first
+                    - 1,
+                "inner address loans",
+            ));
+        }
+    }
+    let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
+    for (l, r) in actual {
+        if inner.get(&l) == Some(&r)
+            || w.formats.private.contains_key(&l)
+            || w.carriers.first(l).is_some_and(|c| c.region == r)
+            || w.outline
+                .named(l)
+                .is_some_and(|s| w.outline.vars[s].kind.is_reference())
+                && w.region(l, regions)? == r
+        {
+            continue;
+        }
+        let issues = &reach[component(r)?.as_usize()];
+        if !issues.is_empty() {
+            result.entry(l).or_default().extend(issues);
+        }
+    }
     let all = &w.origins;
     let none = BTreeSet::new();
     // At a mutable return, all the reborrows on the path
@@ -504,15 +560,27 @@ pub(super) fn origins(
             }
             continue;
         }
+        // Deref can also relate an element of a borrowed list to
+        // the outer address. Both input and output must already
+        // carry each extra loan at an interior position.
+        let expected = all.get(&l).unwrap_or(&none);
+        let redundant = |issue: &usize| {
+            w.temporaries.views.private.get(&l).is_some_and(|input| {
+                [*input, l]
+                    .iter()
+                    .all(|v| result.get(v).is_some_and(|set| set.contains(issue)))
+            })
+        };
         if !supplied
             || selected.len() != c.trail.len()
-            || !selected.is_subset(actual)
-            || actual != all.get(&l).unwrap_or(&none)
+            || !selected.is_subset(expected)
+            || !expected.is_subset(actual)
+            || !actual.difference(expected).all(redundant)
         {
             return Err(bad(c.first, "unrelated loan"));
         }
-        if actual != &selected {
-            w.evidence.joint.insert(l.index(), actual.clone());
+        if expected != &selected {
+            w.evidence.joint.insert(l.index(), expected.clone());
         }
     }
     // Even an uninstalled slot can carry demand before a bare
@@ -589,6 +657,12 @@ pub(super) fn origins(
             required[node.as_usize()] = true;
         }
     }
+    for &(_, r) in &raw.drop_of_var_derefs_origin {
+        if !reach[component(r.as_usize())?.as_usize()].is_empty() {
+            return Err(bad(0, "destruction requires a loan"));
+        }
+    }
+    w.interior = result;
     let mut tied = BTreeSet::new();
     for (s, v) in w.outline.vars.iter().enumerate() {
         if v.kind.is_mutable_reference()

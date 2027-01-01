@@ -32,6 +32,12 @@ whole operation and all its evidence, the argument for A and D1
 still matters. Likewise it assumes the meaning of each proposed
 edit, including an independent replacement of sufficient lifetime.
 
+With [calls inside formats](printing-calls.md), the
+[expression walk](../src/steps/audit/contract/basis/blocks.rs)
+pairs every written call with a call event in evaluation order.
+This also checks each input of a formatting tuple, including
+the identities and dates of scalar producers with no result arrow.
+
 The typed program also carries cached results. Recount declaration
 numbers by symbol and byte offset. Require the declared extent and
 scope of each local to agree with the enclosing statement and block.

@@ -26,6 +26,10 @@ pub(super) struct Occurrence {
     pub name: String,
     pub target: Callee,
     pub operands: Vec<Site>,
+    // An explicit address of a temporary pays for the value
+    // inside the prefix. Keep both exact source occurrences.
+    pub owners: Vec<Site>,
+    pub addresses: Vec<Site>,
 }
 
 pub(super) struct Program {
@@ -217,6 +221,26 @@ impl Program {
                 .operands()
                 .map(|a| site(a.span))
                 .collect::<Result<_>>()?;
+            let addresses = call
+                .operands()
+                .map(|a| match a.kind {
+                    E::AddrOf(rustc_hir::BorrowKind::Ref, _, value)
+                        if matches!(e.kind, E::MethodCall(..) | E::Call(..)) =>
+                    {
+                        site(value.span)
+                    }
+                    _ => site(a.span),
+                })
+                .collect::<Result<_>>()?;
+            let owners = call
+                .operands()
+                .map(|mut a| {
+                    while let E::AddrOf(rustc_hir::BorrowKind::Ref, _, value) = a.kind {
+                        a = value
+                    }
+                    site(a.span)
+                })
+                .collect::<Result<_>>()?;
             let (path, id) = match call.head {
                 Head::Function => {
                     let ty::FnDef(id, _) = *types.expr_ty(call.prefix).kind() else {
@@ -251,7 +275,25 @@ impl Program {
                     (site(brackets)?, id)
                 }
             };
-            let target = if id.is_local() {
+            // Ordinary methods without a returned address need a
+            // closed call type. Declarations track shared receivers,
+            // associated functions, and the lifetimes of free functions.
+            let needs_declaration = tcx.def_kind(id) != DefKind::AssocFn
+                || !tcx.associated_item(id).is_method()
+                || matches!(
+                    tcx.fn_sig(id)
+                        .instantiate_identity()
+                        .skip_norm_wip()
+                        .skip_binder()
+                        .inputs()
+                        .first()
+                        .map(|t| t.kind()),
+                    Some(ty::Ref(_, _, rustc_hir::Mutability::Not))
+                );
+            let target = if id.is_local()
+                && needs_declaration
+                && (tcx.def_kind(id) == DefKind::Fn || tcx.inherent_impl_of_assoc(id).is_some())
+            {
                 declarations.insert(id.index.as_u32(), id);
                 Callee::Local(id)
             } else if let Head::Index(_, key) = call.head {
@@ -294,7 +336,9 @@ impl Program {
                             path,
                             target,
                             name: tcx.def_path_str(id),
-                            operands
+                            operands,
+                            owners,
+                            addresses
                         }
                     )
                     .is_none(),

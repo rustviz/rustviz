@@ -66,7 +66,7 @@ fn every_reachable_type_must_belong_even_behind_an_empty_variant() {
     for r in rows {
         let expected = if matches!(
             r["name"].as_str(),
-            Some("valid" | "after" | "without_names")
+            Some("valid" | "nested" | "after" | "without_names")
         ) {
             "Inside"
         } else {
@@ -281,8 +281,12 @@ fn mix(p:Vec<String>, text:String) { see(&p, format!("{text}")); }
     for r in &rows {
         match r["name"].as_str().unwrap() {
             "computed" => {
-                assert_eq!(r["decision"], "Outside", "{r}");
-                assert!(r["written"]["Err"].is_object(), "{r}");
+                assert_eq!(r["decision"], "Inside", "{r}");
+                assert!(r["proof"]["Ok"].is_object(), "{r}");
+                let events = &r["values"]["Ok"]["events"];
+                assert_eq!(events[3]["op"], "Lend");
+                assert_eq!(events[5]["op"], "EndTemporary");
+                assert_eq!(events[5]["dropped"], false);
             }
             "custom" | "via_ref" | "nested" | "tuple" | "box_text" | "unit" | "mix" | "see" => {
                 assert_eq!(r["decision"], "Inside", "{r}");
@@ -311,7 +315,7 @@ fn mix(p:Vec<String>, text:String) { see(&p, format!("{text}")); }
             .iter()
             .filter(|e| e["drawn"] == true)
             .count()
-            == 8
+            == 9
     );
 }
 

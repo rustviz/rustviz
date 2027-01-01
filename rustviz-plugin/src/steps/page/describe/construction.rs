@@ -3,8 +3,8 @@
 //! up that input at the later instant when the product is complete.
 use super::*;
 use crate::steps::{
-    history::{Constructor, Element, Literal, Shape},
-    words::{Assembly, Delivery, Product, Supply},
+    history::{Constructor, Contribution, Element, Initialization, Literal, Shape},
+    words::{Assembly, Delivery, Product, Repetition, Supply},
 };
 
 #[derive(Clone, Copy)]
@@ -114,10 +114,68 @@ pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
     out
 }
 
-fn product(shape: &Shape, ty: &Kind) -> Product {
+fn product(book: &Book<'_>, id: Id, shape: &Shape, ty: &Kind, fields: &[Contribution]) -> Product {
     match &shape.constructor {
         Constructor::Variant { name, .. } => Product::Variant(ty.clone(), name.clone()),
         Constructor::EmptyVector => Product::EmptyVector(ty.clone()),
+        Constructor::List => Product::List(ty.clone(), fields.len()),
+        Constructor::Repeat {
+            element,
+            initialization,
+        } => {
+            let length = match &fields[1].element {
+                Element::Constant { value, .. } => match &value.value {
+                    Literal::Scalar { bits, .. } => {
+                        Some(u128::from_str_radix(bits, 16).expect("typed length"))
+                    }
+                    _ => unreachable!("usize length"),
+                },
+                Element::Produced(_) => None,
+            };
+            // With no intervening evaluation the old name unambiguously
+            // identifies the supplied value. Otherwise refer to the input.
+            let source = match fields[0].element {
+                Element::Produced(k) if k + 1 == id && !element.is_reference() => {
+                    match book.h.events[k].action {
+                        Read {
+                            source,
+                            mode: Mode::Move | Mode::Copy,
+                            ..
+                        } => Some(book.f.bindings[source.slot].label.clone()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let method = match (initialization, &fields[0].element) {
+                (Initialization::TestZero, Element::Constant { value, .. }) => match &value.value {
+                    Literal::Scalar { bits, .. } if bits == "0" => Initialization::Fill,
+                    Literal::Scalar { .. } => Initialization::Clone,
+                    _ => *initialization,
+                },
+                _ => *initialization,
+            };
+            let effect = match length {
+                Some(0) if element.needs_drop() => Repetition::Dropped,
+                Some(0) => Repetition::Evaluated,
+                Some(1) => Repetition::Kept,
+                None if method == Initialization::TestZero && element.needs_drop() => {
+                    Repetition::DropIfEmpty
+                }
+                _ if method != Initialization::Clone => Repetition::LengthOnly,
+                Some(n) => Repetition::Clones {
+                    count: n - 1,
+                    source,
+                },
+                None => Repetition::CloneForLength,
+            };
+            Product::Repeat {
+                effect,
+                vector: ty.clone(),
+                element: element.clone(),
+                length,
+            }
+        }
         Constructor::Tuple | Constructor::Struct => Product::Plain(ty.clone()),
     }
 }
@@ -131,12 +189,18 @@ impl Book<'_> {
         };
         let mut words = vec![word];
         if words[0].fact == Fact::Event(id) {
-            let Build { shape, result, .. } = &self.h.events[id].action else {
+            let Build {
+                shape,
+                fields,
+                result,
+                ..
+            } = &self.h.events[id].action
+            else {
                 unreachable!()
             };
             words.push(Word::new(
                 Fact::ResultType(id),
-                Claim::ResultType(n, product(shape, result)),
+                Claim::ResultType(n, product(self, id, shape, result, fields)),
                 shape.head,
             ));
         }
@@ -161,7 +225,13 @@ impl Book<'_> {
         };
         let part = &fields[n];
         let field = &part.field;
-        let position = if shape.constructor == Constructor::Tuple {
+        let position = if matches!(shape.constructor, Constructor::Repeat { .. }) {
+            if field.index == 0 {
+                "value to repeat".into()
+            } else {
+                "length".into()
+            }
+        } else if matches!(shape.constructor, Constructor::Tuple | Constructor::List) {
             format!("element {}", field.index)
         } else if let Some(name) = &field.name {
             format!("field {name}")
@@ -179,7 +249,7 @@ impl Book<'_> {
         let (row, fact, origin, from, source, moved) = match &part.element {
             Element::Constant { value, row, .. } => {
                 let supply = match value.value {
-                    Literal::Scalar { .. } => Supply::Block,
+                    Literal::Scalar { .. } | Literal::Text(_) => Supply::Block,
                     _ => Supply::Unit,
                 };
                 (*row, Fact::Element(id, n), value.site, supply, None, false)
@@ -187,6 +257,16 @@ impl Book<'_> {
             Element::Produced(k) => {
                 let e = &self.h.events[*k];
                 let (origin, from, source, moved) = match &e.action {
+                    Borrow { source, access, .. } => (
+                        source.token,
+                        Supply::Address {
+                            owner: self.f.bindings[source.slot].label.clone(),
+                            access: *access,
+                            weakened: self.h.shared.weakens(*k),
+                        },
+                        Some(Port::Column(source.slot)),
+                        false,
+                    ),
                     Load { source, .. } => (
                         source.token,
                         Supply::Through(self.pointed(*k, source.slot)),
@@ -205,7 +285,16 @@ impl Book<'_> {
                     }
                     Call { path, result, .. } => (
                         *path,
-                        Supply::Call(self.body.calls[k].0.clone(), result.clone()),
+                        if result.is_reference() {
+                            Supply::Reference {
+                                call: self.body.calls[k].0.clone(),
+                                mutable: result.is_mutable_reference(),
+                                slice: self.h.shared.slices.contains(k),
+                                owners: result_owners(self.f, self.h, *k),
+                            }
+                        } else {
+                            Supply::Call(self.body.calls[k].0.clone(), result.clone())
+                        },
                         Some(Port::Function(*k)),
                         result.moves(),
                     ),
@@ -229,10 +318,17 @@ impl Book<'_> {
         let claim = Claim::Contribute {
             from,
             position,
-            product: product(shape, result),
+            product: product(self, id, shape, result, fields),
             assembly,
         };
         let mut word = Word::new(fact, claim, origin);
+        if let Fact::Event(k) = fact {
+            if let Call { ref requires, .. } = self.h.events[k].action {
+                for input in requires {
+                    word = word.also(input.site);
+                }
+            }
+        }
         if let Some(label) = field.label {
             word = word.also(label)
         }
@@ -283,7 +379,7 @@ impl Book<'_> {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(
                     self.f.bindings[p.slot].label.clone(),
-                    product(shape, result),
+                    product(self, id, shape, result, fields),
                 );
                 let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
                 let mut dot = self.receipt(write, p, word);

@@ -28,6 +28,7 @@ pub(super) use listing::DropHint;
 mod marks;
 mod roles;
 mod speech;
+mod storage;
 #[cfg(test)]
 mod tests;
 mod tracks;
@@ -150,10 +151,16 @@ impl<'a> Member<'a> {
         for h in &visits {
             let stale = super::replay::earlier_reads(h.events, &h.turns, f.bindings.len())
                 .map_err(|e| anyhow::anyhow!("unchecked calculation input {e:?}"))?;
-            let lost = h.shared.references.values().filter_map(|r| match r.lost {
-                Some(history::Loss::Read(k)) => Some(k),
-                _ => None,
-            });
+            let lost = h
+                .shared
+                .references
+                .values()
+                .filter_map(|r| r.lost)
+                .chain(h.shared.blocked.values().map(|b| b.cause))
+                .filter_map(|cause| match cause {
+                    history::Loss::Read(k) => Some(k),
+                    _ => None,
+                });
             for k in lost.chain(stale) {
                 if let history::Action::Read {
                     source,
@@ -169,6 +176,9 @@ impl<'a> Member<'a> {
                         "different bindings for one calculated read"
                     );
                 }
+            }
+            if h.turns.is_empty() {
+                continue;
             }
             for event in h.events {
                 if let history::Action::Read { source, .. }

@@ -31,6 +31,7 @@ fn arm(port: Port, arrow: &Arrow) -> usize {
         return 34 + 14 * name.width();
     }
     match port {
+        Port::Build(..) if arrow.loan().is_some() => 40 + radius(port),
         Port::Build(..) => 26 + radius(port),
         // After the dot (6), sign (10) and arrowhead (9), leave
         // at least three complete dashes on a call borrow.

@@ -80,7 +80,7 @@ in parentheses represents any valid operand number.
 | Arm | Value(Finish) |  |
 | Tested | Value(Finish) |  |
 | Returned | Value(Return) |  |
-| Array(0) | Exclude(Expression) |  |
+| Array(0) | Value(Field) |  |
 | Tuple(0) | Value(Field) |  |
 | Repeated | Exclude(Expression) |  |
 | Used | Exclude(Expression) |  |

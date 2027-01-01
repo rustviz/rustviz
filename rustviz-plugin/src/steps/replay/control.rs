@@ -547,9 +547,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         // A private pointer can die before a reborrow's last use.
         // Its death has no mark but constrains the cut just as a
         // named base does. Use the actual StorageDead on this walk.
-        for &after in &loans.private_ends {
-            let loc = self.path[after - 1];
-            let original = site(self.file, self.body.source_info(loc).span)?;
+        for (&after, &original) in &loans.private_ends {
             let end = self.outline.completion(original);
             if end.last < g.first {
                 first = first.max(after);
@@ -701,15 +699,24 @@ struct Saved {
 
 impl Saved {
     fn read(h: &History, operand: Id, call: Id) -> Check<Self> {
-        let Call { path, ref args, .. } = h.events[call].action else {
-            return Err(Error::Operand);
+        let path = match &h.events[call].action {
+            Call { path, args, .. } if args.contains(&Input::From(operand)) => *path,
+            Build { shape, fields, .. }
+                if fields
+                    .iter()
+                    .any(|f| matches!(f.element, Element::Produced(i) if i == operand)) =>
+            {
+                shape.head
+            }
+            _ => return Err(Error::Operand),
         };
-        if operand >= call || !args.contains(&Input::From(operand)) {
+        if operand >= call {
             return Err(Error::Operand);
         }
         let argument = match h.events[operand].action {
             Borrow { source, .. } | Read { source, .. } => source.token,
             Call { path, .. } => path,
+            Build { site, .. } | Lend { site, .. } => site,
             _ => return Err(Error::Operand),
         };
         Ok(Self {
@@ -732,6 +739,11 @@ impl Witnesses {
             else {
                 return Err(Error::Operand);
             };
+            let enclosed = h
+                .shared
+                .enclosed
+                .values()
+                .any(|held| held.by == d.by && held.issues.contains(&d.issue));
             let by = match d.by {
                 Holder::Storage { .. } | Holder::Element { .. } | Holder::Replaced { .. } => {
                     return Err(Error::Ownership)
@@ -750,8 +762,15 @@ impl Witnesses {
                     }
                     Keeping::Parameter(slot)
                 }
+                Holder::Contribution { operand, build } => {
+                    if !enclosed {
+                        return Err(Error::Ownership);
+                    }
+                    Keeping::Waiting(Saved::read(h, operand, build)?)
+                }
                 Holder::Named { slot, receipt } => {
-                    if !matches!(h.shared.references.get(&receipt),
+                    if !enclosed
+                        && !matches!(h.shared.references.get(&receipt),
                         Some(r) if r.slot == slot && h.shared.obligations(r.origin).contains(&d.issue))
                     {
                         return Err(Error::Ownership);
@@ -783,8 +802,11 @@ impl Witnesses {
                     Keeping::Lifetime(slot, receipt, saved)
                 }
                 Holder::Argument { operand, call } => {
-                    let waiting = h.shared.arguments.get(&operand).ok_or(Error::Operand)?;
-                    if waiting.call != call || !h.shared.kept(waiting).any(|k| k == d.issue) {
+                    if !enclosed
+                        && !h.shared.arguments.get(&operand).is_some_and(|w| {
+                            w.call == call && h.shared.kept(w).any(|k| k == d.issue)
+                        })
+                    {
                         return Err(Error::Ownership);
                     }
                     Keeping::Waiting(Saved::read(h, operand, call)?)
@@ -799,11 +821,12 @@ impl Witnesses {
             {
                 return Err(Error::Ownership);
             }
-            all.push(Held {
+            let holder = Held {
                 issue: source.token,
                 access,
                 by,
-            });
+            };
+            all.push(holder);
         }
         if self
             .holders
@@ -906,18 +929,16 @@ pub(super) fn join(
                 let binding = &program.roots[slot];
                 let held = w.holders.values().flatten().collect::<Vec<_>>();
                 let locked = held.iter().any(|x| x.access.kind == BorrowKind::Mutable);
+                let free = held.is_empty();
                 a.read = a.hidden_by.is_none() && !w.missing && !locked && !w.invalid;
-                a.exclusive = a.read && binding.mutable && held.is_empty();
-                a.take = binding
-                    .ty
-                    .moves()
-                    .then_some(a.read && held.is_empty() && !w.used);
+                a.exclusive = a.read && binding.mutable && free;
+                a.take = binding.ty.moves().then_some(a.read && free && !w.used);
                 a.assign = a.hidden_by.is_none()
                     && held.iter().all(|x| x.access.through)
                     && (binding.mutable || (!w.seen && !w.installed));
                 if let Some(t) = &mut a.through {
                     t.read = a.read;
-                    t.write = a.read && held.is_empty();
+                    t.write = a.read && free;
                 }
             }
         }
@@ -964,9 +985,10 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
                             caught.insert(g.first);
                         }
                         if source == "36/detached" && matches!(g.first, 10 | 23) {
-                            let dead = *loans.private_ends.first().unwrap();
+                            let (&dead, &date) = loans.private_ends.first_key_value().unwrap();
                             assert_eq!(loans.private_ends.len(), 1);
                             let at = site(&file, b.source_info(m.path[dead - 1]).span).unwrap();
+                            assert_eq!(at, date);
                             // The base of &mut s dies at the actual ';'.
                             // In separate, an edit can leave this ';'
                             // on its own. In grouped, the match needs it.

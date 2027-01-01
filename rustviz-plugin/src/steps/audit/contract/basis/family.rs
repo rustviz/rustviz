@@ -24,7 +24,13 @@ impl Basis<'_> {
     // Extend each incoming named carrier to the LAST dispatch at
     // which it has a possible use. The eventual use on this very
     // word, if any, competes with that cut in chains::coverage.
-    pub(super) fn later(&self, turns: &[Turn], peers: &[Basis<'_>], s: &Sources) -> Result<Later> {
+    pub(super) fn later(
+        &self,
+        turns: &[Turn],
+        peers: &[Basis<'_>],
+        s: &Sources,
+        positions: &BTreeMap<Id, history::Held>,
+    ) -> Result<Later> {
         let mut later = Later::new();
         for (n, t) in turns.iter().enumerate().rev() {
             let cut = t.start;
@@ -67,7 +73,7 @@ impl Basis<'_> {
                         } => (source, receipt.or(former)),
                         _ => continue,
                     };
-                    if !reference(&self.f.bindings[source.slot].ty) {
+                    if !self.f.bindings[source.slot].ty.has_lifetimes() {
                         continue;
                     }
                     let receipt = if let Some(id) = birth {
@@ -75,7 +81,11 @@ impl Basis<'_> {
                             continue;
                         }
                         ensure!(
-                            s.references.get(&id).is_some_and(|r| r.slot == source.slot),
+                            s.references.get(&id).is_some_and(|r| r.slot == source.slot)
+                                || positions.get(&id).is_some_and(
+                                    |p| matches!(p.by,Holder::Named{slot,..} if slot==source.slot)
+                                )
+                                || s.changes[source.slot].contains(&(id, State::Full(id))),
                             "wrong incoming reference"
                         );
                         id

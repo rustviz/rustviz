@@ -310,7 +310,13 @@ impl Arrivals<'_> {
                     let State::Full(receipt) = a.state else {
                         bail!("missing reference")
                     };
-                    if let history::Origin::Result(call) = h.shared.references[&receipt].origin {
+                    if let Some(history::Origin::Result(call)) = h
+                        .shared
+                        .references
+                        .get(&receipt)
+                        .filter(|_| !h.shared.blocked.contains_key(&receipt))
+                        .map(|r| r.origin)
+                    {
                         for &issue in &h.shared.results[&call] {
                             let Action::Borrow { source, .. } = h.events[issue].action else {
                                 bail!("missing argument loan")
@@ -367,7 +373,7 @@ impl Arrivals<'_> {
         if let Some(x) = witness.flatten() {
             let &(h, c) = visits.get(x.visit).context("nonexistent visit")?;
             ensure!(
-                self.state == Access::None && reference(&b.ty),
+                self.state == Access::None && b.ty.has_lifetimes(),
                 "access despite extension"
             );
             actual = if b.mutable && last.is_empty() {

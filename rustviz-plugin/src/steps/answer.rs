@@ -95,6 +95,11 @@ pub enum Holder {
         operand: Id,
         call: Id,
     },
+    /// A previously evaluated position, waiting for its product.
+    Contribution {
+        operand: Id,
+        build: Id,
+    },
     /// A subscript result used only by the following scalar copy.
     Element {
         call: Id,

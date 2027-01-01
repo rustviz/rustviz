@@ -71,7 +71,7 @@ pub(super) fn direct(file: &File, field: Site, constant: &Constant) -> Result<bo
             return Ok(false);
         }
         Literal::Unit => ensure!(immediate == Some(Atom::Unit), "no written unit"),
-        Literal::Scalar { .. } => ensure!(
+        Literal::Scalar { .. } | Literal::Text(_) => ensure!(
             matches!(immediate, Some(Atom::Scalar(_))),
             "no written scalar"
         ),

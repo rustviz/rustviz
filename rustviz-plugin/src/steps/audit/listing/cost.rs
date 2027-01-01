@@ -5,7 +5,7 @@ use super::*;
 use crate::steps::{
     history::BorrowKind,
     lowered::{self, Program},
-    written::{Action, Expr, Form, Scope},
+    written::{Action, Expr, Form, FormatInput, Scope},
 };
 use rustc_hir::{intravisit, intravisit::Visitor as HirVisitor};
 use rustc_middle::{
@@ -74,10 +74,6 @@ impl Rows {
             {
                 self.add(p.token.first, 1)
             }
-            Form::Lend { value, .. } => {
-                self.term(value, false);
-                self.add(value.site.last, 1);
-            }
             Form::FieldAddress { source: p, .. } | Form::Load(p) | Form::Share(p) => {
                 self.add(p.token.first, 1)
             }
@@ -99,6 +95,10 @@ impl Rows {
                     self.exposed.insert(source.slot);
                 }
             }
+            Form::Lend { value, .. } => {
+                self.term(value, false);
+                self.add(value.site.last, 1);
+            }
             Form::Read(_) | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
             Form::Assign { target, value } | Form::Update { target, value, .. } => {
@@ -114,14 +114,37 @@ impl Rows {
             }
             Form::Build { fields, .. } => {
                 for f in fields {
-                    self.add(f.field.expression.first, 1);
+                    // Every position needs room except an entire
+                    // written constant or a producer already counted.
+                    let literal = f.constant.as_ref().is_some_and(|(value, _)| {
+                        value.site == f.field.expression
+                            && !matches!(value.value, crate::steps::history::Literal::ImplicitUnit)
+                    });
+                    let charged = matches!(
+                        f.value.form,
+                        Form::Load(_)
+                            | Form::Share(_)
+                            | Form::Read(_)
+                            | Form::Borrow { .. }
+                            | Form::Build { .. }
+                            | Form::Call { .. }
+                            | Form::Format { .. }
+                    );
+                    if !literal && !charged {
+                        self.add(f.field.expression.first, 1);
+                    }
                     self.term(&f.value, false);
                 }
                 self.add(e.site.last, 1);
             }
             Form::Format { path, args, .. } => {
                 self.add(path.first, 1);
-                self.add(e.site.last, args.len());
+                for (arg, at) in format_sites(args, e.ungrouped) {
+                    if let FormatInput::Produced(x) = arg {
+                        self.term(x, false);
+                    }
+                    self.add(at.last, 1);
+                }
             }
             Form::Call { path, args, .. } => {
                 for arg in args {

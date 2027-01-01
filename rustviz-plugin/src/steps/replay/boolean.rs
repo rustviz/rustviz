@@ -85,18 +85,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                     block,
                     statement_index: i,
                 };
-                if self.program.temporaries.ends.contains_key(&loc) {
+                if self.temporary_end(loc).is_some() {
                     through = i + 1;
                 }
             }
             let loc = body.terminator_loc(block);
-            let drop = self
-                .program
-                .temporaries
-                .ends
-                .get(&loc)
-                .copied()
-                .filter(|_| private);
+            let drop = self.temporary_end(loc).filter(|_| private);
             if drop.is_some() {
                 through = bb.statements.len();
             }

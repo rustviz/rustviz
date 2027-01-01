@@ -314,3 +314,152 @@ fn the_name_beside_a_pointer_must_name_the_object_it_reaches() {
         "sentence contradicts the answer",
     );
 }
+
+#[test]
+fn equal_scalar_formats_cannot_exchange_their_producers() {
+    reject(
+        "everyday/printing_calls",
+        "label",
+        |h| {
+            // Both inputs are usize. Only the format tuple sees
+            // them directly, so the two histories can still draw
+            // all the same arrows after exchanging them.
+            let args = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    history::Action::Call {
+                        args,
+                        format: Some(_),
+                        ..
+                    } => Some(args),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(args.len(), 3);
+            args.swap(0, 1);
+        },
+        "wrong format argument",
+        Some("len borrows data immutably until it returns."),
+    );
+}
+
+#[test]
+fn a_format_address_before_a_block_cannot_wait_for_the_closing_row() {
+    reject(
+        "everyday/measure",
+        "waiting",
+        |h| {
+            assert_eq!(h.events[5].row, 20);
+            h.events[5].row = 25;
+        },
+        "wrong address or borrow dot",
+        None,
+    );
+}
+
+#[test]
+fn the_sum_and_the_difference_need_their_own_format_positions() {
+    reject(
+        "20/page_numbers",
+        "total",
+        |h| {
+            let history::Action::Call {
+                args,
+                format: Some(_),
+                ..
+            } = &mut h.events[9].action
+            else {
+                panic!()
+            };
+            assert_ne!(args[0], args[1]);
+            args.swap(0, 1);
+        },
+        "wrong format argument",
+        None,
+    );
+}
+
+#[test]
+fn a_borrowed_copy_cannot_acquire_a_destructor() {
+    reject(
+        "20/print_books",
+        "last_score",
+        |h| {
+            let history::Action::EndTemporary { dropped, .. } = &mut h.events[6].action else {
+                panic!()
+            };
+            assert!(!*dropped);
+            *dropped = true;
+        },
+        "wrong temporary end",
+        Some("The temporary Option&lt;i32&gt; goes out of scope."),
+    );
+}
+
+#[test]
+fn printing_closes_the_second_temporary_first() {
+    reject(
+        "20/print_books",
+        "message",
+        |h| {
+            h.events.swap(11, 12);
+        },
+        "wrong temporary end",
+        Some("The temporary String₂ goes out of scope."),
+    );
+}
+
+#[test]
+fn two_temporary_lists_keep_their_own_arguments() {
+    reject(
+        "20/display_lists",
+        "two_lists",
+        |h| {
+            let history::Action::Call { args, .. } = &mut h.events[11].action else {
+                panic!()
+            };
+            args.swap(0, 1);
+        },
+        "wrong format argument",
+        Some("println! borrows the temporary Vec&lt;&amp;String&gt;₂ immutably"),
+    );
+}
+
+#[test]
+fn a_temporary_list_cannot_lend_a_shared_address_to_pop() {
+    reject(
+        "20/receiving_books",
+        "later_use",
+        |h| {
+            let history::Action::Lend { access, .. } = &mut h.events[5].action else {
+                panic!()
+            };
+            *access = history::Access::SHARED;
+        },
+        "temporary loan",
+        Some("pop borrows the temporary Vec&lt;&amp;String&gt; immutably until it returns."),
+    );
+}
+
+#[test]
+fn the_discarded_option_drops_before_its_vector() {
+    reject(
+        "20/receiving_books",
+        "discarding",
+        |h| h.events.swap(6, 7),
+        "temporary ended before consumer",
+        None,
+    );
+}
+
+#[test]
+fn the_storage_of_a_borrowed_option_ends_after_its_vector() {
+    reject(
+        "20/receiving_books",
+        "last_name",
+        |h| h.events.swap(10, 11),
+        "wrong temporary end",
+        Some("The temporary Option&lt;&amp;String&gt;₂ goes out of scope."),
+    );
+}

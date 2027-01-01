@@ -36,6 +36,8 @@ impl Scan<'_> {
         let Form::Call {
             path,
             definition,
+            parameters,
+            views,
             args,
             slice_of,
             range,
@@ -54,6 +56,10 @@ impl Scan<'_> {
             site.path == *path && site.name == *definition,
             "call with another definition"
         );
+        ensure!(
+            views.keys().all(|&n| n < args.len()) && (text.is_none() || views.is_empty()),
+            "conversion without an operand"
+        );
         let mut inputs = Vec::new();
         if let Some(literal) = text {
             ensure!(
@@ -65,12 +71,29 @@ impl Scan<'_> {
             inputs.push(Input::Constant);
         } else {
             ensure!(
-                args.iter()
-                    .map(|e| e.site)
-                    .eq(site.operands.iter().copied()),
-                "wrong actual operands"
+                args.len() == site.operands.len()
+                    && args.iter().enumerate().all(|(n, a)| {
+                        let x = if let Form::Slice(v) = &a.form {
+                            v.as_ref()
+                        } else {
+                            a
+                        };
+                        if let Form::Lend { value, .. } = &x.form {
+                            value.site == site.owners[n]
+                                && (a.site == value.site
+                                    || a.site == site.operands[n]
+                                    || a.site == site.addresses[n])
+                        } else if matches!(views.get(&n), Some(history::View::SavedPointer)) {
+                            a.site == site.addresses[n]
+                        } else {
+                            a.site == site.operands[n]
+                        }
+                    }),
+                "wrong actual operands of {} at {}",
+                site.name,
+                path.first
             );
-            for a in args {
+            for (n, a) in args.iter().enumerate() {
                 let k = self.operand(a)?;
                 inputs.push(match k {
                     Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
@@ -79,6 +102,7 @@ impl Scan<'_> {
                     Some(i) => Input::From(i),
                     None => Input::Constant,
                 });
+                self.view(a, views.get(&n), &inputs[n])?;
             }
         }
         let mut source = None;
@@ -140,10 +164,11 @@ impl Scan<'_> {
                 site: site.operands[position],
             });
         }
-        if args.iter().any(|a| reference(&a.ty)) {
+        let borrowed = args.iter().any(|a| a.ty.has_lifetimes());
+        if borrowed {
             self.need(At::Complete)?;
         }
-        let k = self.need(At::Call(*path))?;
+        let k = self.checked_call(e, *path, definition, borrowed)?;
         for input in &inputs {
             if let Input::From(i) = *input {
                 self.recipient(Some(i), Some(k))?;
@@ -151,6 +176,8 @@ impl Scan<'_> {
         }
         let Action::Call {
             definition: callee,
+            views: claimed,
+            parameters: groups,
             args: actual,
             result,
             requires,
@@ -163,7 +190,7 @@ impl Scan<'_> {
             bail!("wrong call kind")
         };
         ensure!(
-            callee == definition && *actual == inputs,
+            callee == definition && *actual == inputs && views == claimed && parameters == groups,
             "wrong call or operand producer"
         );
         ensure!(*actual_range == key, "wrong range operand");

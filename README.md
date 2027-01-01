@@ -296,7 +296,9 @@ execution. [Nested blocks and shadowing](rustviz-plugin/steps/8-scopes.md)
 give each declaration its own column. A direct final `return e;` is
 treated like the function's last expression. [Arithmetic and comparisons](rustviz-plugin/steps/9-operators.md)
 show where the result goes. A read used only in a calculation or
-comparison has no arrow of its own. A compile error gives rustc's diagnostic.
+comparison has no copy arrow. [Comparing two Strings](rustviz-plugin/steps/20-comparisons.md)
+borrows both. You can still move them into a vector afterwards.
+A compile error gives rustc's diagnostic.
 
 [Shared references](rustviz-plugin/steps/10-shared.md) can be copied
 and [passed to a function](rustviz-plugin/steps/11-calls.md).
@@ -342,9 +344,13 @@ Compare a named index with [a choice inside brackets](rustviz-plugin/steps/65-br
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
-a literal template and whole variables. For example, `println!("{x}")`
-borrows x until the call returns. A calculation such as
-`println!("{}", x + 1)` is outside this lesson.
+a literal template. In `println!("{x}")` the print call borrows x.
+In [`println!("{}", v.len())`](rustviz-plugin/steps/printing-calls.md)
+only `len` borrows v. The print call borrows the number it returns.
+The same rule applies to a [calculation](rustviz-plugin/steps/20-printed-values.md)
+such as `println!("{}", x + 1)`. In `println!("{:?}", v.pop())`,
+follow the temporary Option from the return of pop to the end of
+printing. Only a type with drop glue gets a drop triangle.
 
 [Whole values](rustviz-plugin/steps/13-wholes.md) include tuples, the
 program's own structs and enums, `Option`, `Box` and `Vec`. You can move
@@ -359,8 +365,13 @@ A numbered diamond keeps the inputs and result together when another
 action comes between them or the result has no new binding. Hover over
 the [examples](rustviz-plugin/steps/14/fields.rs) to follow each input.
 An [empty vector](rustviz-plugin/steps/15-vectors.md) written as
-`vec![]` needs no inputs. Lists with elements and repeat counts are
-outside the lesson.
+`vec![]` needs no inputs. For [a list](rustviz-plugin/steps/20-lists.md)
+such as `vec![a, b]`, follow each input at its own height.
+In [the examples](rustviz-plugin/steps/20/lists.rs), `vec![word; 3]`
+takes one String and makes two clones. Even `vec![word; 0]` takes word.
+A [list of references](rustviz-plugin/steps/20-borrowed-lists.md)
+can keep several owners borrowed. In `add_a_book` follow a and b
+through the call to `v.len()`. Both can move before v is dropped.
 
 A thick dashed arrow starts a mutable borrow or
 [reserves one for a call](rustviz-plugin/steps/16-exclusive.md).
@@ -375,6 +386,15 @@ place r points to. What if you pass r itself? Compare
 [passing r and passing {r}](rustviz-plugin/steps/19-pointers.md).
 Or try `let r = &v; v.push(r.len());` and hover over the
 [reservation](rustviz-plugin/steps/19/activation.rs).
+
+[Methods that borrow their receiver](rustviz-plugin/steps/methods.md)
+include `s.clear()`, `s.insert(0, 'x')` and `s.is_empty()`. Follow the
+[two borrows at `clear`](rustviz-plugin/steps/methods/clear.rs).
+When `v` holds strings, [`v.pop()`](rustviz-plugin/steps/methods/pop.rs)
+gives back a whole `Option<String>`. A [method taking the value
+itself](rustviz-plugin/steps/everyday.md) can copy it or move it.
+Compare [`unwrap_or` on numbers](rustviz-plugin/tests/book/c6_09_option_unwrap_or.rs)
+with [`expect` on a String](rustviz-plugin/tests/book/c9_03_expect_string.rs).
 
 In [`s.push_str(&s.clone());`](rustviz-plugin/steps/42-temporary.md)
 the clone has its own column. Follow it to the triangle at the

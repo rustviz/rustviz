@@ -26,7 +26,16 @@ This lesson shows calls, moves, copies, reassignments and drops for
 and `()`. It tracks [whole values](steps/13-wholes.md) including tuples,
 local structs and enums, `Option`, `Box` and `Vec`. Follow the inputs of
 [a constructor](steps/14-construction.md) or start with an
-[empty vector](steps/15-vectors.md).
+[empty vector](steps/15-vectors.md). In [a list](steps/20-lists.md)
+such as `vec![a, b]` each name supplies a separate position.
+[References in a list](steps/20-borrowed-lists.md) can keep several
+owners borrowed. Compare the lines of a and b in
+[add_a_book](steps/20/lists.rs) before and after `v.len()`.
+In [a repetition](steps/20-repetition.md), compare `vec![word; 3]`
+with `vec![word; 0]`. Both take word, even though the second
+list is empty. In [first_number and show_list](steps/20/lists.rs)
+follow the loan through [the brackets or the choice](steps/20-joined.md).
+See also [the 19 Book examples with lists](steps/20-book.md).
 
 The lesson also covers [immutable references and their copies](steps/10-shared.md),
 [borrowed arguments](steps/11-calls.md), [formatting](steps/12-formatting.md),
@@ -57,6 +66,26 @@ The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
 `r.len()` and `println!("{r}")`. Compare [passing r and passing {r}](steps/19/braces.rs)
 in a call that takes a mutable reference. In `let r = &v; v.push(r.len());`,
 hover over the reservation to see [why r can still be used](steps/19/activation.rs).
+
+A [method](steps/methods.md) can borrow the receiver, as in `s.clear()`,
+or [take it by value](steps/everyday.md), as in `item.unwrap_or(0)`.
+In [`println!("{}", v.len())`](steps/printing-calls.md) the borrow
+of v ends when `len` returns. Try changing v in the next argument,
+as in [`again`](steps/everyday/measure.rs).
+For [a calculation or a temporary](steps/20-printed-values.md),
+compare `println!("{}", book.len() + 1)`, `println!("{}", book.clone())`
+and [printing a list directly](steps/20/display_lists.rs).
+A [comparison](steps/20-comparisons.md) such as `first == second`
+borrows two Strings. Try moving both of them into a list afterwards.
+When [the variables are references](steps/20-comparing-references.md),
+the comparison can borrow each variable and keep the original
+borrows alive too. In [earlier_title](steps/20/lists.rs), why does
+the borrow of b end before the borrow of a?
+With [a borrow of the contents](steps/20-call-conversions.md),
+compare `first + &last` with `first.push_str(&last)`.
+Both borrow last. Only the first takes ownership of first.
+In [sort_titles](steps/20/borrowing_contents.rs), sorting the list of
+references needs both books until the call returns.
 
 [Compare two functions named `drop`](steps/19/which_calls.rs).
 The standard `drop` gets an explanation. A call to the lesson's own

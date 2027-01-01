@@ -63,6 +63,17 @@ pub(super) struct Coverage {
 }
 
 impl Basis<'_> {
+    // Every intervening end has a separate obligation at the
+    // format expression. No other event can separate the two.
+    pub(super) fn completion(&self, id: Id) -> Option<Id> {
+        let at = self
+            .events
+            .get(..id)?
+            .iter()
+            .rposition(|e| !matches!(e.action, EndTemporary { .. }))?;
+        matches!(self.events[at].action,Complete{call} if call==id).then_some(at)
+    }
+
     pub(super) fn sources(&self) -> Result<Sources> {
         let f = self.f;
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];
@@ -122,7 +133,7 @@ impl Basis<'_> {
                         _ => (None, None),
                     };
                     ensure!((receipt, former) == actual, "wrong mentioned receipt");
-                    if reference(ty) {
+                    if ty.has_lifetimes() {
                         let k = receipt.or(former).unwrap_or(changes[slot][0].0);
                         last.insert(k, id);
                     }
@@ -241,8 +252,8 @@ impl Basis<'_> {
                 }
                 Inspect { slot, receipt } => {
                     ensure!(
-                        references.contains_key(&receipt),
-                        "inspection of non-reference"
+                        f.bindings[slot].ty.has_lifetimes(),
+                        "inspection without lifetimes"
                     );
                     require(slot, receipt)?;
                     continue;
@@ -264,7 +275,7 @@ impl Basis<'_> {
                 }
                 Complete { call } => {
                     ensure!(
-                        id + 1 == call
+                        self.completion(call) == Some(id)
                             && matches!(
                                 self.events.get(call).map(|e| &e.action),
                                 Some(Call { .. })
@@ -343,13 +354,13 @@ impl Basis<'_> {
                     fields: _,
                     result: _,
                 }
+                | Lend { .. }
+                | EndTemporary { .. }
                 | Save {
                     choice: _,
                     input: _,
                     result: _,
                 }
-                | Lend { .. }
-                | EndTemporary { .. }
                 | Unused { value: _ }
                 | Return { input: _ }
                 | Drop {
@@ -488,7 +499,7 @@ impl Basis<'_> {
                         let Input::From(k) = *a else { continue };
                         let Some(w) = arguments.get(&k) else { continue };
                         ensure!(w.call == i, "operand owed to another call");
-                        let mut end = operation(i - 1);
+                        let mut end = operation(self.completion(i).context("undated operand")?);
                         if requires.iter().any(|r| r.position == position) {
                             if let Some(use_at) = date {
                                 end = end.max(use_at);

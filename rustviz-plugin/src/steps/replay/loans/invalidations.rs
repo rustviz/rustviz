@@ -31,6 +31,17 @@ impl<'tcx> Walk<'_, 'tcx> {
                 watched.entry(index).or_default();
             }
         }
+        // A whole can retain a requirement even after the original
+        // reference operand went out of scope.
+        for (&l, indices) in &self.interior {
+            if self.outline.named(l).is_some() {
+                for &index in indices {
+                    if self.issued.contains_key(&index) {
+                        watched.entry(index).or_default();
+                    }
+                }
+            }
+        }
         let mut first = BTreeMap::new();
         if watched.is_empty() {
             return Ok(first);

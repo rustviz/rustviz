@@ -3,6 +3,7 @@
 //! releases and the intervals between them as separate obligations.
 mod conflicts;
 pub(in crate::steps::audit) use conflicts::extension;
+mod lifetime;
 mod order;
 use super::*;
 use crate::steps::words::{Alternative, BorrowedPlace, Line, NextValue, Readers, Remaining};
@@ -71,15 +72,11 @@ impl Loans<'_> {
                 "different prefix at a last use"
             );
             for s in slots.clone() {
-                let found = peer
-                    .shared
-                    .references
-                    .range(cut..)
-                    .find(|(_, r)| r.slot == s);
-                if let Some((&k, _)) = found {
-                    let Action::Write { target, .. } = peer.events[k].action else {
-                        bail!("not an assignment after the last use")
-                    };
+                let found = peer.events[cut..].iter().find_map(|e| match e.action {
+                    Action::Write { target, .. } if target.slot == s => Some(target),
+                    _ => None,
+                });
+                if let Some(target) = found {
                     possible.insert(Some((s, target.token.start, target.token.end)));
                     site = Some(target.token);
                 } else {
@@ -212,7 +209,15 @@ impl Loans<'_> {
             {
                 continue;
             }
+            if h.shared
+                .enclosed
+                .values()
+                .any(|held| held.by == d.by && held.issues.contains(&d.issue))
+            {
+                continue;
+            }
             let id = match d.by {
+                Holder::Contribution { .. } => bail!("missing saved input"),
                 Holder::Element { .. } => bail!("gap at an element copy"),
                 Holder::Lifetime { .. } | Holder::Parameter { .. } => continue,
                 Holder::Storage { .. } | Holder::Replaced { .. } => {
@@ -290,6 +295,7 @@ impl Loans<'_> {
             let mut demands = vec![];
             let mut seen = BTreeSet::new();
             let mut lifetime = false;
+            let mut carried = false;
             for &d in receipts {
                 let issue = d.issue;
                 let receipt = match d.by {
@@ -308,10 +314,21 @@ impl Loans<'_> {
                     }
                     _ => bail!("wrong reader"),
                 };
-                let r = &h.shared.references[&receipt];
+                let caller = match d.by {
+                    Holder::Named { slot, .. } | Holder::Lifetime { slot, .. } => slot,
+                    _ => bail!("missing reader"),
+                };
+                if h.shared
+                    .enclosed
+                    .get(&receipt)
+                    .is_some_and(|p| p.issues.contains(&issue))
+                {
+                    carried = true;
+                    links.push(f.bindings[caller].token);
+                }
                 issues.insert(issue);
-                if seen.insert(r.slot) {
-                    holders.push(f.bindings[r.slot].label.clone());
+                if seen.insert(caller) {
+                    holders.push(f.bindings[caller].label.clone());
                 }
                 let call = h.shared.arguments[&id].call;
                 if let Some(source) =
@@ -331,7 +348,7 @@ impl Loans<'_> {
                             _ => None,
                         })
                 {
-                    ensure!(source.slot == r.slot, "wrong reader");
+                    ensure!(source.slot == caller, "wrong reader");
                     links.push(source.token);
                 }
                 let end = h
@@ -357,6 +374,7 @@ impl Loans<'_> {
                 holders,
                 lifetime,
                 loans: issues.len(),
+                carried,
             };
             self.suppliers(&demands, &mut links)?;
             let tr = c.transfers.get_mut(&id).context("missing reservation")?;
@@ -411,6 +429,13 @@ impl Loans<'_> {
             let mut names = BTreeSet::new();
             let mut calls = BTreeSet::new();
             let mut lifetime = false;
+            // A lifetime can outlast every value access, including
+            // at an ignored match subject.
+            let only_mentioned = |receipt: Id| {
+                !h.value_last.get(&receipt).is_some_and(|&k| {
+                    k > at && !matches!(h.events[k].action, Action::Inspect { .. })
+                })
+            };
             for (offset, &id) in ids.iter().enumerate() {
                 let end = &h.shared.ends[id];
                 ensure!(
@@ -426,18 +451,27 @@ impl Loans<'_> {
                         calls.insert(call);
                     }
                 }
+                for (&source, held) in h.shared.enclosed.range(..at) {
+                    if held.last <= at || !held.issues.contains(&end.issue) {
+                        continue;
+                    }
+                    match held.by {
+                        Holder::Contribution { build, .. } => {
+                            calls.insert(build);
+                        }
+                        Holder::Named { slot, .. } if h.named_after(source, at) => {
+                            lifetime |= only_mentioned(source);
+                            names.insert(slot);
+                        }
+                        _ => {}
+                    }
+                }
                 let root = h.paths[&end.issue][0];
                 roots.insert(h.shared.loans[&root].owner);
                 for (&receipt, r) in h.shared.references.range(..at) {
-                    if let Origin::Issue(head) = r.origin {
-                        if h.named_after(receipt, at) && self.keeps(head, end.issue) {
-                            // A lifetime can outlast every value access,
-                            // including at an ignored match subject.
-                            lifetime |= !h.value_last.get(&receipt).is_some_and(|&k| {
-                                k > at && !matches!(h.events[k].action, Action::Inspect { .. })
-                            });
-                            names.insert(r.slot);
-                        }
+                    if h.named_after(receipt, at) && h.carries(receipt, end.issue)? {
+                        lifetime |= only_mentioned(receipt);
+                        names.insert(r.slot);
                     }
                 }
             }
@@ -455,12 +489,22 @@ impl Loans<'_> {
                     owners: vec![owner],
                     lifetime,
                     held,
-                    waiting: calls.iter().map(|i| c.calls[i].0.clone()).collect(),
+                    waiting: calls
+                        .iter()
+                        .map(|i| {
+                            c.builds
+                                .get(i)
+                                .map(|s| s.label.clone())
+                                .unwrap_or_else(|| c.calls[i].0.clone())
+                        })
+                        .collect(),
                 },
                 base.token,
             );
             links.extend(names.iter().map(|&s| f.bindings[s].token));
-            links.extend(calls.iter().map(|i| c.calls[i].1));
+            for id in calls {
+                links.push(self.last_token(id)?);
+            }
             for link in links {
                 word = word.to(Some(link))
             }
@@ -528,7 +572,12 @@ impl Loans<'_> {
                     };
                     // An obstacle to a reborrow can be on the
                     // pointer itself, below the original call.
-                    let origin = self.supplier(h.shared.references[&receipt].origin);
+                    let barrier = h.shared.blocked.get(&receipt);
+                    let origin = if barrier.is_some() {
+                        Origin::Literal
+                    } else {
+                        self.supplier(h.shared.references[&receipt].origin)
+                    };
                     let via = match origin {
                         Origin::Result(id) if h.issues(&origin)?.contains(&o.issue) => {
                             let call = c
@@ -565,6 +614,7 @@ impl Loans<'_> {
                     };
                     links.extend(o.links);
                     Line::Invalid {
+                        carried: barrier.is_some(),
                         via,
                         through: o.through,
                         name,
@@ -582,10 +632,7 @@ impl Loans<'_> {
                     let mut exclusive = None;
                     for d in &answer.demands {
                         let l = &h.shared.loans[&d.issue];
-                        let date = *h
-                            .through_use
-                            .get(&(d.issue, d.by))
-                            .context("undated keeper")?;
+                        let date = h.keeper_date(d).context("undated keeper")?;
                         let end = dates.entry(d.issue).or_insert(date);
                         *end = (*end).max(date);
                         ensure!(
@@ -606,6 +653,11 @@ impl Loans<'_> {
                             );
                             blocked = access.kind == BorrowKind::Mutable;
                         }
+                        restriction.carried |= h
+                            .shared
+                            .enclosed
+                            .values()
+                            .any(|p| p.by == d.by && p.issues.contains(&d.issue));
                         let mut label = match d.by {
                             Holder::Storage { .. } | Holder::Replaced { .. } => {
                                 bail!("end cannot keep a loan alive")
@@ -686,12 +738,38 @@ impl Loans<'_> {
                                     f.bindings[s].label.clone()
                                 }
                             }
+                            Holder::Contribution { operand, build } => {
+                                let saved = h
+                                    .shared
+                                    .enclosed
+                                    .get(&operand)
+                                    .context("unsaved position")?;
+                                ensure!(
+                                    saved.by == d.by
+                                        && operand < gap.cut
+                                        && gap.cut <= build
+                                        && saved.issues.contains(&d.issue),
+                                    "wrong position at gap"
+                                );
+                                if access.kind == BorrowKind::Mutable {
+                                    restriction.indirect = true;
+                                }
+                                links.extend([self.last_token(operand)?, self.last_token(build)?]);
+                                if !waiting.insert(build) {
+                                    continue;
+                                }
+                                c.builds
+                                    .get(&build)
+                                    .context("no waiting assembly")?
+                                    .label
+                                    .clone()
+                            }
                             Holder::Named { slot: s, receipt } => {
                                 let index = gap
                                     .active
                                     .binary_search(&s)
                                     .map_err(|_| anyhow::anyhow!("missing holder"))?;
-                                let r = &h.shared.references[&receipt];
+                                let r = h.shared.references.get(&receipt);
                                 restriction.lifetime |=
                                     matches!(gap.slots[index].state, State::Moved(_));
                                 let supplied = match gap.slots[index].state {
@@ -703,15 +781,23 @@ impl Loans<'_> {
                                 };
                                 ensure!(
                                     supplied
-                                        && r.slot == s
-                                        && h.issues(&r.origin)?
-                                            .iter()
-                                            .any(|&head| self.keeps(head, d.issue)),
+                                        && (match r {
+                                            Some(r) if r.slot == s => h
+                                                .issues(&r.origin)?
+                                                .iter()
+                                                .any(|&head| self.keeps(head, d.issue)),
+                                            _ => false,
+                                        } || h.shared.enclosed.get(&receipt).is_some_and(
+                                            |p| p.by == d.by && p.issues.contains(&d.issue)
+                                        )),
                                     "wrong holder at gap"
                                 );
+                                if !waiting.insert(receipt) {
+                                    continue;
+                                }
                                 let v = &f.bindings[s];
                                 if access.kind == BorrowKind::Mutable
-                                    && (r.origin != Origin::Issue(d.issue)
+                                    && (r.is_none_or(|r| r.origin != Origin::Issue(d.issue))
                                         || !matches!(v.ty, Kind::Mutable(_)))
                                 {
                                     restriction.indirect = true;
@@ -720,10 +806,12 @@ impl Loans<'_> {
                                     continue;
                                 }
                                 links.push(v.token);
-                                let supplier = if access.through {
-                                    r.origin
+                                let supplier = if r.is_none() {
+                                    Origin::Literal
+                                } else if access.through {
+                                    r.unwrap().origin
                                 } else {
-                                    self.supplier(r.origin)
+                                    self.supplier(r.unwrap().origin)
                                 };
                                 match c.via(supplier, &mut links)? {
                                     Some(call) if blocked && answer.demands.len() == 1 => {
@@ -749,10 +837,7 @@ impl Loans<'_> {
                                         .context("unrelated argument")?,
                                 );
                                 if access.kind == BorrowKind::Mutable
-                                    && (operand != d.issue
-                                        || h.shared.forwarded.get(&operand).is_some_and(|steps| {
-                                            steps.iter().any(|t| t.kind == BorrowKind::Shared)
-                                        }))
+                                    && (operand != d.issue || h.weakened.contains(&operand))
                                 {
                                     restriction.indirect = true;
                                 }
@@ -810,6 +895,10 @@ impl Loans<'_> {
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
                     }
                     let last = *dates.values().max().context("missing last demand")?;
+                    if let Some(slot) = lifetime::via(h, &answer.demands) {
+                        links.push(f.bindings[slot].token);
+                        restriction.element_lifetime = Some(f.bindings[slot].label.clone());
+                    }
                     let (date, turn) = h.date(last)?;
                     links.push(match turn {
                         Some(t) => arm_label(file, self.grid, &t.fork, t.arm)?.1,
@@ -976,23 +1065,15 @@ impl Loans<'_> {
                     let mut detached = false;
                     for r in departed {
                         if let Some(receipt) = r.receipt {
-                            let reference = h
-                                .shared
-                                .references
-                                .get(&receipt)
-                                .context("no departing reference")?;
-                            ensure!(
-                                reference.slot == r.slot && receipt < t.start,
-                                "wrong departing reference"
-                            );
+                            let direct = h.shared.references.get(&receipt);
+                            let inside = h.shared.enclosed.get(&receipt);
+                            ensure!(receipt<t.start && (direct.is_some_and(|v| v.slot==r.slot) ||
+                                inside.is_some_and(|p|matches!(p.by,Holder::Named{slot,..} if slot==r.slot))),"wrong departing receipt");
                             ensure!(
                                 h.last.get(&receipt).is_none_or(|&op| op < t.start),
                                 "use after departing at this entrance"
                             );
-                            detached |= !h
-                                .issues(&reference.origin)?
-                                .iter()
-                                .any(|&head| self.keeps(head, k));
+                            detached |= !h.carries(receipt, k)?;
                         } else {
                             ensure!(
                                 h.events[..t.start].iter().any(
@@ -1160,13 +1241,44 @@ impl Loans<'_> {
                             );
                             continue;
                         }
-                        Holder::Named { slot: s, receipt } => {
-                            let r = &h.shared.references[&receipt];
+                        Holder::Contribution { operand, build } => {
+                            let record = h
+                                .shared
+                                .enclosed
+                                .get(&operand)
+                                .context("missing saved input")?;
                             ensure!(
-                                r.slot == s
-                                    && h.issues(&r.origin)?.iter().any(|&head| self.keeps(head, k)),
-                                "bad release endpoints"
+                                record.by == l.by && record.issues.contains(&k) && build == l.after,
+                                "wrong assembly end"
                             );
+                            let number = c
+                                .builds
+                                .get(&build)
+                                .context("unnumbered assembly end")?
+                                .number;
+                            let claim = Claim::AssemblyEnd {
+                                number,
+                                owner: label,
+                                access,
+                                still,
+                            };
+                            let word =
+                                Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));
+                            (word, Some(Subject::Build(build, number)))
+                        }
+                        Holder::Named { slot: s, receipt } => {
+                            let direct = if let Some(r) = h.shared.references.get(&receipt) {
+                                r.slot == s
+                                    && h.issues(&r.origin)?.iter().any(|&head| self.keeps(head, k))
+                            } else {
+                                false
+                            };
+                            let whole = h
+                                .shared
+                                .enclosed
+                                .get(&receipt)
+                                .is_some_and(|v| v.by == l.by && v.issues.contains(&k));
+                            ensure!(direct || whole, "bad release endpoints");
                             ensure!(
                                 !h.named_after(receipt, l.after),
                                 "holder used again after release"

@@ -179,10 +179,16 @@ impl Reasons {
                     }
                 }
             }
-            let Call { args, format, .. } = &e.action else {
+            let Call {
+                args,
+                format,
+                views,
+                ..
+            } = &e.action
+            else {
                 continue;
             };
-            for arg in args {
+            for (position, arg) in args.iter().enumerate() {
                 let Input::From(operand) = *arg else { continue };
                 ensure!(operand < call, "argument position");
                 let (token, issues) = match b.events[operand].action {
@@ -190,7 +196,9 @@ impl Reasons {
                         source, receipt, ..
                     } => {
                         let mut issues = vec![operand];
-                        if format.is_some() {
+                        if format.is_some()
+                            || matches!(views.get(&position), Some(history::View::Pointer))
+                        {
                             if let Some(r) = s.references.get(&receipt) {
                                 issues.extend_from_slice(chains::heads(&s.results, &r.origin)?);
                             }
@@ -217,7 +225,7 @@ impl Reasons {
                     ensure!(issues.is_empty(), "untracked reference argument");
                     continue;
                 }
-                let after = call - 1;
+                let after = b.completion(call).context("missing call completion")?;
                 ensure!(
                     operand < after && matches!(b.events[after].action,Complete{call:k} if k==call),
                     "missing call completion"
@@ -326,14 +334,37 @@ impl Basis<'_> {
         turns: &[history::Turn],
         later: &family::Later,
         all: &family::Ancestors,
+        positions: &BTreeMap<Id, history::Held>,
     ) -> Result<Coverage> {
         let mut reasons = Reasons::default();
         reasons.names(self, s, later, all)?;
         reasons.inputs(self, s, turns, all)?;
+        // Outer addresses and interior references can pass a
+        // requirement to one another. Put the corresponding uses
+        // into the same inventory before asking about connectivity.
+        let mut product_holders = BTreeSet::new();
+        for (&id, held) in positions {
+            let first = match self.events[id].action {
+                Lend { value, .. } => value,
+                _ => id,
+            };
+            let from = self.completion(first).unwrap_or(first);
+            let until = later.get(&id).map_or(operation(held.last), |edge| {
+                edge.at.max(operation(held.last))
+            });
+            for &issue in &held.issues {
+                ensure!(s.loans.contains_key(&issue), "foreign lifetime source");
+                if until <= operation(issue) || until <= operation(from) {
+                    continue;
+                }
+                product_holders.insert((issue, held.by));
+                reasons.charge(issue, held.by, from, until);
+            }
+        }
         let Reasons {
             per_issue,
             arguments,
-            held,
+            mut held,
         } = reasons;
         ensure!(
             per_issue
@@ -405,6 +436,7 @@ impl Basis<'_> {
                     departed.push(edge.departure(slot, receipt));
                 }
                 departed.sort_by_key(|d| d.slot);
+                departed.dedup();
                 ensure!(!departed.is_empty(), "entry without readers");
                 LoanEnd {
                     issue,
@@ -424,7 +456,22 @@ impl Basis<'_> {
         // outrun this date. Additional obligations can extend it.
         for n in &keepers {
             let d = n.demand;
-            if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
+            if product_holders.contains(&(d.issue, d.by)) {
+                if let Holder::Argument { operand, call } = d.by {
+                    let token = match self.events[operand].action {
+                        Borrow { source, .. } | Read { source, .. } | Load { source, .. } => {
+                            source.token
+                        }
+                        Lend { site, .. } => site,
+                        Call { path, .. } => path,
+                        Build { ref shape, .. } => shape.head,
+                        _ => bail!("argument without a source"),
+                    };
+                    held.entry((call, d.issue))
+                        .or_default()
+                        .push((operand, token));
+                }
+            } else if !matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) {
                 let last = actual.get(&d.by).context("unknown actual keeper")?;
                 ensure!(
                     *last <= through[&(d.issue, d.by)],
@@ -445,6 +492,10 @@ impl Basis<'_> {
         });
         ends.sort_by_key(|e| (e.at(turns), e.issue));
         keepers.sort_by_key(|n| (n.demand.by, std::cmp::Reverse(n.demand.issue)));
+        for operands in held.values_mut() {
+            operands.sort_by_key(|&(id, _)| id);
+            operands.dedup();
+        }
         Ok(Coverage {
             spans,
             arguments,

@@ -5700,18 +5700,16 @@ fn standard_names_have_to_mean_the_standard_call() {
     let page = draw("19/which_calls");
     assert_eq!(
         page["notes"],
-        json!([
-            "Not drawn, because it calls `drop`: `finish`.",
-            "Not drawn, because it uses `vec!` with elements: `pair`."
-        ])
+        json!(["Not drawn, because it calls `drop`: `finish`."])
     );
     let timeline = page["timeline_panel"].as_str().unwrap();
+    assert!(timeline.contains("counts now owns a Vec&lt;i32&gt; with 2 elements."));
     assert!(timeline.contains("counts moves into other."));
     assert!(timeline.contains("ticket moves into library::drop."));
 }
 
 #[test]
-fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
+fn every_standard_arm_is_drawn_and_a_namesake_still_has_a_notice() {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let path = dir.path().join("standard_names.rs");
     std::fs::write(
@@ -5736,33 +5734,26 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
     )
     .unwrap();
     let p = output("page", "standard_names", &path);
-    let reasons: Vec<_> = p["inventory"]
-        .as_array()
-        .unwrap()
+    let rows = p["inventory"].as_array().unwrap();
+    assert_eq!(rows.len(), 11);
+    assert!(rows[4..9]
         .iter()
-        .map(|row| row["notice"].as_str().unwrap())
+        .all(|row| row["decision"] == "Inside" && row["drawn"] == true));
+    let reasons: Vec<_> = rows
+        .iter()
+        .filter_map(|row| row["notice"].as_str())
         .collect();
     assert_eq!(
         reasons,
-        [
-            "DropCall",
-            "DropCall",
-            "DropCall",
-            "Outside",
-            "VectorElements",
-            "VectorElements",
-            "VectorElements",
-            "Outside",
-            "Outside",
-            "DropCall",
-            "Outside"
-        ]
+        ["DropCall", "DropCall", "DropCall", "Outside", "DropCall", "Outside"]
     );
-    assert_eq!(p["notes"],json!([
-        "Not drawn, because RustViz doesn't cover everything used here yet: `renamed`, `renamed_list`, `repeat`, `namesake`.",
+    assert_eq!(
+        p["notes"],
+        json!([
+        "Not drawn, because RustViz doesn't cover everything used here yet: `renamed`, `namesake`.",
         "Not drawn, because each calls `drop`: `qualified`, `raw`, `grouped`, `guarded`.",
-        "Not drawn, because each uses `vec!` with elements: `filled`, `also_filled`, `with_inner_list`."
-    ]));
+    ])
+    );
 }
 
 #[test]
@@ -5924,4 +5915,74 @@ fn every_column_links_the_last_use_of_its_keepers() {
             );
         }
     }
+}
+
+#[test]
+fn a_discarded_option_gets_a_drop_exactly_when_its_type_needs_one() {
+    let page = draw("methods/pop");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    assert_eq!(marks(&doc, "temporary").count(), 1);
+    assert!(marks(&doc, "dot")
+        .any(|n| at(n, "14", "the temporary Option<String>") && n.has_attribute("data-rv-drop")));
+    for (line, ty) in [("15", "i32"), ("30", "Ticket")] {
+        let text = format!("The Option<{ty}> from pop isn’t kept.");
+        assert!(
+            marks(&doc, "fn")
+                .any(|n| at(n, line, "pop")
+                    && n.attribute("data-tooltip-text") == Some(text.as_str()))
+        );
+        assert!(!marks(&doc, "dot")
+            .any(|n| n.attribute("data-rv-line") == Some(line) && n.has_attribute("data-rv-drop")));
+    }
+    assert!(marks(&doc, "dot").any(|n| at(n, "19", "last")
+        && n.has_attribute("data-rv-drop")
+        && n.attribute("data-tooltip-text")
+            == Some(
+                "The old value of last is dropped here. pop moves an Option<String> into last."
+            )));
+}
+
+#[test]
+fn a_formatted_call_lends_its_inputs_only_until_its_own_return() {
+    let p = draw("everyday/measure");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for kind in ["dot", "arrow"] {
+        let mut length = marks(&doc, kind).filter(|x| x.attribute("data-rv-line") == Some("3"));
+        let only = length.next().unwrap();
+        assert!(length.next().is_none());
+        assert!(at(only, "3", "v"));
+        assert_eq!(
+            only.attribute("data-tooltip-text"),
+            Some("len borrows v immutably until it returns.")
+        );
+        assert_eq!(
+            details(only)["pieces"],
+            json!([[[3, 19, 20]], [[3, 21, 24]]])
+        );
+        let view = marks(&doc, kind).find(|&n| at(n, "20", "view")).unwrap();
+        assert_eq!(
+            details(view)["pieces"],
+            json!([[[20, 8, 12]], [[18, 4, 12]]])
+        );
+    }
+    let end = marks(&doc, "arrow").find(|&n| at(n, "11", "len")).unwrap();
+    assert_eq!(
+        end.attribute("data-tooltip-text"),
+        Some("len has returned, so this immutable borrow of v ends here.")
+    );
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[11, 12, 15]], [[8, 15, 16]], [[11, 8, 11]]])
+    );
+    assert!(marks(&doc, "arrow").any(|n| at(n, "12", "v")
+        && n.attribute("data-tooltip-text") == Some("push borrows v mutably until it returns.")));
+    // The loan on label survives the inner block because the
+    // formatter needs view. Link the name, lender and earlier use.
+    let end = marks(&doc, "arrow")
+        .find(|&n| at(n, "25", "println!"))
+        .unwrap();
+    assert_eq!(
+        details(end)["pieces"],
+        json!([[[18, 4, 12]], [[17, 16, 21]], [[20, 8, 12]]])
+    );
 }

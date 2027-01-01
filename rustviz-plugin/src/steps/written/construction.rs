@@ -40,6 +40,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 _ => return Ok(None),
             };
             let ty = self.types.expr_ty(e);
+            if let rustc_ast::LitKind::Str(text, _) = lit {
+                if neg || !matches!(ty.kind(), ty::Ref(_, text, m) if text.is_str() && !m.is_mut())
+                {
+                    return Err((Type, e.span));
+                }
+                break (site, Literal::Text(text.as_str().to_owned()));
+            }
             let owner = self.types.hir_owner.def_id;
             let bits = self.bits(lit, ty, neg, e.span)?;
             let ty = kind(self.cx, self.file, owner, ty, e.span)?;
@@ -54,7 +61,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok(Some((Constant { site, value }, last)))
     }
 
-    fn ingredient(
+    pub(super) fn ingredient(
         &mut self,
         index: usize,
         written: Option<&hir::ExprField<'_>>,
@@ -71,10 +78,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             (None, None)
         };
-        // Each input costs a position even if a direct literal needs
-        // no mark. A calculation is delivered before the next field.
+        // Only a producer with no transfer charge of its own
+        // needs another unit here. A bare literal has no mark.
         let value = self.expr_in(arg, Some(Use::Field))?;
-        self.charge(value.site);
+        if matches!(
+            value.form,
+            Form::Choose { .. }
+                | Form::Block(_)
+                | Form::Calculate { .. }
+                | Form::Assign { .. }
+                | Form::Update { .. }
+        ) {
+            self.charge(value.site);
+        }
         let field = Field {
             index,
             name,

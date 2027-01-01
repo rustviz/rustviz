@@ -334,5 +334,11 @@ fn via_trait(x:&Member){x.name();}
             );
         }
     }
-    assert_eq!(allowed, ["Member::read"]);
+    assert_eq!(allowed, ["Member::read", "call", "mutable"]);
+    for row in rows.iter().filter(|r| r["decision"] == "Inside") {
+        assert!(
+            row["written"]["Ok"].is_object() && row["lowered"]["Ok"].is_object(),
+            "{row}"
+        );
+    }
 }

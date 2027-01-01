@@ -5,44 +5,28 @@
 use super::*;
 use history::{Action::*, Input};
 use std::cmp::Reverse;
-use ty::adjustment::{Adjust, AutoBorrow, AutoBorrowMutability};
-
+// Recover the expectation of a loan even before looking for a
+// corresponding operation. views checks the individual adjustments.
 fn lent<'tcx>(
     types: &ty::TypeckResults<'tcx>,
     arg: &'tcx hir::Expr<'tcx>,
-) -> Result<Option<&'tcx hir::Expr<'tcx>>> {
-    let ty::Ref(_, target, mutability) = *types.expr_ty_adjusted(arg).kind() else {
-        return Ok(None);
-    };
-    let (owner, explicit) = match arg.kind {
-        E::AddrOf(hir::BorrowKind::Ref, m, x) => (x, Some(m)),
-        _ => (arg, None),
-    };
+) -> Option<&'tcx hir::Expr<'tcx>> {
+    if !types.expr_ty_adjusted(arg).is_ref() {
+        return None;
+    }
+    let mut owner = arg;
+    while let E::AddrOf(hir::BorrowKind::Ref, _, x) = owner.kind {
+        owner = x;
+    }
     let ty = types.expr_ty(owner);
-    // References to places have their own named loans. The
-    // remaining immediate reference to a whole rvalue is owed
-    // here even if there was no event for it.
-    if !matches!(ty.kind(), ty::Adt(..) | ty::Tuple(_))
+    if !matches!(ty.kind(), ty::Adt(..) | ty::Tuple(_) | ty::Array(..))
         || ty.is_unit()
-        || matches!(owner.kind, E::Path(ref q) if matches!(types.qpath_res(q,owner.hir_id),hir::def::Res::Local(_)))
-        || matches!(owner.kind, E::Unary(hir::UnOp::Deref, _))
+        || matches!(owner.kind,E::Path(ref q) if matches!(types.qpath_res(q,owner.hir_id),hir::def::Res::Local(_)))
+        || matches!(owner.kind, E::Unary(hir::UnOp::Deref, _) | E::Index(..))
     {
-        return Ok(None);
+        return None;
     }
-    // A written address followed by a conversion to &str has
-    // a separate slice and discard. The reference check requires
-    // the original clone, issue and converted operand together.
-    if explicit.is_some() && target.is_str() && !ty.is_str() {
-        return Ok(None);
-    }
-    ensure!(target == ty && !mutability.is_mut(), "wrong temporary type");
-    let mode = match explicit {
-        Some(m) => !m.is_mut() && types.expr_adjustments(owner).is_empty(),
-        None => matches!(types.expr_adjustments(owner),
-            [step] if matches!(step.kind, Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)))),
-    };
-    ensure!(mode, "no shared borrow of the temporary");
-    Ok(Some(owner))
+    Some(owner)
 }
 
 pub(super) fn inspect<'tcx>(
@@ -88,22 +72,76 @@ pub(super) fn inspect<'tcx>(
         }
     }
     for &(head, call) in calls {
-        let (receiver, rest) = match call.kind {
-            E::MethodCall(_, x, args, _) => (Some(x), args),
-            E::Call(_, args) => (None, args),
+        let Some((_, &(by, path, inputs))) = consumers.range(head.start..head.end).next() else {
+            continue;
+        };
+        if call.span.from_expansion() {
+            if !matches!(
+                &h.events[by].action,
+                Call {
+                    format: Some(_),
+                    ..
+                }
+            ) {
+                continue;
+            }
+            // The package's generated arguments and order have independent
+            // HIR witnesses in printed. They are taken at Complete, before
+            // the outer macro result is produced.
+            for arg in inputs {
+                let Input::From(k) = *arg else { continue };
+                let Lend {
+                    value,
+                    site,
+                    access,
+                } = h.events[k].action
+                else {
+                    continue;
+                };
+                ensure!(
+                    loans.remove(&k) && access == history::Access::SHARED && value + 1 == k,
+                    "wrong printed temporary"
+                );
+                let ty = match &h.events[value].action {
+                    Call { result, .. } | Build { result, .. } => result,
+                    _ => bail!("no owner of printed input"),
+                };
+                let consume = h.events[..by]
+                    .iter()
+                    .rposition(|e| matches!(e.action,Complete{call} if call==by))
+                    .context("missing print consumer")?;
+                let glue = drops(ty);
+                let scheduled = storage::scheduled(site, glue);
+                debts.push((
+                    head.end,
+                    Reverse(head.start),
+                    Reverse(scheduled),
+                    value,
+                    glue,
+                    head.last,
+                    consume,
+                ));
+            }
+            continue;
+        }
+        let args: Vec<_> = match call.kind {
+            E::MethodCall(_, x, rest, _) => std::iter::once(x).chain(rest).collect(),
+            E::Call(_, rest) => rest.iter().collect(),
+            E::Binary(_, x, y) | E::AssignOp(_, x, y) => vec![x, y],
             _ => continue,
         };
-        for (n, arg) in receiver.into_iter().chain(rest).enumerate() {
-            let Some(owner) = lent(types, arg)? else {
+        for (n, arg) in args.into_iter().enumerate() {
+            let Some(owner) = lent(types, arg) else {
                 continue;
             };
-            let (_, &(by, path, inputs)) = consumers
-                .range(head.start..head.end)
-                .next()
-                .context("missing call of temporary")?;
             let Input::From(k) = *inputs.get(n).context("missing reference argument")? else {
                 bail!("no loan at the written input")
             };
+            // A cloned string in a pushed slice is a separate, discarded
+            // owner. Its column is required by the slice and statement.
+            if matches!(h.events[k].action,Borrow{source,..} if source.slot>=h.exit.len()) {
+                continue;
+            }
             ensure!(
                 path.end <= head.end && loans.remove(&k) && k < by,
                 "wrong temporary consumer"
@@ -119,7 +157,7 @@ pub(super) fn inspect<'tcx>(
             let ty = crate::steps::lowered::classify(tcx, file, types.expr_ty(owner), owner.span)
                 .map_err(|_| anyhow::anyhow!("unknown temporary type"))?;
             ensure!(
-                access == history::Access::SHARED
+                !access.through
                     && locate(owner.span.source_callsite()) == Some(site)
                     && h.events[k].row == site.last
                     && value.checked_add(1) == Some(k)
@@ -133,12 +171,12 @@ pub(super) fn inspect<'tcx>(
                 .temp_lifetime
                 .context("no temporary storage")?
                 .span(tcx, scopes);
-            let at = locate(scope).context("unwritten destruction scope")?;
+            let at = locate(scope.source_callsite()).context("unwritten destruction scope")?;
             let glue = drops(&ty);
             // Scope containment, then reverse scheduling. Rust
             // schedules storage on entry and a destructor only
             // after making a complete value.
-            let scheduled = if glue { site.end } else { site.start };
+            let scheduled = storage::scheduled(site, glue);
             debts.push((
                 at.end,
                 Reverse(at.start),

@@ -11,6 +11,7 @@ impl Basis<'_> {
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
+        blocked: &BTreeMap<Id, history::Barrier>,
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
         for &blocks::Break { first, last, cut } in breaks {
@@ -50,7 +51,8 @@ impl Basis<'_> {
                 let b = &self.f.bindings[slot];
                 let current = visible[&b.name];
                 let visible = current == slot;
-                let demands = waiting.remove(&slot).unwrap_or_default();
+                let mut demands = waiting.remove(&slot).unwrap_or_default();
+                demands.dedup();
                 let changes = &s.changes[slot];
                 let n = changes.partition_point(|&(i, _)| i < cut);
                 let state = changes[n.checked_sub(1).context("missing declaration at break")?].1;
@@ -58,19 +60,25 @@ impl Basis<'_> {
                     State::Full(id) => Some(id),
                     _ => None,
                 };
-                let invalid = full
-                    .and_then(|id| s.references.get(&id)?.lost)
-                    .filter(|loss| match *loss {
-                        Loss::Move(i)
-                        | Loss::Borrow(i)
-                        | Loss::Replace(i)
-                        | Loss::Activation(i)
-                        | Loss::Read(i)
-                        | Loss::SharedBorrow(i)
-                        | Loss::Reservation(i)
-                        | Loss::Update(i) => i < cut,
-                        Loss::Close(owner) => active.binary_search(&owner).is_err(),
-                    });
+                let past = |loss: &Loss| match *loss {
+                    Loss::Move(i)
+                    | Loss::Borrow(i)
+                    | Loss::Replace(i)
+                    | Loss::Activation(i)
+                    | Loss::Read(i)
+                    | Loss::SharedBorrow(i)
+                    | Loss::Reservation(i)
+                    | Loss::Update(i) => i < cut,
+                    Loss::Close(owner) => active.binary_search(&owner).is_err(),
+                };
+                let invalid = full.and_then(|id| {
+                    if let Some(b) = blocked.get(&id) {
+                        if b.bridge.map_or_else(|| past(&b.cause), |k| k < cut) {
+                            return Some(b.cause);
+                        }
+                    }
+                    s.references.get(&id)?.lost.filter(past)
+                });
 
                 // A deep access conflicts with either kind of place.
                 // Only a loan on the slot blocks shallow assignment.
@@ -133,6 +141,7 @@ impl Basis<'_> {
         turns: &[history::Turn],
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
+        enclosed: &BTreeMap<Id, history::Held>,
         keepers: &[Need],
     ) -> Result<BTreeMap<Id, Vec<Demand>>> {
         let f = self.f;
@@ -187,7 +196,12 @@ impl Basis<'_> {
                 let (slot, receipt) = match by {
                     Holder::Named { slot, receipt } => {
                         ensure!(
-                            s.obligations(&s.references[&receipt]).contains(&issue),
+                            s.references
+                                .get(&receipt)
+                                .is_some_and(|r| s.obligations(r).contains(&issue))
+                                || enclosed
+                                    .get(&receipt)
+                                    .is_some_and(|v| v.by == by && v.issues.contains(&issue)),
                             "missing actual requirement"
                         );
                         (slot, receipt)
@@ -204,13 +218,14 @@ impl Basis<'_> {
                 // the next definition of the borrowed base.
                 ensure!(
                     earlier.get(&issue).is_some_and(|&end| n.until <= end)
-                        && s.references[&receipt].slot == slot
-                        && matches!(f.bindings[slot].ty, Kind::Shared(_)),
+                        && s.changes[slot].contains(&(receipt, State::Full(receipt)))
+                        && f.bindings[slot].ty.has_lifetimes(),
                     "wrong reader at reservation"
                 );
                 readers.push(n.demand);
                 seen.insert(issue);
             }
+            readers.dedup();
             ensure!(
                 seen.iter().eq(earlier.keys()),
                 "loan without a reader at reservation"

@@ -91,6 +91,17 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
         }
         charge(1)?;
         match *t.kind() {
+            ty::Ref(_, pointee, mutability) => {
+                if pointee.is_ref() || pointee.is_str() && mutability.is_mut() {
+                    return Err(bad);
+                }
+                charge(1)?;
+                todo.push(pointee);
+                clauses.push((t, vec![pointee]));
+            }
+            ty::Str => {
+                finite.insert(t);
+            }
             ty::Tuple(ts) => {
                 charge(ts.len())?;
                 todo.extend(ts.iter());
@@ -115,6 +126,13 @@ fn closed<'tcx>(tcx: TyCtxt<'tcx>, root: Ty<'tcx>, at: Span) -> Check<()> {
                         .iter()
                         .map(|f| tcx.type_of(f.did).instantiate_identity().skip_norm_wip())
                         .collect::<Vec<_>>();
+                    if fields.iter().any(|field| {
+                        field.walk().any(|part| {
+                            matches!(part.as_type().map(|t| t.kind()), Some(ty::Ref(..)))
+                        })
+                    }) {
+                        return Err(bad);
+                    }
                     todo.extend_from_slice(&fields);
                     clauses.push((t, fields));
                 }
@@ -163,6 +181,8 @@ struct Name {
     text: String,
     bytes: usize,
     definitions: Vec<u32>,
+    invariant: Vec<bool>,
+    below_mut: bool,
 }
 
 impl Name {
@@ -182,6 +202,15 @@ impl Name {
 
     fn read<'tcx>(&mut self, tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<()> {
         match *t.kind() {
+            ty::Ref(_, pointee, m) => {
+                self.invariant.push(self.below_mut);
+                self.put(if m.is_mut() { "&mut " } else { "&" }, at)?;
+                let previous = self.below_mut;
+                self.below_mut |= m.is_mut();
+                self.read(tcx, file, pointee, at)?;
+                self.below_mut = previous;
+                Ok(())
+            }
             ty::Tuple(ts) => {
                 self.put("(", at)?;
                 for (n, field) in ts.iter().enumerate() {
@@ -216,14 +245,17 @@ impl Name {
 }
 
 pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span) -> Check<Kind> {
-    closed(tcx, t, at)?;
+    closed(tcx, tcx.erase_and_anonymize_regions(t), at)?;
     let mut name = Name {
         text: String::new(),
         bytes: 0,
         definitions: vec![],
+        invariant: vec![],
+        below_mut: false,
     };
     name.read(tcx, file, t, at)?;
     let env = ty::TypingEnv::fully_monomorphized();
+    let t = tcx.erase_and_anonymize_regions(t);
     if !t.is_sized(tcx, env) {
         return Err((Type, at));
     }
@@ -240,6 +272,7 @@ pub(super) fn whole<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Span)
     Ok(Kind::Value(Ground::Whole(Rc::new(Whole {
         name: name.text,
         definitions: name.definitions,
+        invariant: name.invariant,
         transfer,
     }))))
 }

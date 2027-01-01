@@ -15,6 +15,8 @@ bare local arguments, captures and counts. In particular, a width
 or precision supplied by a variable still takes a plain `usize`.
 `println!("{p:?}")` can print `p: Option<String>`.
 `println!("{:?}", Some(s))` still has a computed argument.
+The later [extension for calls](printing-calls.md) admits
+`println!("{}", bag.len())`. It leaves `Some(s)` outside.
 An implementation of `Debug` or `Display` in this crate is allowed.
 Its body is a separate function with its own membership decision.
 

@@ -62,6 +62,8 @@ impl Continuations {
                 match p.from {
                     Source::Local(l)
                     | Source::Reborrow(l)
+                    | Source::Slice(l)
+                    | Source::Saved(l)
                     | Source::Conversion(l)
                     | Source::Borrow(Some(l)) => {
                         parents.insert(l);

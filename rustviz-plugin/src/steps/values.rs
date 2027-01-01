@@ -4,7 +4,8 @@ use super::{
     history::{Action::*, *},
     paths::{Choice, Path},
     written::{
-        Action as Statement, Expr, Form, Function, Ingredient, Outgoing, Place, Scope, Slot, Target,
+        Action as Statement, Expr, Form, FormatInput, Function, Ingredient, Outgoing, Place, Scope,
+        Slot, Target,
     },
     Kind, Paths, Site,
 };
@@ -13,6 +14,7 @@ use serde::Serialize;
 mod boolean;
 mod carriers;
 mod choices;
+mod enclosed;
 
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
@@ -597,34 +599,44 @@ impl Frame<'_> {
             } => {
                 let finish = e.ungrouped.last;
                 let mut inputs = vec![];
-                for &source in args {
-                    let State::Full(receipt) = self.slots[source.slot] else {
-                        return Err(Error::MissingReceipt(source.slot));
+                let base = self.temporaries.len();
+                for (arg, row) in FormatInput::scheduled(args, finish) {
+                    let input = match arg {
+                        FormatInput::Variable(source) => {
+                            let receipt = self.receipt(source.slot)?;
+                            Input::From(self.emit(
+                                row,
+                                Borrow {
+                                    source: *source,
+                                    receipt,
+                                    access: Access::SHARED,
+                                },
+                            ))
+                        }
+                        FormatInput::Produced(expr) if expr.ty.marked_result() => {
+                            self.lend(expr, Access::SHARED)?.input
+                        }
+                        FormatInput::Produced(expr) => self.eval(expr)?.input,
                     };
-                    let k = self.emit(
-                        finish,
-                        Borrow {
-                            source,
-                            receipt,
-                            access: Access::SHARED,
-                        },
-                    );
-                    inputs.push(Input::From(k));
+                    inputs.push(input);
                 }
                 if !args.is_empty() {
                     self.emit(
                         finish,
                         Complete {
-                            call: self.events.len() + 1,
+                            call: self.events.len() + 1 + self.temporaries.len() - base,
                         },
                     );
                 }
+                self.finish_temporaries(base, e.ungrouped);
                 let row = due.unwrap_or(finish);
                 let id = self.emit(
                     row,
                     Call {
                         path: *path,
                         definition: definition.clone(),
+                        parameters: vec![],
+                        views: Default::default(),
                         args: inputs,
                         result: e.ty.clone(),
                         format: Some(format.clone()),
@@ -642,6 +654,8 @@ impl Frame<'_> {
             Form::Call {
                 path,
                 definition,
+                parameters,
+                views,
                 args,
                 selected,
                 slice_of,
@@ -653,14 +667,26 @@ impl Frame<'_> {
                 if text.is_some() {
                     inputs.push(Input::Constant);
                 }
-                for arg in args {
+                for (i, arg) in args.iter().enumerate() {
                     let value = self.operand(arg)?;
+                    if views.get(&i) == Some(&super::history::View::MutableSlice) {
+                        let Input::From(id) = value.input else {
+                            return Err(Error::MissingResult);
+                        };
+                        self.forward(
+                            id,
+                            super::written::Forwarding {
+                                kind: BorrowKind::Reserved,
+                                storage: None,
+                            },
+                        );
+                    }
                     if let Some(last) = value.row {
                         row = row.max(last);
                     }
                     inputs.push(value.input);
                 }
-                if args.iter().any(|a| a.ty.is_reference()) {
+                if args.iter().any(|a| a.ty.has_lifetimes()) {
                     let call = self.events.len() + 1;
                     self.emit(e.ungrouped.last, Complete { call });
                     row = row.max(e.ungrouped.last);
@@ -670,6 +696,8 @@ impl Frame<'_> {
                     Call {
                         path: *path,
                         definition: definition.clone(),
+                        parameters: parameters.clone(),
+                        views: views.clone(),
                         format: None,
                         slice_of: *slice_of,
                         range: *range,
@@ -973,7 +1001,7 @@ impl Frame<'_> {
         self.resume(after_join, pending, &e.ty)
     }
 
-    fn statement(&mut self, statement: &Statement, completed: Site) -> Check<()> {
+    fn statement(&mut self, statement: &Statement, completed: Site) -> Check<Option<Id>> {
         match statement {
             Statement::Let { slot, value } => {
                 let slot = *slot;
@@ -1008,7 +1036,7 @@ impl Frame<'_> {
                         self.emit(token.first, Empty { slot });
                     }
                 }
-                if self.f.bindings[slot].ty.is_reference() {
+                if self.f.bindings[slot].ty.has_lifetimes() {
                     if let Some(init) = value {
                         let State::Full(receipt) = self.slots[slot] else {
                             return Err(Error::Carrier);
@@ -1044,19 +1072,20 @@ impl Frame<'_> {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
-                    let end = if e.ty.needs_drop() {
+                    if !e.ty.needs_drop() {
+                        return Ok(Some(value));
+                    }
+                    self.emit(
+                        completed.last,
                         Drop {
                             value,
                             cause: Cause::Discard,
-                        }
-                    } else {
-                        Unused { value }
-                    };
-                    self.emit(completed.last, end);
+                        },
+                    );
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     fn forward(&mut self, id: Id, step: super::written::Forwarding) {
@@ -1079,8 +1108,11 @@ impl Frame<'_> {
         for s in &body.statements {
             self.gap(last, s.site.first);
             let owners = self.temporaries.len();
-            self.statement(&s.action, s.complete)?;
+            let unused = self.statement(&s.action, s.complete)?;
             self.finish_temporaries(owners, s.complete);
+            if let Some(value) = unused {
+                self.emit(s.complete.last, Unused { value });
+            }
             last = s.complete.last;
         }
         let end = body.block.last;
@@ -1180,7 +1212,7 @@ impl Frame<'_> {
     }
 }
 
-fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
+fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::ConflictsAt)> {
     let mut frame = Frame {
         f,
         prefix,
@@ -1206,14 +1238,13 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         Delivery::direct(Destination::Caller),
         true,
     )?;
-    let (mut shared, hits) = carriers::predict(f, &frame.events, &frame.closes)?;
-    shared.forwarded = frame.forwarded;
+    let (mut shared, hits) = carriers::predict(f, &frame.events, &frame.closes, frame.forwarded)?;
     shared.slices = frame.slices;
     carriers::contents(f, &frame.events, &mut shared)?;
     Ok((
         History {
             turns: frame.turns,
-            gaps: answer(f, &frame.events, frame.cuts, &shared),
+            gaps: answer(f, &frame.events, frame.cuts),
             shared,
             exit: frame.slots,
             closes: frame.closes,
@@ -1314,7 +1345,7 @@ fn meet(paths: &mut Paths<History>) {
 
 // Scan each suffix only as far as the following cut. A write erases
 // dependency on the old value. A later drop is never a demand for it.
-fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Vec<Gap> {
+fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>) -> Vec<Gap> {
     #[derive(Clone, Copy, PartialEq)]
     enum Next {
         Demand,
@@ -1368,29 +1399,14 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
                 let binding = &f.bindings[slot];
                 let current = meanings[&binding.name];
                 let visible = current == slot;
-                let invalid = match state {
-                    State::Full(receipt) => shared.references.get(&receipt).and_then(|r| r.lost),
-                    _ => None,
-                }
-                .filter(|loss| match *loss {
-                    Loss::Move(k)
-                    | Loss::Replace(k)
-                    | Loss::Borrow(k)
-                    | Loss::Activation(k)
-                    | Loss::Read(k)
-                    | Loss::SharedBorrow(k)
-                    | Loss::Reservation(k)
-                    | Loss::Update(k) => k < cut.at,
-                    Loss::Close(owner) => f.bindings[owner].scope.last < first,
-                });
-                let read = visible && matches!(state, State::Full(_)) && invalid.is_none();
+                let read = visible && matches!(state, State::Full(_));
                 let through = binding
                     .ty
                     .is_mutable_reference()
                     .then_some(Through { read, write: read });
                 Answer {
                     through,
-                    invalid,
+                    invalid: None,
                     interference: None,
                     demands: vec![],
                     state,
@@ -1416,4 +1432,33 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
     }
     gaps.reverse();
     gaps
+}
+
+fn invalidation(f: &Function, shared: &Shared, state: State, at: Id, first: usize) -> Option<Loss> {
+    let State::Full(receipt) = state else {
+        return None;
+    };
+    let past = |loss: &Loss| match *loss {
+        Loss::Move(k)
+        | Loss::Replace(k)
+        | Loss::Borrow(k)
+        | Loss::Activation(k)
+        | Loss::Read(k)
+        | Loss::SharedBorrow(k)
+        | Loss::Reservation(k)
+        | Loss::Update(k) => k < at,
+        Loss::Close(owner) => f.bindings[owner].scope.last < first,
+    };
+    shared
+        .blocked
+        .get(&receipt)
+        .filter(|b| b.bridge.map_or_else(|| past(&b.cause), |start| start < at))
+        .map(|b| b.cause)
+        .or_else(|| {
+            shared
+                .references
+                .get(&receipt)
+                .and_then(|r| r.lost)
+                .filter(past)
+        })
 }

@@ -28,12 +28,32 @@ fn cut(p: Subject) -> Px {
     }
 }
 
+pub(super) fn borrow(word: &Claim) -> Option<history::BorrowKind> {
+    use crate::steps::words::Supply;
+    match word {
+        Claim::Contribute {
+            from: Supply::Address { access, .. },
+            ..
+        }
+        | Claim::AssemblyEnd { access, .. }
+        | Claim::CallBorrow { access, .. }
+        | Claim::Returned { access, .. }
+        | Claim::Borrow { access, .. }
+        | Claim::Away { access, .. }
+        | Claim::Release { access, .. } => Some(access.kind),
+        Claim::FieldBorrow { .. } | Claim::SelectedEnd(_) => Some(history::BorrowKind::Shared),
+        Claim::ReturnBorrow(_) => Some(history::BorrowKind::Mutable),
+        _ => None,
+    }
+}
+
 fn arm(port: Subject, word: &Claim) -> Px {
     if let Claim::FieldBorrow { place, .. } = word {
         return 34 + 14 * place.width() as Px;
     }
     match port {
         Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Build(..) if borrow(word).is_some() => cut(port) + 40,
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
     }
@@ -233,8 +253,7 @@ impl Geometry {
         use history::{Action, Input, Loss};
         let mut result = BTreeMap::<_, BTreeMap<_, _>>::new();
         let mut following = BTreeMap::new();
-        for (&id, r) in h.shared.references.iter().rev() {
-            let s = r.slot;
+        for (id, s, loss) in h.installations().rev() {
             if omitted.contains(&s) {
                 continue;
             }
@@ -242,8 +261,8 @@ impl Geometry {
             let next = following.insert(s, (id, y));
             let end = next.map_or(Px::MAX, |(_, n)| n);
             ensure!(y < end, "coincident receipts");
-            let Some(lost) = r.lost else { continue };
-            let at = self.invalid(h, r, lost)?;
+            let Some((issue, lost)) = loss else { continue };
+            let at = self.invalid(h, issue, lost)?;
             if let Some((write, _)) = next.filter(|&(_, n)| n == at) {
                 let (Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Read(k) | Loss::Move(k)) =
                     lost
@@ -266,19 +285,13 @@ impl Geometry {
         Ok(result)
     }
 
-    fn invalid(
-        &self,
-        h: &Facts<'_>,
-        reference: &history::Reference,
-        loss: history::Loss,
-    ) -> Result<Px> {
+    fn invalid(&self, h: &Facts<'_>, issue: Id, loss: history::Loss) -> Result<Px> {
         use history::Loss::*;
         match loss {
             Move(k) | Replace(k) | Borrow(k) | Read(k) | SharedBorrow(k) | Reservation(k)
             | Update(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
-                let k = reference.obstacle().context("no local supplier")?;
-                let owner = h.shared.loans[&k].owner;
+                let owner = h.shared.loans[&issue].owner;
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
                 let (&id,_)=h.shared.arguments.iter().find(|&(id,w)|w.call==call &&
@@ -504,26 +517,18 @@ impl Geometry {
             (children(el)?, None)
         };
         let path = shaft.attribute("points").context("no shaft")?;
+        let loan = borrow(&t.word.claim);
         let thick = t.moves
-            || matches!(t.word.claim, Claim::ReturnBorrow(_))
-            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..} | Claim::Away{access,..}
-            if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
+            || matches!(
+                loan,
+                Some(history::BorrowKind::Mutable | history::BorrowKind::Reserved)
+            );
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
             ("points", path),
             ("stroke-width", if thick { "4" } else { "2" }),
         ];
-        if matches!(
-            t.word.claim,
-            Claim::Borrow { .. }
-                | Claim::ReturnBorrow(_)
-                | Claim::FieldBorrow { .. }
-                | Claim::CallBorrow { .. }
-                | Claim::Release { .. }
-                | Claim::Away { .. }
-                | Claim::Returned { .. }
-                | Claim::SelectedEnd(_)
-        ) {
+        if loan.is_some() {
             attrs.push(("stroke-dasharray", "5 3"));
         }
         leaf(shaft, "polyline", &attrs)?;
@@ -541,7 +546,13 @@ impl Geometry {
             .collect::<Result<Vec<Point>>>()?;
         if matches!(
             t.word.claim,
-            Claim::CallBorrow { .. } | Claim::Returned { .. }
+            Claim::CallBorrow { .. }
+                | Claim::Returned { .. }
+                | Claim::AssemblyEnd { .. }
+                | Claim::Contribute {
+                    from: crate::steps::words::Supply::Address { .. },
+                    ..
+                }
         ) {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),

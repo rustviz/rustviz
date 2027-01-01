@@ -3,9 +3,10 @@
 //! typed syntax supplies the margins of complete items. Neither set
 //! alone suffices, even in a block which emits no instructions.
 use super::*;
-use written::{Enclosure, Expr, Form, Forwarding, Outgoing, Scope};
+use written::{Enclosure, Expr, Form, FormatInput, Forwarding, Outgoing, Scope};
 mod arms;
 mod calls;
+mod operands;
 mod order;
 use order::At;
 
@@ -69,6 +70,7 @@ impl Basis<'_> {
             scan.result.turns.len() == self.via.len(),
             "extra choice in word"
         );
+        storage::check(file, self.events, self.positions)?;
         scan.lines(file)?;
         Ok(scan.result)
     }
@@ -144,7 +146,7 @@ impl Scan<'_> {
                         if reference(&b.ty) || matches!(e.form, Form::Element(_)) {
                             self.deliver(supplied, installed)?;
                         }
-                        if reference(&b.ty) {
+                        if b.ty.has_lifetimes() {
                             self.need(At::Inspect(*slot))?;
                         }
                     } else {
@@ -171,6 +173,12 @@ impl Scan<'_> {
                             self.basis.positions[at] == s.site.end
                                 && self.basis.events[at].row == s.site.last,
                             "wrong end of discarded result"
+                        );
+                        ensure!(
+                            !destroy || self.basis.events[value+1..at].iter().all(|e| {
+                                !matches!(e.action, Action::EndTemporary {end, ..} if end == s.complete.end)
+                            }),
+                            "temporary ended before consumer"
                         );
                         self.next_temporary += usize::from(destroy);
                         self.result.discards.push((s.site, ty));
@@ -259,27 +267,6 @@ impl Scan<'_> {
                 }
                 id
             }
-            Form::Lend {
-                value,
-                access,
-                forward,
-            } => {
-                let owner = self
-                    .expression(value)?
-                    .context("missing owner of temporary")?;
-                let id = self.need(At::Lend(value.site))?;
-                let borrowed = &self.basis.events[id];
-                ensure!(
-                    owner + 1 == id
-                        && matches!(borrowed.action,Action::Lend{value,access:kind,..} if value==owner && kind==*access)
-                        && borrowed.row == value.site.last,
-                    "wrong temporary operand"
-                );
-                if let Some(step) = forward {
-                    self.adjust(Some(id), *step, id + 1)?;
-                }
-                id
-            }
             Form::Read(p) | Form::Share(p) => {
                 let k = self.need(At::Read(*p))?;
                 let Action::Read { mode, .. } = &self.basis.events[k].action else {
@@ -322,23 +309,8 @@ impl Scan<'_> {
                 id
             }
             Form::Load(p) => self.need(At::Load(*p))?,
-            Form::Build { fields, .. } => {
-                for field in fields {
-                    self.expression(&field.value)?;
-                }
-                self.need(At::Build(e.site))?
-            }
-            Form::Calculate { op, args } => {
-                for arg in args {
-                    self.expression(arg)?;
-                }
-                let k = self.need(At::Compute(e.site))?;
-                ensure!(
-                    matches!(self.basis.events[k].action, Action::Compute { operator, .. } if operator == *op),
-                    "wrong operator"
-                );
-                k
-            }
+            Form::Lend { .. } => self.temporary_input(e)?,
+            Form::Build { .. } | Form::Calculate { .. } => self.product_or_calculation(e)?,
             Form::Call { .. } => self.application(e)?,
             Form::Update { target, value, .. } => {
                 self.expression(value)?;
@@ -364,28 +336,7 @@ impl Scan<'_> {
                 }
                 return Ok(None);
             }
-            Form::Format {
-                path,
-                definition,
-                args,
-                format,
-            } => {
-                let mut actual = Vec::new();
-                for &source in args {
-                    let k = self.address(source, history::Access::SHARED, e.ungrouped.last)?;
-                    actual.push(Input::From(k));
-                }
-                if !args.is_empty() {
-                    self.need(At::Complete)?;
-                }
-                let k = self.need(At::Call(*path))?;
-                ensure!(
-                    matches!(&self.basis.events[k].action,Action::Call{path:_,definition:name,args:inputs,result,requires,slice_of:None,range:None,format:Some(read)}
-                    if name==definition && inputs==&actual && *result==e.ty && requires.is_empty() && read==format),
-                    "wrong formatting call"
-                );
-                k
-            }
+            Form::Format { .. } => self.formatting(e)?,
             Form::Literal(_) => return Ok(None),
         };
         Ok(Some(value))

@@ -12,6 +12,7 @@ mod arithmetic;
 mod audit;
 mod author;
 mod barriers;
+mod call_types;
 #[cfg(test)]
 mod compiler_test;
 mod expansion;
@@ -55,7 +56,6 @@ pub(super) enum Reason {
     Receiver,
     MutableSupplier,
     DropCall,
-    VectorElements,
     Header,
     Generic,
     Expansion,
@@ -203,7 +203,6 @@ impl Record {
             Some(Reason::Receiver) => Notice::Receiver,
             Some(Reason::MutableSupplier) => Notice::MutableSupplier,
             Some(Reason::DropCall) => Notice::DropCall,
-            Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,
         }
     }
@@ -566,10 +565,10 @@ mod tests {
         let compare = |local, ty, mutable| {
             let chain = lowered::Program {
                 interfaces: Interfaces::new(),
+                temporaries: Default::default(),
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),
-                temporaries: Default::default(),
                 roots: vec![lowered::Root {
                     name: "n".into(),
                     token: site,
