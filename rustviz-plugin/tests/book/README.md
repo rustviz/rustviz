@@ -8,6 +8,9 @@ all the Rust files here. Each must give a page that passes the
 a String and `main` get timelines. In
 [unwrap_or](c6_09_option_unwrap_or.rs) `main` passes a copy of its
 option. In [expect](c9_03_expect_string.rs) the whole option moves.
+In [can_hold](c5_09_can_hold.rs) the two rectangles are borrowed by
+the method. In [the vector example](c8_06_vec_push_string.rs)
+`len` borrows the vector. Each print call borrows the method's result.
 
 The historical table assessed wider features, including references and
 control flow. Its expected wording and records of incorrect text belonged

@@ -51,17 +51,29 @@ fn book_corpus() {
                 "can_hold borrows rect1 immutably until it returns.",
                 "can_hold borrows rect2 immutably until it returns.",
             )),
-            "c8_06_vec_push_string" => Some((
-                "s moves into push.",
-                "len borrows v immutably until it returns.",
+            "c5_10_one_field_getter" => Some((
+                "get borrows c immutably until it returns.",
+                "v is assigned an i32.",
             )),
             "c6_09_option_unwrap_or" => Some((
                 "x is copied into unwrap_or.",
                 "is_some borrows x immutably until it returns.",
             )),
+            "c6_11_enum_method" => Some((
+                "call borrows m immutably until it returns.",
+                "call borrows q immutably until it returns.",
+            )),
+            "c8_06_vec_push_string" => Some((
+                "s moves into push.",
+                "len borrows v immutably until it returns.",
+            )),
             "c9_03_expect_string" => {
                 Some(("maybe moves into expect.", "expect moves a String into s."))
             }
+            "m_01_shadow_type_change" => Some((
+                "spaces₁ is copied into len.",
+                "spaces₂ is assigned a usize.",
+            )),
             _ => None,
         };
         if let Some((first, second)) = expected {

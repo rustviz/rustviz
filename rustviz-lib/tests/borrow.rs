@@ -1,6 +1,6 @@
 //! The ten original borrow and field examples. A whole Rectangle
-//! can be made and borrowed. Reading its width and height in a
-//! separate function still requires a notice there.
+//! can be made and borrowed. Its area can be printed by the caller.
+//! Reading fields in the method still requires a notice there.
 mod common;
 
 #[test]
@@ -148,33 +148,36 @@ fn main() {
     .map(|(name, src)| (name.to_owned(), src.to_owned(), ()));
     common::run("borrow", &cases, "RV_JOBS", |case, _, page, report| {
         assert_eq!(report.author, 0);
-        let both = matches!(case, "parameter" | "field_reference" | "method");
-        let whole = matches!(case, "shared" | "two_shared" | "print_scalars" | "mutable");
-        assert_eq!(
-            page.notes().len(),
-            usize::from(!whole) + usize::from(case == "method")
-        );
-        assert_eq!(
-            page.inventory()
-                .iter()
-                .any(|f| f.notice == Some(rustviz_lib::Notice::Outside)),
-            !whole
-        );
+        use rustviz_lib::Notice::{Impl, Outside};
+        let (drawn, notice): (&[&str], _) = match case {
+            "method" => (&["print_area", "main"], Some(Impl)),
+            "parameter" | "field_reference" => (&["main"], Some(Outside)),
+            "shared" | "two_shared" | "print_scalars" | "mutable" => (&["main"], None),
+            "structure" | "fields" | "dimensions" => (&[], Some(Outside)),
+            _ => panic!("unexpected example {case}"),
+        };
+        let omitted = usize::from(notice.is_some());
+        assert_eq!(page.notes().len(), omitted);
+        assert_eq!(page.inventory().len(), drawn.len() + omitted);
+        assert_eq!(report.drawn, drawn.len());
         for f in page.inventory() {
-            let caller = (both || whole) && f.name == "main";
-            assert_eq!(f.drawn, caller, "{f:?}");
-            if !caller {
+            if drawn.contains(&f.name.as_str()) {
+                assert!(f.drawn && f.notice.is_none(), "{f:?}");
+            } else {
+                assert!(!f.drawn, "{f:?}");
                 assert_eq!(f.decision, rustviz_lib::Decision::Outside);
+                assert_eq!(f.notice, notice);
             }
         }
-        assert_eq!(report.drawn, usize::from(both || whole));
         let panel = page.timeline_panel_string();
         if case == "method" {
             let functions = page.inventory();
             assert_eq!(functions[0].name, "Rectangle::area");
             assert_eq!(functions[0].notice, Some(rustviz_lib::Notice::Impl));
             assert_eq!(functions[1].name, "print_area");
-            assert_eq!(functions[1].notice, Some(rustviz_lib::Notice::Outside));
+            assert!(functions[1].drawn);
+            assert!(panel.contains("rect is copied into area."));
+            assert!(!panel.contains("println! borrows rect"));
             assert!(panel.contains("r now holds a Rectangle."));
             assert!(panel.contains("print_area borrows r immutably until it returns."));
             assert!(!panel.contains("data-rv-drop="));
