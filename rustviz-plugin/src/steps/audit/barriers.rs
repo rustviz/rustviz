@@ -1,6 +1,7 @@
 //! Read the source of a branch refusal from rustc's owner index.
 //! The proposed reason (including the absence of a reason) and the
 //! two membership failures are deliberately not inputs to this walk.
+mod holders;
 use super::{fragment, File, Notice, Site};
 use crate::steps::Obstacle;
 use rustc_hir::{
@@ -16,6 +17,10 @@ use std::collections::HashSet;
 struct Index<'a, 'tcx> {
     at: &'a dyn Fn(Span) -> Option<Site>,
     types: &'tcx TypeckResults<'tcx>,
+    tcx: TyCtxt<'tcx>,
+    body: &'tcx hir::Body<'tcx>,
+    reassignment: Option<Obstacle>,
+    positions: std::collections::HashMap<hir::HirId, usize>,
     result: Option<Obstacle>,
 }
 
@@ -33,12 +38,33 @@ pub(super) fn find(
     let hir::ItemKind::Fn { generics, .. } = top.kind else {
         return None;
     };
+    let body = tcx.hir_body_owned_by(def).value;
+    let positions = match body.kind {
+        E::Block(root, _) => root
+            .stmts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| {
+                let op = match s.kind {
+                    hir::StmtKind::Let(l) => l.init?,
+                    hir::StmtKind::Semi(e) | hir::StmtKind::Expr(e) => e,
+                    _ => return None,
+                };
+                Some((op.hir_id, i))
+            })
+            .chain(root.expr.map(|e| (e.hir_id, root.stmts.len())))
+            .collect(),
+        _ => Default::default(),
+    };
     let mut index = Index {
+        positions,
         at: locate,
         types: tcx.typeck(def),
+        tcx,
+        body: tcx.hir_body_owned_by(def),
+        reassignment: None,
         result: None,
     };
-    let body = tcx.hir_body_owned_by(def).value;
     let mut choices = false;
     for n in tcx.hir_owner_nodes(top.owner_id).nodes.iter() {
         match n.node {
@@ -46,6 +72,7 @@ pub(super) fn find(
                 if matches!(l.source, hir::LocalSource::Normal)
                     && tcx.hir_enclosing_body_owner(l.hir_id) == def =>
             {
+                index.reference(l);
                 if let P::Struct(..) | P::TupleStruct(..) | P::Slice(..) | P::Tuple(..) = l.pat.kind
                 {
                     index.add(Destructure, l.pat.span);
@@ -64,6 +91,7 @@ pub(super) fn find(
                     }
                     continue;
                 }
+                index.operand(e);
                 match e.kind {
                     E::Loop(..) => index.add(Loop, e.span),
                     E::Ret(..) if !terminal(e, body) => index.add(EarlyReturn, e.span),
@@ -99,7 +127,7 @@ pub(super) fn find(
         }
     }
     if !choices {
-        return None;
+        return index.reassignment;
     }
     for param in generics.params {
         if let Lifetime {
@@ -147,7 +175,7 @@ fn terminal(ret: &hir::Expr<'_>, body: &hir::Expr<'_>) -> bool {
     }
     b.stmts.last().is_some_and(|s| {
         matches!(s.kind,
-        hir::StmtKind::Semi(last)|hir::StmtKind::Expr(last) if last.hir_id==ret.hir_id)
+        hir::StmtKind::Semi(last) | hir::StmtKind::Expr(last) if last.hir_id == ret.hir_id)
     })
 }
 
@@ -164,6 +192,12 @@ impl Index<'_, '_> {
         }
         let Some(site) = (self.at)(at) else { return };
         let next = Obstacle { kind, site };
+        if kind == Notice::SecondReference {
+            self.reassignment = [self.reassignment, Some(next)]
+                .into_iter()
+                .flatten()
+                .min_by_key(|o| (o.site.start, o.site.end));
+        }
         self.result = [self.result, Some(next)]
             .into_iter()
             .flatten()

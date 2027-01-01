@@ -628,13 +628,18 @@ fn accounting(
         }
         "after_the_block" => {
             assert!(gap(r, "r₁", 9) && gap(r, "r₂", 5) && gap(r, "x₁", 20));
-            assert_eq!(rv.inventory()[2].notice, Some(rustviz_lib::Notice::Outside));
+            assert_eq!(
+                rv.inventory()[2].notice,
+                Some(rustviz_lib::Notice::ParameterShadow)
+            );
         }
         "two_places" => {
-            assert_eq!(rv.notes().len(), 1);
-            assert!(rv.inventory()[..3]
+            use rustviz_lib::Notice::{ChosenUse, SecondReference};
+            assert_eq!(rv.notes().len(), 2);
+            assert!(rv.inventory()[..2]
                 .iter()
-                .all(|d| d.notice == Some(rustviz_lib::Notice::SecondReference)));
+                .all(|d| d.notice == Some(ChosenUse)));
+            assert_eq!(rv.inventory()[2].notice, Some(SecondReference));
             assert!(gap(r, "r", 17));
         }
         "in_an_argument" => {
@@ -763,7 +768,7 @@ fn accounting(
             );
             assert_eq!(
                 rv.inventory()[2].notice,
-                Some(rustviz_lib::Notice::SecondReference)
+                Some(rustviz_lib::Notice::ExistingReference)
             );
         }
         "either_owner" | "other_owner" => {

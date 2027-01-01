@@ -151,6 +151,43 @@ impl Scan<'_, '_> {
         }
     }
 
+    // A whole argument loses its result position when the call
+    // is already an operand. Check that enclosing role, including
+    // the difference between x = f(...); and let t = x = f(...);.
+    fn operand(&self, e: &hir::Expr<'_>) -> bool {
+        let mut child = e.hir_id;
+        let mut assignment = false;
+        for (id, node) in self.tcx.hir_parent_iter(e.hir_id) {
+            match node {
+                hir::Node::Expr(x) => match x.kind {
+                    E::Binary(..) | E::Unary(..) | E::AssignOp(..) => return true,
+                    E::If(test, ..) | E::Match(test, ..) if child == test.hir_id => return true,
+                    E::Assign(_, rhs, _) if child == rhs.hir_id => {
+                        let ty = self.types.expr_ty(rhs);
+                        if ty.is_ref()
+                            || ty.is_unit()
+                            || !matches!(
+                                rhs.kind,
+                                E::Call(..) | E::MethodCall(..) | E::If(..) | E::Match(..)
+                            )
+                        {
+                            return true;
+                        }
+                        assignment = true;
+                    }
+                    E::Ret(..) if assignment => return true,
+                    _ => {}
+                },
+                hir::Node::LetStmt(_) if assignment => return true,
+                hir::Node::Stmt(_) => assignment = false,
+                hir::Node::Item(_) => break,
+                _ => {}
+            }
+            child = id;
+        }
+        false
+    }
+
     fn choice(&mut self, e: &hir::Expr<'_>, keyword: &str, several: bool) {
         use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
         use Reason::*;
@@ -174,7 +211,12 @@ impl Scan<'_, '_> {
         self.found |= match (keyword, self.reason) {
             ("if", If) | ("match", Match) => true,
             ("if", IfWithReference) | ("match", MatchWithReference) => immediate,
-            ("if", IfArgument) | ("match", MatchArgument) => self.argument && !immediate,
+            ("if", IfArgument) | ("match", MatchArgument) => {
+                !immediate
+                    && (self.argument
+                        || (self.direct == Some((e.hir_id, false))
+                            && (self.types.expr_ty(e).is_unit() || self.operand(e))))
+            }
             (_, SecondReference) => several && self.types.expr_ty(e).is_ref(),
             _ => false,
         };
@@ -227,8 +269,17 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
                     .any(|arg| self.types.expr_ty_adjusted(arg).is_ref())
                     || matches!(e.kind,E::MethodCall(_,base,..)if self.types.expr_ty_adjusted(base).is_ref());
                 let saved = (self.argument, self.direct);
-                self.argument = true;
                 for arg in args {
+                    self.argument = saved.0
+                        || !matches!(
+                            arg.kind,
+                            E::If(..)
+                                | E::Match(
+                                    _,
+                                    _,
+                                    hir::MatchSource::Normal | hir::MatchSource::Postfix
+                                )
+                        );
                     self.direct = Some((arg.hir_id, takes_reference));
                     self.visit_expr(arg);
                 }

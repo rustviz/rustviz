@@ -4,6 +4,7 @@
 //! an enclosing block. Look for a sufficient obstacle in source
 //! order, even when membership never reached that part of the body.
 //! Do not enter another function, closure or anonymous constant.
+mod holders;
 use super::{words::Notice, File, LocalDefId, Obstacle, Span, TyCtxt};
 use rustc_hir::{
     self as hir,
@@ -23,8 +24,27 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         return None;
     };
     let body = tcx.hir_body_owned_by(def);
+    let mut inputs = HashSet::new();
+    let mut parameters = HashSet::new();
+    for arg in body.params {
+        arg.pat.each_binding(|_, id, _, _| {
+            inputs.insert(id);
+        });
+        if let P::Binding(_, _, name, None) = arg.pat.kind {
+            parameters.insert(name.name);
+        }
+    }
     let mut scan = Search {
         file,
+        inputs,
+        parameters,
+        initialized: body
+            .params
+            .iter()
+            .filter_map(|p| holders::binding(p.pat))
+            .collect(),
+        part: false,
+        reassignment: None,
         types: tcx.typeck(def),
         choice: false,
         first: None,
@@ -43,6 +63,7 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         }
     }
     if let E::Block(block, _) = body.value.kind {
+        scan.holders(block);
         scan.last = block
             .expr
             .or_else(|| match block.stmts.last()?.kind {
@@ -52,11 +73,20 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
             .map(|e| e.hir_id);
     }
     scan.visit_expr(body.value);
-    scan.first.filter(|_| scan.choice)
+    if scan.choice {
+        scan.first
+    } else {
+        scan.reassignment
+    }
 }
 
 struct Search<'a, 'tcx> {
     file: &'a File,
+    inputs: HashSet<hir::HirId>,
+    parameters: HashSet<rustc_span::Symbol>,
+    initialized: HashSet<hir::HirId>,
+    part: bool,
+    reassignment: Option<Obstacle>,
     types: &'tcx TypeckResults<'tcx>,
     choice: bool,
     first: Option<Obstacle>,
@@ -75,13 +105,20 @@ enum Case {
 impl Search<'_, '_> {
     fn record(&mut self, at: Span, kind: Notice) {
         if let Ok(site) = self.file.written(at) {
-            if site.start < site.end
-                && self.first.is_none_or(|o| {
-                    (site.start, site.end, kind) < (o.site.start, o.site.end, o.kind)
-                })
-            {
-                self.first = Some(Obstacle { site, kind });
+            if site.start >= site.end {
+                return;
             }
+            let insert = |slot: &mut Option<Obstacle>| {
+                if slot.is_none_or(|o| {
+                    (site.start, site.end, kind) < (o.site.start, o.site.end, o.kind)
+                }) {
+                    *slot = Some(Obstacle { site, kind })
+                }
+            };
+            if kind == Notice::SecondReference {
+                insert(&mut self.reassignment)
+            }
+            insert(&mut self.first);
         }
     }
 
@@ -128,7 +165,7 @@ impl Search<'_, '_> {
         use Notice::*;
         if let [a] = arms {
             if a.guard.is_none() && matches!(a.pat.kind, P::Wild) {
-                if !matches!(input.kind,E::Path(ref q) if matches!(self.types.qpath_res(q,input.hir_id),Res::Local(_)))
+                if !matches!(input.kind, E::Path(ref q) if matches!(self.types.qpath_res(q, input.hir_id), Res::Local(_)))
                 {
                     self.record(input.span, WildSubject);
                 }
@@ -177,6 +214,7 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
         {
             self.record(l.pat.span, Notice::Destructure);
         }
+        self.binding(l);
         intravisit::walk_local(self, l);
     }
 
@@ -190,7 +228,18 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
             }
         }
         if !e.span.from_expansion() {
+            self.address(e);
             match e.kind {
+                E::Call(f, args) => {
+                    self.visit_expr(f);
+                    self.arguments(args, false);
+                    return;
+                }
+                E::MethodCall(_, base, args, _) => {
+                    self.visit_expr(base);
+                    self.arguments(args, self.types.expr_ty_adjusted(base).is_ref());
+                    return;
+                }
                 E::If(cond, ..) => {
                     self.choice |= self
                         .file

@@ -1300,6 +1300,15 @@ pub enum Notice {
     WildSubject,
     WildValue,
     SingleCase,
+    ChosenUse,
+    ChosenLocal,
+    ExistingReference,
+    MissingElse,
+    ReferenceBlock,
+    MutableLocal,
+    Dereference,
+    ParameterShadow,
+    UnitArgument,
     IfArgument,
     MatchArgument,
     IfWithReference,
@@ -1346,6 +1355,15 @@ impl Notice {
             Self::SingleCase => {
                 "this version doesn’t show a single `match` arm with a pattern other than `_`"
             }
+            Self::ChosenUse => "this version needs just one call after the choice, with the chosen reference as its only argument",
+            Self::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
+            Self::ExistingReference => "an arm passes on an existing reference",
+            Self::MissingElse => "an `if` without an `else` assigns a reference",
+            Self::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
+            Self::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
+            Self::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
+            Self::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
+            Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Self::IfArgument => "an `if` stands inside an argument",
             Self::MatchArgument => "a `match` stands inside an argument",
             Self::IfWithReference => {
@@ -1354,7 +1372,7 @@ impl Notice {
             Self::MatchWithReference => {
                 "a `match` supplies an argument to a call that takes a reference"
             }
-            Self::SecondReference => "a reference can get its value from two places",
+            Self::SecondReference => "a variable initialized with a reference gets another assignment",
             Self::PatternBinding => "this version doesn’t show patterns that bind a name",
             Self::PatternFields => {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
@@ -1960,8 +1978,8 @@ mod tests {
             ),
             (
                 Notice::SecondReference,
-                "Not drawn, because a reference can get its value from two places: `a`.",
-                "Not drawn, because a reference can get its value from two places: `a`, `m::b`.",
+                "Not drawn, because a variable initialized with a reference gets another assignment: `a`.",
+                "Not drawn, because a variable initialized with a reference gets another assignment: `a`, `m::b`.",
             ),
             (
                 Notice::PatternBinding,

@@ -1768,8 +1768,8 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
             let refusal = records[row].written.as_mut().err().unwrap();
             assert_ne!(refusal.reason, changed);
             refusal.reason = changed;
-            // The inventory and sentence now agree with the new
-            // category, but the source of that body cannot justify it.
+            // The first refusal keeps its own evidence, even when
+            // the visible sentence has a separate proof.
             let p = page::render(&file, &records);
             assert!(
                 publish(tcx, &file, &records, p).is_err(),
@@ -3620,5 +3620,73 @@ fn a_true_obstacle_belongs_to_one_occurrence() {
         }
         records[i].obstacle = Some(actual);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+    });
+}
+
+#[test]
+fn two_arms_are_no_proof_of_a_missing_call() {
+    use crate::steps::Obstacle;
+    with_compiler("49/one_call", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let good = page::render(&file, &records);
+        publish(tcx, &file, &records, good).unwrap();
+        let valid = records[1].heading.end;
+        let other = records[2].obstacle.unwrap();
+        let start = file.text[valid..].find("if c").unwrap() + valid;
+        let site = file
+            .range(start, start + other.site.end - other.site.start)
+            .unwrap();
+        assert_eq!(file.snippet(site), file.snippet(other.site));
+        for bad in [
+            Obstacle { site, ..other },
+            Obstacle {
+                kind: Notice::SecondReference,
+                ..other
+            },
+            Obstacle {
+                kind: Notice::ChosenLocal,
+                ..other
+            },
+            Obstacle {
+                kind: Notice::ExistingReference,
+                ..other
+            },
+        ] {
+            records[2].obstacle = Some(bad);
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong obstacle"),
+                "{bad:?} {err:#}"
+            );
+        }
+    });
+}
+
+#[test]
+fn a_direct_argument_can_preserve_or_lose_result_position() {
+    with_compiler("49/used_by", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        assert!(p
+            .inventory
+            .iter()
+            .map(|e| e.drawn)
+            .eq([true, false, true, false, false]));
+        publish(tcx, &file, &records, p).unwrap();
+        let r = records.last_mut().unwrap();
+        let arg = "if c { true } else { false }";
+        let earlier = r.heading.end + file.text[r.heading.end..].find(arg).unwrap();
+        let why = r.written.as_mut().err().unwrap();
+        assert_eq!(why.reason, crate::steps::Reason::IfArgument);
+        assert!(earlier < why.site.unwrap().start);
+        why.site = file.range(earlier, earlier + arg.len());
+        let p = page::render(&file, &records);
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("no source witness for IfArgument"),
+            "{err:#}"
+        );
     });
 }

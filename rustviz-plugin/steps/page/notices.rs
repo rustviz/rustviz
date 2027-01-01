@@ -55,3 +55,41 @@ fn six_different_obstacles_between_two_ordinary_tests() {
         ],
     );
 }
+
+#[test]
+fn distinguish_a_second_call_from_a_different_source() {
+    examples(
+        "49/one_call",
+        include_str!("../49/one_call.rs"),
+        &[
+            ("show", "", ""),
+            ("once", "", ""),
+            ("twice", "ChosenUse", "if c { &a } else { &b }"),
+            ("borrow_here", "ChosenLocal", "&b"),
+            ("old", "ExistingReference", "q"),
+            ("once_more", "", ""),
+        ],
+    );
+}
+
+#[test]
+fn an_inner_choice_can_still_be_in_result_position() {
+    examples(
+        "49/call_positions",
+        include_str!("../49/call_positions.rs"),
+        &[
+            ("number", "", ""),
+            ("direct", "", ""),
+            ("in_sum", "IfArgument", "if c { 1 } else { 2 }"),
+            (
+                "block",
+                "MatchArgument",
+                "match c { true => 1, false => 2 }",
+            ),
+            ("unit", "", ""),
+            ("nothing", "UnitArgument", "if c {}"),
+            ("change", "Dereference", "*p"),
+            ("delayed", "MissingElse", "if c { r = &a; }"),
+        ],
+    );
+}

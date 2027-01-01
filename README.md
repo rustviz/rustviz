@@ -464,6 +464,7 @@ In [basket](rustviz-plugin/steps/46/one_item.rs), trace the
 One line goes around the block in [perhaps](rustviz-plugin/steps/21/perhaps.rs).
 [Which line](rustviz-plugin/steps/47-beside.md) answers just above the closing brace?
 [Why skip one function](rustviz-plugin/steps/48-notices.md) beside another with the same `if`?
+[What can follow](rustviz-plugin/steps/49-holders.md) a choice of reference?
 In [two_names](rustviz-plugin/steps/43/one_visit.rs), compare
 the borrow just above lines 7 and 8. See how the page reader
 [checks the answers](rustviz-plugin/steps/43-contract.md)

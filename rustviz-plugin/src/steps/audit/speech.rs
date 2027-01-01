@@ -1212,13 +1212,22 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::SingleCase => {
             "this version doesn’t show a single `match` arm with a pattern other than `_`"
         }
+        Notice::ChosenUse => "this version needs just one call after the choice, with the chosen reference as its only argument",
+        Notice::ChosenLocal => "this version shows a choice of reference only when borrowing parameters",
+        Notice::ExistingReference => "an arm passes on an existing reference",
+        Notice::MissingElse => "an `if` without an `else` assigns a reference",
+        Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
+        Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
+        Notice::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
+        Notice::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
+        Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::IfArgument => "an `if` stands inside an argument",
         Notice::MatchArgument => "a `match` stands inside an argument",
         Notice::IfWithReference => "an `if` supplies an argument to a call that takes a reference",
         Notice::MatchWithReference => {
             "a `match` supplies an argument to a call that takes a reference"
         }
-        Notice::SecondReference => "a reference can get its value from two places",
+        Notice::SecondReference => "a variable initialized with a reference gets another assignment",
         Notice::PatternBinding => "this version doesn’t show patterns that bind a name",
         Notice::PatternFields => {
             "this version doesn’t show patterns with fields, such as `Some(_)`"
