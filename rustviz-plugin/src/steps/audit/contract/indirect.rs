@@ -5,6 +5,10 @@ use written::Place;
 impl Contract {
     // An arrow ending at a star delivers the inner value.
     pub(super) fn receives(&self, h: &Facts<'_>, write: Id, slot: Slot) -> Result<Kind> {
+        if let Some(s) = h.events[write].action.destination_field() {
+            ensure!(!h.indirect.contains_key(&write), "indirect field store");
+            return Ok(s.ty.clone());
+        }
         let ty = &self.columns[slot].kind;
         if !h.indirect.contains_key(&write) {
             return Ok(ty.clone());
@@ -20,14 +24,15 @@ impl Contract {
         h: &Facts<'_>,
         id: Id,
         usage: ReadFor,
-        target: Option<Site>,
+        target: Option<(Site, Option<Site>)>,
     ) -> Result<()> {
         let Action::Load { source, .. } = h.events[id].action else {
             bail!("missing indirect read")
         };
         let (p, link) = h.indirect.get(&id).context("missing pointer")?;
         let word = Sentence::event(id, Claim::IndirectCopy(p.clone(), usage), source.token)
-            .to(target)
+            .to(target.map(|t| t.0))
+            .to(target.and_then(|t| t.1))
             .to(*link);
         let column = &mut self.columns[source.slot];
         column.add(id, h.events[id].row, word, column.full);
@@ -65,26 +70,34 @@ impl Contract {
         if !separate {
             return Ok(false);
         }
-        self.load(h, read, ReadFor::Assignment, Some(target.token))?;
+        let field = h.events[write].action.destination_field();
+        self.load(
+            h,
+            read,
+            ReadFor::Assignment,
+            Some((target.token, field.map(|s| s.token))),
+        )?;
         let via = self.columns[source.slot].label.clone();
-        let column = &mut self.columns[target.slot];
+        let (slot, label, kind) = self.operand(target, field);
+        let column = &mut self.columns[slot];
         let (claim, link) = if let Some((p, link)) = h.indirect.get(&write) {
             (
                 Claim::IndirectWrite(p.clone(), result.clone(), WriteFrom::Saved(via)),
                 *link,
             )
         } else {
-            ensure!(*result == column.kind, "different saved copy type");
+            ensure!(*result == kind, "different saved copy type");
             (
                 Claim::SavedCopy {
                     pointer: via,
-                    owner: column.label.clone(),
+                    owner: label,
                 },
                 None,
             )
         };
         let word = Sentence::event(write, claim, source.token)
             .to(Some(target.token))
+            .to(field.map(|s| s.token))
             .to(link);
         column.add(write, h.events[write].row, word, column.full);
         Ok(true)

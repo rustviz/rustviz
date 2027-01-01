@@ -2,7 +2,6 @@
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
 use std::fmt::Write;
-use unicode_width::UnicodeWidthStr;
 
 mod code;
 
@@ -380,13 +379,20 @@ impl Artist<'_> {
             write!(self.out,r#"<path d="M {cx} {} v 8 M {} {} l 7 4 M {} {} l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/>"#,cy-4,cx-3,cy-2,cx-3,cy+2).unwrap();
         }
         if let Some(name) = &d.item.label {
-            self.field_name(name, x - 11 - 7 * name.width(), y);
+            self.field_name(None, name, x - 11, y + 4, false);
         }
         self.out.push_str("</g>");
     }
 
-    fn field_name(&mut self, name: &str, cx: usize, y: usize) {
-        write!(self.out,r#"<text class="label" style="font-size:12px" text-anchor="middle" x="{cx}" y="{}">{}</text>"#,y-7,xml(name)).unwrap();
+    // Anchor by the endpoint. Centring a conservative estimate of
+    // the width would pull long names away from their own marks.
+    fn field_name(&mut self, receiving: Option<Slot>, name: &str, x: usize, y: usize, right: bool) {
+        let anchor = if right { "start" } else { "end" };
+        // The group already carries the sender's ink.
+        let color = receiving
+            .map(|s| format!(";--ink:var(--rv-c{})", ink(Port::Column(s))))
+            .unwrap_or_default();
+        write!(self.out,r#"<text class="label" style="font-size:12px;direction:ltr{color}" text-anchor="{anchor}" x="{x}" y="{y}">{}</text>"#,xml(name)).unwrap();
     }
 
     fn sign(&mut self, s: &At<Sign>) {
@@ -435,19 +441,26 @@ impl Artist<'_> {
             .atan2((x as f64) - (u as f64))
             .to_degrees();
         write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/>"#).unwrap();
-        if let Some((slot, name)) = &arrow.field {
-            let (origin, toward, margin) = if arrow.from == Port::Column(*slot) {
-                (a.item.start, a.item.end, 11)
-            } else {
-                (a.item.end, a.item.start, 21)
+        let (start, end) = (a.item.start, a.item.end);
+        for ((port, origin, toward, margin), label) in
+            [(arrow.from, start, end, 11), (arrow.to, end, start, 21)]
+                .into_iter()
+                .zip(&arrow.fields)
+        {
+            let (Port::Column(slot), Some(name)) = (port, label) else {
+                continue;
             };
-            let advance = margin + 7 * name.width();
-            let x = if toward < origin {
-                origin - advance
+            if origin == toward {
+                self.field_name(None, name, origin - 42, a.y + 4, false);
             } else {
-                origin + advance
-            };
-            self.field_name(name, x, a.y);
+                let right = origin < toward;
+                let x = if right {
+                    origin + margin
+                } else {
+                    origin - margin
+                };
+                self.field_name((port == arrow.to).then_some(slot), name, x, a.y - 7, right);
+            }
         }
         self.out.push_str("</g>");
     }

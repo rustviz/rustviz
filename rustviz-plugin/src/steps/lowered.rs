@@ -394,7 +394,15 @@ pub(super) fn selection<'tcx>(
 
 // Exactly the place used by one value access. Reborrows through
 // anonymous pointers have a separate discipline in borrowing.
-pub(super) fn place_type<'tcx>(b: &Body<'tcx>, p: Place<'tcx>, write: bool) -> Option<Ty<'tcx>> {
+pub(super) fn place_type<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    b: &Body<'tcx>,
+    p: Place<'tcx>,
+    write: bool,
+) -> Option<Ty<'tcx>> {
+    if let Some((_, _, ty)) = member(tcx, b, p) {
+        return Some(ty);
+    }
     let d = &b.local_decls[p.local];
     if p.projection.is_empty() {
         return Some(d.ty);
@@ -426,7 +434,7 @@ fn operand<'tcx>(
             Ok(())
         }
         Operand::Copy(p) if !p.projection.is_empty() => {
-            let t = place_type(b, *p, false).ok_or((Projection, at))?;
+            let t = place_type(tcx, b, *p, false).ok_or((Projection, at))?;
             if classify(tcx, file, t, at)?.moves() {
                 return Err((UnsupportedOperand, at));
             }
@@ -462,7 +470,7 @@ fn statement<'tcx>(
             place(pair.1, at)
         }
         S::Assign(pair) => {
-            let result = place_type(b, pair.0, true).ok_or((Projection, at))?;
+            let result = place_type(tcx, b, pair.0, true).ok_or((Projection, at))?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
                 // operation and every projected result on this path.
@@ -586,7 +594,7 @@ pub(super) fn container<'tcx>(
 /// A normal drop, assertion or call can have an unwind edge without introducing
 /// a second ordinary path. Every such edge must lead into cleanup.
 /// There is no forgotten suffix after return and no unwritten loop.
-fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
+fn blocks<'tcx>(tcx: TyCtxt<'tcx>, b: &Body<'tcx>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
     let mut twins = BTreeSet::new();
     let mut normal = Vec::new();
     let mut unwind_blocks = BTreeSet::new();
@@ -641,7 +649,7 @@ fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                     replace,
                     ..
                 } => {
-                    place_type(b, *p, true).ok_or((Projection, at))?;
+                    place_type(tcx, b, *p, true).ok_or((Projection, at))?;
                     if !p.projection.is_empty() && !*replace {
                         return Err((Projection, at));
                     }
@@ -755,8 +763,13 @@ fn instructions<'tcx>(
             let ty::FnDef(id, params) = *f.const_.ty().kind() else {
                 return Err((Call, at));
             };
-            place(*destination, at)?;
-            let result = b.local_decls[destination.local].ty;
+            let result = match member(tcx, b, *destination) {
+                Some((_, _, ty)) => ty,
+                None => {
+                    place(*destination, at)?;
+                    b.local_decls[destination.local].ty
+                }
+            };
             if (params.is_empty() && signature(tcx, file, id, at).is_ok())
                 || container(tcx, b, id, params, args, result)
                 || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
@@ -820,7 +833,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         return Err((Header, b.span));
     }
 
-    let (normal, cleanup) = blocks(b)?;
+    let (normal, cleanup) = blocks(tcx, b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
     let formats = Formats::read(tcx, file, b, &normal, &mut bangs)?;
     if !bangs.is_empty() {
@@ -1019,7 +1032,7 @@ mod tests {
                 .unwrap();
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             fn accepts<'tcx>(tcx: TyCtxt<'tcx>, file: &File, body: &Body<'tcx>) -> bool {
-                let Ok((normal, cleanup)) = blocks(body) else {
+                let Ok((normal, cleanup)) = blocks(tcx, body) else {
                     return false;
                 };
                 instructions(

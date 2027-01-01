@@ -3,12 +3,12 @@
 //! of declarations and statement boundaries that emit no instruction.
 //! All points are byte boundaries. A display row alone cannot order
 //! a receipt, inner drops and a later operation on that same row.
-use super::{Check, Error};
+use super::{Check, Error, Target};
 use crate::steps::{
     file::{File, Site},
     lowered,
     words::Ground,
-    written::{Place, Slot, Target},
+    written::{Place, Slot, TargetPath},
     Kind,
 };
 use rustc_hir::{
@@ -499,9 +499,10 @@ impl Outline {
         // places for a borrow or a store. The remaining occurrences
         // must each be reached by a distinct copy instruction.
         let place = |e: &hir::Expr<'tcx>| -> Check<Target> {
-            let (expression, through) = match e.kind {
-                E::Unary(hir::UnOp::Deref, ptr) => (ptr, true),
-                _ => (e, false),
+            let (expression, path) = match e.kind {
+                E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through),
+                E::Field(base, ident) => (base, TargetPath::Field(token(file, ident.span, false)?)),
+                _ => (e, TargetPath::Binding),
             };
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
                 return Err(Error::Binding);
@@ -513,7 +514,7 @@ impl Outline {
             let token = token(file, expression.span, false)?;
             Ok(Target {
                 place: Place { slot, token },
-                through,
+                path,
             })
         };
         let mut places = HashSet::new();

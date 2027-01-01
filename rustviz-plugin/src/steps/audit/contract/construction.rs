@@ -431,8 +431,8 @@ impl Contract {
                 Some(p.token),
                 Delivery::Through(h.indirect[&write].0.clone()),
             ),
-            Destination::Binding(_, p, old) => {
-                let name = self.columns[p.slot].label.clone();
+            Destination::Binding(write, p, old) => {
+                let (slot, name, _) = self.operand(p, h.events[write].action.destination_field());
                 let d = match old {
                     Some(d) => match self.replacing.get(&d) {
                         Some(fields) => Delivery::ReplaceParts(name, fields.clone()),
@@ -440,7 +440,7 @@ impl Contract {
                     },
                     None => Delivery::Named(name),
                 };
-                (Subject::Slot(p.slot), Some(p.token), d)
+                (Subject::Slot(slot), Some(p.token), d)
             }
         };
         let claim = Claim::Finish {
@@ -449,15 +449,22 @@ impl Contract {
             to: delivery,
         };
         let link = match dest {
-            Destination::Binding(write, ..) => h.indirect.get(&write).and_then(|p| p.1),
+            Destination::Binding(write, ..) => h.events[write]
+                .action
+                .destination_field()
+                .map(|s| s.token)
+                .or_else(|| h.indirect.get(&write).and_then(|p| p.1)),
             _ => None,
         };
         let word = Sentence::event(id, claim, shape.head).to(target).to(link);
         match dest {
-            Destination::Binding(write, p, drop) => {
+            Destination::Binding(write, _, drop) => {
                 // The one public transfer says whether anything had
                 // to drop first. Require that exact drop on this dot.
-                let col = &mut self.columns[p.slot];
+                let Subject::Slot(s) = to else {
+                    bail!("no construction receiver")
+                };
+                let col = &mut self.columns[s];
                 col.changes.push(Change {
                     order: write,
                     row,

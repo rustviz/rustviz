@@ -14,15 +14,21 @@ Before the page the decision tag is one of Inside, Outside, Unchecked, Crowded a
 
 For a [named struct](../steps/61-places.md), `members` on a binding or
 instruction root lists the immediate fields in declaration order,
-including private fields. A `Read` or `Borrow` can select one of them
-with `field` (definition, index, token, spelling and type). A loan
+including private fields. On `Read`, `Borrow` and
+[`WriteField`](../steps/71-stores.md), `field` records a selection
+by definition, index, token, spelling and type. A loan
 names this index too. Each answer has a parallel list `fields` of
 answers for its children. Empty lists can be omitted. A `Partial`
 state still identifies the root installation. Consult the child
-states for individual moves. In `parts`, `remaining` maps a move
-event to the positions and receipts still present immediately
-afterwards. `drops` maps a destruction event to the portions due
-in order. `exit` maps a binding to the child states just before
+states for individual moves and installations. `WriteField` has
+a `target` place for the owner, a `field` selection and an `input`.
+Its event number becomes the receipt for this child only.
+
+In `parts`, `remaining` maps a field move or installation event
+to the positions and receipts present immediately afterwards.
+`drops` maps a destruction event to the portions due in order.
+A `Drop` with cause `Field {slot,index}` pays for just one old
+occupant. `exit` maps a binding to the child states just before
 leaving scope.
 
 A shared reference kind wraps the referent, for example `{"Shared":"String"}` or `{"Shared":"Str"}`. Borrow records a place and its receipt. Inspect follows completion of a reference initializer. The optional shared object maps each reference slot to its installation, origin and first loss, and each loan to its owner, receipt, final obligation and last holder. An outstanding demand names the issue and its holder. An invalid reference carries the earlier move, write or scope end. The checked proof records the borrow set indices, first and last MIR locations and region paths in loans. See [the shared reference rules](../steps/10-shared.md).
@@ -51,7 +57,7 @@ The roots carry width and height in px, viewBox, xml:space and data-rv-panel. Th
 
 The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. A confirmed group can be empty, including after an [excerpt](../steps/15-excerpts.md). The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, d{owner}-{build event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, scope, connector, dot, arrow, build or fn. The noninteractive temporary and connector have no tooltip.
 
-An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A [fact](../src/steps/page/model.rs) is an externally tagged variant Heading(slot), Fixed(slot), Scope(slot), End(slot), Gap([gap index,slot]), Event(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index), Storage([end index,length]) or Function(call index). The end index refers to `shared.ends`. Storage covers a run of ends at an intermediate pointer's closing dot. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
+An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A [fact](../src/steps/page/model.rs) is an externally tagged variant Heading(slot), Fixed(slot), Scope(slot), End(slot), Gap([gap index,slot]), Event(event index), Remaining(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index), Storage([end index,length]) or Function(call index). The end index refers to `shared.ends`. Storage covers a run of ends at an intermediate pointer's closing dot. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
 
 The text baseline is 5 below the midpoint of the first and last tracks of that source row. Track spacing is 36. An extra 36 above the first track gives space for headings. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, borrow or end_borrow. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. An end arrow carries no value. A construction sign has a hit rectangle, a diamond and its number. Its label is ◇ followed by the number. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
@@ -68,8 +74,15 @@ binding's `fields` list.
 
 On a shared column a selected field has its name on the arrow,
 or on the dot for an operation with no arrow. This `text` belongs
-to that mark's hover. The source dot of a field move also carries
-a `Remaining` fact with the move event number. A [format
+to that mark's hover. With two shared columns each name belongs
+to its own end of the arrow, in source then destination order.
+A loop has one label, `p.x` or `p.x to p.y`.
+
+The source dot of a field move carries a `Remaining` fact with
+the move event number. For a direct move into a field of the same
+binding use the receiving dot and its installation event instead.
+A repair of the last missing field also uses this latter form.
+The fact describes the state after the event it names. A [format
 address](../steps/60-print-fields.md) links both tokens and the
 macro. It can have one `Direct` fact for the issue and end, or
 separate marks when the field waits through a calculation.

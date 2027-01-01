@@ -20,7 +20,7 @@ impl Book<'_> {
                 _ => None,
             })
             .collect();
-        let mut mark = |place: Subject, fact: Fact, change: Bend| {
+        let mut mark = |place: Subject, fact: Fact, change: Bend, root: Option<Brush>| {
             let Some(family) = b.groups.families.get(&place.slot) else {
                 return;
             };
@@ -28,6 +28,10 @@ impl Book<'_> {
                 if !place.overlaps(b.groups.place(column)) {
                     continue;
                 }
+                let change = match root {
+                    Some(brush) if column == place.slot => Bend::Occupancy(brush),
+                    _ => change,
+                };
                 b.bends.entry(column).or_default().push((fact, change));
             }
         };
@@ -39,20 +43,28 @@ impl Book<'_> {
                     Subject::root(*slot),
                     fact,
                     Bend::Occupancy(held(self.f, *slot)),
+                    None,
                 ),
-                Empty { slot } => mark(Subject::root(*slot), fact, Bend::Occupancy(Brush::Missing)),
-                Write { target, input } => {
-                    // The dot for the whole receipt belongs to the
-                    // transfer of the operand which provided it.
-                    let at = if let Input::From(k) = *input {
-                        Fact::Event(k)
-                    } else {
-                        fact
-                    };
+                Empty { slot } => mark(
+                    Subject::root(*slot),
+                    fact,
+                    Bend::Occupancy(Brush::Missing),
+                    None,
+                ),
+                Write { target, input } | WriteField { target, input, .. } => {
+                    let field = e.action.destination_field();
+                    // A field write repairs the root exactly when no
+                    // sibling is still missing. Otherwise still date
+                    // the cut on the root. Two marks on the same row
+                    // can enclose only a faded stretch of that line.
+                    let full = field.is_none()
+                        || self.h.parts.remaining[&i].len()
+                            == self.f.bindings[target.slot].members.len();
                     mark(
-                        Subject::root(target.slot),
-                        at,
+                        target.subject(field),
+                        installation(self.h, i, *target, input),
                         Bend::Occupancy(held(self.f, target.slot)),
+                        (!full).then_some(Brush::Missing),
                     );
                 }
                 Read {
@@ -65,6 +77,7 @@ impl Book<'_> {
                         source.subject(field.as_ref()),
                         fact,
                         Bend::Occupancy(Brush::Missing),
+                        None,
                     );
                 }
                 Borrow {
@@ -80,6 +93,7 @@ impl Book<'_> {
                             entering: true,
                             exclusive: access.kind == BorrowKind::Mutable,
                         },
+                        None,
                     );
                 }
                 _ => {}
@@ -103,6 +117,7 @@ impl Book<'_> {
                         entering: false,
                         exclusive: access.kind == BorrowKind::Mutable,
                     },
+                    None,
                 );
             }
         }

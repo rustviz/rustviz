@@ -42,10 +42,15 @@ impl Basis<'_> {
         &self,
         sources: &Sources,
         forwarded: &BTreeMap<Id, Vec<Forward>>,
+        children: &[Vec<members::Child>],
     ) -> Result<Objects> {
         let f = self.f;
         use Action::*;
         let mut latest = vec![None; f.bindings.len()];
+        // The child log already identifies each installation.
+        // Only a write through a pointer or a mutable call can
+        // supersede one without installing a new receipt.
+        let mut opaque = vec![None; f.bindings.len()];
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
         let mut indirect = BTreeMap::new();
@@ -60,7 +65,17 @@ impl Basis<'_> {
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
         for (id, e) in self.events.iter().enumerate() {
             let current = |place: Subject| -> Result<Contents> {
-                let since = latest[place.slot].context("no current contents")?;
+                let whole = latest[place.slot].context("no current contents")?;
+                let since = match place.field {
+                    Some(i) if !children[place.slot].is_empty() => {
+                        let child = children[place.slot].get(i).context("missing address")?;
+                        let State::Full(k) = child.before(id)? else {
+                            bail!("no contents in field")
+                        };
+                        opaque[place.slot].map_or(k, |at| k.max(at))
+                    }
+                    _ => whole,
+                };
                 Ok(Contents {
                     root: place.slot,
                     field: place.field,
@@ -70,7 +85,9 @@ impl Basis<'_> {
             let mut need = None;
             match &e.action {
                 Enter { slot } => latest[*slot] = Some(id),
-                Write { target, .. } if !reference(&f.bindings[target.slot].ty) => {
+                WriteField { target, .. } | Write { target, .. }
+                    if !reference(&f.bindings[target.slot].ty) =>
+                {
                     latest[target.slot] = Some(id);
                 }
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
@@ -158,6 +175,7 @@ impl Basis<'_> {
                     );
                     need = Some(current(root)?);
                     if matches!(e.action, Store { .. }) {
+                        opaque[root.slot] = Some(id);
                         latest[root.slot] = Some(id)
                     }
                 }
@@ -168,10 +186,14 @@ impl Basis<'_> {
                 }
                 | Drop {
                     value: receipt,
-                    cause: Cause::Exit(slot) | Cause::Replace(slot),
+                    cause: Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. },
                 } => {
                     let place = match &e.action {
                         Read { source, field, .. } => source.subject(field.as_ref()),
+                        Drop {
+                            cause: Cause::Field { index, .. },
+                            ..
+                        } => Subject::member(*slot, *index),
                         _ => Subject::root(*slot),
                     };
                     let from = current(place)?;
@@ -229,6 +251,7 @@ impl Basis<'_> {
                     }
                     if !grants.is_empty() {
                         for old in &grants {
+                            opaque[old.root] = Some(id);
                             ensure!(
                                 latest[old.root].replace(id) == Some(old.since),
                                 "two mutable arguments overlap"

@@ -329,8 +329,7 @@ fn expression(
             use FieldLimit::*;
             match (why, e.kind) {
                 (Update, E::Struct(_, _, hir::StructTailExpr::Base(_))) => self.at(e),
-                (Store, E::Assign(place, ..) | E::AssignOp(_, place, _))
-                | (Borrow, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, place)) => {
+                (Borrow, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, place)) => {
                     !e.span.from_expansion() && self.at(place) && matches!(place.kind, E::Field(..))
                 }
                 (_, E::Field(base, ident)) if self.at(e) => match why {

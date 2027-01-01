@@ -291,7 +291,9 @@ fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
         assert!(outgoing && label.has_tag_name("text"));
         assert_eq!(label.text(), Some("p.x"));
         assert_eq!(coord(label, "y") + 7, y);
-        assert!(coord(label, "x") >= left + 21 && coord(label, "x") + 21 <= left + width);
+        assert_eq!(label.attribute("text-anchor"), Some("end"));
+        assert_eq!(coord(label, "x") + 11, x);
+        assert!(left + 42 <= coord(label, "x") && coord(label, "x") <= left + width);
         assert!(top + 20 <= y && y + 6 <= top + height);
     } else {
         assert_eq!(y * 2, top * 2 + height);

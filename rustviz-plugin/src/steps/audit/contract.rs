@@ -106,20 +106,10 @@ impl Column {
         });
     }
 
-    fn install(
-        &mut self,
-        order: Id,
-        row: usize,
-        word: Sentence,
-        drop: Option<(Id, Site, Option<Vec<String>>)>,
-    ) {
+    fn install(&mut self, order: Id, row: usize, word: Sentence, drop: Option<(Id, Sentence)>) {
         let mut words = vec![];
-        let destruction = drop.map(|(id, token, fields)| {
-            let claim = match fields {
-                Some(names) => Claim::ReplacedParts(names),
-                None => Claim::Replaced(self.label.clone(), self.kind.clone()),
-            };
-            words.push(Sentence::event(id, claim, token));
+        let destruction = drop.map(|(id, old)| {
+            words.push(old);
             id
         });
         words.push(word);
@@ -469,16 +459,26 @@ impl Contract {
             } => (Call(id), path, takes(result)),
             _ => bail!("invalid operand"),
         };
+        let written = match to {
+            Destination::Binding(i, ..) => h.events[i].action.destination_field(),
+            _ => None,
+        };
         let (dest, token) = match to {
             Destination::Argument(i) => (Call(i), Some(self.calls[&i].1)),
             Destination::Discard(s) => (Slot(s), None),
-            Destination::Binding(_, p, _) => (Slot(p.slot), Some(p.token)),
+            Destination::Binding(_, p, _) => {
+                (Slot(self.places.column(p.subject(written))), Some(p.token))
+            }
             Destination::Return => (Caller, None),
+        };
+        let name = match to {
+            Destination::Binding(_, p, _) => self.operand(p, written).1,
+            _ => self.name(dest).to_owned(),
         };
         let target = if dest == Caller {
             To::Caller
         } else {
-            To::Named(self.name(dest).into())
+            To::Named(name.clone())
         };
         let selection = e.action.selection();
         let field = selection.map(|(_, s)| s);
@@ -639,7 +639,7 @@ impl Contract {
                             Call(_) => return Ok(()), // directly forwarded scalar
                             Caller if *result == Kind::Value(Ground::Unit) => return Ok(()),
                             Caller => Claim::Return(result.clone()),
-                            _ => Claim::Assigned(self.name(dest).into(), result.clone()),
+                            _ => Claim::Assigned(name.clone(), result.clone()),
                         }
                     }
                 }
@@ -649,6 +649,7 @@ impl Contract {
         let word = Sentence::event(id, claim, origin)
             .to(field.map(|s| s.token))
             .to(token)
+            .to(written.map(|s| s.token))
             .to(source.and_then(|p| p.1))
             .to(indirect.and_then(|p| p.1));
 
@@ -712,12 +713,18 @@ impl Contract {
                         after: Some(col.full),
                     });
                 } else {
-                    self.columns[p.slot].install(
-                        write,
-                        row,
-                        word.clone(),
-                        drop.map(|d| (d, p.token, self.replacing.get(&d).cloned())),
-                    );
+                    let (col, _, kind) = self.operand(p, written);
+                    let old = drop.map(|d| {
+                        let claim = match self.replacing.get(&d) {
+                            Some(fields) => Claim::ReplacedParts(fields.clone()),
+                            None => Claim::Replaced(name, kind),
+                        };
+                        (
+                            d,
+                            Sentence::event(d, claim, p.token).to(written.map(|s| s.token)),
+                        )
+                    });
+                    self.columns[col].install(write, row, word.clone(), old);
                 }
             }
             Destination::Discard(s) => self.columns[s].add(id, row, word.clone(), Access::Read),
@@ -820,20 +827,28 @@ impl Contract {
 
     // Recover the assignment that dates both the line and the
     // explanation. A replacing drop must be on this very dot.
-    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place)> {
+    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<(usize, written::Place, Id)> {
         let cause = h.events.get(k).context("missing cause of loss")?;
-        let (slot, dropped) = match cause.action {
+        let (place, dropped) = match &cause.action {
             Action::Drop {
                 cause: Cause::Replace(slot),
                 ..
-            } => (slot, true),
-            Action::DropThrough { target, .. } => (target.slot, true),
-            Action::Write { target, .. } | Action::Store { target, .. } => (target.slot, false),
+            } => (history::Subject::root(*slot), true),
+            Action::Drop {
+                cause: Cause::Field { slot, index },
+                ..
+            } => (history::Subject::member(*slot, *index), true),
+            Action::DropThrough { target, .. } => (history::Subject::root(target.slot), true),
+            Action::Write { target, .. }
+            | Action::WriteField { target, .. }
+            | Action::Store { target, .. } => {
+                (target.subject(cause.action.destination_field()), false)
+            }
             _ => bail!("loss outside an assignment"),
         };
         let dot = self
             .columns
-            .get(slot)
+            .get(self.places.column(place))
             .context("missing target")?
             .changes
             .iter()
@@ -846,14 +861,19 @@ impl Contract {
             })
             .context("missing assignment dot")?;
         let store = h.events.get(dot.order).context("missing store")?;
-        let (Action::Write { target, .. } | Action::Store { target, .. }) = store.action else {
+        let (Action::Write { target, .. }
+        | Action::WriteField { target, .. }
+        | Action::Store { target, .. }) = store.action
+        else {
             bail!("missing write")
         };
         ensure!(
-            target.slot == slot && cause.row == store.row && store.row == dot.row,
+            target.subject(store.action.destination_field()) == place
+                && cause.row == store.row
+                && store.row == dot.row,
             "split replacement"
         );
-        Ok((dot.row, target))
+        Ok((dot.row, target, dot.order))
     }
 
     // In an explicit return the operand can have grouping of its own.
@@ -902,11 +922,20 @@ impl Contract {
                             rows.push((e.row, b.scope.first));
                             installed = Some(i);
                         }
-                        Action::Write { target, .. } if target.slot == slot => {
+                        Action::Write { target, .. } | Action::WriteField { target, .. }
+                            if target.slot == slot =>
+                        {
                             if installed.is_none() {
                                 rows.push((e.row, finish(target.token)?));
                             }
-                            installed = Some(i);
+                            installed = match e.action {
+                                Action::WriteField { .. }
+                                    if h.parts.remaining[&i].len() != b.members.len() =>
+                                {
+                                    None
+                                }
+                                _ => Some(i),
+                            };
                         }
                         Action::Read {
                             source,
@@ -1000,7 +1029,7 @@ impl Contract {
                         rows.push((source.token.first, dot.row));
                     }
                     Some(Loss::Replace(k) | Loss::Update(k)) => {
-                        let (row, target) = self.assignment(h, k)?;
+                        let (row, target, _) = self.assignment(h, k)?;
                         rows.push((row, finish(target.token)?));
                     }
                     _ => (),
@@ -1105,16 +1134,20 @@ impl Contract {
                                     Read {
                                         source,
                                         mode: Mode::Update,
+                                        ref field,
                                         ..
                                     } => {
+                                        let dest =
+                                            h.events.get(i + 1).context("update without store")?;
                                         ensure!(
                                             pos == 0
                                                 && k + 1 == i
-                                                && matches!(h.events.get(i+1).map(|e|&e.action),
-                                            Some(Write{target,input:Input::Computed(id)}) if *id==i && *target==source),
+                                                && matches!(dest.action, Write{target,input:Input::Computed(id)}|WriteField{target,input:Input::Computed(id),..} if id==i && target==source)
+                                                && dest.action.destination_field()
+                                                    == field.as_ref(),
                                             "compound target changed"
                                         );
-                                        f.bindings[source.slot].ty.clone()
+                                        c.operand(source, field.as_ref()).2
                                     }
                                     Load {
                                         source,
@@ -1161,7 +1194,9 @@ impl Contract {
                     }
                 }
                 Build { .. } => c.fields(h, i, &mut seen)?,
-                Write { target, input } | Store { target, input, .. } => {
+                Write { target, input }
+                | WriteField { target, input, .. }
+                | Store { target, input, .. } => {
                     let slot = target.slot;
                     let dropped = if let Some((s, j)) = replacement.take() {
                         let tuple = j + 2 == i
@@ -1188,9 +1223,35 @@ impl Contract {
                         }
                     } else if let Some(old) = dropped {
                         ensure!(
-                            matches!(h.events[old].action, Drop { .. }),
-                            "direct and indirect replacement mixed"
+                            match h.events[old].action {
+                                Drop {
+                                    cause: Cause::Replace(x),
+                                    ..
+                                } => x == slot && matches!(e.action, Write { .. }),
+                                Drop {
+                                    cause: Cause::Field { slot: x, index },
+                                    ..
+                                } =>
+                                    x == slot
+                                        && e.action
+                                            .destination_field()
+                                            .is_some_and(|s| s.index == index),
+                                _ => false,
+                            },
+                            "destruction at a different address"
                         )
+                    }
+                    if let WriteField { field, .. } = &e.action {
+                        ensure!(
+                            f.bindings[slot].mutable && !reference(&field.ty),
+                            "invalid field assignment"
+                        );
+                        if let Input::From(k) = *input {
+                            ensure!(
+                                k < i && supply(f, h.events, k)? == &field.ty,
+                                "wrong field supplier"
+                            );
+                        }
                     }
                     match *input {
                         Input::From(k)
@@ -1231,20 +1292,18 @@ impl Contract {
                             col.add(i, row, word, col.full)
                         }
                         Input::Constant | Input::Computed(_) => {
-                            let b = &f.bindings[slot];
+                            let field = e.action.destination_field();
+                            let (col, name, ty) = c.operand(*target, field);
                             if let Input::Computed(k) = *input {
                                 ensure!(
-                                    Self::calculated(h, k, i, &mut seen)?.0 == b.ty,
+                                    Self::calculated(h, k, i, &mut seen)?.0 == ty,
                                     "wrong calculation recipient"
                                 );
                             }
-                            let word = Sentence::event(
-                                i,
-                                Claim::Assigned(b.label.clone(), b.ty.clone()),
-                                target.token,
-                            );
+                            let word = Sentence::event(i, Claim::Assigned(name, ty), target.token)
+                                .to(field.map(|s| s.token));
                             ensure!(dropped.is_none(), "scalar replacement drop");
-                            c.columns[slot].install(i, row, word, None);
+                            c.columns[col].install(i, row, word, None);
                         }
                     }
                 }
@@ -1303,6 +1362,14 @@ impl Contract {
                     "two outstanding replacement drops"
                 ),
                 Drop { value, cause } => match *cause {
+                    Cause::Field { slot, index } => ensure!(
+                        f.bindings[slot]
+                            .members
+                            .get(index)
+                            .is_some_and(history::Member::drops)
+                            && replacement.replace((slot, i)).is_none(),
+                        "unpaired field replacement"
+                    ),
                     Cause::Replace(s) => ensure!(
                         drops(&f.bindings[s].ty) && replacement.replace((s, i)).is_none(),
                         "unpaired replacement"

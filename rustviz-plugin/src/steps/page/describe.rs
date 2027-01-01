@@ -76,19 +76,22 @@ fn invalidated(h: &History, slot: Slot) -> Option<Fact> {
             let owner = h.shared.loans[&issue].owner;
             Fact::Release(reservation(h, owner, call).0)
         }
-        Loss::Replace(id) => match h.events[id].action {
-            Write {
-                target,
-                input: Input::From(k),
-            }
-            | Store {
-                target,
-                input: Input::From(k),
-                ..
-            } if !indirect::separate(h, k, id, target) => Fact::Event(k),
+        Loss::Replace(id) => match &h.events[id].action {
+            Write { target, input }
+            | Store { target, input, .. }
+            | WriteField { target, input, .. } => installation(h, id, *target, input),
             _ => Fact::Event(id),
         },
     })
+}
+
+// An incoming value normally dates the receiving dot. A copy
+// saved across an intervening release uses its own later dot.
+fn installation(h: &History, write: Id, target: Place, input: &Input) -> Fact {
+    match *input {
+        Input::From(k) if !indirect::separate(h, k, write, target) => Fact::Event(k),
+        _ => Fact::Event(write),
+    }
 }
 
 fn argument(h: &History, operand: Id) -> Site {
@@ -100,12 +103,15 @@ fn argument(h: &History, operand: Id) -> Site {
 
 // A pointer can be lost at the write or at the preceding drop.
 // Between them there can be a tuple assembly but no other write.
-fn assignment(h: &History, start: Id) -> (Site, bool) {
+fn assignment(h: &History, start: Id) -> (Site, bool, Option<&history::Selection>) {
     h.events[start..]
         .iter()
         .find_map(|e| match e.action {
-            Write { target, .. } => Some((target.token, false)),
-            Store { target, .. } => Some((target.token, true)),
+            Write { target, .. } => Some((target.token, false, None)),
+            WriteField {
+                target, ref field, ..
+            } => Some((target.token, false, Some(field))),
+            Store { target, .. } => Some((target.token, true, None)),
             _ => None,
         })
         .expect("a replacement or update has an installation")
@@ -179,8 +185,14 @@ impl Book<'_> {
                     )
                 }
                 Loss::Replace(i) => {
-                    let (site, through) = assignment(h, i);
-                    (Change::Assignment, h.events[i].row, site, through)
+                    let (site, through, field) = assignment(h, i);
+                    selection = field;
+                    (
+                        Change::Assignment(field.map(|f| f.spelling.clone())),
+                        h.events[i].row,
+                        site,
+                        through,
+                    )
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope), false),
                 Loss::Borrow(i) => conflict(i, Change::Borrow),
@@ -219,8 +231,14 @@ impl Book<'_> {
                     )
                 }
                 Loss::Update(i) => {
-                    let (site, through) = assignment(h, i);
-                    (Change::Update, h.events[i].row, site, through)
+                    let (site, through, field) = assignment(h, i);
+                    selection = field;
+                    (
+                        Change::Update(field.map(|f| f.spelling.clone())),
+                        h.events[i].row,
+                        site,
+                        through,
+                    )
                 }
             };
             let (source, _) = address(k);
@@ -421,7 +439,7 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
             .last
     };
     let mut full = vec![false; f.bindings.len()];
-    for e in &h.events {
+    for (id, e) in h.events.iter().enumerate() {
         match e.action {
             Enter { slot } => {
                 full[slot] = true;
@@ -434,6 +452,13 @@ fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
             } => full[source.slot] = false,
             Borrow { source, .. } if f.bindings[source.slot].mutable => {
                 rows[source.slot].push((source.token.first, e.row));
+            }
+            WriteField { target, .. } => {
+                if !full[target.slot] {
+                    rows[target.slot].push((e.row, finish(target.token)));
+                }
+                full[target.slot] =
+                    h.parts.remaining[&id].len() == f.bindings[target.slot].members.len();
             }
             // The old value can still be used in the operand, so
             // replacing it doesn't change the line.
@@ -597,12 +622,20 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
                     }
                 }
             }
-            Write { target, input } | Store { target, input, .. } => {
+            Write { target, input }
+            | WriteField { target, input, .. }
+            | Store { target, input, .. } => {
                 if let Input::From(i) = input {
                     to[*i] = Destination::Store(id, *target);
                 }
                 if target.token != f.bindings[target.slot].token {
                     b.tokens.push((target.token, Port::Column(target.slot)));
+                    if let Some(s) = e.action.destination_field() {
+                        b.tokens.push((
+                            s.token,
+                            Port::Column(b.groups.column(target.subject(Some(s)))),
+                        ));
+                    }
                 }
             }
             Return {
@@ -695,13 +728,19 @@ impl Book<'_> {
         }
     }
 
+    fn receiving(&self, id: Id, p: Place) -> (Slot, String, Kind) {
+        let field = self.h.events[id].action.destination_field();
+        let col = self.body.groups.column(p.subject(field));
+        let ty = field.map_or_else(|| self.f.bindings[p.slot].ty.clone(), |s| s.ty.clone());
+        (col, self.operand_name(id, p.slot), ty)
+    }
+
     fn destination(&self, receiver: Destination) -> (Port, To, Option<Site>) {
         match receiver {
-            Destination::Store(_, p) => (
-                Port::Column(p.slot),
-                To::Named(self.body.columns[p.slot].label.clone()),
-                Some(p.token),
-            ),
+            Destination::Store(id, p) => {
+                let (col, label, _) = self.receiving(id, p);
+                (Port::Column(col), To::Named(label), Some(p.token))
+            }
             Destination::Temporary(slot) => (
                 Port::Column(slot),
                 To::Named(self.body.columns[slot].label.clone()),
@@ -731,7 +770,7 @@ impl Book<'_> {
             matches!(
                 self.h.events[p].action,
                 Drop {
-                    cause: Cause::Replace(_),
+                    cause: Cause::Replace(_) | Cause::Field { .. },
                     ..
                 } | DropThrough { .. }
             )
@@ -745,7 +784,8 @@ impl Book<'_> {
             dot.drop = self.replaced(write);
             return dot;
         }
-        let mut dot = self.named(slot, word, held(self.f, slot));
+        let (col, label, ty) = self.receiving(write, target);
+        let mut dot = self.named(col, word, held(self.f, slot));
         dot.installs = true;
         if let Some(prev) = self.replaced(write) {
             // The construction arrow already names both the old
@@ -760,13 +800,12 @@ impl Book<'_> {
             ) {
                 let old = match self.old_fields(slot, prev) {
                     Some(fields) => Claim::ReplacedParts(fields),
-                    None => Claim::Replaced(
-                        self.body.columns[slot].label.clone(),
-                        self.f.bindings[slot].ty.clone(),
-                    ),
+                    None => Claim::Replaced(label, ty),
                 };
-                dot.words
-                    .insert(0, Word::new(Fact::Event(prev), old, target.token));
+                dot.words.insert(
+                    0,
+                    self.link_field(write, Word::new(Fact::Event(prev), old, target.token)),
+                );
             }
             dot.drop = Some(prev);
         }
@@ -800,7 +839,7 @@ impl Book<'_> {
             })
             .collect();
         let arrow = Some(Arrow {
-            field: None,
+            fields: [None, None],
             from,
             to,
             moved,
@@ -1289,6 +1328,9 @@ impl Book<'_> {
         if let Some(site) = site {
             word = word.also(site);
         }
+        if let Destination::Store(w, _) = receiver {
+            word = self.link_field(w, word);
+        }
         if load {
             word = self.link_owner(id, word);
         }
@@ -1596,7 +1638,11 @@ impl Book<'_> {
                         continue;
                     }
                 }
-                Store { target, input, .. } | Write { target, input } if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) => {
+                Store { target, input, .. }
+                | WriteField { target, input, .. }
+                | Write { target, input }
+                    if matches!(input, Input::From(k) if indirect::separate(h,*k,id,*target)) =>
+                {
                     self.receive_copy(id, *target, input)
                 }
                 Store {
@@ -1604,6 +1650,11 @@ impl Book<'_> {
                     input: input @ (Input::Constant | Input::Computed(_)),
                     ..
                 } => self.store_result(id, *target, input),
+                // One target token. Its implicit read is charged
+                // to the operation immediately before installation.
+                Read {
+                    mode: Mode::Update, ..
+                } => continue,
                 Read { source, field, .. } => {
                     let col = self.body.groups.column(source.subject(field.as_ref()));
                     self.supply(
@@ -1627,12 +1678,16 @@ impl Book<'_> {
                 Write {
                     target,
                     input: Input::Constant | Input::Computed(_),
+                }
+                | WriteField {
+                    target,
+                    input: Input::Constant | Input::Computed(_),
+                    ..
                 } => {
-                    let var = &f.bindings[target.slot];
-                    let word = Word::new(
-                        fact,
-                        Claim::Assigned(var.label.clone(), var.ty.clone()),
-                        target.token,
+                    let (_, label, ty) = self.receiving(id, *target);
+                    let word = self.link_field(
+                        id,
+                        Word::new(fact, Claim::Assigned(label, ty), target.token),
                     );
                     self.receipt(id, *target, word)
                 }
@@ -1683,6 +1738,7 @@ impl Book<'_> {
                 // The supplying transfer, replacement dot or closing
                 // dot already accounts for these instructions.
                 Compute { .. }
+                | WriteField { .. }
                 | Write { .. }
                 | Return { .. }
                 | Drop { .. }

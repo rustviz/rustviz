@@ -55,6 +55,11 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
         return Ok(shared);
     }
     let mut latest = vec![None; f.bindings.len()];
+    let mut fields: Vec<_> = f
+        .bindings
+        .iter()
+        .map(|b| vec![None; b.members.len()])
+        .collect();
     let mut due = vec![0usize; f.bindings.len()];
     let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
     let mut losses = BTreeMap::new();
@@ -158,6 +163,29 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 continue;
             }
             Drop {
+                cause: Cause::Field { slot, index },
+                value,
+            } => {
+                if !f.bindings[*slot].members[*index].drops()
+                    || fields[*slot][*index].take() != Some(*value)
+                {
+                    return Err(Error::Carrier);
+                }
+                due[*slot] = due[*slot].checked_sub(1).ok_or(Error::Carrier)?;
+                pending[*slot].touch(Some(*index), &mut losses, id, Loss::Replace(id));
+                continue;
+            }
+            WriteField { target, field, .. } => {
+                let slot = target.slot;
+                let old = fields[slot][field.index].replace(id);
+                if latest[slot].is_none() || (field.ty.needs_drop() && old.is_some()) {
+                    return Err(Error::Carrier);
+                }
+                due[slot] += usize::from(field.ty.needs_drop());
+                pending[slot].touch(Some(field.index), &mut losses, id, Loss::Replace(id));
+                continue;
+            }
+            Drop {
                 cause: Cause::Replace(slot),
                 value,
             } => {
@@ -183,6 +211,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     pending[slot].access(&mut losses, id, Loss::Replace(id));
                 }
                 let b = &f.bindings[slot];
+                fields[slot].fill(Some(id));
                 due[slot] = if b.members.is_empty() {
                     usize::from(b.ty.needs_drop())
                 } else {
@@ -215,15 +244,15 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 let slot = source.slot;
                 let loss = match mode {
                     Mode::Move => {
-                        if latest[slot] != Some(*receipt) {
-                            return Err(Error::Carrier);
-                        }
                         if let Some(field) = field {
+                            if fields[slot][field.index].take() != Some(*receipt) {
+                                return Err(Error::Carrier);
+                            }
                             if field.ty.needs_drop() {
                                 due[slot] = due[slot].checked_sub(1).ok_or(Error::Carrier)?;
                             }
-                        } else {
-                            latest[slot] = None;
+                        } else if latest[slot].take() != Some(*receipt) {
+                            return Err(Error::Carrier);
                         }
                         Loss::Move(id)
                     }
@@ -363,13 +392,24 @@ fn referent(shared: &Shared, mut receipt: Id) -> Check<Subject> {
 // answers "what is there now?". Only an ordinary write starts both
 // at once. Dereferences and opaque calls leave both slots occupied.
 pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
+    // A field assignment changes our last description of the whole
+    // and of that field, leaving other descriptions untouched.
     let mut versions = vec![None; f.bindings.len()];
+    let mut children: Vec<_> = f
+        .bindings
+        .iter()
+        .map(|b| vec![None; b.members.len()])
+        .collect();
     for (id, e) in events.iter().enumerate() {
         let at = |place: Subject| -> Check<Contents> {
             Ok(Contents {
                 root: place.slot,
                 field: place.field,
-                since: versions[place.slot].ok_or(Error::Carrier)?,
+                since: match place.field {
+                    Some(i) if !children[place.slot].is_empty() => children[place.slot][i],
+                    _ => versions[place.slot],
+                }
+                .ok_or(Error::Carrier)?,
             })
         };
         match &e.action {
@@ -377,12 +417,20 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
             | Write {
                 target: Place { slot, .. },
                 ..
-            } => versions[*slot] = Some(id),
+            } => {
+                versions[*slot] = Some(id);
+                children[*slot].fill(Some(id));
+            }
+            WriteField { target, field, .. } => {
+                versions[target.slot] = Some(id);
+                children[target.slot][field.index] = Some(id);
+            }
             Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
                 let root = referent(shared, *receipt)?;
                 shared.contents.insert(id, at(root)?);
                 if matches!(e.action, Store { .. }) {
                     versions[root.slot] = Some(id);
+                    children[root.slot].fill(Some(id));
                 }
             }
             Call { args, .. } => {
@@ -416,6 +464,7 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
                 }
                 if !granted.is_empty() {
                     for c in &granted {
+                        children[c.root].fill(Some(id));
                         if versions[c.root].replace(id) != Some(c.since) {
                             return Err(Error::Carrier);
                         }
@@ -430,10 +479,14 @@ pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> C
             }
             | Drop {
                 value: receipt,
-                cause: Cause::Exit(slot) | Cause::Replace(slot),
+                cause: Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. },
             } if !f.bindings[*slot].ty.is_reference() => {
                 let place = match &e.action {
                     Read { source, field, .. } => source.subject(field.as_ref()),
+                    Drop {
+                        cause: Cause::Field { index, .. },
+                        ..
+                    } => Subject::member(*slot, *index),
                     _ => Subject::root(*slot),
                 };
                 let c = at(place)?;

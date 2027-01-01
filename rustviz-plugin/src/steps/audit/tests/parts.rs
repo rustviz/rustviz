@@ -33,6 +33,11 @@ fn facts(file: &File, r: &Record) -> Result<()> {
 #[test]
 fn record_answers_from_operations_and_definitions_alone() {
     for lesson in [
+        "71/mail",
+        "71/destinations",
+        "71/birthday",
+        "71/limits",
+        "71/versions",
         "61/letters",
         "61/people",
         "61/records",
@@ -202,4 +207,189 @@ fn a_print_of_a_pointer_must_keep_the_original_field_loan() {
             );
         }
     });
+}
+
+#[test]
+fn exchanging_the_two_sides_of_the_same_field_is_visible_in_the_typed_source() {
+    with_compiler("71/destinations", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let r = records.iter_mut().find(|r| r.name == "single").unwrap();
+        // p.right = p.right. Same name, definition, type and line,
+        // even the same column. Only the operand positions change.
+        both(r, |h| {
+            let (a, b) = h.events.split_at_mut(4);
+            let history::Action::Read {
+                source,
+                field: Some(given),
+                ..
+            } = &mut a[3].action
+            else {
+                panic!()
+            };
+            let history::Action::WriteField {
+                target,
+                field: taken,
+                ..
+            } = &mut b[0].action
+            else {
+                panic!()
+            };
+            assert_eq!(given.definition, taken.definition);
+            assert_ne!(given.token, taken.token);
+            std::mem::swap(given, taken);
+            std::mem::swap(source, target);
+        });
+        let err = listing::inspect(tcx, &file, &records).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong source use of field"),
+            "{err:#}"
+        );
+    })
+}
+
+#[test]
+fn the_implicit_read_and_the_store_are_one_written_selector() {
+    with_compiler("71/birthday", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "add").unwrap();
+        both(r, |h| {
+            let mut fields = h.events.iter_mut().filter_map(|e| match &mut e.action {
+                history::Action::Read { field: Some(f), .. } if e.row == 37 => Some(f),
+                _ => None,
+            });
+            // Replace the implicit read's site by that of the
+            // explicit age operand. Leave the write at its own site.
+            let rhs = fields.next().unwrap().token;
+            let lhs = fields.next().unwrap();
+            assert_ne!(rhs, lhs.token);
+            lhs.token = rhs;
+        });
+        let err = listing::inspect(tcx, &file, &records).unwrap_err();
+        assert!(format!("{err:#}").contains("split field update"), "{err:#}");
+    })
+}
+
+#[test]
+fn field_names_belong_to_their_own_end_of_the_shaft() {
+    with_compiler("71/destinations", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        let original = draft().timeline_panel;
+        let doc = Document::parse(&original).unwrap();
+        let arrow = |line| {
+            doc.descendants()
+                .find(|n| {
+                    n.attribute("data-rv-kind") == Some("arrow")
+                        && n.attribute("data-rv-line") == Some(line)
+                })
+                .unwrap()
+        };
+        let pair = arrow("9");
+        let labels = pair
+            .children()
+            .filter(|n| n.has_tag_name("text"))
+            .collect::<Vec<_>>();
+        let [source, receipt] = labels[..] else {
+            panic!()
+        };
+        let reject = |at: std::ops::Range<usize>, replacement: &str| {
+            let mut page = draft();
+            page.timeline_panel.replace_range(at, replacement);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, page).is_err(),
+                "accepted {replacement}"
+            );
+        };
+        reject(receipt.range(), "");
+        reject(source.range(), &original[receipt.range()]);
+        reject(receipt.first_child().unwrap().range(), "a.right");
+        reject(
+            receipt.attribute_node("text-anchor").unwrap().range_value(),
+            "end",
+        );
+        let ink = receipt.attribute_node("style").unwrap();
+        let wrong = ink.value().replace("--rv-c1", "--rv-c2");
+        assert_ne!(wrong, ink.value());
+        reject(ink.range_value(), &wrong);
+        for label in labels {
+            let x = label.attribute_node("x").unwrap();
+            reject(
+                x.range_value(),
+                &(x.value().parse::<usize>().unwrap() + 1).to_string(),
+            );
+        }
+        let combined = arrow("14").last_element_child().unwrap();
+        assert_eq!(combined.text(), Some("p.right to p.left"));
+        reject(combined.first_child().unwrap().range(), "p.left to p.right");
+    })
+}
+
+#[test]
+fn two_receipts_on_one_row_are_not_interchangeable_triangles() {
+    with_compiler("71/mail", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let original = draft().timeline_panel;
+        let doc = Document::parse(&original).unwrap();
+        for name in ["p", "p.name"] {
+            let mut page = draft();
+            let dot = doc
+                .descendants()
+                .find(|g| {
+                    g.attribute("data-rv-kind") == Some("dot")
+                        && g.attribute("data-rv-line") == Some("80")
+                        && g.attribute("data-rv-label") == Some(name)
+                })
+                .unwrap();
+            let notch = dot.last_element_child().unwrap();
+            assert!(notch.has_tag_name("polygon"));
+            let mut without = original[dot.range()].to_owned();
+            first(&mut without, &original[notch.range()], "");
+            first(&mut without, r#" data-rv-drop="true""#, "");
+            page.timeline_panel.replace_range(dot.range(), &without);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, page).is_err(),
+                "lost drop at {name}"
+            );
+        }
+        for (before, after) in [
+            (
+                "The String that user.email owned is dropped here.",
+                "The String that user.name owned is dropped here.",
+            ),
+            (
+                "After the assignment, user has all its fields again.",
+                "All fields of user are now empty.",
+            ),
+            (
+                "After the assignment, only user.name has a value.",
+                "After the assignment, only user.email has a value.",
+            ),
+            (
+                "After the assignment, only user.email has a value.",
+                "user.name stays in user.",
+            ),
+            (
+                "p.name is dropped here. next moves into p.",
+                "p.email is dropped here. next moves into p.",
+            ),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(before), "{before}");
+            p.timeline_panel = p.timeline_panel.replace(before, after);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "accepted {after}"
+            );
+        }
+    })
 }

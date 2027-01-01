@@ -16,9 +16,23 @@ struct Root {
     // The parent's own bit can be clear of uninitializations
     // while a tracked child is missing.
     installation: Option<Id>,
-    children: Vec<Option<MovePathIndex>>,
-    missing: Vec<bool>,
+    children: Vec<Child>,
     installed: Option<InitIndex>,
+}
+
+#[derive(Default)]
+struct Child {
+    path: Option<MovePathIndex>,
+    receipt: Option<Id>,
+    // A direct write of a field has its own InitIndex. A whole
+    // installation sets its contents using the root's index.
+    written: Option<InitIndex>,
+}
+
+impl Root {
+    fn full(&self) -> bool {
+        self.children.iter().all(|c| c.receipt.is_some())
+    }
 }
 
 pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
@@ -48,7 +62,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
             .rev_lookup
             .find_local(var.local)
             .ok_or(Error::Binding)?;
-        let mut children = vec![None; var.members.len()];
+        let mut children: Vec<_> = var.members.iter().map(|_| Child::default()).collect();
         let mut child = data.move_paths[path].first_child;
         while let Some(k) = child {
             let node = &data.move_paths[k];
@@ -57,14 +71,24 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
             if node.place.local != var.local
                 || node.parent != Some(path)
                 || node.first_child.is_some()
-                || !data.init_path_map[k].is_empty()
                 || children
                     .get_mut(index)
                     .ok_or(Error::Binding)?
+                    .path
                     .replace(k)
                     .is_some()
             {
                 return Err(Error::Binding);
+            }
+            for &write in &data.init_path_map[k] {
+                let InitLocation::Statement(loc) = data.inits[write].location else {
+                    return Err(Error::Binding);
+                };
+                if let Some(&point) = after.get(&loc) {
+                    if installs.insert((point, slot, Some(index)), write).is_some() {
+                        return Err(Error::Order);
+                    }
+                }
             }
             for &moved in &data.path_map[k] {
                 if let Some(&point) = after.get(&data.moves[moved].source) {
@@ -86,7 +110,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     point
                 }
             };
-            if installs.insert((point, slot), index).is_some() {
+            if installs.insert((point, slot, None), index).is_some() {
                 return Err(Error::Order);
             }
         }
@@ -100,7 +124,6 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
         roots.push(Root {
             path,
             installation: None,
-            missing: vec![false; children.len()],
             children,
             installed: None,
         });
@@ -139,9 +162,33 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     ..
                 } => {
                     roots[slot].installation = Some(id);
-                    roots[slot].missing.fill(false);
-                    roots[slot].installed =
-                        Some(installs.remove(&(step, slot)).ok_or_else(|| bad(slot))?);
+                    for child in &mut roots[slot].children {
+                        child.receipt = Some(id);
+                    }
+                    roots[slot].installed = Some(
+                        installs
+                            .remove(&(step, slot, None))
+                            .ok_or_else(|| bad(slot))?,
+                    );
+                }
+                WriteField {
+                    target, ref field, ..
+                } => {
+                    let slot = target.slot;
+                    let root = &mut roots[slot];
+                    if root.installation.is_none() {
+                        return Err(bad(slot));
+                    }
+                    let child = root
+                        .children
+                        .get_mut(field.index)
+                        .ok_or_else(|| bad(slot))?;
+                    child.written = Some(
+                        installs
+                            .remove(&(step, slot, Some(field.index)))
+                            .ok_or_else(|| bad(slot))?,
+                    );
+                    child.receipt = Some(id);
                 }
                 Read {
                     source,
@@ -151,20 +198,28 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 } => {
                     let root = &mut roots[source.slot];
                     let index = field.as_ref().map(|s| s.index);
-                    if root.installation != Some(receipt)
-                        || !takes.remove(&(step, source.slot, index))
-                    {
+                    if root.installation.is_none() || !takes.remove(&(step, source.slot, index)) {
                         return Err(bad(source.slot));
                     }
                     if let Some(i) = index {
-                        if std::mem::replace(&mut root.missing[i], true) {
+                        if root.children[i].receipt.take() != Some(receipt) {
                             return Err(bad(source.slot));
                         }
                     } else {
-                        if root.missing.contains(&true) {
+                        if !root.full() || root.installation != Some(receipt) {
                             return Err(bad(source.slot));
                         }
                         root.installation = None;
+                    }
+                }
+                Drop {
+                    value,
+                    cause: Cause::Field { slot, index },
+                } => {
+                    if roots[slot].installation.is_none()
+                        || roots[slot].children[index].receipt.take() != Some(value)
+                    {
+                        return Err(bad(slot));
                     }
                 }
                 Drop {
@@ -188,14 +243,14 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     ..
                 } => {
                     let root = &roots[source.slot];
-                    if root.installation != Some(receipt)
-                        || match field {
-                            Some(member) if !root.children.is_empty() => {
-                                root.missing.get(member.index) != Some(&false)
-                            }
-                            _ => root.missing.contains(&true),
+                    let selected = match field {
+                        Some(member) if !root.children.is_empty() => {
+                            root.children.get(member.index).and_then(|c| c.receipt)
                         }
-                    {
+                        _ if root.full() => root.installation,
+                        _ => None,
+                    };
+                    if root.installation.is_none() || selected != Some(receipt) {
                         return Err(bad(source.slot));
                     }
                 }
@@ -229,12 +284,10 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                     if let Some(slot) = place.as_local().and_then(|l| m.outline.named(l)) {
                         let root = &mut roots[slot];
                         if root.installation.take().is_some()
-                            && (root.missing.is_empty()
-                                || m.outline.vars[slot]
-                                    .members
-                                    .iter()
-                                    .zip(&root.missing)
-                                    .any(|(member, &gone)| member.drops() && !gone))
+                            && (root.children.is_empty()
+                                || m.outline.vars[slot].members.iter().zip(&root.children).any(
+                                    |(member, child)| member.drops() && child.receipt.is_some(),
+                                ))
                         {
                             return Err(bad(slot));
                         }
@@ -245,9 +298,11 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
         for (slot, root) in roots.iter().enumerate() {
             // If no child path exists, a separate move was impossible.
             // In that case only the parent's own bit reaches this child.
-            for (index, path) in root.children.iter().enumerate() {
-                let expected = root.installation.is_none() || root.missing[index];
-                if expected != uninit.get().contains(path.unwrap_or(root.path)) {
+            for child in &root.children {
+                let expected = root.installation.is_none() || child.receipt.is_none();
+                if expected != uninit.get().contains(child.path.unwrap_or(root.path))
+                    || child.written.is_some_and(|k| !ever.get().contains(k))
+                {
                     return Err(bad(slot));
                 }
             }

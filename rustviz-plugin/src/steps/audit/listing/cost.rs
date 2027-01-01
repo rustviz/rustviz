@@ -65,7 +65,7 @@ impl Rows {
             Form::Read { .. } | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
             Form::Assign { target, value } | Form::Update { target, value, .. } => {
-                if target.through {
+                if !matches!(target.path, crate::steps::written::TargetPath::Binding) {
                     self.add(target.place.token.first, 1);
                 }
                 self.term(value, matches!(e.form, Form::Update { .. }));

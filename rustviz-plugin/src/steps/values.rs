@@ -4,7 +4,7 @@ use super::{
     history::{Action::*, *},
     written::{
         Action as Statement, Expr, Form, FormatInput, Function, Ingredient, Place, Scope, Slot,
-        Target,
+        Target, TargetPath,
     },
     Kind, Paths,
 };
@@ -103,6 +103,13 @@ impl Frame<'_> {
         }
     }
 
+    fn owner(&self, slot: Slot) -> Check<Id> {
+        match self.slots[slot] {
+            State::Full(k) | State::Partial(k) => Ok(k),
+            _ => Err(Error::MissingReceipt(slot)),
+        }
+    }
+
     fn present(&self, place: Subject) -> Check<Id> {
         let state = match place.field {
             None => self.slots[place.slot],
@@ -148,7 +155,7 @@ impl Frame<'_> {
         if moved {
             let hole = State::Moved(id);
             if let Some(index) = place.field {
-                self.slots[slot] = State::Partial(receipt);
+                self.slots[slot] = State::Partial(self.owner(slot)?);
                 self.fields[slot][index] = hole;
                 let kept = self.contents(slot).collect();
                 self.parts.remaining.insert(id, kept);
@@ -190,54 +197,104 @@ impl Frame<'_> {
 
     // Evaluate the entire RHS first. It may have taken the named
     // value or changed what a still initialized pointer points at.
-    fn install(&mut self, dest: Target, value: Pending) -> Check<usize> {
+    fn install(&mut self, dest: &Target, value: Pending) -> Check<usize> {
         let row = dest.place.token.first.max(value.row.unwrap_or(0));
         self.before_store(dest, row)?;
         self.write(dest, row, value.input)?;
         Ok(row)
     }
 
-    fn before_store(&mut self, dest: Target, row: usize) -> Check<()> {
+    fn before_store(&mut self, dest: &Target, row: usize) -> Check<()> {
         let target = dest.place;
-        if dest.through {
-            let Kind::Mutable(t) = &self.f.bindings[target.slot].ty else {
-                return Err(Error::Carrier);
-            };
-            if Kind::Value(t.clone()).needs_drop() {
-                let receipt = self.receipt(target.slot)?;
-                self.emit(row, DropThrough { target, receipt });
+        match &dest.path {
+            TargetPath::Binding => self.destroy(target.slot, row, Cause::Replace(target.slot)),
+            TargetPath::Field(f) => {
+                let slot = target.slot;
+                self.owner(slot)?;
+                let index = f.index;
+                if let State::Full(value) = self.fields[slot][index] {
+                    if f.ty.needs_drop() {
+                        let at = self.emit(
+                            row,
+                            Drop {
+                                value,
+                                cause: Cause::Field { slot, index },
+                            },
+                        );
+                        self.parts.drops.insert(
+                            at,
+                            vec![Portion {
+                                index,
+                                receipt: value,
+                            }],
+                        );
+                    }
+                }
             }
-        } else {
-            self.destroy(target.slot, row, Cause::Replace(target.slot));
+            TargetPath::Through => {
+                let Kind::Mutable(t) = &self.f.bindings[target.slot].ty else {
+                    return Err(Error::Carrier);
+                };
+                if Kind::Value(t.clone()).needs_drop() {
+                    let receipt = self.receipt(target.slot)?;
+                    self.emit(row, DropThrough { target, receipt });
+                }
+            }
         }
         Ok(())
     }
 
-    fn write(&mut self, dest: Target, row: usize, input: Input) -> Check<()> {
+    fn write(&mut self, dest: &Target, row: usize, input: Input) -> Check<()> {
         let target = dest.place;
-        if dest.through {
-            let receipt = self.receipt(target.slot)?;
-            self.emit(
-                row,
-                Store {
-                    target,
-                    receipt,
-                    input,
-                },
-            );
-        } else {
-            // A let supplies its destination to its initializer.
-            // Assignment instead evaluates to a saved operand.
-            if target.token == self.f.bindings[target.slot].token {
-                if let Input::From(k) = input {
-                    if let Load { direct, .. } = &mut self.events[k].action {
-                        *direct = Some(target.slot);
+        match &dest.path {
+            TargetPath::Field(field) => {
+                let slot = target.slot;
+                let root = self.owner(slot)?;
+                let k = self.emit(
+                    row,
+                    WriteField {
+                        target,
+                        field: field.clone(),
+                        input,
+                    },
+                );
+                self.fields[slot][field.index] = State::Full(k);
+                let kept = self.contents(slot).collect();
+                self.parts.remaining.insert(k, kept);
+                self.slots[slot] = if self.fields[slot]
+                    .iter()
+                    .all(|s| matches!(s, State::Full(_)))
+                {
+                    State::Full(root)
+                } else {
+                    State::Partial(root)
+                };
+            }
+            TargetPath::Through => {
+                let receipt = self.receipt(target.slot)?;
+                self.emit(
+                    row,
+                    Store {
+                        target,
+                        receipt,
+                        input,
+                    },
+                );
+            }
+            TargetPath::Binding => {
+                // A let supplies its destination to its initializer.
+                // Assignment instead evaluates to a saved operand.
+                if target.token == self.f.bindings[target.slot].token {
+                    if let Input::From(k) = input {
+                        if let Load { direct, .. } = &mut self.events[k].action {
+                            *direct = Some(target.slot);
+                        }
                     }
                 }
+                let id = self.emit(row, Write { target, input });
+                self.slots[target.slot] = State::Full(id);
+                self.fields[target.slot].fill(State::Full(id));
             }
-            let id = self.emit(row, Write { target, input });
-            self.slots[target.slot] = State::Full(id);
-            self.fields[target.slot].fill(State::Full(id));
         }
         Ok(())
     }
@@ -261,7 +318,7 @@ impl Frame<'_> {
         e: &Expr,
         shape: &Shape,
         fields: &[Ingredient],
-        replacing: Option<Target>,
+        replacing: Option<&Target>,
     ) -> Check<Pending> {
         let mut ready = Vec::with_capacity(fields.len());
         for item in fields {
@@ -301,7 +358,7 @@ impl Frame<'_> {
 
     // A tuple is the installing rvalue. It consumes its saved inputs
     // after the old drop. An ADT is a whole operand by that time.
-    fn assign(&mut self, target: Target, e: &Expr) -> Check<usize> {
+    fn assign(&mut self, target: &Target, e: &Expr) -> Check<usize> {
         if let Form::Build { shape, fields } = &e.form {
             if shape.constructor == Constructor::Tuple {
                 let value = self.build(e, shape, fields, Some(target))?;
@@ -352,22 +409,26 @@ impl Frame<'_> {
     fn update(
         &mut self,
         e: &Expr,
-        target: Target,
+        target: &Target,
         operator: Operator,
         value: &Expr,
     ) -> Check<Pending> {
         // A builtin compound assignment evaluates its right operand
         // before reading the current value of the target.
         let (right, row) = self.argument(value)?;
-        let left = if target.through {
+        let left = if matches!(target.path, TargetPath::Through) {
             self.load(target.place, value.ty.clone(), row, true)?
         } else {
-            let receipt = self.receipt(target.place.slot)?;
+            let field = match &target.path {
+                TargetPath::Field(f) => Some(f.clone()),
+                _ => None,
+            };
+            let receipt = self.present(target.place.subject(field.as_ref()))?;
             self.emit(
                 row,
                 Read {
                     source: target.place,
-                    field: None,
+                    field,
                     receipt,
                     mode: Mode::Update,
                 },
@@ -458,10 +519,10 @@ impl Frame<'_> {
                 })
             }
             Form::Calculate { op, args } => self.compute(e, *op, args),
-            Form::Update { target, op, value } => self.update(e, *target, *op, value),
+            Form::Update { target, op, value } => self.update(e, target, *op, value),
             Form::Build { shape, fields } => self.build(e, shape, fields, None),
             Form::Assign { target, value } => {
-                let row = self.assign(*target, value)?;
+                let row = self.assign(target, value)?;
                 Ok(Pending {
                     input: Input::Constant,
                     row: Some(row),
@@ -578,7 +639,7 @@ impl Frame<'_> {
                     }
                     Some(e) => {
                         let value = self.eval(e)?;
-                        self.install(Target::direct(target), value)?;
+                        self.install(&Target::direct(target), value)?;
                     }
                     None => {
                         self.emit(token.first, Empty { slot });
@@ -631,7 +692,7 @@ impl Frame<'_> {
         match dest {
             Destination::Operand => return Ok(Some(result)),
             Destination::Local(target) => {
-                self.install(Target::direct(target), result)?;
+                self.install(&Target::direct(target), result)?;
             }
             Destination::Caller => {
                 if *ty != Kind::UNIT || result.input != Input::Constant {
@@ -821,6 +882,12 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                 | Store { target: source, .. }
                 | DropThrough { target: source, .. } => next[source.slot] = Some(Next::Demand),
                 Inspect { slot, .. } => next[*slot] = Some(Next::Demand),
+                WriteField { target, field, .. } => {
+                    // An inserted move of the whole would prevent this
+                    // store. Taking just its destination is repaired.
+                    next[target.slot] = Some(Next::Demand);
+                    later[target.slot][field.index] = Some(Next::Store);
+                }
                 Write { target, .. } => {
                     next[target.slot] = Some(Next::Store);
                     later[target.slot].fill(Some(Next::Store));

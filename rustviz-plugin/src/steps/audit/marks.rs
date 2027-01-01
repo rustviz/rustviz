@@ -144,7 +144,13 @@ fn dot(
         )?;
     }
     if let Some(name) = label {
-        let (_, hi) = geo.label(marks.next().context("missing field label")?, &name, y)?;
+        let (_, hi) = geo.label(
+            marks.next().context("missing field label")?,
+            None,
+            &name,
+            y + 4,
+            false,
+        )?;
         ensure!(hi + 11 == x, "displaced field label");
     }
     ensure!(marks.next().is_none(), "extra shape on dot");

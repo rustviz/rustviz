@@ -290,10 +290,12 @@ impl Book<'_> {
             }
             Destination::Store(write, p) => match self.replaced(write) {
                 Some(drop) => match self.old_fields(p.slot, drop) {
-                    Some(fields) => Delivery::ReplaceParts(named(p.slot), fields),
-                    None => Delivery::Replace(named(p.slot)),
+                    Some(fields) => {
+                        Delivery::ReplaceParts(self.operand_name(write, p.slot), fields)
+                    }
+                    None => Delivery::Replace(self.operand_name(write, p.slot)),
                 },
-                None => Delivery::Named(named(p.slot)),
+                None => Delivery::Named(self.operand_name(write, p.slot)),
             },
             Destination::Argument(i) => Delivery::Call(self.body.calls[&i].0.clone()),
             Destination::Temporary(s) => Delivery::Named(named(s)),
@@ -317,6 +319,7 @@ impl Book<'_> {
         }
         let dots = match self.to[id] {
             Destination::Store(write, p) => {
+                word = self.link_field(write, word);
                 if matches!(self.h.events[write].action, Store { .. }) {
                     word = self.link_owner(write, word)
                 }

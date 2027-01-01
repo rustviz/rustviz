@@ -108,6 +108,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<Revision>]) -> Check<()> {
                 },
             ),
             Action::Write { input, .. }
+            | Action::WriteField { input, .. }
             | Action::Store { input, .. }
             | Action::Return { input } => (std::slice::from_ref(input), i),
             _ => continue,
@@ -156,6 +157,13 @@ struct Revision {
 }
 
 impl Revision {
+    fn root(&self) -> Check<Id> {
+        match self.parent {
+            State::Full(k) | State::Partial(k) => Ok(k),
+            _ => Err(Error::Ownership),
+        }
+    }
+
     fn state(&self, field: Option<usize>) -> Check<State> {
         match field {
             Some(i) => self.children.get(i).copied().ok_or(Error::Binding),
@@ -214,7 +222,7 @@ pub(super) fn finish(
                 }
                 // A later child access always needs the root. The
                 // converse holds for *all* still installed children.
-                last_use.insert((*receipt, None), id);
+                last_use.insert((v.root()?, None), id);
                 if let Some(i) = k {
                     last_use.insert((*receipt, Some(i)), id);
                 } else {
@@ -233,10 +241,7 @@ pub(super) fn finish(
                     let parent = match k {
                         Some(i) => {
                             *children.get_mut(i).ok_or(Error::Binding)? = State::Moved(id);
-                            match v.parent {
-                                State::Full(root) | State::Partial(root) => State::Partial(root),
-                                _ => return Err(Error::Ownership),
-                            }
+                            State::Partial(v.root()?)
                         }
                         None => {
                             children.fill(State::Moved(id));
@@ -253,6 +258,48 @@ pub(super) fn finish(
                     }
                     revisions[slot].push(revision);
                 }
+                continue;
+            }
+            Action::WriteField { target, field, .. } => {
+                let slot = target.slot;
+                let prior = revisions[slot].last().ok_or(Error::Ownership)?;
+                let root = prior.root()?;
+                // Storing into an existing object needs that object,
+                // but neither the old child nor any sibling.
+                last_use.insert((root, None), id);
+                let mut children = prior.children.clone();
+                *children.get_mut(field.index).ok_or(Error::Binding)? = State::Full(id);
+                let parent = if children.iter().any(|v| matches!(v, State::Moved(_))) {
+                    State::Partial(root)
+                } else {
+                    State::Full(root)
+                };
+                let revision = Revision {
+                    at: id,
+                    parent,
+                    children,
+                };
+                balances.remaining.insert(id, revision.kept().collect());
+                revisions[slot].push(revision);
+                continue;
+            }
+            Action::Drop {
+                value,
+                cause: Cause::Field { slot, index },
+            } => {
+                let v = revisions[*slot].last().ok_or(Error::Ownership)?;
+                if v.state(Some(*index))? != State::Full(*value)
+                    || !outline.vars[*slot].members[*index].drops()
+                {
+                    return Err(Error::RuntimeDrop);
+                }
+                balances.drops.insert(
+                    id,
+                    vec![Portion {
+                        index: *index,
+                        receipt: *value,
+                    }],
+                );
                 continue;
             }
             Action::Drop {

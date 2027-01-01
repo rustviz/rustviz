@@ -818,3 +818,75 @@ fn a_whole_drop_means_all_and_only_the_glue_in_declaration_order() {
         }
     })
 }
+
+#[test]
+fn a_whole_replacement_and_a_field_replacement_owe_distinct_drops() {
+    use crate::steps::{compiler_test::with_compiler, written};
+    with_compiler("71/mail", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "twice")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let machine = || Machine::load(tcx, &file, def, &f, &chain).unwrap();
+        let path = chain.normal.single().unwrap();
+        let good = machine();
+        assert_eq!(good.retained.len(), 3);
+        // Both drops in the assignment reach p.name. Only the
+        // first is a surviving part of an earlier whole candidate.
+        assert_eq!(good.retained[0].fields, Some(vec![0]));
+        assert_eq!(good.retained[1].fields, None);
+        good.observe(path).unwrap();
+        for edit in 0..4 {
+            let mut wrong = machine();
+            match edit {
+                0 => wrong.retained.swap(0, 1),
+                1 => wrong.retained[0].fields = Some(vec![1]),
+                2 => wrong.retained[1].fields = Some(vec![0]),
+                _ => {
+                    wrong.retained.remove(1).unwrap();
+                }
+            }
+            assert!(
+                matches!(wrong.observe(path), Err(Error::RuntimeDrop)),
+                "{edit}"
+            );
+        }
+    })
+}
+
+#[test]
+fn mir_supplies_its_own_destination_of_a_field_copy() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("71/destinations", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "columns")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut paths = values::evaluate(&f).unwrap();
+        check(tcx, &file, def, &f, &paths, &chain).unwrap();
+        let h = paths.single_mut();
+        // The two members have identical types. Give the left side
+        // the right member's identity and spelling at its own token.
+        let Read {
+            field: Some(right), ..
+        } = &h.events[2].action
+        else {
+            panic!()
+        };
+        let mut other = right.clone();
+        let WriteField { field, .. } = &mut h.events[3].action else {
+            panic!()
+        };
+        assert_ne!(field.index, other.index);
+        other.token = field.token;
+        *field = other;
+        assert!(matches!(
+            check(tcx, &file, def, &f, &paths, &chain),
+            Err(Error::Different { .. })
+        ));
+    })
+}

@@ -306,11 +306,16 @@ impl Plan {
             }
             if let Some(a) = &m.arrow {
                 use Port::*;
-                if let Some((col, name)) = &a.field {
-                    if matches!((a.from, a.to), (Column(_), Column(_))) {
-                        arms[*col] = arms[*col].max(26 + 14 * name.width());
+                for (port, label) in [a.from, a.to].into_iter().zip(&a.fields) {
+                    let (Column(s), Some(name)) = (port, label) else {
+                        continue;
+                    };
+                    if a.from == a.to {
+                        fields[s] = fields[s].max(SIDE + 18 + 14 * name.width());
+                    } else if matches!((a.from, a.to), (Column(_), Column(_))) {
+                        arms[s] = arms[s].max(26 + 14 * name.width());
                     } else if a.to == Caller {
-                        fields[*col] = fields[*col].max(arm(Caller, a) + 6);
+                        fields[s] = fields[s].max(arm(Caller, a) + 6);
                     }
                 }
                 if let (Column(s), p @ (Build(..) | Function(_)))

@@ -873,7 +873,32 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (6, 0, 12),
+            (7, 0, 11),
+        ),
+        (
+            "stores_mail",
+            include_str!("../../rustviz-plugin/steps/71/mail.rs"),
+            (16, 0, 0),
+        ),
+        (
+            "stores_destinations",
+            include_str!("../../rustviz-plugin/steps/71/destinations.rs"),
+            (17, 0, 0),
+        ),
+        (
+            "stores_birthday",
+            include_str!("../../rustviz-plugin/steps/71/birthday.rs"),
+            (10, 0, 0),
+        ),
+        (
+            "stores_versions",
+            include_str!("../../rustviz-plugin/steps/71/versions.rs"),
+            (11, 0, 2),
+        ),
+        (
+            "stores_limits",
+            include_str!("../../rustviz-plugin/steps/71/limits.rs"),
+            (1, 0, 3),
         ),
         (
             "parts_letters",

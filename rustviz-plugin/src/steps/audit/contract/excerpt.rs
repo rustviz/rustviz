@@ -68,7 +68,9 @@ impl Obligations {
                 | Action::Load { source, .. } => {
                     self.names.insert(source.token.start, Name(source.slot));
                 }
-                Action::Write { target, .. } | Action::Store { target, .. } => {
+                Action::Write { target, .. }
+                | Action::WriteField { target, .. }
+                | Action::Store { target, .. } => {
                     self.names.insert(target.token.start, Name(target.slot));
                 }
                 Action::Call { path, .. } => {

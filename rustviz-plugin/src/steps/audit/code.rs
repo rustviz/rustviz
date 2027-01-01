@@ -249,6 +249,11 @@ impl Links {
                         field: Some(ref field),
                         ..
                     }
+                    | WriteField {
+                        target: source,
+                        ref field,
+                        ..
+                    }
                     | Borrow {
                         source,
                         field: Some(ref field),

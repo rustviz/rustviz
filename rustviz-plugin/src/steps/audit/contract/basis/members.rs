@@ -46,6 +46,28 @@ impl Basis<'_> {
                             );
                             State::Full(id)
                         }
+                        WriteField { target, field, .. } if target.slot == slot => {
+                            let kept = proof.remaining.entry(id).or_default();
+                            if field.index != index {
+                                if let State::Full(receipt) = state {
+                                    kept.push(Portion { index, receipt });
+                                }
+                                continue;
+                            }
+                            ensure!(
+                                binding.mutable
+                                    && member.visible
+                                    && member.definition == field.definition,
+                                "wrong field destination"
+                            );
+                            let owes = member.drops() && matches!(state, State::Full(_));
+                            ensure!(
+                                paid.take() == owes.then_some(Cause::Field { slot, index }),
+                                "unpaid or spurious field replacement"
+                            );
+                            kept.push(Portion { index, receipt: id });
+                            State::Full(id)
+                        }
                         Read {
                             source,
                             field,
@@ -85,29 +107,51 @@ impl Basis<'_> {
                                     ensure!(
                                         matches!(
                                             (mode, member.moves()),
-                                            (Mode::Move, true) | (Mode::Copy, false)
+                                            (Mode::Move, true) | (Mode::Copy | Mode::Update, false)
                                         ),
                                         "wrong field transfer"
                                     );
                                 }
                             }
+                            // A whole use demands the current occupant
+                            // of *each* field. Its receipt names only the
+                            // root and need not be this child's receipt.
+                            let State::Full(supplier) = state else {
+                                bail!("missing field receipt")
+                            };
                             ensure!(
-                                state == State::Full(*receipt) && paid.is_none(),
-                                "missing field receipt"
+                                (field.is_none() || *receipt == supplier) && paid.is_none(),
+                                "wrong or already destroyed field"
                             );
-                            child.last.insert(*receipt, id);
+                            child.last.insert(supplier, id);
                             if !transfer {
                                 continue;
                             }
                             State::Moved(id)
                         }
-                        Drop { value, cause } if matches!(cause,Cause::Replace(s)|Cause::Exit(s) if *s==slot) =>
+                        Drop {
+                            value,
+                            cause: cause @ Cause::Field { slot: s, index: i },
+                        } if *s == slot && *i == index => {
+                            ensure!(
+                                member.drops()
+                                    && state == State::Full(*value)
+                                    && paid.replace(*cause).is_none(),
+                                "wrong old field"
+                            );
+                            proof.drops.entry(id).or_default().push(Portion {
+                                index,
+                                receipt: *value,
+                            });
+                            continue;
+                        }
+                        Drop { cause, .. } if matches!(cause,Cause::Replace(s)|Cause::Exit(s) if *s==slot) =>
                         {
                             let due = proof.drops.entry(id).or_default();
                             if let State::Full(receipt) = state {
                                 if member.drops() {
                                     ensure!(
-                                        receipt == *value && paid.replace(*cause).is_none(),
+                                        paid.replace(*cause).is_none(),
                                         "wrong departing field"
                                     );
                                     due.push(Portion { index, receipt });

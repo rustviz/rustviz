@@ -90,7 +90,7 @@ pub(super) enum Port {
 }
 
 pub(super) struct Arrow {
-    pub field: Option<(Slot, String)>,
+    pub fields: [Option<String>; 2],
     pub from: Port,
     pub to: Port,
     pub moved: bool,
@@ -101,7 +101,7 @@ pub(super) struct Arrow {
 
 impl Arrow {
     pub fn field(&self) -> Option<&str> {
-        self.field.as_ref().map(|(_, s)| s.as_str())
+        self.fields.iter().flatten().next().map(String::as_str)
     }
 
     pub fn loan(&self) -> Option<Borrowing> {

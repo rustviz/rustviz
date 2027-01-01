@@ -66,7 +66,10 @@ impl Book<'_> {
             source.token,
         );
         if let Some(s) = link {
-            word = word.also(s)
+            let Destination::Store(w, _) = self.to[id] else {
+                unreachable!()
+            };
+            word = self.link_field(w, word.also(s))
         }
         Some(self.starred(id, source.slot, self.link_owner(id, word)))
     }
@@ -92,10 +95,13 @@ impl Book<'_> {
         } else {
             Claim::SavedCopy {
                 pointer,
-                owner: self.f.bindings[target.slot].label.clone(),
+                owner: self.operand_name(id, target.slot),
             }
         };
-        let mut word = Word::new(Fact::Event(id), claim, source.token).also(target.token);
+        let mut word = self.link_field(
+            id,
+            Word::new(Fact::Event(id), claim, source.token).also(target.token),
+        );
         if via {
             word = self.link_owner(id, word)
         }

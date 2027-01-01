@@ -2103,6 +2103,7 @@ mod methods;
 mod parts;
 mod pointers;
 mod reborrows;
+mod stores;
 mod vectors;
 mod wholes;
 

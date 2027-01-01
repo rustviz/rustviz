@@ -28,16 +28,16 @@ impl Next {
         self.shared = self.exclusive;
         self.children.fill(self.shared);
     }
-    fn take(&mut self, at: Id, field: Option<&history::Selection>) -> Result<()> {
-        if let Some(f) = field {
-            self.read(at, Loss::Move(at));
+    fn change(&mut self, at: Id, field: Option<usize>, why: Loss) -> Result<()> {
+        if let Some(index) = field {
+            self.read(at, why);
             self.shared = self.exclusive;
             *self
                 .children
-                .get_mut(f.index)
-                .context("move of absent child")? = self.shared;
+                .get_mut(index)
+                .context("change to absent child")? = self.shared;
         } else {
-            self.write(at, Loss::Move(at));
+            self.write(at, why);
         }
         Ok(())
     }
@@ -106,7 +106,14 @@ impl Basis<'_> {
                     mode: Mode::Move,
                     ref field,
                     ..
-                } => next[source.slot].take(i, field.as_ref())?,
+                } => next[source.slot].change(i, field.as_ref().map(|s| s.index), Loss::Move(i))?,
+                WriteField {
+                    target, ref field, ..
+                } => next[target.slot].change(i, Some(field.index), Loss::Replace(i))?,
+                Drop {
+                    cause: Cause::Field { slot, index },
+                    ..
+                } => next[slot].change(i, Some(index), Loss::Replace(i))?,
                 Read {
                     source,
                     mode: Mode::Copy | Mode::Share,

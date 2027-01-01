@@ -184,6 +184,7 @@ impl Basis<'_> {
         s: &Sources,
         ends: &[LoanEnd],
         arguments: &BTreeMap<Id, Waiting>,
+        children: &[Vec<members::Child>],
     ) -> Result<BTreeMap<Id, Vec<Id>>> {
         let f = self.f;
         let mut expected = BTreeMap::new();
@@ -209,9 +210,18 @@ impl Basis<'_> {
                 if prior.owner != loan.owner {
                     continue;
                 }
+                let held = match prior.field {
+                    Some(i) => {
+                        children[prior.owner]
+                            .get(i)
+                            .context("missing prior address")?
+                            .before(id)?
+                            == State::Full(prior.receipt)
+                    }
+                    None => prior.receipt == loan.receipt,
+                };
                 ensure!(
-                    prior.receipt == loan.receipt
-                        && matches!(self.events[end.issue].action,
+                    held && matches!(self.events[end.issue].action,
                     Action::Borrow{access:a,..} if a.through == access.through && a.kind==BorrowKind::Shared),
                     "wrong loan at reservation"
                 );

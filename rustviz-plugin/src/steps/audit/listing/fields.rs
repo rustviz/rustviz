@@ -161,7 +161,15 @@ fn selections(
     let mut observed = Selections::default();
     observed.visit_body(tcx.hir_body_owned_by(record.def));
     families(tcx, record, &observed, locate)?;
+    #[derive(PartialEq, Eq)]
+    enum Role {
+        Value,
+        Address,
+        Assignment,
+        Update,
+    }
     let mut fields = BTreeMap::new();
+    let mut updates = BTreeMap::new();
     let mut inputs = BTreeMap::new();
     for (issue, event) in events.iter().enumerate() {
         if let Action::Call {
@@ -180,7 +188,7 @@ fn selections(
                 }
             }
         }
-        let (source, field, address) = match &event.action {
+        let (source, field, role) = match &event.action {
             Action::Borrow {
                 source,
                 field: Some(field),
@@ -188,7 +196,7 @@ fn selections(
                 ..
             } => {
                 ensure!(access.direct_shared(), "non-shared field address");
-                (source, field, true)
+                (source, field, Role::Address)
             }
             Action::Read {
                 source,
@@ -196,23 +204,47 @@ fn selections(
                 mode,
                 ..
             } => {
+                if *mode == history::Mode::Update {
+                    // A compound update's implicit read must be
+                    // consumed by the installation at this same name.
+                    updates.insert(issue + 2, (source, field));
+                    continue;
+                }
                 ensure!(
                     matches!(mode, history::Mode::Move | history::Mode::Copy),
                     "wrong field read"
                 );
-                (source, field, false)
+                (source, field, Role::Value)
+            }
+            Action::WriteField {
+                target,
+                field,
+                input,
+            } => {
+                let role = if let Some((p, f)) = updates.remove(&issue) {
+                    ensure!(
+                        target == p
+                            && field == f
+                            && matches!(input,history::Input::Computed(k) if *k+1==issue),
+                        "split field update"
+                    );
+                    Role::Update
+                } else {
+                    Role::Assignment
+                };
+                (target, field, role)
             }
             _ => continue,
         };
         ensure!(
             fields
-                .insert(field.token.start, (issue, source, field, address))
+                .insert(field.token.start, (issue, source, field, role))
                 .is_none(),
             "duplicate selection"
         );
     }
     ensure!(
-        fields.len() == observed.uses.len(),
+        updates.is_empty() && fields.len() == observed.uses.len(),
         "wrong count of field selections"
     );
     if fields.is_empty() {
@@ -229,13 +261,13 @@ fn selections(
             unreachable!()
         };
         let at = locate(ident.span).context("missing selector")?;
-        let (issue, source, field, address) = fields
+        let (issue, source, field, role) = fields
             .remove(&at.start)
             .context("missing field selection")?;
         if let Some((span, index)) = observed.operands.get(&e.hir_id) {
             let inv = locate(*span).context("missing invocation")?;
             ensure!(
-                address
+                role == Role::Address
                     && matches!(
                         inputs.get(&issue), Some((path, pos))
                             if pos == index && inv.start == path.start
@@ -244,21 +276,22 @@ fn selections(
                 "wrong format position for field"
             );
         } else {
-            let explicit = match tcx.parent_hir_node(e.hir_id) {
+            let expected = match tcx.parent_hir_node(e.hir_id) {
                 hir::Node::Expr(parent) => match parent.kind {
-                    E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x) => {
-                        !parent.span.from_expansion() && x.hir_id == e.hir_id
+                    E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x)
+                        if !parent.span.from_expansion() && x.hir_id == e.hir_id =>
+                    {
+                        Role::Address
                     }
                     E::AddrOf(..) => bail!("invalid field borrow"),
-                    E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
-                        bail!("field store")
-                    }
-                    _ => false,
+                    E::Assign(lhs, ..) if lhs.hir_id == e.hir_id => Role::Assignment,
+                    E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => Role::Update,
+                    _ => Role::Value,
                 },
-                _ => false,
+                _ => Role::Value,
             };
             ensure!(
-                explicit == address
+                expected == role
                     && !inputs.contains_key(&issue)
                     && !f
                         .bindings

@@ -726,7 +726,9 @@ impl Reader<'_> {
                 hidden,
             } => {
                 self.subject(owner, *through)?;
-                if let Change::Move(Some(field))
+                if let Change::Assignment(Some(field))
+                | Change::Update(Some(field))
+                | Change::Move(Some(field))
                 | Change::Read(Some(field))
                 | Change::SharedBorrow(Some(field)) = cause
                 {
@@ -736,14 +738,14 @@ impl Reader<'_> {
                 }
                 self.take(match cause {
                     Change::Move(_) => " moved",
-                    Change::Assignment => " was reassigned",
+                    Change::Assignment(_) => " was reassigned",
                     Change::End => " went out of scope",
                     Change::Borrow | Change::Activation(_) | Change::Reservation => {
                         " was borrowed mutably"
                     }
                     Change::SharedBorrow(_) => " was borrowed immutably",
                     Change::Read(_) => " was read",
-                    Change::Update => " was updated",
+                    Change::Update(_) => " was updated",
                 })?;
                 if let Change::Activation(Some(call)) = cause {
                     self.take(" once ")?;
@@ -917,6 +919,19 @@ impl Reader<'_> {
                 }
                 self.take(owner)?;
             }
+            AfterAssignment(items) => {
+                ensure!(!items.is_empty(), "field assignment left no destination");
+                self.take("After the assignment, only ")?;
+                self.list(items)?;
+                self.take(if items.len() == 1 {
+                    " has a value"
+                } else {
+                    " have values"
+                })?;
+            }
+            Restored(owner) => self.take(format!(
+                "After the assignment, {owner} has all its fields again"
+            ))?,
             ReplacedParts(items) => self.drop_fields(items, "here")?,
             Replaced(x, t) => {
                 ensure!(drops(t), "replacement without drop");
@@ -1153,7 +1168,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
         Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
         Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
-        Notice::Field(FieldLimit::Store) => "an assignment writes a field",
         Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
         Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
         Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",

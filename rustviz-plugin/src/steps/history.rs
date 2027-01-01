@@ -33,7 +33,7 @@ pub(super) struct Portion {
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Parts {
-    /// At the outgoing transfer, even if the next event is on this row.
+    /// Just after each field move or installation, even within one row.
     pub remaining: std::collections::BTreeMap<Id, Vec<Portion>>,
     /// One ordered list per actual destruction of a named record.
     pub drops: std::collections::BTreeMap<Id, Vec<Portion>>,
@@ -192,6 +192,42 @@ pub(super) struct Selection {
 }
 
 impl Action {
+    /// A field change always leaves the owner in place. The result
+    /// lists in Parts are indexed by precisely these events.
+    pub fn field_change(&self) -> Option<(Place, &Selection)> {
+        match self {
+            Self::Read {
+                source,
+                field: Some(f),
+                mode: Mode::Move,
+                ..
+            }
+            | Self::WriteField {
+                target: source,
+                field: f,
+                ..
+            } => Some((*source, f)),
+            _ => None,
+        }
+    }
+
+    pub fn destination_field(&self) -> Option<&Selection> {
+        match self {
+            Self::WriteField { field, .. } => Some(field),
+            _ => None,
+        }
+    }
+
+    /// For a heading or a source link, either side can supply the
+    /// first occurrence. An implicit read shares the write's tokens.
+    pub fn occurrence(&self) -> Option<(Place, &Selection)> {
+        match self {
+            Self::WriteField { target, field, .. } => Some((*target, field)),
+            _ => self.selection(),
+        }
+    }
+
+    /// A field used as an operand, including the read of an update.
     pub fn selection(&self) -> Option<(Place, &Selection)> {
         match self {
             Self::Read {
@@ -375,13 +411,20 @@ pub(super) enum Action {
         target: Place,
         input: Input,
     },
+    /// Fill just this position in a still installed record. The
+    /// receipt has no authority over the owner or any sibling.
+    WriteField {
+        target: Place,
+        field: Selection,
+        input: Input,
+    },
     /// A discarded whole whose temporary goes dead without drop glue.
     /// Its producer still has exactly one consumer.
     Unused {
         value: Id,
     },
     Drop {
-        /// A named occupant has an Enter or Write receipt.
+        /// A named occupant has an Enter, Write or WriteField receipt.
         /// An unkept expression has a Read, Call or Build operand.
         value: Id,
         cause: Cause,
@@ -416,6 +459,7 @@ pub(super) enum Input {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) enum Cause {
     Replace(Slot),
+    Field { slot: Slot, index: usize },
     Exit(Slot),
     Discard,
 }
@@ -474,7 +518,7 @@ pub(super) struct Shared {
 }
 
 /// A local object or the referent of an incoming pointer. Its
-/// latest description can be an Enter, Write, Store or opaque Call.
+/// latest description can be an Enter, Write, WriteField, Store or opaque Call.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Contents {
     pub root: Slot,

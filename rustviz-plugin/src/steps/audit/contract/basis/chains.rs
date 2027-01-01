@@ -3,7 +3,7 @@
 //! requires each link. Taking the last endpoint gives a loan end.
 //! The intervals containing a break give all its keepers.
 use super::*;
-use history::Action::*;
+use history::{Action::*, Subject};
 
 pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
@@ -12,7 +12,7 @@ pub(super) struct Sources {
     pub last: BTreeMap<Id, Id>,
     pub changes: Vec<Vec<(Id, State)>>,
     pub exit: Vec<State>,
-    pub displaced: BTreeMap<Id, Id>,
+    pub displaced: BTreeMap<(Id, Subject), Id>,
     pub retired: BTreeMap<Slot, Id>,
 }
 
@@ -30,7 +30,7 @@ pub(super) struct Coverage {
 }
 
 impl Basis<'_> {
-    pub(super) fn sources(&self) -> Result<Sources> {
+    pub(super) fn sources(&self, children: &[Vec<members::Child>]) -> Result<Sources> {
         let f = self.f;
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];
         let mut references = BTreeMap::<Id, Reference>::new();
@@ -40,18 +40,24 @@ impl Basis<'_> {
         let mut retired = BTreeMap::new();
         let mut destruction = BTreeMap::new();
         let mut displaced = BTreeMap::new();
+        let mut replaced = BTreeMap::new();
         for (id, Event { row: _, action }) in self.events.iter().enumerate() {
             // Require the actual receipt on every use, including an
             // unnamed inspection. A destructor is not an extra use.
-            let mut require = |slot: Slot, receipt: Id, selected: bool| -> Result<()> {
+            let mut require = |slot: Slot, receipt: Id, selected: bool| -> Result<Id> {
+                let root = match changes[slot].last().copied() {
+                    Some((_, State::Full(k))) => k,
+                    Some((_, State::Partial(k))) if selected => k,
+                    _ => bail!("use of unavailable root"),
+                };
+                // Selected operands are checked against their own
+                // position in members(). Packed printing uses the root.
                 ensure!(
-                    matches!(changes[slot].last(), Some((_,State::Full(k))) if *k == receipt)
-                        || selected
-                            && matches!(changes[slot].last(), Some((_,State::Partial(k))) if *k == receipt),
+                    (selected && !children[slot].is_empty()) || root == receipt,
                     "wrong reaching receipt"
                 );
-                last.insert(receipt, id);
-                Ok(())
+                last.insert(root, id);
+                Ok(root)
             };
             // Keep this match exhaustive. New operations have to say
             // which installations they use, displace or produce.
@@ -76,9 +82,54 @@ impl Basis<'_> {
                         } else {
                             ensure!(!f.bindings[slot].members.is_empty(), "partial scalar");
                         }
-                        displaced.insert(paid.unwrap_or(id), value);
+                        let at = paid.unwrap_or(id);
+                        displaced.insert((at, Subject::root(slot)), value);
+                        for (index, child) in children[slot].iter().enumerate() {
+                            if let State::Full(k) = child.before(at)? {
+                                displaced.insert((at, Subject::member(slot, index)), k);
+                            }
+                        }
                     }
                     (slot, State::Full(id))
+                }
+                WriteField {
+                    target,
+                    ref field,
+                    input: _,
+                } => {
+                    let slot = target.slot;
+                    let root = match changes[slot].last().copied() {
+                        Some((_, State::Full(k) | State::Partial(k))) => k,
+                        _ => bail!("field written without an owner"),
+                    };
+                    last.insert(root, id);
+                    let addr = Subject::member(slot, field.index);
+                    let child = children[slot]
+                        .get(field.index)
+                        .context("unknown destination")?;
+                    let at = replaced.remove(&addr).unwrap_or(id);
+                    if let State::Full(k) = child.before(at)? {
+                        displaced.insert((at, addr), k);
+                    }
+                    displaced.insert((at, Subject::root(slot)), root);
+                    let mut state = State::Full(root);
+                    for c in &children[slot] {
+                        if !matches!(c.before(id + 1)?, State::Full(_)) {
+                            state = State::Partial(root)
+                        }
+                    }
+                    (slot, state)
+                }
+                Drop {
+                    value: _,
+                    cause: Cause::Field { slot, index },
+                } => {
+                    ensure!(
+                        children[slot].get(index).is_some()
+                            && replaced.insert(Subject::member(slot, index), id).is_none(),
+                        "invalid or repeated old field"
+                    );
+                    continue;
                 }
                 Read {
                     source,
@@ -86,14 +137,14 @@ impl Basis<'_> {
                     ref mode,
                     ref field,
                 } => {
-                    require(source.slot, receipt, field.is_some())?;
+                    let root = require(source.slot, receipt, field.is_some())?;
                     if *mode != Mode::Move {
                         continue;
                     }
                     (
                         source.slot,
                         if field.is_some() {
-                            State::Partial(receipt)
+                            State::Partial(root)
                         } else {
                             State::Moved(id)
                         },
@@ -276,7 +327,10 @@ impl Basis<'_> {
             }
             changes[slot].push((id, state));
         }
-        ensure!(destruction.is_empty(), "destruction without replacement");
+        ensure!(
+            destruction.is_empty() && replaced.is_empty(),
+            "destruction without replacement"
+        );
         let exit = changes
             .iter()
             .map(|v| v.last().map(|p| p.1).context("missing declaration"))

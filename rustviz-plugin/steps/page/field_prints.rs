@@ -117,7 +117,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
     let rows = checked("60/field_limits");
     for r in &rows {
         let why = match r["name"].as_str().unwrap() {
-            "before" | "after" | "make" | "size" | "take" | "lend" => {
+            "before" | "after" | "make" | "size" | "take" | "lend" | "write" => {
                 assert_eq!(r["decision"], "Inside");
                 continue;
             }
@@ -132,7 +132,6 @@ fn every_exclusion_here_has_its_own_written_witness() {
             "packet" => "Packed",
             "method" => "Method",
             "lend_mut" => "Borrow",
-            "write" => "Store",
             n => panic!("unexpected function {n}"),
         };
         assert_eq!(
@@ -151,7 +150,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
             .iter()
             .filter(|r| r["drawn"] == true)
             .count(),
-        6
+        7
     );
 }
 

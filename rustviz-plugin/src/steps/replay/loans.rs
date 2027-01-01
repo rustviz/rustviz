@@ -234,6 +234,9 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &mut History) -> Check<Evidence> {
     if !m.body.local_decls.iter().any(|d| d.ty.is_ref())
         && m.facts.borrow_set.location_map().is_empty()
         && m.program.formats.calls.is_empty()
+        // A projected replacement also revises the description of
+        // the whole. That obligation survives in a body with no loans.
+        && !h.events.iter().any(|e|matches!(e.action,WriteField{..}))
     {
         return Ok(Evidence::default());
     }

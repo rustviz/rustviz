@@ -35,6 +35,7 @@ impl<'a> Places<'a> {
             }
             assert!(frames.insert(frame.attribute("data-rv-family").unwrap()));
         }
+        let mut roots = BTreeMap::new();
         let mut owner = None;
         for h in group
             .children()
@@ -72,37 +73,54 @@ impl<'a> Places<'a> {
                     .is_none());
             } else {
                 assert_eq!(caption.pieces.len(), 1);
+                assert!(roots.insert(slot, (name, decl)).is_none());
                 owner = Some((slot, name, decl));
             }
         }
         assert_eq!(frames, groups);
         let mut selected = BTreeMap::new();
+        // Shafts precede the dots. An arrival can repeat the transfer
+        // sentence, but it need not repeat its numbering. An earlier
+        // drop at that dot can have claimed the first two numbers.
+        let mut arrivals = BTreeMap::new();
         for mark in group
             .children()
             .filter(|m| matches!(m.attribute("data-rv-kind"), Some("arrow" | "dot")))
         {
             let first = mark.attribute("data-rv-var").unwrap();
-            let name = mark.attribute("data-rv-label").unwrap();
-            let printed = mark
-                .children()
-                .find(|t| t.has_tag_name("text"))
-                .and_then(|t| t.text());
-            let arrow = mark.attribute("data-rv-kind") == Some("arrow");
-            let transfer = matches!(
-                mark.attribute("data-rv-event"),
-                Some("move" | "copy" | "borrow")
-            );
-            let Some(subject) = printed
-                .or_else(|| ((!arrow || transfer) && fields.contains_key(first)).then_some(name))
-            else {
+            let last = mark.attribute("data-rv-to");
+            let labels = labels(mark, last == Some(first));
+            let ends = [
+                (Some(first), mark.attribute("data-rv-label")),
+                (last, mark.attribute("data-rv-to-label")),
+            ];
+            let has_field = labels != [None, None]
+                || ends
+                    .iter()
+                    .any(|(slot, _)| slot.is_some_and(|s| fields.contains_key(s)));
+            if !has_field && (last.is_some() || arrivals.is_empty()) {
                 continue;
-            };
+            }
             let evidence = caption(mark, source);
+            let mut received = false;
+            if last.is_none() {
+                for (i, sentence) in evidence.items.iter().enumerate() {
+                    if let Some(id) = sentence.fact["Event"].as_u64() {
+                        if let Some(pair) = arrivals.remove(&(first, id)) {
+                            assert_eq!(selection(&evidence, sentence, true), pair);
+                            received |= i == 0;
+                        }
+                    }
+                }
+            }
+            if !has_field {
+                continue;
+            }
             let item = &evidence.items[0];
             if item.fact["Release"].is_number() {
                 // A separate end may have a label on a dot or an
                 // arrow. The issuing operand must be linked again.
-                if let Some(label) = printed {
+                for label in labels.into_iter().flatten() {
                     assert!(item.text.contains(&format!("borrow of {label} ends here")));
                     assert!(selected.iter().any(|(token, (field, place))| place == label
                         && evidence.pieces.contains(&vec![*token])
@@ -110,40 +128,69 @@ impl<'a> Places<'a> {
                 }
                 continue;
             }
-            assert!(item.fact["Event"].is_number() || item.fact["Direct"].is_array());
-            assert!(!arrow || transfer);
-            let [base] = evidence.pieces[0][..] else {
-                panic!("missing source token")
-            };
-            let [field] = evidence.pieces[1][..] else {
-                panic!("missing field name")
-            };
-            let (root, suffix) = subject.split_once('.').unwrap();
-            if printed.is_some() {
-                assert_eq!(name, root);
+            let event = item.fact["Event"].as_u64();
+            assert!(event.is_some() || item.fact["Direct"].is_array());
+            if last.is_some() {
+                assert!(matches!(
+                    mark.attribute("data-rv-event"),
+                    Some("move" | "copy" | "borrow")
+                ));
             }
-            let token = source.token(field);
-            same(&token, suffix);
-            let written = format!("{root}.{token}");
-            if printed.is_some() {
-                assert_eq!(written, subject);
-            }
-            let a = source.bytes(base);
-            let b = source.bytes(field);
-            assert!(source.text[a.end..b.start].contains('.'));
-            assert!(item.pieces.contains(&1) && item.pieces.contains(&2));
-            if mark.attribute("data-rv-event") == Some("borrow") {
-                assert!(item.text.contains(&format!(" borrows {written} immutably")));
-                if item.text.starts_with("println!") || item.text.starts_with("format!") {
-                    assert!(item
-                        .text
-                        .contains(&format!(" borrows {written} immutably until it returns.")));
+            for (side, ((slot, name), printed)) in ends.into_iter().zip(labels).enumerate() {
+                let Some(slot) = slot else {
+                    assert!(printed.is_none());
+                    continue;
+                };
+                let name = name.unwrap();
+                let (parent, subject) = match (fields.get(slot), printed) {
+                    (Some(_), Some(_)) => panic!("field has both a column and a label"),
+                    (Some(part), None) => (part.root, name),
+                    (None, Some(label)) => (slot, label),
+                    (None, None) => continue,
+                };
+                // The input names its selection first. The receiving
+                // field comes last, even when the supplier is a call,
+                // a constructor, or another selection on this column.
+                let receiving = side == 1
+                    || received
+                    || (last.is_none() && item.text.starts_with("The copy read through "));
+                let (root, suffix) = subject.split_once('.').unwrap();
+                let (title, decl) = roots[parent];
+                assert_eq!(root, title);
+                if printed.is_some() {
+                    assert_eq!(name, root);
+                }
+                let (base, field) = selection(&evidence, item, receiving);
+                if side == 1 {
+                    assert!(arrivals
+                        .insert((slot, event.unwrap()), (base, field))
+                        .is_none());
+                }
+                same(&source.token(base), &source.token(decl));
+                let token = source.token(field);
+                same(&token, suffix);
+                let written = format!("{root}.{token}");
+                if printed.is_some() {
+                    assert_eq!(written, subject);
+                }
+                let a = source.bytes(base);
+                let b = source.bytes(field);
+                assert!(source.text[a.end..b.start].contains('.'));
+                if mark.attribute("data-rv-event") == Some("borrow") {
+                    assert!(!receiving);
+                    assert!(item.text.contains(&format!(" borrows {written} immutably")));
+                    if item.text.starts_with("println!") || item.text.starts_with("format!") {
+                        assert!(item
+                            .text
+                            .contains(&format!(" borrows {written} immutably until it returns.")));
+                    }
+                }
+                if let Some(old) = selected.insert(base, (field, subject.to_owned())) {
+                    assert_eq!(old, (field, subject.to_owned()));
                 }
             }
-            if let Some(old) = selected.insert(base, (field, subject.to_owned())) {
-                assert_eq!(old, (field, subject.to_owned()));
-            }
         }
+        assert!(arrivals.is_empty(), "missing field receipt {arrivals:?}");
         Self { fields, selected }
     }
 
@@ -177,7 +224,9 @@ impl<'a> Places<'a> {
                     "{subject} was borrowed immutably on L{}",
                     base[0][0]
                 )) || sentence.contains(&format!("{subject} was read on L"))
-                    || sentence.contains(&format!("{subject} moved on L")),
+                    || sentence.contains(&format!("{subject} moved on L"))
+                    || sentence.contains(&format!("{subject} was reassigned on L"))
+                    || sentence.contains(&format!("{subject} was updated on L")),
                 "{sentence}"
             );
             lost.end = source.bytes(*field).end;
@@ -186,6 +235,49 @@ impl<'a> Places<'a> {
         }
         lost
     }
+}
+
+// A name beside the sender inherits the shaft's ink. A name
+// beside the recipient carries its own. A loop has one side,
+// with one spelling for equal selections or two in transfer order.
+fn labels<'a>(mark: Node<'a, '_>, same_column: bool) -> [Option<&'a str>; 2] {
+    let mut result = [None, None];
+    for t in mark.children().filter(|t| t.has_tag_name("text")) {
+        let s = t.text().unwrap();
+        let at_end = t.attribute("style").unwrap_or("").contains("--ink:");
+        if same_column {
+            assert_eq!(result, [None, None]);
+            assert!(!at_end);
+            let (start, end) = s.split_once(" to ").unwrap_or((s, s));
+            result = [Some(start), Some(end)];
+        } else {
+            assert!(result[usize::from(at_end)].replace(s).is_none());
+        }
+    }
+    result
+}
+
+fn selection(evidence: &Details, item: &Item, receiving: bool) -> (Token, Token) {
+    let keys = &item.pieces;
+    assert!(keys.len() >= 2);
+    let i = if receiving { keys.len() - 2 } else { 0 };
+    let token = |at: usize| {
+        let [site] = evidence.pieces[keys[at] - 1][..] else {
+            panic!("split field token")
+        };
+        site
+    };
+    let pair = (token(i), token(i + 1));
+    if receiving {
+        // A destination is written before its supplier, even though
+        // it receives the value only after that expression finishes.
+        assert!(
+            i > 0 && pair.1 < evidence.pieces[keys[0] - 1][0],
+            "{}",
+            item.text
+        );
+    }
+    pair
 }
 
 pub(super) fn same(given: &str, declared: &str) {

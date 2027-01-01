@@ -3,7 +3,7 @@
 //! live in the original program. Use the history only to name the
 //! first applicable point. An unexplained point stops the check.
 use super::{bad, covers, Check, Kind, PoloniusInput, Walk};
-use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode};
+use crate::steps::history::{Action, Cause, History, Id, Input, Loan, Loss, Mode, Subject};
 use rustc_borrowck::consumers::TwoPhaseActivation;
 use rustc_middle::mir::{self, StatementKind, TerminatorKind};
 use std::collections::BTreeMap;
@@ -201,15 +201,18 @@ impl<'tcx> Walk<'_, 'tcx> {
                     place: dropped,
                     replace,
                     ..
-                } if covers(dropped, place) => drop = Some(replace),
+                } if covers(dropped, place) || covers(place, dropped) => {
+                    drop = Some((dropped, replace))
+                }
                 _ => {}
             }
         }
         // The checking graph can end the field's life at a whole
         // Drop that disappears in elaboration. Account for the
         // invalidation even though there is no triangle to draw.
-        if let Some(replacing) = drop {
-            if loan.field.is_some() && self.events(step).is_empty() {
+        if let Some((dropped, replacing)) = drop {
+            if dropped.as_local().is_some() && loan.field.is_some() && self.events(step).is_empty()
+            {
                 let k = self.events(step).start;
                 let remaining = h
                     .parts
@@ -217,13 +220,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                     .range(..k)
                     .rev()
                     .find_map(|(&i, kept)| {
-                        matches!(h.events[i].action,
-                        Action::Read { source, receipt, .. }
-                            if source.slot == owner && receipt == loan.receipt)
-                        .then_some(kept)
+                        h.events[i]
+                            .action
+                            .field_change()
+                            .is_some_and(|(source, _)| source.slot == owner)
+                            .then_some(kept)
                     })
                     .ok_or(bad(step, "missing partial value"))?;
-                if count != 1 || remaining.iter().any(|p| var.members[p.index].drops()) {
+                if count != 1
+                    || remaining.iter().any(|p| var.members[p.index].drops())
+                    || !remaining
+                        .iter()
+                        .any(|p| Some(p.index) == loan.field && p.receipt == loan.receipt)
+                {
                     return Err(bad(step, "unexplained disappearance of a drop"));
                 }
                 if !replacing {
@@ -239,6 +248,13 @@ impl<'tcx> Walk<'_, 'tcx> {
         // Account for every access at this point. If an operand
         // and destination both conflict, the second cannot stand
         // in for the first, even though the dates coincide.
+        // Revisions have already established the reaching receipt at
+        // each operand. At the same address it must still be the one
+        // borrowed. Prefixes need not share a supplier after a fill.
+        let touches = |address: Subject, receipt| {
+            address.overlaps(loan.place()) && (address != loan.place() || receipt == loan.receipt)
+        };
+        let replacing = drop.map(|(_, r)| r);
         let mut first = None;
         let mut explained = 0;
         for j in self.events(step) {
@@ -248,21 +264,26 @@ impl<'tcx> Walk<'_, 'tcx> {
                     ref mode,
                     ref field,
                     receipt,
-                } if source.slot == owner
-                    && receipt == loan.receipt
-                    && !field
-                        .as_ref()
-                        .is_some_and(|f| loan.field.is_some_and(|i| i != f.index)) =>
-                {
+                } if touches(source.subject(field.as_ref()), receipt) => {
                     match mode {
                         Mode::Move => Loss::Move(j),
                         Mode::Copy | Mode::Share if exclusive => Loss::Read(j),
                         Mode::Update if exclusive => {
                             // The compiler point is the read. Its public
                             // explanation is on the dot of the store.
-                            if !matches!(h.events.get(j+2).map(|e| &e.action),
-                            Some(Action::Write{target,input:Input::Computed(c),..}) if *c==j+1 && *target==source)
-                            {
+                            let paired = match h.events.get(j + 2).map(|e| &e.action) {
+                                Some(Action::Write {
+                                    target,
+                                    input: Input::Computed(c),
+                                }) => field.is_none() && *c == j + 1 && *target == source,
+                                Some(Action::WriteField {
+                                    target,
+                                    field: f,
+                                    input: Input::Computed(c),
+                                }) => field.as_ref() == Some(f) && *c == j + 1 && *target == source,
+                                _ => false,
+                            };
+                            if !paired {
                                 return Err(bad(step, "unpaired update"));
                             }
                             Loss::Update(j + 2)
@@ -271,8 +292,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                 }
                 Action::Borrow {
-                    source, receipt, ..
-                } if source.slot == owner && receipt == loan.receipt => {
+                    source,
+                    receipt,
+                    ref field,
+                    ..
+                } if touches(source.subject(field.as_ref()), receipt) => {
                     let later = self
                         .facts
                         .borrow_set
@@ -326,7 +350,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Action::DropThrough { target, receipt }
                     if !direct && target.slot == owner && receipt == loan.receipt =>
                 {
-                    if drop != Some(true) {
+                    if replacing != Some(true) {
                         return Err(bad(step, "wrong indirect replacement"));
                     }
                     Loss::Replace(j)
@@ -344,12 +368,41 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                     Loss::Replace(j)
                 }
-                Action::Drop { value, ref cause } if direct && value == loan.receipt => {
+                Action::Drop {
+                    value,
+                    cause: Cause::Field { slot, index },
+                } if direct && touches(Subject::member(slot, index), value) => {
+                    if !matches!(drop,Some((p,true)) if matches!(p.projection.as_ref(),
+                        [mir::PlaceElem::Field(i,_)] if i.index()==index))
+                    {
+                        return Err(bad(step, "wrong first field destruction"));
+                    }
+                    Loss::Replace(j)
+                }
+                Action::Drop { value, ref cause }
+                    if direct
+                        && matches!(cause,
+                    Cause::Replace(s)|Cause::Exit(s) if touches(Subject::root(*s),value)) =>
+                {
+                    let Some((p, replacing)) = drop else {
+                        return Err(bad(step, "missing whole drop"));
+                    };
+                    if p.as_local() != Some(var.local) {
+                        return Err(bad(step, "wrong dropped root"));
+                    }
                     match *cause {
-                        Cause::Replace(s) if s == owner && drop == Some(true) => Loss::Replace(j),
-                        Cause::Exit(s) if s == owner && drop == Some(false) => Loss::Close(owner),
+                        Cause::Replace(s) if s == owner && replacing => Loss::Replace(j),
+                        Cause::Exit(s) if s == owner && !replacing => Loss::Close(owner),
                         _ => return Err(bad(step, "wrong first drop")),
                     }
+                }
+                Action::WriteField {
+                    target, ref field, ..
+                } if direct
+                    && target.subject(Some(field)).overlaps(loan.place())
+                    && !field.ty.needs_drop() =>
+                {
+                    Loss::Replace(j)
                 }
                 Action::Write { target, .. }
                     if direct && target.slot == owner && !var.kind.needs_drop() =>

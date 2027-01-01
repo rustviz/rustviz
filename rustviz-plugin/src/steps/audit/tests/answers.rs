@@ -477,3 +477,113 @@ fn the_declaration_supplies_even_the_fields_neither_reader_mentioned() {
         });
     }
 }
+
+#[test]
+fn matching_accounts_still_owe_the_actual_occupant_of_each_field() {
+    // Omit the intervening installation in the charge for a
+    // field, and in the account of a subsequent whole drop.
+    reject(
+        "71/mail",
+        "twice",
+        |h| {
+            let history::Action::Drop { value, .. } = &mut h.events[7].action else {
+                panic!()
+            };
+            assert_eq!(*value, 5);
+            *value = 0;
+            h.parts.drops.get_mut(&7).unwrap()[0].receipt = 0;
+        },
+        "wrong old field",
+        None,
+    );
+    reject(
+        "71/mail",
+        "below",
+        |h| {
+            let email = &mut h.parts.drops.get_mut(&5).unwrap()[1];
+            assert_eq!(email.receipt, 4);
+            email.receipt = 0;
+        },
+        "wrong remainder",
+        None,
+    );
+    // Both receipts have the same type, declaration and owner.
+    reject(
+        "71/mail",
+        "replace",
+        |h| {
+            let history::Action::Read { receipt, .. } = &mut h.events[6].action else {
+                panic!()
+            };
+            assert_eq!(*receipt, 5);
+            *receipt = 0;
+        },
+        "wrong or already destroyed field",
+        None,
+    );
+}
+
+#[test]
+fn a_field_repair_cannot_release_the_owner_for_a_move() {
+    reject(
+        "71/mail",
+        "below",
+        |h| {
+            let user = &mut h.gaps[0].slots[0];
+            assert_eq!(user.take, Some(false));
+            assert_eq!(user.fields[1].take, Some(true));
+            user.take = Some(true);
+        },
+        "wrong permissions at break",
+        None,
+    );
+    reject(
+        "71/mail",
+        "empty",
+        |h| {
+            let before = h.parts.remaining[&10].clone();
+            assert_eq!(before.len(), 2);
+            // Claim both fields present after filling just the email.
+            h.parts.remaining.insert(8, before);
+        },
+        "wrong remainder",
+        None,
+    );
+}
+
+#[test]
+fn an_opaque_write_can_change_a_field_without_a_new_local_receipt() {
+    reject(
+        "71/versions",
+        "send",
+        |h| {
+            let title = h.shared.loans.get_mut(&5).unwrap();
+            assert_eq!(title.receipt, 4);
+            title.receipt = 0;
+        },
+        "wrong loan ancestry",
+        None,
+    );
+    reject(
+        "71/versions",
+        "send",
+        |h| {
+            let c = h.shared.contents.get_mut(&14).unwrap();
+            assert_eq!(c.since, 13);
+            c.since = 4;
+        },
+        "wrong current contents",
+        None,
+    );
+    reject(
+        "71/versions",
+        "erase",
+        |h| {
+            let c = h.shared.contents.get_mut(&15).unwrap();
+            assert_eq!(c.field, Some(1));
+            c.field = Some(0);
+        },
+        "wrong current contents",
+        None,
+    );
+}

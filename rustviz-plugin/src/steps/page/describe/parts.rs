@@ -120,7 +120,7 @@ impl Body {
     pub(super) fn field_headings(&mut self, f: &Function, h: &History) {
         for col in f.bindings.len()..self.groups.named() {
             let at = self.groups.first(col).unwrap();
-            let (p, field) = h.events[at].action.selection().unwrap();
+            let (p, field) = h.events[at].action.occurrence().unwrap();
             let b = &f.bindings[p.slot];
             let label = format!("{}.{}", b.label, b.members[field.index].name);
             let title = |fact, claim| {
@@ -166,7 +166,7 @@ impl Book<'_> {
         let b = &self.f.bindings[slot];
         for &col in &family[1..] {
             let sample = self.body.groups.first(col).unwrap();
-            let (p, field) = self.h.events[sample].action.selection().unwrap();
+            let (p, field) = self.h.events[sample].action.occurrence().unwrap();
             let answer = &parent.fields[field.index];
             let name = self.body.columns[col].label.clone();
             let mut links = vec![p.token, field.token];
@@ -246,7 +246,7 @@ impl Book<'_> {
 
 impl Book<'_> {
     pub(super) fn operand_name(&self, id: Id, slot: Slot) -> String {
-        if let Some((source, field)) = self.h.events[id].action.selection() {
+        if let Some((source, field)) = self.h.events[id].action.occurrence() {
             format!("{}.{}", self.f.bindings[source.slot].label, field.spelling)
         } else {
             self.body.columns[slot].label.clone()
@@ -254,7 +254,7 @@ impl Book<'_> {
     }
 
     pub(super) fn link_field(&self, id: Id, word: Word) -> Word {
-        if let Some((_, f)) = self.h.events[id].action.selection() {
+        if let Some((_, f)) = self.h.events[id].action.occurrence() {
             word.also(f.token)
         } else {
             word
@@ -271,17 +271,27 @@ impl Book<'_> {
     }
 
     pub(super) fn old_fields(&self, slot: Slot, drop: Id) -> Option<Vec<String>> {
-        let Drop { value, .. } = self.h.events[drop].action else {
+        let Drop {
+            value,
+            cause: Cause::Replace(_),
+        } = self.h.events[drop].action
+        else {
             return None;
         };
         let due = self.h.parts.drops.get(&drop)?;
-        self.h.events[value..drop]
-            .iter()
-            .any(|e| {
-                matches!(&e.action,Read{source,field:Some(_),mode:Mode::Move,..}
-            if source.slot==slot)
+        self.h
+            .parts
+            .remaining
+            .range(value..drop)
+            .rev()
+            .find(|(i, _)| {
+                self.h.events[**i]
+                    .action
+                    .field_change()
+                    .is_some_and(|(p, _)| p.slot == slot)
             })
-            .then(|| self.portion_names(slot, due))
+            .filter(|(_, kept)| kept.len() < self.f.bindings[slot].members.len())
+            .map(|_| self.portion_names(slot, due))
     }
 
     pub(super) fn partial_exit(&self, slot: Slot, drop: Option<Id>) -> Exit {
@@ -298,30 +308,73 @@ impl Book<'_> {
         Exit::Parts { left, drops }
     }
 
-    // Only the outgoing dot makes a claim about the remainder.
-    // It has an operation date even when the row has no gap.
+    // A direct move within a record has one visible height for
+    // two different balances. Show the balance after the write,
+    // on the receipt. Otherwise the move speaks for its own source.
     pub(super) fn remainders(&mut self) {
-        let mut owed = BTreeMap::new();
-        for (&id, kept) in &self.h.parts.remaining {
-            let (p, s) = self.h.events[id].action.selection().unwrap();
+        let mut owed = BTreeMap::<(Slot, Fact), Vec<Word>>::new();
+        let mut partial = std::collections::BTreeSet::new();
+        let mut within = BTreeMap::new();
+        for (id, event) in self.h.events.iter().enumerate() {
+            if let Write { target, .. } = event.action {
+                partial.remove(&target.slot);
+            }
+            let Some((p, s)) = event.action.field_change() else {
+                continue;
+            };
+            let kept = &self.h.parts.remaining[&id];
             let col = self.body.groups.column(p.subject(Some(s)));
-            let claim = Claim::Remainder(
-                self.f.bindings[p.slot].label.clone(),
-                self.portion_names(p.slot, kept),
-            );
-            owed.insert(
-                (col, Fact::Event(id)),
-                Word::new(Fact::Remaining(id), claim, p.token).also(s.token),
-            );
+            let owner = &self.f.bindings[p.slot];
+            let fact = Fact::Remaining(id);
+            let word = |claim| Word::new(fact, claim, p.token).also(s.token);
+            let (at, explanation) = match event.action {
+                Read { .. } => {
+                    partial.insert(p.slot);
+                    if let Destination::Store(write, target) = self.to[id] {
+                        if target.slot == p.slot
+                            && self.h.events[write].action.destination_field().is_some()
+                        {
+                            within.insert(write, (p.token, s.token));
+                            continue;
+                        }
+                    }
+                    let fields = self.portion_names(p.slot, kept);
+                    (
+                        Fact::Event(id),
+                        word(Claim::Remainder(owner.label.clone(), fields)),
+                    )
+                }
+                WriteField { ref input, .. } => {
+                    let from = within.remove(&id);
+                    let claim = if kept.len() == owner.members.len() && partial.remove(&p.slot) {
+                        Claim::Restored(owner.label.clone())
+                    } else if from.is_some() {
+                        Claim::AfterAssignment(self.portion_names(p.slot, kept))
+                    } else {
+                        continue;
+                    };
+                    let balance = match from {
+                        Some((base, field)) => Word::new(fact, claim, base)
+                            .also(field)
+                            .also(p.token)
+                            .also(s.token),
+                        None => word(claim),
+                    };
+                    (installation(self.h, id, p, input), balance)
+                }
+                _ => unreachable!(),
+            };
+            owed.entry((col, at)).or_default().push(explanation);
         }
+        debug_assert!(within.is_empty());
         for moment in &mut self.body.moments {
             for dot in &mut moment.dots {
-                if let Some(word) = dot
+                if let Some(words) = dot
                     .words
                     .iter()
                     .find_map(|w| owed.remove(&(dot.slot, w.fact)))
                 {
-                    dot.words.push(word);
+                    dot.words.extend(words);
                 }
             }
         }
@@ -330,6 +383,9 @@ impl Book<'_> {
 }
 
 impl Book<'_> {
+    // A collapsed column needs a name for each selection. The
+    // producer owns the outgoing end, an installation owns the
+    // incoming end. A release reverses the original direction.
     pub(super) fn field_labels(&mut self) {
         let label = |fact: Fact| {
             let k = match fact {
@@ -337,21 +393,39 @@ impl Book<'_> {
                 Fact::Release(i) => self.h.shared.ends[i].issue,
                 _ => return None,
             };
-            let (p, s) = self.h.events[k].action.selection()?;
+            let (p, s) = self.h.events[k].action.occurrence()?;
             let col = self.body.groups.column(p.subject(Some(s)));
             let owner = &self.f.bindings[p.slot].label;
             (col == p.slot).then(|| (col, format!("{owner}.{}", s.spelling)))
         };
         for m in &mut self.body.moments {
             if let Some(a) = &mut m.arrow {
-                a.field = label(a.word.fact);
-            } else {
-                for d in &mut m.dots {
-                    if let Some((col, name)) = label(d.words[0].fact) {
-                        if col == d.slot {
-                            d.label = Some(name);
+                if let Some((s, name)) = label(a.word.fact) {
+                    let end = usize::from(a.from != Port::Column(s));
+                    a.fields[end] = Some(name);
+                }
+                if let Fact::Event(k) = a.word.fact {
+                    if let Destination::Store(write, _) = self.to[k] {
+                        if let Some((s, name)) = label(Fact::Event(write)) {
+                            debug_assert_eq!(a.to, Port::Column(s));
+                            a.fields[1] = Some(name);
                         }
                     }
+                }
+                if a.from == a.to {
+                    if let Some(dest) = a.fields[1].take() {
+                        a.fields[0] = Some(match a.fields[0].take() {
+                            Some(src) if src != dest => format!("{src} to {dest}"),
+                            _ => dest,
+                        });
+                    }
+                }
+            } else {
+                for d in &mut m.dots {
+                    d.label = d.words.iter().find_map(|w| {
+                        let (s, name) = label(w.fact)?;
+                        (s == d.slot).then_some(name)
+                    });
                 }
             }
         }

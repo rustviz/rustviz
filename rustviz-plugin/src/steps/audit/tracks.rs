@@ -45,6 +45,7 @@ pub(super) struct Geometry {
     pub columns: BTreeMap<Slot, Px>,
     roots: Vec<Slot>,
     labels: BTreeMap<Id, (Slot, String)>,
+    arrivals: BTreeMap<Id, (Slot, String)>,
     dots_only: BTreeSet<Id>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
@@ -103,14 +104,35 @@ impl Geometry {
             );
         }
         let mut labels = BTreeMap::new();
+        let mut arrivals = BTreeMap::new();
         for (k, e) in h.events.iter().enumerate() {
-            if let Some((p, field)) = e.action.selection() {
+            if let Some((p, field)) = e.action.occurrence() {
                 if c.places
                     .column(history::Subject::member(p.slot, field.index))
                     == p.slot
                 {
                     let name = format!("{}.{}", c.columns[p.slot].label, field.spelling);
-                    labels.insert(k, (p.slot, name));
+                    // The final receipt can share a visible transfer
+                    // or follow the read as a separate dot. Derive the
+                    // two ends independently of the wording on either.
+                    match e.action {
+                        history::Action::WriteField {
+                            input: history::Input::From(i),
+                            ..
+                        } if c.transfers.contains_key(&i) => {
+                            ensure!(
+                                arrivals.insert(i, (p.slot, name)).is_none(),
+                                "two destinations on one arrow"
+                            );
+                        }
+                        history::Action::Read {
+                            mode: history::Mode::Update,
+                            ..
+                        } => {}
+                        _ => {
+                            labels.insert(k, (p.slot, name));
+                        }
+                    }
                 }
             }
         }
@@ -126,6 +148,7 @@ impl Geometry {
             .collect();
         Ok(Self {
             labels,
+            arrivals,
             dots_only,
             literals,
             reserved,
@@ -416,14 +439,19 @@ impl Geometry {
     // outline. Counting endpoints would admit a doubled-back stroke.
     pub fn route(&mut self, el: Element<'_>, id: Id, t: &Transfer) -> Result<Px> {
         use Subject::*;
-        let tag = self.labels.get(&id).cloned();
-        let label_name = tag.as_ref().map(|(_, s)| s.as_str());
-        let ([hit, shaft, head], field) = if let Some((slot, name)) = &tag {
-            let [hit, shaft, head, label] = children(el)?;
-            ([hit, shaft, head], Some((*slot, name, label)))
+        let (start, end) = if id < self.count {
+            (
+                self.labels.get(&id).cloned(),
+                self.arrivals.get(&id).cloned(),
+            )
         } else {
-            (children(el)?, None)
+            (None, self.labels.get(&id).cloned())
         };
+        let label_name = start.as_ref().or(end.as_ref()).map(|(_, s)| s.as_str());
+        let mut parts = el.children();
+        let hit = parts.next().context("arrow hit area")?;
+        let shaft = parts.next().context("shaft")?;
+        let head = parts.next().context("arrowhead")?;
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
             || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
@@ -561,29 +589,54 @@ impl Geometry {
                 ),
             ],
         )?;
-        if let Some((s, name, label)) = field {
-            let (u, v, offset) = if t.from == Slot(s) {
-                (a, b, 11)
-            } else {
-                ensure!(t.to == Slot(s), "field label at another column");
-                (b, a, 21)
-            };
-            let position = self.label(label, name, y)?;
-            let (lo, hi) = position;
-            let facing = if t.from == Slot(s) {
-                cut(t.to) + 12
-            } else {
-                cut(t.from) + 2
-            };
-            ensure!(
-                if u < v {
-                    lo == u + offset && hi + facing <= v
-                } else {
-                    hi == u - offset && lo >= v + facing
-                },
-                "wrong field name or position"
-            );
+        let mut lo = lo;
+        if a == b {
+            if let Some((s, name)) = start.as_ref().or(end.as_ref()) {
+                ensure!(
+                    t.from == Slot(*s) && t.to == Slot(*s),
+                    "loop at another column"
+                );
+                let caption = match (start.as_ref(), end.as_ref()) {
+                    (Some((_, first)), Some((q, last))) if first != last => {
+                        ensure!(q == s, "loop crossing columns");
+                        format!("{first} to {last}")
+                    }
+                    _ => name.clone(),
+                };
+                let (left, right) = self.label(
+                    parts.next().context("missing loop label")?,
+                    None,
+                    &caption,
+                    y + 4,
+                    false,
+                )?;
+                ensure!(right == a - 42, "detached loop label");
+                lo = left;
+            }
+        } else {
+            let mut room = (a - b).abs();
+            for (tag, port, u, v, offset, facing) in [
+                (start, t.from, a, b, 11, cut(t.to) + 12),
+                (end, t.to, b, a, 21, cut(t.from) + 2),
+            ] {
+                let Some((s, name)) = tag else { continue };
+                ensure!(port == Slot(s), "field label at another column");
+                let label = parts.next().context("missing field label")?;
+                let (left, right) =
+                    self.label(label, (port == t.to).then_some(s), &name, y - 7, u < v)?;
+                ensure!(
+                    if u < v {
+                        left == u + offset && right + facing <= v
+                    } else {
+                        right == u - offset && left >= v + facing
+                    },
+                    "wrong field name or position"
+                );
+                room -= offset + right - left;
+            }
+            ensure!(room >= 4, "overlapping field labels");
         }
+        ensure!(parts.next().is_none(), "extra shape on arrow");
         self.bounds.include(lo - 6, hi + 6);
         self.spans.entry(y).or_default().push((lo, hi));
         for (port, x) in [(t.from, a), (t.to, b)] {

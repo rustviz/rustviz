@@ -25,6 +25,15 @@ impl Loans<'_> {
             for (index, member) in b.members.iter().enumerate() {
                 let child = a.fields.get(index).context("missing answer for child")?;
                 let field = format!("{}.{}", b.label, member.name);
+                // members() checked the exact supplier of every
+                // read. At this break require that supplier to be in
+                // the present owner and at this declaration position.
+                let supplied = |id: Id| {
+                    id == installed
+                        || (id > installed
+                            && matches!(&h.events[id].action,
+                        Action::WriteField{target,field,..} if target.slot==slot && field.index==index))
+                };
                 match child.state {
                     State::Moved(k) => {
                         let Action::Read {
@@ -37,9 +46,7 @@ impl Loans<'_> {
                             bail!("not a field move")
                         };
                         ensure!(
-                            source.slot == slot
-                                && selection.index == index
-                                && *receipt == installed,
+                            source.slot == slot && selection.index == index && supplied(*receipt),
                             "hole on a different field"
                         );
                         links.extend([source.token, selection.token]);
@@ -48,7 +55,7 @@ impl Loans<'_> {
                             refill.push(field);
                         }
                     }
-                    State::Full(k) if k == installed => {
+                    State::Full(k) if supplied(k) => {
                         if child.read {
                             readable.push(field.clone());
                         }
@@ -187,7 +194,7 @@ impl Loans<'_> {
             let sample = c.places.first(col).context("missing mention")?;
             let (owner, field) = h.events[sample]
                 .action
-                .selection()
+                .occurrence()
                 .context("invalid mention")?;
             let mut links = vec![owner.token, field.token];
             let hidden = a.hidden_by.map(|x| {

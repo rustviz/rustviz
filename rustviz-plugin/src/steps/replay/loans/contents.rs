@@ -6,14 +6,20 @@ use super::*;
 
 impl Walk<'_, '_> {
     pub(super) fn contents(&self, h: &mut History) -> Check<()> {
-        let mut live = BTreeMap::new();
+        let mut live = BTreeMap::<Slot, Id>::new();
+        // A projected assignment supersedes an earlier whole description
+        // for precisely two addresses. A later whole operation wins again.
+        let mut installed = BTreeMap::<Subject, Id>::new();
         for (id, event) in h.events.iter().enumerate() {
             let reaching = |place: Subject| -> Check<Contents> {
                 let root = place.slot;
                 Ok(Contents {
                     root,
                     field: place.field,
-                    since: *live.get(&root).ok_or(bad(id, "no reaching contents"))?,
+                    since: *live
+                        .get(&root)
+                        .ok_or(bad(id, "no reaching contents"))?
+                        .max(installed.get(&place).unwrap_or(&0)),
                 })
             };
             match event.action {
@@ -22,6 +28,13 @@ impl Walk<'_, '_> {
                 }
                 Write { target, .. } if !self.outline.vars[target.slot].kind.is_reference() => {
                     live.insert(target.slot, id);
+                }
+                WriteField {
+                    target, ref field, ..
+                } => {
+                    reaching(Subject::root(target.slot))?;
+                    installed.insert(Subject::root(target.slot), id);
+                    installed.insert(Subject::member(target.slot, field.index), id);
                 }
                 Load {
                     source, receipt, ..
@@ -73,24 +86,30 @@ impl Walk<'_, '_> {
                 }
                 | Drop {
                     value: receipt,
-                    cause: Cause::Exit(slot) | Cause::Replace(slot),
+                    cause: Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. },
                 } if !self.outline.vars[slot].kind.is_reference() => {
                     let place = match &event.action {
                         Read { field: Some(f), .. } => Subject::member(slot, f.index),
+                        Drop {
+                            cause: Cause::Field { index, .. },
+                            ..
+                        } => Subject::member(slot, *index),
                         _ => Subject::root(slot),
                     };
                     let c = reaching(place)?;
                     if c.since != receipt {
                         h.shared.contents.insert(id, c);
                     }
-                    if matches!(
-                        event.action,
-                        Read {
-                            mode: Mode::Move,
-                            field: None,
-                            ..
-                        } | Drop { .. }
-                    ) {
+                    if place.field.is_none()
+                        && matches!(
+                            event.action,
+                            Read {
+                                mode: Mode::Move,
+                                field: None,
+                                ..
+                            } | Drop { .. }
+                        )
+                    {
                         live.remove(&slot);
                     }
                 }

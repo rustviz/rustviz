@@ -253,13 +253,13 @@ pub enum Referent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Change {
     Move(Option<String>),
-    Assignment,
+    Assignment(Option<String>),
     End,
     Borrow,
     /// Name the call when the end of its arguments is on a later row.
     Activation(Option<String>),
     Read(Option<String>),
-    Update,
+    Update(Option<String>),
     /// A field can prevent another use of a reference to the
     /// whole. Name it on the conflicting access only.
     SharedBorrow(Option<String>),
@@ -581,6 +581,10 @@ pub enum Claim {
     },
     Read(String),
     Remainder(String, Vec<String>),
+    /// The proper, nonempty subset present after a move
+    /// between two fields of the same binding.
+    AfterAssignment(Vec<String>),
+    Restored(String),
     ReplacedParts(Vec<String>),
     Release {
         access: Borrowing,
@@ -844,17 +848,19 @@ impl Line {
             } => {
                 let change = match cause {
                     Change::Move(_) => "moved",
-                    Change::Assignment => "was reassigned",
+                    Change::Assignment(_) => "was reassigned",
                     Change::End => "went out of scope",
                     Change::Borrow | Change::Activation(_) | Change::Reservation => {
                         "was borrowed mutably"
                     }
                     Change::Read(_) => "was read",
                     Change::SharedBorrow(_) => "was borrowed immutably",
-                    Change::Update => "was updated",
+                    Change::Update(_) => "was updated",
                 };
                 let subject = match cause {
-                    Change::Move(Some(field))
+                    Change::Assignment(Some(field))
+                    | Change::Update(Some(field))
+                    | Change::Move(Some(field))
                     | Change::Read(Some(field))
                     | Change::SharedBorrow(Some(field)) => format!("{owner}.{field}"),
                     _ => subject(owner, *through),
@@ -1135,6 +1141,11 @@ impl Claim {
                 [one]=>format!("{one} stays in {x}."),
                 _=>format!("{} stay in {x}.",names(fields)),
             },
+            AfterAssignment(fields) => {
+                let verb = if fields.len()==1 {"has a value"} else {"have values"};
+                format!("After the assignment, only {} {verb}.",names(fields))
+            }
+            Restored(owner)=>format!("After the assignment, {owner} has all its fields again."),
             ReplacedParts(fields)=>drop_fields(fields,"here"),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
@@ -1201,7 +1212,6 @@ pub enum FieldLimit {
     Nested,
     Through,
     Temporary,
-    Store,
     Borrow,
     Packed,
     Method,
@@ -1244,7 +1254,6 @@ impl Notice {
             Self::Field(FieldLimit::Nested) => "an access goes through two fields",
             Self::Field(FieldLimit::Through) => "a field access needs a dereference",
             Self::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
-            Self::Field(FieldLimit::Store) => "an assignment writes a field",
             Self::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
             Self::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
             Self::Field(FieldLimit::Method) => "a method borrows a field as its receiver",
@@ -1452,7 +1461,7 @@ mod tests {
             "x moved on L9, so you can’t use r."
         );
         assert_eq!(
-            expired(Change::Assignment),
+            expired(Change::Assignment(None)),
             "x was reassigned on L9, so you can’t use r."
         );
         assert_eq!(

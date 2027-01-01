@@ -258,7 +258,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             });
         }
         let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
-        let ty = lowered::place_type(self.body, dst, true).ok_or(Error::Destination)?;
+        let ty = lowered::place_type(self.tcx, self.body, dst, true).ok_or(Error::Destination)?;
         let (shape, labels) = self.shape(&syntax, kind, ty)?;
         let site = syntax.site;
         let result =
@@ -316,14 +316,12 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         let row = syntax.finish;
         if let Some((target, left, assign)) = syntax.direct {
-            if self.outline.named(dst.local) != Some(target.place.slot)
-                || target.through != !dst.projection.is_empty()
-                || self.outline.stores.front().map(|s| s.target) != Some(target)
+            if self.outline.stores.front().map(|s| s.target) != Some(target)
                 || at != if result.needs_drop() { left } else { assign }
             {
                 return Err(Error::Destination);
             }
-            self.replace(target, site.end, row)?;
+            self.replace(target, dst, site.end, row)?;
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }

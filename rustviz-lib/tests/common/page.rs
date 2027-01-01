@@ -1184,7 +1184,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
             Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
             Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
-            Notice::Field(FieldLimit::Store) => "an assignment writes a field",
             Notice::Field(FieldLimit::Borrow) => "there’s a mutable borrow of a field",
             Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
             Notice::Field(FieldLimit::Method) => "a method borrows a field as its receiver",

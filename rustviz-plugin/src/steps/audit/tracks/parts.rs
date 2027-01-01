@@ -37,6 +37,17 @@ impl Geometry {
                 Action::Write { target, .. } if target.slot == slot => {
                     occupancy.insert(height(i)?, true);
                 }
+                Action::WriteField { target, field, .. }
+                    if target.slot == slot && touches(Some(field.index)) =>
+                {
+                    // At a child this installs a value unconditionally.
+                    // At the root compare all current occupants with
+                    // the independently reconstructed declaration.
+                    let present = subject.field.is_some()
+                        || h.parts.remaining.get(&i).context("no field balance")?.len()
+                            == h.parts.exit[&slot].len();
+                    occupancy.insert(height(i)?, present);
+                }
                 Action::Read {
                     source,
                     mode: Mode::Move,
@@ -121,18 +132,29 @@ impl Geometry {
     pub(in crate::steps::audit) fn label(
         &mut self,
         el: Element<'_>,
+        receiving: Option<Slot>,
         name: &str,
-        y: Px,
+        baseline: Px,
+        right: bool,
     ) -> Result<(Px, Px)> {
         let mut tag = Tag::open(el, "text")?;
         tag.expect("class", "label")?;
-        tag.expect("style", "font-size:12px")?;
-        tag.expect("text-anchor", "middle")?;
+        let mut style = String::from("font-size:12px;direction:ltr");
+        if let Some(s) = receiving {
+            style.push(';');
+            style.push_str(&ink(Subject::Slot(s).color()));
+        }
+        tag.expect("style", style)?;
+        tag.expect("text-anchor", if right { "start" } else { "end" })?;
         let x = tag.coord("x")?;
-        let half = 7 * name.width() as Px;
-        let (lo, hi) = (x - half, x + half);
+        let width = 14 * name.width() as Px;
+        let (lo, hi) = if right {
+            (x, x + width)
+        } else {
+            (x - width, x)
+        };
         ensure!(
-            tag.coord("y")? + 7 == y
+            tag.coord("y")? == baseline
                 && text(el)? == name
                 && self.columns.values().all(|&c| c + 10 < lo || c - 10 > hi),
             "wrong field name or position"
@@ -148,8 +170,8 @@ impl Geometry {
         group: &[Change],
     ) -> Result<Option<String>> {
         let mut found = None;
-        for c in group {
-            let k = match c.words[0].fact {
+        for word in group.iter().flat_map(|c| &c.words) {
+            let k = match word.fact {
                 Fact::Event(i) => i,
                 Fact::Release(i) => self.release(i)?,
                 _ => continue,

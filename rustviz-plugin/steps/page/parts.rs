@@ -155,3 +155,162 @@ fn the_print_links_to_the_pointer_and_its_older_loan() {
         assert_eq!(lines, uses);
     }
 }
+
+#[test]
+fn replacing_is_distinct_from_repairing() {
+    let p = draw("71/mail");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let dot = |row, name| at_mark(&doc, "dot", row, name);
+    let full = dot("9", "user.email");
+    assert!(full.has_attribute("data-rv-drop"));
+    assert_eq!(
+        details(full)["items"][0]["text"],
+        "The String that user.email owned is dropped here."
+    );
+    assert_eq!(
+        details(full)["items"][1]["text"],
+        "a moves into user.email."
+    );
+    let again = "After the assignment, user has all its fields again.";
+    for (row, name) in [
+        ("11", "user.email"),
+        ("22", "user.email"),
+        ("23", "user.name"),
+    ] {
+        let arrival = dot(row, name);
+        assert!(!arrival.has_attribute("data-rv-drop"));
+        assert_eq!(
+            arrival
+                .attribute("data-tooltip-text")
+                .unwrap()
+                .contains(again),
+            row != "22"
+        );
+    }
+    for row in ["31", "36"] {
+        let left = dot(row, "user");
+        assert!(left.has_attribute("data-rv-drop"));
+        assert!(left
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains("user.email is dropped here."));
+    }
+    let self_move = dot("59", "user.name");
+    assert!(!self_move.has_attribute("data-rv-drop"));
+    let words = details(self_move);
+    assert_eq!(words["items"].as_array().unwrap().len(), 2);
+    assert_eq!(words["items"][1]["pieces"], json!([1, 2, 3, 4]));
+    assert_eq!(words["items"][1]["text"], again);
+    assert_eq!(
+        words["pieces"],
+        json!([[[59, 16, 20]], [[59, 21, 25]], [[59, 4, 8]], [[59, 9, 13]]])
+    );
+
+    // The old name need not survive the very transfer it is
+    // attached to. Ask about the family after both ends.
+    let after = |row, dest| {
+        let words = details(dot(row, dest));
+        let facts = words["items"].as_array().unwrap();
+        let last = facts.last().unwrap();
+        assert!(last["fact"]["Remaining"].is_number());
+        assert_eq!(last["pieces"], facts[facts.len() - 2]["pieces"]);
+        assert_eq!(
+            last["text"],
+            format!("After the assignment, only {dest} has a value.")
+        );
+    };
+    after("64", "user.name");
+    after("87", "user.name");
+    after("88", "user.email");
+    assert_eq!(
+        dot("64", "user.email").attribute("data-tooltip-text"),
+        Some("user.email moves into user.name.")
+    );
+    assert_eq!(
+        dot("88", "user.name").attribute("data-tooltip-text"),
+        Some("user.name moves into user.email.")
+    );
+
+    // The name survives moving out the email. Only after that
+    // comes a new User, whose own name in turn gets replaced.
+    let (first, second) = (dot("80", "p"), dot("80", "p.name"));
+    assert!(y(dot("80", "p.email")) < y(first) && y(first) < y(second));
+    assert!(first.has_attribute("data-rv-drop") && second.has_attribute("data-rv-drop"));
+    assert_eq!(
+        details(first)["items"][0]["text"],
+        "p.name is dropped here."
+    );
+    assert_eq!(
+        details(second)["items"][0]["text"],
+        "The String that p.name owned is dropped here."
+    );
+}
+
+#[test]
+fn both_endpoints_of_a_field_copy_can_need_names() {
+    let p = draw("71/destinations");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let labels = |row, source| {
+        at_mark(&doc, "arrow", row, source)
+            .children()
+            .filter(|n| n.has_tag_name("text"))
+            .map(|n| (n.text().unwrap(), n.attribute("text-anchor").unwrap()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(labels("9", "b"), [("b.right", "end"), ("a.left", "start")]);
+    assert_eq!(labels("33", "a"), [("a.right", "start"), ("c.left", "end")]);
+    assert_eq!(labels("14", "p"), [("p.right to p.left", "end")]);
+    assert_eq!(labels("15", "p"), [("p.right", "end")]);
+    assert!(labels("20", "p.left").is_empty());
+    assert_eq!(
+        at_mark(&doc, "dot", "65", "a").attribute("data-tooltip-text"),
+        Some("a.text moves into a.text. After the assignment, a has all its fields again.")
+    );
+    let lines = details(at_mark(&doc, "arrow", "52", "p"));
+    assert_eq!(
+        lines["pieces"],
+        json!([[[52, 10, 11]], [[53, 13, 18]], [[50, 4, 5]], [[51, 9, 13]]])
+    );
+    // Both tuple and record constructions supply a field.
+    // Only a full destination can owe a triangle.
+    for (row, place, drop) in [
+        ("77", "n", true),
+        ("81", "n.words", true),
+        ("91", "n.words", false),
+        ("97", "p", true),
+        ("102", "p.name", false),
+    ] {
+        let product = at_mark(&doc, "arrow", row, "◇1");
+        assert_eq!(product.attribute("data-rv-to-label"), Some(place));
+        assert_eq!(
+            at_mark(&doc, "dot", row, place).has_attribute("data-rv-drop"),
+            drop
+        );
+    }
+}
+
+#[test]
+fn a_shared_name_does_not_prevent_a_birthday() {
+    let p = draw("71/birthday");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (place, state) in [
+        ("user", "partial_privilege"),
+        ("user.name", "partial_privilege"),
+        ("user.age", "full_privilege"),
+    ] {
+        assert_eq!(
+            at_mark(&doc, "line", "10", place).attribute("data-rv-state"),
+            Some(state)
+        );
+    }
+    let mut changes = marks(&doc, "dot").filter(|&n| at(n, "10", "user.age"));
+    let age = changes.next().unwrap();
+    assert!(changes.next().is_none() && !age.has_attribute("data-rv-drop"));
+    assert_eq!(details(age)["pieces"], json!([[[10, 4, 8]], [[10, 9, 12]]]));
+    assert_eq!(
+        age.attribute("data-tooltip-text"),
+        Some("user.age is assigned a u32.")
+    );
+    let later = at_mark(&doc, "arrow", "11", "println!");
+    assert_eq!(later.attribute("data-rv-to-label"), Some("user.name"));
+}

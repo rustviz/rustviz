@@ -38,8 +38,9 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub discards: Vec<Site>,
     pub exit: Vec<State>,
     pub parts: history::Parts,
-    /// First conflicting action of a direct replacement -> old receipt.
-    pub displaced: BTreeMap<Id, Id>,
+    pub restored: BTreeSet<Id>,
+    /// Which old receipt at each overlapping address does a replacement invalidate?
+    pub displaced: BTreeMap<(Id, history::Subject), Id>,
     // Root first. The last issue is the one that supplied the operand.
     pub paths: BTreeMap<Id, Vec<Id>>,
     // For each (call, issue), all the operands keeping it until return.
@@ -126,13 +127,34 @@ impl<'a> Basis<'a> {
             forwarded,
             discards,
         } = self.syntax(file)?;
-        let mut sources = self.sources()?;
+        let (children, parts) = self.members()?;
+        let mut restored = BTreeSet::new();
+        for (i, e) in self.events.iter().enumerate() {
+            if let Action::WriteField { target, field, .. } = &e.action {
+                let family = &children[target.slot];
+                let old = family
+                    .get(field.index)
+                    .context("missing restored member")?
+                    .before(i)?;
+                if matches!(old, State::Moved(_))
+                    && parts
+                        .remaining
+                        .get(&i)
+                        .context("no balance after field store")?
+                        .len()
+                        == family.len()
+                {
+                    restored.insert(i);
+                }
+            }
+        }
+        let mut sources = self.sources(&children)?;
         let contents::Objects {
             contents,
             writable,
             indirect,
             targets,
-        } = self.objects(&sources, &forwarded)?;
+        } = self.objects(&sources, &forwarded, &children)?;
         self.conflicts(&mut sources, &closes)?;
         let chains::Coverage {
             arguments,
@@ -141,9 +163,8 @@ impl<'a> Basis<'a> {
             keepers,
         } = self.coverage(&sources)?;
         let through_use = self.through_use(&sources, &arguments)?;
-        let (children, parts) = self.members()?;
         let gaps = self.gaps(&breaks, &sources, &keepers, &children)?;
-        let at_reservation = self.reservations(&sources, &ends, &arguments)?;
+        let at_reservation = self.reservations(&sources, &ends, &arguments, &children)?;
         let chains::Sources {
             references,
             loans,
@@ -162,6 +183,7 @@ impl<'a> Basis<'a> {
             exit,
             displaced,
             parts,
+            restored,
             paths,
             held,
             through_use,

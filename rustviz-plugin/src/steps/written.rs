@@ -8,7 +8,7 @@ mod vector;
 use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Member, Selection, Shape};
+use super::history::{Access, BorrowKind, Constant, Field, Member, Selection, Shape, Subject};
 use super::words::{FieldLimit, Ground};
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
@@ -137,21 +137,42 @@ pub(super) struct Place {
     pub token: Site,
 }
 
-/// The name r always denotes its binding. Only the explicit
-/// dereference writes through it to a separate place.
+/// The source reader resolves a field. The instruction reader gets
+/// only its token from the assignment outline and resolves it in MIR.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Target {
+pub(super) struct Target<F = Selection> {
     #[serde(flatten)]
     pub place: Place,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub through: bool,
+    #[serde(flatten)]
+    pub path: TargetPath<F>,
 }
 
-impl Target {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TargetPath<F> {
+    Binding,
+    Through,
+    Field(F),
+}
+
+// Keep the trace of a binding or pointer store unchanged.
+impl<F: Serialize> Serialize for TargetPath<F> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(None)?;
+        match self {
+            Self::Binding => {}
+            Self::Through => map.serialize_entry("through", &true)?,
+            Self::Field(f) => map.serialize_entry("field", f)?,
+        }
+        map.end()
+    }
+}
+
+impl<F> Target<F> {
     pub fn direct(place: Place) -> Self {
         Self {
             place,
-            through: false,
+            path: TargetPath::Binding,
         }
     }
 }
@@ -611,6 +632,29 @@ enum Use {
     Arithmetic,
 }
 
+// A numerical operand must still denote its input at delivery.
+// A replacement or mutable grant touches every child. A store to
+// one field touches the parent and precisely this child.
+struct Changes {
+    last: usize,
+    fields: Vec<usize>,
+}
+
+impl Changes {
+    fn write(&mut self, field: Option<usize>) {
+        self.last += 1;
+        if let Some(i) = field {
+            self.fields[i] = self.last;
+        } else {
+            self.fields.fill(self.last);
+        }
+    }
+
+    fn at(&self, field: Option<usize>) -> usize {
+        field.map_or(self.last, |i| self.fields[i])
+    }
+}
+
 struct Reader<'a, 'tcx> {
     bangs: BTreeSet<BytePos>,
     cx: TyCtxt<'tcx>,
@@ -621,20 +665,20 @@ struct Reader<'a, 'tcx> {
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
-    changes: Vec<usize>,
+    changes: Vec<Changes>,
     references: BTreeSet<Slot>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
-    pending: Vec<(Slot, usize, Span)>,
+    pending: Vec<(Subject, usize, Span)>,
 }
 
 impl<'tcx> Reader<'_, 'tcx> {
     // A nested statement delivers only its own inputs. A read
     // waiting in an earlier operand survives that whole statement.
     fn finish(&mut self, base: usize) -> Check<()> {
-        for (slot, version, span) in self.pending.drain(base..) {
-            if self.changes[slot] != version {
+        for (place, version, span) in self.pending.drain(base..) {
+            if self.changes[place.slot].at(place.field) != version {
                 return Err((ChangedOperand, span));
             }
         }
@@ -658,7 +702,6 @@ impl<'tcx> Reader<'_, 'tcx> {
         if self.locals.insert(id, slot).is_some() {
             return Err((Name, p.span));
         }
-        self.changes.push(0);
         self.bindings.push(Binding {
             name,
             declared: self.file.written(declared)?,
@@ -681,6 +724,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 p.span,
             )?,
             mutable: mode == hir::Mutability::Mut,
+        });
+        self.changes.push(Changes {
+            last: 0,
+            fields: vec![0; self.bindings[slot].members.len()],
         });
         Ok(slot)
     }
@@ -828,9 +875,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             match self.cx.parent_hir_node(e.hir_id) {
                 hir::Node::Expr(parent) => {
                     match parent.kind {
-                        E::Assign(lhs, ..) | E::AssignOp(_, lhs, _) if lhs.hir_id == e.hir_id => {
-                            FieldLimit::Store
-                        }
                         E::MethodCall(_, receiver, ..)
                             if receiver.hir_id == e.hir_id
                                 && self.types.expr_adjustments(e).iter().any(|a| {
@@ -860,12 +904,23 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.charge(place.token);
             Ok(Target {
                 place,
-                through: true,
+                path: TargetPath::Through,
+            })
+        } else if matches!(e.kind, E::Field(..)) {
+            let (place, field) = self.field(e)?;
+            if !self.bindings[place.slot].mutable {
+                return Err((Projection, e.span));
+            }
+            self.charge(place.token);
+            self.changes[place.slot].write(Some(field.index));
+            Ok(Target {
+                place,
+                path: TargetPath::Field(field),
             })
         } else {
             let place = self.place(e)?;
             self.installation(place.slot, e.span)?;
-            self.changes[place.slot] += 1;
+            self.changes[place.slot].write(None);
             Ok(Target::direct(place))
         }
     }
@@ -1386,8 +1441,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                     if field.is_some() || self.exposed.contains(&place.slot) {
                         self.charge(place.token);
                     }
-                    self.pending
-                        .push((place.slot, self.changes[place.slot], e.span));
+                    let subject = place.subject(field.as_ref());
+                    self.pending.push((
+                        subject,
+                        self.changes[place.slot].at(subject.field),
+                        e.span,
+                    ));
                 } else {
                     self.charge(place.token);
                 }
@@ -1444,7 +1503,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             for arg in args {
                 if let Form::Borrow { source, access, .. } = arg.form {
                     if !access.through && access.kind != BorrowKind::Shared {
-                        self.changes[source.slot] += 1;
+                        self.changes[source.slot].write(None);
                     }
                 }
             }

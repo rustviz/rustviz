@@ -314,7 +314,8 @@ impl Loans<'_> {
                             )
                         }
                         Loss::Replace(k) => {
-                            let (row, target) = c.assignment(h, k)?;
+                            let (row, target, write) = c.assignment(h, k)?;
+                            let written = h.events[write].action.destination_field();
                             ensure!(target.slot == x, "wrong replacement");
                             let source = h.shared.loans[&issue].receipt;
                             let same = match h.events[k].action {
@@ -325,11 +326,17 @@ impl Loans<'_> {
                                     initial.through && receipt == source
                                 }
                                 Action::Drop {
-                                    cause: Cause::Replace(_),
+                                    cause: Cause::Replace(_) | Cause::Field { .. },
                                     ..
                                 }
+                                | Action::WriteField { .. }
                                 | Action::Write { .. } => {
-                                    !initial.through && h.displaced.get(&k) == Some(&source)
+                                    target
+                                        .subject(written)
+                                        .overlaps(h.shared.loans[&issue].place())
+                                        && !initial.through
+                                        && h.displaced.get(&(k, h.shared.loans[&issue].place()))
+                                            == Some(&source)
                                 }
                                 _ => false,
                             };
@@ -339,7 +346,12 @@ impl Loans<'_> {
                                 h.events[k].action,
                                 Action::Store { .. } | Action::DropThrough { .. }
                             );
-                            (Why::Assignment, row, through)
+                            links.extend(written.map(|s| s.token));
+                            (
+                                Why::Assignment(written.map(|s| s.spelling.clone())),
+                                row,
+                                through,
+                            )
                         }
                         Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Reservation(k) => {
                             let Action::Borrow {
@@ -415,6 +427,11 @@ impl Loans<'_> {
                                 target,
                                 input: Input::Computed(id),
                             }
+                            | Action::WriteField {
+                                target,
+                                input: Input::Computed(id),
+                                ..
+                            }
                             | Action::Store {
                                 target,
                                 input: Input::Computed(id),
@@ -433,8 +450,16 @@ impl Loans<'_> {
                                 "different compound store"
                             );
                             links.push(target.token);
+                            let written = h.events[k].action.destination_field();
+                            ensure!(
+                                target
+                                    .subject(written)
+                                    .overlaps(h.shared.loans[&issue].place()),
+                                "update of a sibling"
+                            );
+                            links.extend(written.map(|s| s.token));
                             (
-                                Why::Update,
+                                Why::Update(written.map(|s| s.spelling.clone())),
                                 h.events[k].row,
                                 matches!(h.events[k].action, Action::Store { .. }),
                             )

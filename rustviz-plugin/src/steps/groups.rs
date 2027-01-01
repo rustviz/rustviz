@@ -3,7 +3,7 @@
 //! A column number identifies a place on this particular drawing.
 //! It never introduces a binding or a new value in the history.
 use super::{
-    history::{Action, Event, Gap, Parts, Subject},
+    history::{Event, Gap, Parts, Subject},
     written::{Function, Slot},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Decide once, for an entire scope. Test *every* child including
 /// the ones nobody names. Test presence between operations too,
 /// even if the function has no insertion point on any line.
-fn open(events: &[Event], gaps: &[Gap], parts: &Parts) -> BTreeSet<Slot> {
+fn open(f: &Function, events: &[Event], gaps: &[Gap], parts: &Parts) -> BTreeSet<Slot> {
     let mut split = BTreeSet::new();
     for gap in gaps {
         for (&slot, whole) in gap.active.iter().zip(&gap.slots) {
@@ -25,10 +25,9 @@ fn open(events: &[Event], gaps: &[Gap], parts: &Parts) -> BTreeSet<Slot> {
         }
     }
     for (&id, kept) in &parts.remaining {
-        if !kept.is_empty() {
-            if let Action::Read { source, .. } = events[id].action {
-                split.insert(source.slot);
-            }
+        let (owner, _) = events[id].action.field_change().unwrap();
+        if !kept.is_empty() && kept.len() < f.bindings[owner.slot].members.len() {
+            split.insert(owner.slot);
         }
     }
     split
@@ -47,20 +46,10 @@ pub(super) struct Groups {
 
 impl Groups {
     pub fn new(f: &Function, events: &[Event], gaps: &[Gap], parts: &Parts) -> Self {
-        let split = open(events, gaps, parts);
+        let split = open(f, events, gaps, parts);
         let mut first = BTreeMap::new();
         for (id, e) in events.iter().enumerate() {
-            if let Action::Read {
-                source,
-                field: Some(field),
-                ..
-            }
-            | Action::Borrow {
-                source,
-                field: Some(field),
-                ..
-            } = &e.action
-            {
+            if let Some((source, field)) = e.action.occurrence() {
                 if !f.bindings[source.slot].members.is_empty() {
                     first
                         .entry(Subject::member(source.slot, field.index))

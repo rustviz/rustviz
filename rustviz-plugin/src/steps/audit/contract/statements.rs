@@ -31,7 +31,7 @@ impl Contract {
                         "wrong statement or column"
                     );
                     interval
-                        .assertions(f, h, p, col, parent, a)
+                        .assertions(f, h, p, self, parent, a)
                         .with_context(|| format!("words for {} on L{}", col.label, gap.first))?;
                 }
             }
@@ -83,10 +83,11 @@ impl Interval {
         f: &Function,
         h: &Facts<'_>,
         p: history::Subject,
-        col: &Column,
+        contract: &Contract,
         parent: &Answer,
         a: &Answer,
     ) -> Result<()> {
+        let col = &contract.columns[contract.places.column(p)];
         let s = p.slot;
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
@@ -303,9 +304,16 @@ impl Interval {
                                 h.shared.loans[&issue].field.is_none_or(|n| n == s.index)
                             })
                     }
-                    (Why::Assignment, Some(Loss::Replace(_)))
-                    | (Why::End, Some(Loss::Close(_)))
-                    | (Why::Update, Some(Loss::Update(_)))
+                    (Why::Assignment(member), Some(Loss::Replace(k)))
+                    | (Why::Update(member), Some(Loss::Update(k))) => {
+                        let (_, target, write) = contract.assignment(h, k)?;
+                        let op = &h.events[write].action;
+                        let sel = op.destination_field();
+                        target.subject(sel).overlaps(h.shared.loans[&issue].place())
+                            && *through == matches!(op, Action::Store { .. })
+                            && member.as_deref() == sel.map(|s| s.spelling.as_str())
+                    }
+                    (Why::End, Some(Loss::Close(_)))
                     | (Why::Reservation, Some(Loss::Reservation(_)))
                     | (Why::Borrow, Some(Loss::Borrow(_)))
                     | (Why::Activation(_), Some(Loss::Activation(_))) => true,

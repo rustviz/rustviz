@@ -12,7 +12,7 @@ impl Contract {
             let k = self.places.first(col).context("unmentioned field")?;
             let (source, field) = h.events[k]
                 .action
-                .selection()
+                .occurrence()
                 .context("missing selection")?;
             ensure!(
                 source.slot == p.slot
@@ -78,39 +78,44 @@ impl Contract {
 
 impl Contract {
     pub(super) fn replacements(&mut self, f: &Function, h: &Facts<'_>) -> Result<()> {
-        // Index a partial installation by its receipt, independent
-        // of the lexical order of the selected names.
-        let mut incomplete = BTreeSet::new();
+        // At replacement compare the actual receipts due with the
+        // last full children, even if they came from different writes.
+        let mut left = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
+            if let Some((p, _)) = e.action.field_change() {
+                left.insert(p.slot, &h.parts.remaining[&id]);
+            }
             match e.action {
-                Action::Read {
-                    field: Some(_),
-                    receipt,
-                    mode: Mode::Move,
-                    ..
-                } => {
-                    incomplete.insert(receipt);
+                Action::Write { target, .. } => {
+                    left.remove(&target.slot);
                 }
                 Action::Drop {
-                    value,
                     cause: Cause::Replace(s),
-                } if incomplete.contains(&value) => {
+                    ..
+                } => {
+                    let Some(kept) = left.get(&s) else { continue };
                     let b = &f.bindings[s];
-                    let mut fields = vec![];
-                    for p in h
+                    if kept.len() == b.members.len() {
+                        continue;
+                    }
+                    let due = h
                         .parts
                         .drops
                         .get(&id)
-                        .context("missing partial replacement")?
-                    {
-                        ensure!(
-                            p.receipt == value && b.members[p.index].drops(),
-                            "wrong partial replacement"
-                        );
-                        fields.push(format!("{}.{}", b.label, b.members[p.index].name));
-                    }
-                    ensure!(!fields.is_empty(), "empty replacing drop");
-                    self.replacing.insert(id, fields);
+                        .context("missing partial replacement")?;
+                    ensure!(
+                        !due.is_empty()
+                            && due
+                                .iter()
+                                .eq(kept.iter().filter(|p| b.members[p.index].drops())),
+                        "wrong partial replacement"
+                    );
+                    self.replacing.insert(
+                        id,
+                        due.iter()
+                            .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
+                            .collect(),
+                    );
                 }
                 _ => {}
             }
@@ -141,7 +146,9 @@ impl Contract {
             if let State::Moved(_) = state {
                 continue;
             }
-            ensure!(*state == State::Full(receipt), "wrong surviving receipt");
+            let State::Full(receipt) = *state else {
+                bail!("missing surviving receipt")
+            };
             let member = &b.members[index];
             let name = format!("{}.{}", b.label, member.name);
             left.push(name.clone());
@@ -164,38 +171,81 @@ impl Contract {
     }
 
     pub(super) fn remainders(&mut self, f: &Function, h: &Facts<'_>) -> Result<()> {
-        for (&k, kept) in &h.parts.remaining {
-            let Action::Read {
-                source,
-                field: Some(member),
-                mode: Mode::Move,
-                ..
-            } = &h.events[k].action
-            else {
-                bail!("remainder without a move")
-            };
+        // Start at the consumer. A field move whose receiving
+        // field has this same parent gets one final balance here.
+        // The intermediate balance was still checked by members().
+        let mut covered = BTreeSet::new();
+        for (&k, kept) in h.parts.remaining.iter().rev() {
+            let (source, member) = h.events[k]
+                .action
+                .field_change()
+                .context("balance without a change")?;
             let slot = source.slot;
-            let col = self
-                .places
-                .column(history::Subject::member(slot, member.index));
+            let col = self.places.column(source.subject(Some(member)));
             let b = &f.bindings[slot];
-            let fields = kept
-                .iter()
-                .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
-                .collect();
+            let changes = &mut self.columns[col].changes;
+            let names = || {
+                kept.iter()
+                    .map(|p| format!("{}.{}", b.label, b.members[p.index].name))
+                    .collect::<Vec<_>>()
+            };
+            if let Action::WriteField { ref input, .. } = h.events[k].action {
+                let incoming = match *input {
+                    Input::From(i) => match &h.events[i].action {
+                        Action::Read {
+                            source: p,
+                            field: Some(f),
+                            mode: Mode::Move,
+                            ..
+                        } if p.slot == slot => {
+                            ensure!(i < k && covered.insert(i), "repeated field move");
+                            Some((p.token, f.token))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let claim = if h.restored.contains(&k) {
+                    Claim::Restored(b.label.clone())
+                } else if incoming.is_some() {
+                    ensure!(
+                        !kept.is_empty() && kept.len() < b.members.len(),
+                        "no partial result"
+                    );
+                    Claim::AfterAssignment(names())
+                } else {
+                    continue;
+                };
+                let dot = changes
+                    .iter_mut()
+                    .find(|c| c.order == k)
+                    .context("missing field receipt")?;
+                let balance = match incoming {
+                    Some((owner, field)) => Sentence::at(Fact::Remaining(k), claim, owner)
+                        .to(Some(field))
+                        .to(Some(source.token)),
+                    None => Sentence::at(Fact::Remaining(k), claim, source.token),
+                };
+                dot.words.push(balance.to(Some(member.token)));
+                continue;
+            }
+            if covered.remove(&k) {
+                continue;
+            }
+            let fields = names();
             let word = Sentence::at(
                 Fact::Remaining(k),
                 Claim::Remainder(b.label.clone(), fields),
                 source.token,
             )
             .to(Some(member.token));
-            let dot = self.columns[col]
-                .changes
+            let dot = changes
                 .iter_mut()
                 .find(|c| c.order == k && c.words.iter().any(|w| w.fact == Fact::Event(k)))
                 .context("field transfer without a source dot")?;
             dot.words.push(word);
         }
+        ensure!(covered.is_empty(), "missing move out of a field");
         Ok(())
     }
 }

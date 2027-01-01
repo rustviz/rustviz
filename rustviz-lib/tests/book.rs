@@ -51,6 +51,14 @@ fn book_corpus() {
                 "println! borrows user1.username immutably until it returns.",
                 "println! borrows user1.email immutably until it returns.",
             )),
+            "c5_02_struct_field_assign" => Some((
+                "The String that user1.email owned is dropped here.",
+                "String::from moves a String into user1.email.",
+            )),
+            "x01_field_compound_assign_main" => Some((
+                "c.n is assigned a u32.",
+                "println! borrows c.n immutably until it returns.",
+            )),
             "c5_03_build_user_shorthand" => Some((
                 "println! borrows u.active immutably until it returns.",
                 "println! borrows u.username immutably until it returns.",
