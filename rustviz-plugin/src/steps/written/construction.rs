@@ -88,10 +88,15 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             (None, None)
         };
-        // Each input costs a position even if a direct literal needs
-        // no mark. A calculation is delivered before the next field.
+        // Only a producer with no transfer charge of its own
+        // needs another unit here. A bare literal has no mark.
         let value = self.expr(arg, Use::Finish)?;
-        self.charge(value.site);
+        if matches!(
+            value.form,
+            Form::Block(_) | Form::Calculate { .. } | Form::Assign { .. } | Form::Update { .. }
+        ) {
+            self.charge(value.site);
+        }
         let field = Field {
             index,
             name,

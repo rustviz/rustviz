@@ -711,3 +711,31 @@ fn a_copy_into_the_macro_and_an_element_clone_are_different_questions() {
     }
     assert!(!xml.contains("clones of name."));
 }
+
+#[test]
+fn a_literal_keeps_its_position_without_spending_an_arrow() {
+    let cases = checked("20/many_pages");
+    let costs = [1, 2, 4, 9, 16, 17, 5, 6];
+    assert_eq!(cases.len(), costs.len());
+    for (r, price) in cases.iter().zip(costs) {
+        assert_eq!(r["written"]["Ok"]["busiest"][1], price);
+    }
+    let pages = &history(&cases, "pages")["events"][0];
+    assert_eq!(pages["fields"].as_array().unwrap().len(), 20);
+    assert_eq!(pages["fields"][19]["field"]["index"], 19);
+    let ends = history(&cases, "letters")["shared"]["ends"]
+        .as_array()
+        .unwrap();
+    // Each of the fifteen &s positions and the len receiver.
+    assert_eq!(ends.len(), 16);
+    let name = "20/many_pages";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/20/many_pages.rs");
+    let page = output("page", name, &path);
+    for item in page["inventory"].as_array().unwrap() {
+        if item["name"] == "sixteen" {
+            assert_eq!(item["notice"], "Crowded");
+        } else {
+            assert_eq!(item["drawn"], true, "{item}");
+        }
+    }
+}

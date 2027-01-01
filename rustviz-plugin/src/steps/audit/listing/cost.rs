@@ -78,7 +78,25 @@ impl Rows {
             }
             Form::Build { fields, .. } => {
                 for f in fields {
-                    self.add(f.field.expression.first, 1);
+                    // Every position needs room except an entire
+                    // written constant or a producer already counted.
+                    let literal = f.constant.as_ref().is_some_and(|(value, _)| {
+                        value.site == f.field.expression
+                            && !matches!(value.value, crate::steps::history::Literal::ImplicitUnit)
+                    });
+                    let charged = matches!(
+                        f.value.form,
+                        Form::Load(_)
+                            | Form::Share(_)
+                            | Form::Read(_)
+                            | Form::Borrow { .. }
+                            | Form::Build { .. }
+                            | Form::Call { .. }
+                            | Form::Format { .. }
+                    );
+                    if !literal && !charged {
+                        self.add(f.field.expression.first, 1);
+                    }
                     self.term(&f.value, false);
                 }
                 self.add(e.site.last, 1);
