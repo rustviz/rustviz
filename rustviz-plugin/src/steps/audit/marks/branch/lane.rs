@@ -64,6 +64,7 @@ struct Edge {
 pub(super) struct Lines {
     indexed: BTreeMap<(Slot, Ways), BTreeMap<Px, Edge>>,
     straight: BTreeMap<Edge, Paint>,
+    hidden: Vec<BTreeMap<Px, bool>>,
     slopes: BTreeMap<(Slot, Ways, bool), Paint>,
 }
 
@@ -201,6 +202,7 @@ impl<'a, 'h> Rows<'a, 'h> {
         e: Edge,
         ways: Ways,
         state: Access,
+        hidden: &BTreeMap<Px, bool>,
         a: Px,
         b: Px,
         add: &mut impl FnMut(Px, Px, Ways, Role<'a, Gap>) -> Result<()>,
@@ -211,18 +213,44 @@ impl<'a, 'h> Rows<'a, 'h> {
         if matches!(state, Access::Waiting | Access::Control) {
             return add(a, b, ways, Role::Link(true));
         }
-        connections::read(
-            self.grid,
-            e.a - 16..e.b,
-            a..b,
-            self.declarations[e.slot],
-            |row| self.settled(e.slot, ways, row),
-            |from, to, role| add(from, to, ways, role),
-        )
+        let mut from = a;
+        let mut top = hidden
+            .range(..=a)
+            .next_back()
+            .map_or(e.a - 16, |(&y, _)| y.max(e.a - 16));
+        for bottom in hidden.range(a + 1..e.b).map(|(&y, _)| y).chain([e.b]) {
+            let to = b.min(bottom);
+            connections::read(
+                self.grid,
+                top..bottom,
+                from..to,
+                self.declarations[e.slot],
+                |row| self.settled(e.slot, ways, row),
+                |a, b, role| add(a, b, ways, role),
+            )?;
+            if to == b {
+                break;
+            }
+            from = to;
+            top = bottom;
+        }
+        Ok(())
     }
 }
 
 impl Lines {
+    pub(super) fn new(grid: &Grid, columns: &[Column]) -> Result<Self> {
+        let mut hidden = columns
+            .iter()
+            .map(|c| lookup(grid, c))
+            .collect::<Result<Vec<_>>>()?;
+        hidden.push(BTreeMap::new());
+        Ok(Self {
+            hidden,
+            ..Self::default()
+        })
+    }
+
     pub fn follow(&mut self, bit: Ways, v: &mut Visit<'_>, centers: &[Px]) -> Result<()> {
         for (s, stops) in v.stops.iter_mut().enumerate() {
             if stops.is_empty() {
@@ -396,7 +424,11 @@ impl Lines {
                 Some(ring.target(node, x, top)?),
                 u,
                 v,
-                p.access.context("empty slope")?,
+                selection(
+                    &self.hidden[s],
+                    if top { u.1 } else { v.1 - 1 },
+                    p.access.context("empty slope")?,
+                ),
                 false,
             )?;
         }
@@ -418,7 +450,12 @@ impl Lines {
         );
         let paint = &self.straight[&e];
         ensure!(
-            paint.ways & g.ways == g.ways && paint.access == Some(g.state),
+            paint.ways & g.ways == g.ways
+                && paint.access.map(|x| selection(&self.hidden[s], mid, x)) == Some(g.state)
+                && self.hidden[s]
+                    .range(first.max(e.a) + 1..last.min(e.b))
+                    .next()
+                    .is_none(),
             "edit on wrong leg or state"
         );
         Ok(e)
@@ -447,7 +484,9 @@ impl Lines {
                 );
             }
             let state = p.access.context("empty stroke")?;
+            let hidden = &self.hidden[e.slot];
             let mut add = |a: Px, b: Px, ways: Ways, role| -> Result<()> {
+                let state = selection(hidden, a, state);
                 ensure!(
                     a < b
                         && pieces
@@ -466,11 +505,11 @@ impl Lines {
                     rows.declarations[e.slot].is_none_or(|d| d.last <= start),
                     "answer before declaration"
                 );
-                rows.links(e, p.ways, state, a, start, &mut add)?;
+                rows.links(e, p.ways, state, hidden, a, start, &mut add)?;
                 add(start, end, g.ways, Role::Answer(g))?;
                 a = end;
             }
-            rows.links(e, p.ways, state, a, e.b, &mut add)?;
+            rows.links(e, p.ways, state, hidden, a, e.b, &mut add)?;
         }
         ensure!(parts.is_empty(), "uncovered edits");
         for (slot, ways, mut m) in strokes {

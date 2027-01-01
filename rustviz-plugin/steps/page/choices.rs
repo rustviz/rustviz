@@ -300,3 +300,107 @@ fn construction_heads_have_one_number_across_their_visits() {
         }
     }
 }
+
+#[test]
+fn the_same_spelling_can_hide_a_possible_move() {
+    let page = draw("59/letters");
+    assert!(page["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| r["drawn"] == true));
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let above = |row: usize, label: &str| {
+        marks(&doc, "line")
+            .find(|&m| at(m, &(row - 1).to_string(), label))
+            .unwrap()
+    };
+    let old = above(10, "draft₁");
+    assert_eq!(
+        old.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+    assert_eq!(
+        old.attribute("data-tooltip-text"),
+        Some("draft₁ may have moved on L7. Here draft means draft₂.")
+    );
+    assert_eq!(
+        above(10, "draft₂").attribute("data-rv-state"),
+        Some("partial_privilege")
+    );
+    // The third declaration takes effect before the second.
+    for (row, selected, token) in [(24, "draft₃", 23), (28, "draft₂", 22)] {
+        let older = above(row, "draft₁");
+        assert!(older
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .contains(&format!("means {selected}.")));
+        assert_eq!(details(older)["pieces"][1][0][0], token);
+        let newer = above(row, selected);
+        assert_eq!(
+            older.attribute("data-rv-ways"),
+            newer.attribute("data-rv-ways")
+        );
+    }
+    assert_eq!(
+        above(16, "draft₁").attribute("data-rv-state"),
+        Some("hidden")
+    );
+    assert_eq!(
+        above(18, "draft₁").attribute("data-rv-state"),
+        Some("partial_privilege")
+    );
+    assert_eq!(
+        above(42, "other₁").attribute("data-tooltip-text"),
+        Some("other₁ may have no value yet or may have moved on L36. Here other means other₂.")
+    );
+    change(
+        include_str!("../59/letters.rs"),
+        16,
+        "        let _: usize = draft;",
+        &[],
+    );
+    change(
+        include_str!("../59/letters.rs"),
+        18,
+        "    let _: String = draft;",
+        &[],
+    );
+}
+
+#[test]
+fn a_borrow_can_end_or_become_unusable_under_a_new_declaration() {
+    for name in ["59/rows", "59/lookup"] {
+        let page = draw(name);
+        assert!(page["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["drawn"] == true));
+        if name == "59/rows" {
+            continue;
+        }
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        for (row, label, state, words) in [
+            ("8", "x₁", "hidden", "borrowed immutably by p."),
+            (
+                "20",
+                "p₁",
+                "full_privilege_uninit",
+                "may have been reassigned on L19",
+            ),
+            ("30", "a₁", "full_privilege_uninit", "may have moved on L28"),
+            ("39", "a₁", "hidden", "may be borrowed immutably by a₂"),
+        ] {
+            let line = marks(&doc, "line").find(|&m| at(m, row, label)).unwrap();
+            assert_eq!(line.attribute("data-rv-state"), Some(state));
+            let text = line.attribute("data-tooltip-text").unwrap();
+            assert!(
+                text.contains(words)
+                    && text.contains(" means ")
+                    && !text.contains("you can only read"),
+                "{text}"
+            );
+        }
+    }
+}

@@ -41,12 +41,9 @@ impl<'tcx> Search<'_, 'tcx> {
         if !matches!(l.source, hir::LocalSource::Normal) || l.pat.span.from_expansion() {
             return;
         }
-        let P::Binding(_, id, name, None) = l.pat.kind else {
+        let P::Binding(_, id, _, None) = l.pat.kind else {
             return;
         };
-        if self.parameters.contains(&name.name) {
-            self.record(name.span, ParameterShadow)
-        }
         if l.init.is_some() {
             self.initialized.insert(id);
         }

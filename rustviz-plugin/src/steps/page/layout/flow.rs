@@ -67,6 +67,20 @@ pub(super) struct Links {
 impl Links {
     pub(super) fn draw(self, fig: &mut Figure, rows: &[Row]) {
         let declarations = fig.declarations(rows);
+        let mut switches = fig.switches(rows);
+        switches.push(BTreeMap::new()); // the bare control column
+        let paint = |slot: Slot, y: usize, brush: Brush| {
+            if matches!(brush, Brush::Full | Brush::Double)
+                && switches[slot]
+                    .range(..=y)
+                    .next_back()
+                    .is_some_and(|(_, hide)| *hide)
+            {
+                Brush::Hidden
+            } else {
+                brush
+            }
+        };
         let branches = fig.body.branches.as_ref().unwrap();
         for (t, x, ways, item) in self.stems {
             fig.stems.push(At {
@@ -80,6 +94,12 @@ impl Links {
         for (a, b, mut j) in self.splits {
             j.start = a.map(|t| t.y(rows));
             j.end = b.y(rows);
+            if let Some(y) = j.start {
+                j.before = j.before.map(|b| paint(j.slot, y, b));
+            }
+            for l in &mut j.legs {
+                l.after = l.after.map(|b| paint(j.slot, j.end - 1, b));
+            }
             fig.junctions.push(j);
         }
         let mut gaps = std::mem::take(&mut fig.body.intervals)
@@ -139,12 +159,26 @@ impl Links {
             });
             // The slants shorten this vertical, but its two stops
             // are still on the rows of the actual rings.
-            let above = rows[pen.when.row].last;
-            let below = end.y(rows);
+            let high = rows[pen.when.row].last;
+            let low = end.y(rows);
             let mut cursor = a;
             let mut draw = |until: usize, ways: Ways, mut gap: Option<Interval>| {
                 while cursor < until {
+                    let mask = &switches[slot];
+                    let above = match mask.range(..=cursor).next_back() {
+                        Some((&y, _)) if y > high => {
+                            rows[rows.partition_point(|r| r.last < y)].last
+                        }
+                        _ => high,
+                    };
+                    let below = mask
+                        .range((Excluded(cursor), std::ops::Bound::Unbounded))
+                        .next()
+                        .map_or(low, |(&y, _)| low.min(y));
+                    let brush = paint(slot, cursor, brush);
                     let (to, purpose) = if let Some(g) = gap.take() {
+                        debug_assert_eq!(g.brush, brush);
+                        debug_assert!(until <= below);
                         (until, Purpose::Answer(g))
                     } else if let Some(c) = calendar.as_ref() {
                         c.next(cursor, until, above, below)
@@ -173,7 +207,6 @@ impl Links {
                     .collect();
                 for start in starts {
                     let g = column.remove(&start).unwrap();
-                    debug_assert_eq!(g.brush, brush);
                     draw(start, pen.ways, None);
                     draw(rows[g.last].first.min(b), branches.gaps[&g.first], Some(g));
                 }

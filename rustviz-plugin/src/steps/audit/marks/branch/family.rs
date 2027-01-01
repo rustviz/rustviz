@@ -261,6 +261,8 @@ struct Arrivals<'a> {
     last: usize,
     state: Access,
     rights: Permissions,
+    winner: Option<(String, String)>,
+    selector: Option<Slot>,
     loss: Losses,
     reasons: Vec<(Ways, &'a Sentence)>,
     premises: Vec<&'a Claim>,
@@ -287,6 +289,13 @@ impl Gap {
                         last: g.last,
                         state: g.state,
                         rights: *rights,
+                        selector: cut.slots[index].hidden_by,
+                        winner: cut.slots[index].hidden_by.map(|by| {
+                            (
+                                f.bindings[slot].spelling.clone(),
+                                f.bindings[by].label.clone(),
+                            )
+                        }),
                         loss: Losses::default(),
                         reasons: vec![],
                         premises: vec![],
@@ -295,10 +304,19 @@ impl Gap {
                         slot == s
                             && group.ways & bit == 0
                             && group.last == g.last
-                            && group.state == g.state
-                            && group.rights == *rights,
+                            && group.rights == *rights
+                            && group.selector == cut.slots[index].hidden_by,
                         "inconsistent edits"
                     );
+                    // A hidden value on one arrival can be missing
+                    // altogether on another. No editable name on either.
+                    group.state = match (group.state, g.state) {
+                        (x, y) if x == y => x,
+                        (Access::Hidden, Access::None) | (Access::None, Access::Hidden) => {
+                            Access::None
+                        }
+                        _ => bail!("different access to a visible slot"),
+                    };
                     if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
                         group.reasons.push((bit, &g.word));
                     }
@@ -340,7 +358,7 @@ fn line(w: &Sentence) -> Result<&Line> {
 
 impl Arrivals<'_> {
     fn joined(&self, form: Join) -> Claim {
-        Claim::AtBreak(Line::Joined(form), self.rights)
+        Claim::AtBreak(Line::Joined(form, self.winner.clone()), self.rights)
     }
 
     fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
@@ -351,6 +369,7 @@ impl Arrivals<'_> {
         let mut lost = 0;
         let mut causes: Vec<(Change, BTreeSet<usize>)> = vec![];
         let mut invalid: Option<Sentence> = None;
+        let base = 3 + usize::from(self.winner.is_some());
         let mut dates = BTreeSet::new();
         for &(bit, w) in &self.reasons {
             match line(w)? {
@@ -359,7 +378,7 @@ impl Arrivals<'_> {
                     owner,
                     cause,
                     line,
-                    hidden: None,
+                    hidden,
                     through: false,
                 } => {
                     // `let mut r = &x` is a shared reference. Losing
@@ -375,12 +394,13 @@ impl Arrivals<'_> {
                         ) && r == &binding.label
                             && matches!(binding.ty, Kind::Shared(_))
                             && self.state == Access::None
-                            && w.sites.len() == 4,
+                            && hidden == &self.winner
+                            && w.sites.len() == base + 1,
                         "wrong unusable reference"
                     );
                     let loss = invalid.get_or_insert_with(|| w.clone());
                     ensure!(
-                        loss.sites[..3] == w.sites[..3]
+                        loss.sites[..base] == w.sites[..base]
                             && matches!(&loss.claim, Claim::AtBreak(Line::Invalid{owner:x,..},_) if x==owner),
                         "different invalidated references"
                     );
@@ -391,8 +411,8 @@ impl Arrivals<'_> {
                     } else {
                         causes.push((cause.clone(), BTreeSet::from([*line])));
                     }
-                    if !loss.sites.contains(&w.sites[3]) {
-                        loss.sites.push(w.sites[3]);
+                    if !loss.sites.contains(&w.sites[base]) {
+                        loss.sites.push(w.sites[base]);
                     }
                 }
                 Line::Borrowed { until, .. } => {
@@ -428,7 +448,15 @@ impl Arrivals<'_> {
                     match line(w)? {
                         Line::Invalid { .. } => true,
                         Line::Reference(a, crate::steps::words::Referent::Local(b)) =>
-                            a == &r && b == &owner && w.sites == loss.sites[..2],
+                            self.winner.is_none()
+                                && a == &r
+                                && b == &owner
+                                && w.sites == loss.sites[..2],
+                        Line::Shadow {
+                            value: crate::steps::words::Hidden::Full,
+                            name,
+                            ..
+                        } => self.winner.is_some() && name == &r && w.sites == loss.sites[..2],
                         _ => false,
                     },
                     "wrong alternative to a lost reference"
@@ -482,6 +510,17 @@ impl Arrivals<'_> {
             return self.reasons(slot, b);
         }
         let loss = &self.loss;
+        let first = self.premises[0];
+        let winner = self.selector.map(|s| f.bindings[s].token);
+        if winner.is_some() && loss.moved == 0 && (loss.empty == 0 || loss.empty == self.ways) {
+            ensure!(
+                matches!(first, Claim::AtBreak(Line::Shadow { .. }, _)),
+                "hidden value missing"
+            );
+            return Ok(
+                Sentence::at(Fact::Gap(self.first, slot), first.clone(), b.token).to(winner),
+            );
+        }
         let claim = match (loss.moved, loss.empty) {
             (0, 0) => Claim::AtBreak(Line::Full(name, b.ty.clone()), self.rights),
             (0, k) if k == self.ways => Claim::AtBreak(Line::Empty(name), self.rights),
@@ -493,7 +532,7 @@ impl Arrivals<'_> {
                 empty: e != 0,
             }),
         };
-        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token)))
+        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token).to(winner)))
     }
 }
 

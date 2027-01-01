@@ -17,7 +17,7 @@ fn readable(line: &Line) -> bool {
             ..
         } => hidden.is_none() && !matches!(restriction.mutable, Some((_, BorrowKind::Mutable))),
         Line::Invalid { .. } | Line::Empty(_) | Line::Lost { .. } | Line::Shadow { .. } => false,
-        Line::Joined(_) => unreachable!("not a premise"),
+        Line::Joined(..) => unreachable!("not a premise"),
     }
 }
 
@@ -36,7 +36,7 @@ pub(in crate::steps::audit) fn conclusion(
             bail!("non-statement premise")
         };
         ensure!(
-            actual == rights && !matches!(local, Line::Joined(_)),
+            actual == rights && !matches!(local, Line::Joined(..)),
             "wrong permissions or premise at join"
         );
         arrivals.push(local);
@@ -46,7 +46,22 @@ pub(in crate::steps::audit) fn conclusion(
         "wrong read permission at break"
     );
     match line {
-        Line::Joined(form) => joined(binding, form, *rights, &arrivals),
+        Line::Joined(form, selected) => {
+            for arrival in &arrivals {
+                let winner = match arrival {
+                    Line::Shadow { spelling, by, .. } => Some((spelling, by)),
+                    Line::Invalid { hidden, .. } | Line::Borrowed { hidden, .. } => {
+                        hidden.as_ref().map(|(a, b)| (a, b))
+                    }
+                    _ => None,
+                };
+                ensure!(
+                    selected.as_ref().map(|(a, b)| (a, b)) == winner,
+                    "wrong lookup at join"
+                );
+            }
+            joined(binding, form, *rights, &arrivals, selected.is_some())
+        }
         Line::Borrowed { until, .. } => {
             // Only the dates can vary. Compare each whole premise
             // before collapsing distinct last uses on the same row.
@@ -87,7 +102,13 @@ pub(in crate::steps::audit) fn conclusion(
 
 // Check the assertion in both directions. Every alternative has a
 // witness and every arrival explains one of the alternatives.
-fn joined(b: &Binding, form: &Join, rights: Permissions, arrivals: &[&Line]) -> Result<()> {
+fn joined(
+    b: &Binding,
+    form: &Join,
+    rights: Permissions,
+    arrivals: &[&Line],
+    hidden: bool,
+) -> Result<()> {
     let label = &b.label;
     let valid = match form {
         Join::MaybeEmpty(name) | Join::Unavailable { name, .. } => {
@@ -97,9 +118,21 @@ fn joined(b: &Binding, form: &Join, rights: Permissions, arrivals: &[&Line]) -> 
             let mut moves = BTreeSet::new();
             for line in arrivals {
                 match line {
-                    Line::Full(..) => occupied = true,
-                    Line::Empty(_) => vacant = true,
-                    Line::Lost { line, .. } => {
+                    Line::Full(..)
+                    | Line::Shadow {
+                        value: Hidden::Full,
+                        ..
+                    } => occupied = true,
+                    Line::Empty(_)
+                    | Line::Shadow {
+                        value: Hidden::Empty,
+                        ..
+                    } => vacant = true,
+                    Line::Lost { line, .. }
+                    | Line::Shadow {
+                        value: Hidden::Moved(line),
+                        ..
+                    } => {
                         moves.insert(*line);
                     }
                     _ => bail!("omitted reason for loss"),
@@ -135,7 +168,7 @@ fn joined(b: &Binding, form: &Join, rights: Permissions, arrivals: &[&Line]) -> 
                         name: r,
                         owner: x,
                         through: false,
-                        hidden: None,
+                        hidden: _,
                         cause,
                         line,
                     } if r == name && x == owner => {
@@ -148,6 +181,10 @@ fn joined(b: &Binding, form: &Join, rights: Permissions, arrivals: &[&Line]) -> 
                     Line::Reference(r, Referent::Local(x)) if r == name && x == owner => {
                         retained = true
                     }
+                    Line::Shadow {
+                        value: Hidden::Full,
+                        ..
+                    } => retained = true,
                     _ => bail!("different holder or referent after a possible loss"),
                 }
             }
@@ -194,13 +231,27 @@ fn joined(b: &Binding, form: &Join, rights: Permissions, arrivals: &[&Line]) -> 
             };
             let has_loan = matches!(loan,
                 Line::Borrowed {
-                    restriction, owner:x, holders, several:false, until:end, hidden:None
+                    restriction, owner:x, holders, several:false, until:end, hidden:_
                 } if *restriction == Restriction::default()
                     && x == owner && holders == std::slice::from_ref(holder)
                     && end == &[*until]);
             let alternative = match (moved, other) {
                 (None, Line::Full(..)) => rights.read(),
-                (Some(date), Line::Lost { line, .. }) => !rights.read() && date == line,
+                (
+                    None,
+                    Line::Shadow {
+                        value: Hidden::Full,
+                        ..
+                    },
+                ) => hidden && !rights.read(),
+                (
+                    Some(date),
+                    Line::Lost { line, .. }
+                    | Line::Shadow {
+                        value: Hidden::Moved(line),
+                        ..
+                    },
+                ) => !rights.read() && date == line,
                 _ => false,
             };
             owner == label

@@ -533,7 +533,6 @@ pub enum Notice {
     ReferenceBlock,
     MutableLocal,
     Dereference,
-    ParameterShadow,
     UnitArgument,
     FormatArgument,
     VectorRepeat,

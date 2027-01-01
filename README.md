@@ -478,6 +478,16 @@ In [copies](rustviz-plugin/steps/36/which_write.rs) neither
 In [joined and assigned](rustviz-plugin/steps/38/after_the_ring.rs)
 compare the line of `price` under the lower ring. The two declarations
 [end on different rows](rustviz-plugin/steps/38-ink.md).
+In [extend](rustviz-plugin/steps/57/receiving.rs), can you still
+[call `len` through the reference](rustviz-plugin/steps/57-calls.md)
+above `push` on each arm?
+In [before_the_last_field](rustviz-plugin/steps/58/products.rs),
+follow [both fields](rustviz-plugin/steps/58-products.md) of the
+tuple to `pair`. When can you use it?
+In [twice](rustviz-plugin/steps/59/letters.rs), `draft` on line 24
+means the [third declaration](rustviz-plugin/steps/59-names.md).
+Which `draft` reaches `mail`? What can Rust still
+[drop](rustviz-plugin/steps/56-drops.md) on line 29?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

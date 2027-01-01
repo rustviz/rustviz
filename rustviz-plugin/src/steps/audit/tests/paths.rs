@@ -389,7 +389,10 @@ fn no_visit_can_lend_its_occupant_to_the_join() {
         let Claim::AtBreak(_, allowed) = *facts[0] else {
             panic!()
         };
-        let mut summary = Claim::AtBreak(Line::Joined(Join::MaybeEmpty(b.label.clone())), allowed);
+        let mut summary = Claim::AtBreak(
+            Line::Joined(Join::MaybeEmpty(b.label.clone()), None),
+            allowed,
+        );
         assert!(allowed.offers_assignment() && !allowed.read());
         conclusion(b, &summary, &facts).unwrap();
         assert!(speech::check(&summary, "s may have no value yet, so you can’t use s.").is_err());
@@ -422,12 +425,15 @@ fn a_possible_loan_has_one_actual_date() {
         };
         let claim = |until| {
             Claim::AtBreak(
-                Line::Joined(Join::MaybeBorrowed {
-                    owner: "a".into(),
-                    holder: "r".into(),
-                    until,
-                    moved: None,
-                }),
+                Line::Joined(
+                    Join::MaybeBorrowed {
+                        owner: "a".into(),
+                        holder: "r".into(),
+                        until,
+                        moved: None,
+                    },
+                    None,
+                ),
                 rights,
             )
         };
@@ -538,5 +544,57 @@ fn a_correct_diamond_on_the_wrong_legs_is_not_a_payment() {
             format!("{err:#}").contains("glyph on wrong paths"),
             "{err:#}"
         );
+    });
+}
+
+#[test]
+fn selecting_another_declaration_does_not_empty_the_old_one() {
+    use crate::steps::words::{Join, Line};
+    refused(
+        "59/letters",
+        "send",
+        |v, h| {
+            if v == 0 {
+                let g = h.gaps.iter_mut().find(|g| g.first == 10).unwrap();
+                assert_eq!(g.slots[1].hidden_by.take(), Some(2));
+            }
+            None
+        },
+        "wrong permissions at break",
+    );
+    with_compiler("59/letters", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let record = records.iter().find(|r| r.name == "send").unwrap();
+        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let b = &m.f.bindings[1];
+        let facts = premises(&m, 1, 10);
+        let Claim::AtBreak(_, rights) = *facts[0] else {
+            panic!()
+        };
+        let summary = |winner, possible| {
+            Claim::AtBreak(
+                Line::Joined(
+                    Join::Unavailable {
+                        name: b.label.clone(),
+                        lines: vec![7],
+                        possible,
+                        empty: false,
+                    },
+                    winner,
+                ),
+                rights,
+            )
+        };
+        let actual = Some(("draft".into(), "draft₂".into()));
+        conclusion(b, &summary(actual.clone(), true), &facts).unwrap();
+        for claim in [
+            summary(None, true),
+            summary(Some(("draft".into(), "draft₁".into())), true),
+            summary(actual, false),
+        ] {
+            speech::check(&claim, &claim.say()).unwrap();
+            assert!(conclusion(b, &claim, &facts).is_err());
+        }
     });
 }

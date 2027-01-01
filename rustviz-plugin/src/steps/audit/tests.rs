@@ -1764,7 +1764,7 @@ fn a_specific_notice_needs_the_claimed_construct_in_this_function() {
         ("29/two_places", 1, Reason::IfArgument),
         ("30/which_calls", 4, Reason::MatchArgument),
         ("30/which_calls", 5, Reason::IfWithReference),
-        ("29/after_the_block", 2, Reason::SecondReference),
+        ("29/with_a_field", 3, Reason::SecondReference),
     ] {
         with_compiler(source, |tcx, mut file| {
             let mut records = read(tcx, &mut file);

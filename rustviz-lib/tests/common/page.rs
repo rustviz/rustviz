@@ -1074,7 +1074,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let spelling = source.token(token);
                 assert_eq!(details.pieces[0], [token]);
                 let sentence = &details.items[0].text;
-                let other = if sentence.contains(" here ") && sentence.contains(" means ") {
+                let other = if (sentence.contains(" here ") || sentence.contains(". Here "))
+                    && sentence.contains(" means ")
+                {
                     let [by] = details.pieces[1][..] else {
                         panic!("long shadow link")
                     };
@@ -1475,7 +1477,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     | Notice::ReferenceBlock
                     | Notice::MutableLocal
                     | Notice::Dereference
-                    | Notice::ParameterShadow
                     | Notice::UnitArgument
                     | Notice::FormatArgument
                     | Notice::VectorRepeat
@@ -1600,7 +1601,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
             Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
             Notice::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
-            Notice::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
             Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Notice::FormatArgument => "this version needs a variable name for each formatting argument",
             Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",

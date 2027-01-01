@@ -103,7 +103,7 @@ impl Interval {
             && a.through.is_none_or(|t| !t.read && !t.write);
         let label = &b.label;
         let valid = match line {
-            Line::Joined(_) => bail!("joined conclusion used as a premise"),
+            Line::Joined(..) => bail!("joined conclusion used as a premise"),
             Line::Empty(x) => {
                 x == label && free && hidden.is_none() && a.state == State::Empty && no_use
             }

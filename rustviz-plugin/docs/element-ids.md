@@ -85,6 +85,15 @@ Headers center the variable columns. Dots are circles. A triangle on one has dat
 
 ## Branch marks
 
+[Repeated names](../steps/59-names.md) keep one column for each
+declaration. The subscript counts declaration tokens in source
+order, including the arms that a particular visit misses. The
+first link on an answer belongs to its own declaration. If the
+spelling selects another declaration, the next link belongs to
+that declaration. The state is `hidden` when only the spelling
+blocks a read. Missing or unusable on any arrival still gives
+`full_privilege_uninit`.
+
 On a branching page, `data-rv-ways` on a mark below the headings
 is a nonzero hexadecimal mask. Bit zero belongs to the first complete
 key. `data-rv-choice` is the byte offset of the test. A `fork` has

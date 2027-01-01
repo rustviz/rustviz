@@ -286,6 +286,42 @@ fn dots(
     Ok(states)
 }
 
+// Count all later declarations of this spelling. If one spans
+// the entire row, the older binding stays hidden. Otherwise its
+// selection changes somewhere on that row, possibly twice.
+fn lookup(grid: &Grid, col: &Column) -> Result<BTreeMap<Px, bool>> {
+    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
+    for &(from, to) in &col.shadows {
+        let (_, entering) = cover.entry(from).or_default();
+        if to != Some(from) {
+            *entering += 1;
+            if let Some(end) = to {
+                cover.entry(end).or_default().0 += 1;
+            }
+        }
+    }
+    let mut count = 0usize;
+    let mut hidden = BTreeMap::new();
+    for (row, (leaving, entering)) in cover {
+        count = count
+            .checked_sub(leaving)
+            .context("scope restoration without hiding")?;
+        if count == 0 {
+            hidden.insert(grid.first(row), false);
+            hidden.insert(grid.last(row), entering != 0);
+        }
+        count += entering;
+    }
+    Ok(hidden)
+}
+
+fn selection(hidden: &BTreeMap<Px, bool>, at: Px, state: Access) -> Access {
+    match (hidden.range(..=at).next_back(), state) {
+        (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
+        _ => state,
+    }
+}
+
 // A reference can lose its referent at a dot on a later column.
 // Measure all dots first, then cut at precisely that height.
 fn strokes(
@@ -308,32 +344,9 @@ fn strokes(
     if let Some(y) = invalid {
         stop(y);
     }
-    // Count all later declarations of this spelling. If one spans
-    // the entire row, the older binding stays hidden. Otherwise its
-    // selection changes somewhere on that row, possibly twice.
-    let mut cover = BTreeMap::<usize, (usize, usize)>::new();
-    for &(from, to) in &col.shadows {
-        let (_, entering) = cover.entry(from).or_default();
-        if to != Some(from) {
-            *entering += 1;
-            if let Some(end) = to {
-                cover.entry(end).or_default().0 += 1;
-            }
-        }
-    }
-    let mut count = 0usize;
-    let mut hidden = BTreeMap::new();
-    for (row, (leaving, entering)) in cover {
-        count = count
-            .checked_sub(leaving)
-            .context("scope restoration without hiding")?;
-        if count == 0 {
-            stop(grid.first(row));
-            stop(grid.last(row));
-            hidden.insert(grid.first(row), false);
-            hidden.insert(grid.last(row), entering != 0);
-        }
-        count += entering;
+    let hidden = lookup(grid, col)?;
+    for &y in hidden.keys() {
+        stop(y);
     }
     let declaration = Declaration::at(grid, col, first);
     let mut boundaries = stops.clone();
@@ -354,10 +367,10 @@ fn strokes(
             .next_back()
             .and_then(|(_, v)| *v)
             .context("stroke outside lifetime")?;
-        let state = match (hidden.range(..=a).next_back(), state) {
-            _ if invalid.is_some_and(|y| y <= a) => Access::None,
-            (Some((_, true)), Access::Read | Access::ReadWrite) => Access::Hidden,
-            _ => state,
+        let state = if invalid.is_some_and(|y| y <= a) {
+            Access::None
+        } else {
+            selection(&hidden, a, state)
         };
         let mut mark = lines.next().context("missing stroke")?;
         let full = match role {

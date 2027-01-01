@@ -252,6 +252,7 @@ fn port(h: &History, port: Port) -> Port {
 struct States {
     full: bool,
     empty: bool,
+    selected: Option<Slot>,
     losses: BTreeMap<usize, Site>,
     // One incoming address, or the one address a name is
     // keeping alive on this owner. Keep written order.
@@ -274,6 +275,7 @@ impl States {
 
     fn at_gap(&mut self, h: &History, a: &history::Answer) {
         self.add(h, a.state);
+        self.selected = a.hidden_by;
         let State::Full(receipt) = a.state else {
             return;
         };
@@ -329,7 +331,19 @@ impl States {
             unreachable!("statement interval")
         };
         let at = |line| Claim::AtBreak(line, rights);
-        let joined = |form| at(Line::Joined(form));
+        // Lookup is lexical. On a hidden column it is the occupant,
+        // or what has happened to its referent, that can vary.
+        let b = &f.bindings[s];
+        let selected = self.selected.map(|by| &f.bindings[by]);
+        let joined = |form| {
+            at(Line::Joined(
+                form,
+                selected.map(|v| (b.spelling.clone(), v.label.clone())),
+            ))
+        };
+        for i in &*rest {
+            interval.brush = interval.brush.meet(i.brush);
+        }
         if let [other] = &*rest {
             let a = &interval.word;
             let b = &other.word;
@@ -361,7 +375,7 @@ impl States {
             let plain = |word: &Word| {
                 matches!(
                     word.claim,
-                    Claim::AtBreak(Line::Full(..) | Line::Lost { .. }, _)
+                    Claim::AtBreak(Line::Full(..) | Line::Lost { .. } | Line::Shadow { .. }, _)
                 )
             };
             if borrowed(a) && plain(b) || plain(a) && borrowed(b) {
@@ -461,7 +475,6 @@ impl States {
             }
             return;
         }
-        let b = &f.bindings[s];
         let name = b.label.clone();
         let claim = if !self.losses.is_empty() {
             joined(Join::Unavailable {
@@ -472,12 +485,19 @@ impl States {
             })
         } else if self.full && self.empty {
             joined(Join::MaybeEmpty(name))
+        } else if selected.is_some() {
+            // Every visit has the same hidden full (or empty) slot.
+            return;
         } else if self.empty {
             at(Line::Empty(name))
         } else {
             at(Line::Full(name, b.ty.clone()))
         };
-        interval.word = self.link(Word::new(Fact::Gap(interval.first, s), claim, b.token));
+        let mut word = Word::new(fact, claim, b.token);
+        if let Some(v) = selected {
+            word = word.also(v.token);
+        }
+        interval.word = self.link(word);
     }
 }
 

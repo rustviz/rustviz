@@ -591,7 +591,7 @@ impl Reader<'_> {
         }
     }
 
-    fn joined(&mut self, join: &Join, allowed: Permissions) -> Result<()> {
+    fn joined(&mut self, join: &Join, allowed: Permissions, hidden: bool) -> Result<()> {
         match join {
             Join::EitherOwner {
                 name,
@@ -610,17 +610,21 @@ impl Reader<'_> {
             } => {
                 self.take(owner)?;
                 if let Some(line) = moved {
-                    self.take(format!(" may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is"))?;
+                    self.take(format!(" may have moved on L{line}"))?;
+                    if !hidden {
+                        self.take(format!(", so you can’t use {owner} here"))?;
+                    }
+                    self.take(format!(". On the other way {owner} is"))?;
                 } else {
                     self.take(" may be")?;
                 }
                 self.take(format!(" borrowed immutably by {holder}"))?;
-                if moved.is_some() {
+                if !hidden && moved.is_some() {
                     ensure!(allowed.refuses_assignment(), "unsupported refusal");
                     self.take(format!(", so you can’t assign to {owner} either"))?;
                 }
                 self.take(format!(". This borrow ends on L{until}"))?;
-                if moved.is_none() {
+                if !hidden && moved.is_none() {
                     self.permission(owner, &Restriction::default(), allowed)?;
                 }
             }
@@ -644,9 +648,12 @@ impl Reader<'_> {
                     comma = matches!(cause, Change::Activation(Some(_)));
                 }
                 self.take(format!(", so you can’t use {name}"))?;
-                if !self.offer(" until you assign it a new value", allowed)? {
+                if !hidden && !self.offer(" until you assign it a new value", allowed)? {
                     self.take(" here")?;
                 }
+            }
+            Join::MaybeEmpty(name) if hidden => {
+                self.take(format!("{name} may have no value yet"))?
             }
             Join::MaybeEmpty(name) => {
                 self.take(format!(
@@ -669,8 +676,10 @@ impl Reader<'_> {
                 }
                 self.take(" moved")?;
                 self.dates(lines)?;
-                self.take(format!(", so you can’t use {name}"))?;
-                self.offer(" until you assign it a new value", allowed)?;
+                if !hidden {
+                    self.take(format!(", so you can’t use {name}"))?;
+                    self.offer(" until you assign it a new value", allowed)?;
+                }
             }
         }
         Ok(())
@@ -679,7 +688,16 @@ impl Reader<'_> {
     fn line(&mut self, claim: &Line, allowed: Permissions) -> Result<()> {
         use Line::*;
         match claim {
-            Joined(join) => self.joined(join, allowed)?,
+            Joined(join, hidden) => {
+                ensure!(
+                    hidden.is_none() || (!allowed.read() && allowed.refuses_assignment()),
+                    "grant for a hidden name"
+                );
+                self.joined(join, allowed, hidden.is_some())?;
+                if let Some((spelling, selected)) = hidden {
+                    self.take(format!(". Here {spelling} means {selected}"))?;
+                }
+            }
             Empty(x) => self.take(format!("{x} has no value yet"))?,
             Full(x, t) => {
                 self.take(format!("{x} {} ", possession(t)))?;
@@ -1253,7 +1271,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
         Notice::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
         Notice::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
-        Notice::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
         Notice::UnitArgument => "an `if` or `match` supplies `()` as an argument",
         Notice::FormatArgument => "this version needs a variable name for each formatting argument",
         Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",

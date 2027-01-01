@@ -455,7 +455,7 @@ pub struct Readers {
 /// permissions determine which edits the explanation can offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Line {
-    Joined(Join),
+    Joined(Join, Option<(String, String)>),
     Empty(String),
     Reference(String, Referent),
     MutableReference(String, Referent),
@@ -761,7 +761,7 @@ fn while_borrowed(owner: &str) -> String {
 }
 
 impl Join {
-    fn say(&self, allowed: Permissions) -> String {
+    fn say(&self, allowed: Permissions, hidden: bool) -> String {
         use Join::*;
         match self {
             EitherOwner {
@@ -777,9 +777,10 @@ impl Join {
             } => {
                 let mut text = match moved {
                     None => format!("{owner} may be borrowed immutably by {holder}"),
+                    Some(line) if hidden => format!("{owner} may have moved on L{line}. On the other way {owner} is borrowed immutably by {holder}"),
                     Some(line) => format!("{owner} may have moved on L{line}, so you can’t use {owner} here. On the other way {owner} is borrowed immutably by {holder}"),
                 };
-                if moved.is_some() && allowed.refuses_assignment() {
+                if !hidden && moved.is_some() && allowed.refuses_assignment() {
                     text.push_str(&format!(", so you can’t assign to {owner} either"));
                 }
                 text.push_str(&format!(". This borrow ends on L{until}."));
@@ -806,13 +807,14 @@ impl Join {
                     }
                     text.push_str(&cause.phrase(*possible, lines));
                 }
-                let here = if allowed.offers_assignment() {
+                let here = if hidden || allowed.offers_assignment() {
                     ""
                 } else {
                     " here"
                 };
                 format!("{text}, {}{here}.", unavailable(name, allowed))
             }
+            MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),
             MaybeEmpty(x) => format!("{x} may have no value yet, {}.", unavailable(x, allowed)),
             Unavailable {
                 name,
@@ -827,11 +829,12 @@ impl Join {
                 } else {
                     "moved"
                 };
-                format!(
-                    "{name} {start} {}, {}.",
-                    dates(lines),
-                    unavailable(name, allowed)
-                )
+                let reason = format!("{name} {start} {}", dates(lines));
+                if hidden {
+                    format!("{reason}.")
+                } else {
+                    format!("{reason}, {}.", unavailable(name, allowed))
+                }
             }
         }
     }
@@ -841,7 +844,13 @@ impl Line {
     fn say(&self, allowed: Permissions) -> String {
         use Line::*;
         match self {
-            Joined(join) => join.say(allowed),
+            Joined(join, hidden) => {
+                let mut words = join.say(allowed, hidden.is_some());
+                if let Some((spelling, by)) = hidden {
+                    words.push_str(&format!(" Here {spelling} means {by}."));
+                }
+                words
+            }
             Empty(x) => format!("{x} has no value yet."),
             Reference(name, referent) | MutableReference(name, referent) => {
                 let object = match referent {
@@ -1359,7 +1368,6 @@ pub enum Notice {
     ReferenceBlock,
     MutableLocal,
     Dereference,
-    ParameterShadow,
     UnitArgument,
     FormatArgument,
     VectorRepeat,
@@ -1423,7 +1431,6 @@ impl Notice {
             Self::ReferenceBlock => "a `let` takes a reference from a block in a function with `if` or `match`",
             Self::MutableLocal => "a `let` binds a mutable reference in a function with `if` or `match`",
             Self::Dereference => "this version doesn’t combine `if` or `match` with dereferencing a variable using `*`",
-            Self::ParameterShadow => "a `let` shadows a parameter in a function with `if` or `match`",
             Self::UnitArgument => "an `if` or `match` supplies `()` as an argument",
             Self::FormatArgument => "this version needs a variable name for each formatting argument",
             Self::VectorRepeat => "this version doesn’t show `vec![value; count]`",

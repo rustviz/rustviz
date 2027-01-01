@@ -628,10 +628,12 @@ fn accounting(
         }
         "after_the_block" => {
             assert!(gap(r, "r₁", 9) && gap(r, "r₂", 5) && gap(r, "x₁", 20));
-            assert_eq!(
-                rv.inventory()[2].notice,
-                Some(rustviz_lib::Notice::ParameterShadow)
-            );
+            assert!(rv.inventory()[2].notice.is_none());
+            assert!(r
+                .gaps
+                .iter()
+                .any(|g| g.name == "x₁" && g.row == 25 && !g.full));
+            assert!(gap(r, "x₂", 25));
         }
         "two_places" => {
             use rustviz_lib::Notice::{ChosenUse, SecondReference};
@@ -1535,7 +1537,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "after_the_block",
             include_str!("../../rustviz-plugin/steps/29/after_the_block.rs"),
-            (2, 0, 1),
+            (3, 0, 0),
         ),
         (
             "two_places",

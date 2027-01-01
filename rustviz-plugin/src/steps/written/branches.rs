@@ -495,21 +495,6 @@ pub(super) fn check(
     outer: &hir::Block<'_>,
 ) -> Check<usize> {
     let at = outer.span;
-    // A spelling can be reused in disjoint scopes. Keep a single
-    // lookup winner everywhere in an individual active stack.
-    // The new name first enters lookup after its initializer.
-    // An inner block may have closed before that happens.
-    let mut active: Vec<_> = bindings.iter().collect();
-    active.sort_by_key(|b| b.declared.end);
-    let mut through = BTreeMap::new();
-    for b in active {
-        if through
-            .insert(&b.name, b.scope.end)
-            .is_some_and(|end| end > b.declared.end)
-        {
-            return Err((Name, at));
-        }
-    }
     if fresh::pair(body, bindings) {
         return Ok(2);
     }

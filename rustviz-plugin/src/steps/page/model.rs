@@ -101,8 +101,8 @@ impl Brush {
         match (self, other) {
             (a, b) if a == b => a,
             (Self::Full, Self::Double) | (Self::Double, Self::Full) => Self::Double,
-            (Self::Missing, Self::Full | Self::Double)
-            | (Self::Full | Self::Double, Self::Missing) => Self::Missing,
+            (Self::Missing, Self::Full | Self::Double | Self::Hidden)
+            | (Self::Full | Self::Double | Self::Hidden, Self::Missing) => Self::Missing,
             _ => unreachable!("different kinds of column"),
         }
     }

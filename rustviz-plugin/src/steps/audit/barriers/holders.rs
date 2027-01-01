@@ -40,15 +40,7 @@ impl<'tcx> Index<'_, 'tcx> {
         if l.pat.span.from_expansion() {
             return;
         }
-        if let P::Binding(_, _, name, None) = l.pat.kind {
-            if self
-                .body
-                .params
-                .iter()
-                .any(|p| matches!(p.pat.kind, P::Binding(_, _, id, None) if name.name == id.name))
-            {
-                self.add(ParameterShadow, name.span);
-            }
+        if let P::Binding(_, _, _, None) = l.pat.kind {
             if mutable(self.types.pat_ty(l.pat)) {
                 self.add(MutableLocal, l.pat.span)
             }
