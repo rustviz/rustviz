@@ -13,6 +13,7 @@ impl Ink<'_> {
         x: Px,
         back: bool,
         (ways, next): (Ways, Ways),
+        evidence: Option<(Claim, Vec<Site>)>,
     ) -> Result<(Px, Px)> {
         let (shown, mut mark) = self
             .sides
@@ -30,7 +31,12 @@ impl Ink<'_> {
         } else {
             (s.keyword, brace, 1, Claim::LeaveWhile)
         };
-        let word = Sentence::at(Fact::At(start_site.start), claim, start_site).to(Some(end_site));
+        let (claim, sites) = evidence.unwrap_or((claim, vec![]));
+        let mut word =
+            Sentence::at(Fact::At(start_site.start), claim, start_site).to(Some(end_site));
+        for t in sites {
+            word = word.to(Some(t));
+        }
         mark.caption()?.verify(grid, &[word])?;
         mark.dates(s.keyword.first, s.body.last)?;
         mark.tag.finish()?;
@@ -92,11 +98,13 @@ impl Ink<'_> {
 
     pub(super) fn routes(
         &mut self,
+        file: &File,
         grid: &mut Grid,
         family: &mut Family<'_>,
         f: &Function,
         s: &Syntax,
         axes: &[Px],
+        through: &BTreeSet<Slot>,
     ) -> Result<()> {
         let mut legs = [0u64; 2];
         let mut next = BTreeSet::new();
@@ -122,9 +130,11 @@ impl Ink<'_> {
         let [yes, no] = legs;
         ensure!(yes != 0 && no != 0 && targets != 0, "missing continuation");
         let mut measured = None;
-        for (slot, &x) in axes.iter().enumerate().take(f.parameters) {
-            let (back, head) = self.side(grid, s, slot, x, true, (yes, targets))?;
-            let (branch, exit) = self.side(grid, s, slot, x, false, (no, no))?;
+        for &slot in through {
+            let x = axes[slot];
+            let why = continuation(file, f, s, family, slot, yes)?;
+            let (back, head) = self.side(grid, s, slot, x, true, (yes, targets), why)?;
+            let (branch, exit) = self.side(grid, s, slot, x, false, (no, no), None)?;
             let levels = [head, branch, back, exit];
             ensure!(
                 measured.replace(levels).is_none_or(|old| old == levels),
@@ -144,40 +154,92 @@ impl Ink<'_> {
             let h = &v.history;
             let bit = 1 << i;
             if h.entry == 0 {
-                for stops in v.stops.iter_mut().take(f.parameters) {
-                    stops.push(Stop::Suspend(head));
+                for &slot in through {
+                    if slot == v.c.columns.len() {
+                        continue;
+                    }
+                    v.stops[slot].push(Stop::Suspend(head));
                 }
                 continue;
             }
             let t = &h.turns[0];
             let take = yes & bit != 0;
-            let close = if take { back } else { exit };
-            v.geo.boundaries(0, t, Some(branch), close)?;
-            let history::Input::From(id) = t.input else {
-                bail!("no read at test")
-            };
-            let test = v.geo.event_height(id)?;
-            ensure!(head < test && test < branch, "test outside the loop");
-            let b = h.boundaries.first().context("missing arm entry")?;
-            for (slot, stops) in v.stops.iter_mut().enumerate().take(f.parameters) {
-                let k = b
-                    .gap
-                    .active
-                    .binary_search(&slot)
-                    .ok()
-                    .context("inactive argument")?;
-                let access = match b.gap.slots[k].state {
-                    State::Full(_) if f.bindings[slot].mutable => Access::ReadWrite,
-                    State::Full(_) => Access::Read,
-                    _ => Access::None,
-                };
+            if take {
+                v.geo.boundaries(0, t, Some(branch), back)?;
+            } else {
+                v.geo.leaving(t, branch, exit)?;
+            }
+            match t.input {
+                history::Input::From(id) | history::Input::Computed(id) => ensure!(
+                    (h.first..t.start).contains(&id),
+                    "missing input to the test"
+                ),
+                history::Input::Constant => {
+                    ensure!(t.start == h.first, "operation on a literal test")
+                }
+            }
+            v.geo.test(t, head, branch)?;
+            for &slot in through {
+                if slot == v.c.columns.len() {
+                    continue;
+                }
+                use history::{Action, Mode};
+                let stops = &mut v.stops[slot];
+                let mut access = None;
+                for e in &h.events[..h.first] {
+                    match e.action {
+                        Action::Enter { slot: x }
+                        | Action::Write {
+                            target: crate::steps::written::Place { slot: x, .. },
+                            ..
+                        } if x == slot => {
+                            access = Some(if f.bindings[slot].mutable {
+                                Access::ReadWrite
+                            } else {
+                                Access::Read
+                            });
+                        }
+                        Action::Empty { slot: x } if x == slot => access = Some(Access::None),
+                        Action::Read {
+                            source,
+                            mode: Mode::Move,
+                            ..
+                        } if source.slot == slot => access = Some(Access::None),
+                        _ => (),
+                    }
+                }
+                let mut access = access.context("binding missing at the test")?;
+                if h.shared
+                    .references
+                    .range(..h.first)
+                    .rev()
+                    .find(|(_, r)| r.slot == slot)
+                    .is_some_and(|(_, r)| r.lost.is_some_and(|l| l.before(h.first)))
+                {
+                    access = Access::None;
+                }
+                for (&k, l) in h.shared.loans.range(..h.first) {
+                    if l.owner == slot
+                        && (h.shared.suspended.contains_key(&k)
+                            || h.shared.ends.iter().any(|e| e.issue == k))
+                    {
+                        let Action::Borrow { access: a, .. } = h.events[k].action else {
+                            bail!("no loan")
+                        };
+                        ensure!(access != Access::None, "incoming borrow without an owner");
+                        access = if a.kind == crate::steps::words::BorrowKind::Mutable {
+                            Access::None
+                        } else {
+                            Access::Read
+                        };
+                    }
+                }
                 stops.push(Stop::Start(head, access));
                 if take {
                     stops.push(Stop::Pass(branch));
                     stops.push(Stop::Suspend(back));
                 } else {
-                    stops.push(Stop::Suspend(branch));
-                    stops.push(Stop::Start(exit, access));
+                    stops.push(Stop::Leave(branch, exit));
                 }
             }
         }
@@ -218,14 +280,16 @@ pub(super) fn question(
             .context("absent binding")?];
         if let State::Moved(id) = a.state {
             let inside = h.turns.first().is_some_and(|t| t.arm == 0);
-            age = Some(age.unwrap_or(true) && id < h.first && inside);
+            let from_body = matches!(h.events[id].action,Action::Read{source,..}
+                if source.token.start>=s.body.start && source.token.end<=s.body.end);
+            age = Some(age.unwrap_or(true) && id < h.first && inside && from_body);
         }
         let b = h
             .boundaries
             .iter()
             .find(|b| b.gap.first <= g.first && g.last <= b.gap.last)
             .context("missing statement")?;
-        let needed = b.needs.get(&slot).copied();
+        let needed = b.needs.get(&slot).copied().filter(|_| a.read);
         ensure!(
             *demand.get_or_insert(needed) == needed,
             "inconsistent future use"
@@ -259,7 +323,16 @@ pub(super) fn question(
             let mut call = None;
             for (h, _) in visits {
                 for e in &h.events[h.first..] {
-                    if let Action::Call { path, args, .. } = &e.action {
+                    if let Action::Call {
+                        path,
+                        args,
+                        format: None,
+                        ..
+                    } = &e.action
+                    {
+                        if args.len() != 1 {
+                            continue;
+                        }
                         for arg in args {
                             if let Input::From(i) = *arg {
                                 if matches!(h.events[i].action, Action::Read {source, ..} if source.slot==slot && source.token==token)
@@ -274,16 +347,26 @@ pub(super) fn question(
                     }
                 }
             }
-            let path = call.context("no call needs this value")?;
-            word = word.to(Some(path)).to(Some(token));
-            (
-                NextNeed::Call {
-                    function: spelling(file.snippet(path)),
-                    line: token.first,
+            if let Some(path) = call {
+                word = word.to(Some(path)).to(Some(token));
+                (
+                    NextNeed::Call {
+                        function: spelling(file.snippet(path)),
+                        line: token.first,
+                        later,
+                    },
                     later,
-                },
-                later,
-            )
+                )
+            } else {
+                word = word.to(Some(token));
+                (
+                    NextNeed::Use {
+                        line: token.first,
+                        later,
+                    },
+                    later,
+                )
+            }
         }
     };
     if back {
@@ -320,6 +403,7 @@ pub(super) fn occupant(
     let b = f.bindings.get(slot).context("state of unnamed column")?;
     let mut losses = BTreeSet::new();
     let mut possible = false;
+    let mut empty = false;
     let mut sites = BTreeMap::new();
     for (i, v) in family.visits.iter().enumerate() {
         if ways & (1 << i) == 0 {
@@ -328,29 +412,41 @@ pub(super) fn occupant(
         let h = &v.history;
         let mut state = None;
         for (k, e) in h.events.iter().enumerate() {
-            let loss = match e.action {
+            let status = match e.action {
                 Action::Read {
                     source,
                     mode: Mode::Move,
                     ..
-                } if source.slot == slot => Some(source.token),
-                Action::Write { target, .. } if target.slot == slot => None,
-                Action::Enter { slot: s } if s == slot => None,
+                } if source.slot == slot => Some(Some(source.token)),
+                Action::Write { target, .. } if target.slot == slot => Some(None),
+                Action::Enter { slot: s } if s == slot => Some(None),
+                Action::Empty { slot: s } if s == slot => None,
                 _ => continue,
             };
             if k >= h.first && v.geo.event_height(k)? > y {
                 break;
             }
-            state = Some(loss);
+            state = Some(status);
         }
-        if let Some(t) = state.context("state predates parameter")? {
-            losses.insert(t.first);
-            sites.insert(t.start, t);
-        } else {
-            possible = true;
+        match state.context("state predates declaration")? {
+            Some(Some(t)) => {
+                losses.insert(t.first);
+                sites.insert(t.start, t);
+            }
+            Some(None) => possible = true,
+            None => empty = true,
         }
     }
-    let claim = if losses.is_empty() {
+    let claim = if empty {
+        if !possible && losses.is_empty() {
+            Claim::Empty(b.label.clone())
+        } else {
+            Claim::PossiblyEmpty {
+                name: b.label.clone(),
+                moves: losses.into_iter().collect(),
+            }
+        }
+    } else if losses.is_empty() {
         ensure!(possible, "no occupant");
         Claim::Occupant(b.label.clone(), b.ty.clone())
     } else {
@@ -362,4 +458,116 @@ pub(super) fn occupant(
     };
     let w = Sentence::at(Fact::State(slot), claim, b.token);
     Ok(sites.into_values().fold(w, |w, t| w.to(Some(t))))
+}
+
+// Use the proof's independently recovered obligations, then locate
+// the named use on an actual continuation. Calls are identified from
+// their consuming operand and only a whole unary call is spelled out.
+fn continuation(
+    file: &File,
+    f: &Function,
+    s: &Syntax,
+    family: &Family<'_>,
+    owner: Slot,
+    ways: Ways,
+) -> Result<Option<(Claim, Vec<Site>)>> {
+    use crate::steps::{audit::contract::spelling, words::FutureUse};
+    use history::{Action, Input};
+    let mut tokens = BTreeMap::new();
+    let mut uses = BTreeMap::new();
+    let mut through = None;
+    let mut possible = false;
+    for (i, v) in family.visits.iter().enumerate() {
+        if ways & (1 << i) == 0 {
+            continue;
+        }
+        let h = &v.history;
+        let mut active = false;
+        for (&id, loan) in &h.shared.loans {
+            if loan.owner != owner {
+                continue;
+            }
+            let Some(charged) = h.shared.suspended.get(&id) else {
+                continue;
+            };
+            let Action::Borrow { source, access, .. } = h.events[id].action else {
+                bail!("no issue")
+            };
+            active = true;
+            ensure!(
+                *through.get_or_insert(access.through) == access.through,
+                "different places at the test"
+            );
+            tokens.insert(source.token.start, source.token);
+            for reason in charged {
+                let b = &f.bindings[reason.slot];
+                tokens.insert(b.token.start, b.token);
+                if reason.uses.is_empty() {
+                    ensure!(
+                        h.shared.caller_bound.contains(&reason.slot),
+                        "no reason on loop edge"
+                    );
+                    uses.insert(b.token.start, FutureUse::Input(b.label.clone()));
+                }
+                for &site in &reason.uses {
+                    if tokens.insert(site.start, site).is_some() && uses.contains_key(&site.start) {
+                        continue;
+                    }
+                    let holder = b.label.clone();
+                    let line = site.first;
+                    let u = if s.test.start <= site.start && site.end <= s.test.end {
+                        FutureUse::Test { holder, line }
+                    } else {
+                        let body = s.body.start < site.start && site.end < s.body.end;
+                        ensure!(
+                            body || site.start >= s.statement.end,
+                            "future use outside continuation"
+                        );
+                        let mut call = None;
+                        for w in &family.visits {
+                            let row = &w.history;
+                            for e in &row.events[row.first..] {
+                                if let Action::Call {
+                                    path,
+                                    args,
+                                    format: None,
+                                    ..
+                                } = &e.action
+                                {
+                                    if args.len() == 1
+                                        && matches!(args[0],Input::From(k) if matches!(row.events[k].action,
+                                        Action::Read{source,..} if source.token==site && source.slot==reason.slot))
+                                    {
+                                        tokens.insert(path.start, *path);
+                                        call = Some(spelling(file.snippet(*path)));
+                                    }
+                                }
+                            }
+                        }
+                        FutureUse::Read {
+                            holder,
+                            line,
+                            call,
+                            body,
+                        }
+                    };
+                    uses.insert(site.start, u);
+                }
+            }
+        }
+        possible |= !active;
+    }
+    let Some(through) = through else {
+        return Ok(None);
+    };
+    ensure!(!uses.is_empty(), "borrow without a future");
+    Ok(Some((
+        Claim::AcrossTest {
+            owner: f.bindings[owner].label.clone(),
+            through,
+            possible,
+            uses: uses.into_values().collect(),
+        },
+        tokens.into_values().collect(),
+    )))
 }

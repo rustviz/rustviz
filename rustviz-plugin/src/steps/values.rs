@@ -17,6 +17,7 @@ mod visits;
 #[derive(Debug, Serialize)]
 pub(super) enum Error {
     Choices,
+    Visits,
     Header,
     MissingReceipt(Slot),
     MissingResult,
@@ -24,7 +25,6 @@ pub(super) enum Error {
 }
 
 type Check<T> = Result<T, Error>;
-
 // A pending operand belongs to one parent. It is deliberately neither
 // Copy nor Clone. Its ID survives later arguments changing the slot.
 struct Pending {
@@ -702,7 +702,15 @@ impl Frame<'_> {
                         former,
                     },
                 );
-                self.arm(body, dest)
+                if let Some(b) = body {
+                    self.arm(b, dest)
+                } else {
+                    Ok(Some(Pending {
+                        arm_value: None,
+                        input: Input::Constant,
+                        row: None,
+                    }))
+                }
             }
             _ => {
                 let value = self.eval(e)?;
@@ -828,6 +836,8 @@ impl Frame<'_> {
         match statement {
             Statement::Let { slot, value } => {
                 let slot = *slot;
+                // A declaration reached a second time starts fresh storage.
+                self.slots[slot] = State::Empty;
                 let token = self.f.bindings[slot].token;
                 let target = Place { slot, token };
                 match value {

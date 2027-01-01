@@ -3,6 +3,7 @@
 use super::*;
 use crate::steps::loops::compiler::Program as Cycle;
 use crate::steps::paths::{Path, MAX_WAYS};
+mod edits;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct Arrival {
@@ -15,16 +16,19 @@ struct Arrival {
 
 #[derive(Default, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct LocalState {
-    last: Option<(bool, mir::Location)>,
-    initialized: BTreeSet<mir::Location>,
+    last: Option<(bool, usize)>,
+    initialized: BTreeSet<usize>,
 }
 
 fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
     let mut locals = vec![LocalState::default(); m.named.len()];
-    for (i, e) in m.events.iter().enumerate() {
-        let (slot, full) = match e.action {
-            Enter { slot } => (slot, true),
-            Write { target, .. } => (target.slot, true),
+    for e in &m.events {
+        // MIR can store to the same written place in both arms.
+        // The checked operands carry the destination token. Keep
+        // distinct actual suppliers separately until overwritten.
+        let (slot, full, loc) = match e.action {
+            Enter { slot } => (slot, true, m.outline.vars[slot].token.start),
+            Write { target, .. } => (target.slot, true, target.token.start),
             Empty { slot } => {
                 locals[slot] = LocalState::default();
                 continue;
@@ -33,16 +37,22 @@ fn arrival(m: &Machine<'_, '_>, entry: usize, back: bool) -> Check<Arrival> {
                 source,
                 mode: Mode::Move,
                 ..
-            } => (source.slot, false),
+            } => (source.slot, false, source.token.start),
             _ => continue,
-        };
-        let loc = match m.points[i] {
-            0 => mir::Location::START,
-            n => m.path[n - 1],
         };
         locals[slot].last = Some((full, loc));
         if full {
             locals[slot].initialized.insert(loc);
+            // The EverInitializedPlaces check still owes the init
+            // bit for each producing arm even after a later store.
+            locals[slot]
+                .initialized
+                .extend(e.arm_value.map(|s| s.start));
+        }
+    }
+    for (v, state) in m.outline.vars.iter().zip(&mut locals) {
+        if v.scope != m.outline.block {
+            *state = LocalState::default();
         }
     }
     Ok(Arrival {
@@ -81,7 +91,9 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
             runtime,
             census,
         } = self;
-        let mut m = Machine::for_path(*tcx, file, *def, program, &[], runtime)?.bindings(f)?;
+        let first_path = witness.first().copied().unwrap_or(path);
+        let mut m =
+            Machine::for_path(*tcx, file, *def, program, &first_path.via, runtime)?.bindings(f)?;
         m.begin();
         let mut choices = Vec::new();
         let mut kept = Vec::new();
@@ -143,7 +155,33 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
         };
         let mut h = m.finish(Some(piece))?;
         census.visit_from(&m, &h, start)?;
-        let cuts = questions(&mut h, cycle, m.body, &m.path[start..])?;
+        let loans = loans::check(&m, &mut h)?;
+        // Concatenate the static lists in the order actually
+        // traversed. A repeated block owes its definitions again.
+        let mut definitions = vec![];
+        for leaf in witness.iter().copied().chain(std::iter::once(path)) {
+            let (index, _) = program
+                .normal
+                .iter()
+                .enumerate()
+                .find(|(_, p)| std::ptr::eq(*p, leaf))
+                .ok_or(Error::Choices)?;
+            let static_word = program
+                .definitions
+                .iter()
+                .nth(index)
+                .ok_or(Error::Choices)?;
+            if static_word.via != leaf.via {
+                return Err(Error::Choices);
+            }
+            definitions.extend_from_slice(&static_word.value);
+        }
+        compare(
+            "loop reference definitions",
+            &definitions,
+            &loans.definitions,
+        )?;
+        let (cuts, boundaries) = questions(&h, &m, start, &loans)?;
         Ok((
             Proof {
                 events: h.events.len(),
@@ -151,7 +189,8 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
                 answers: h.gaps.iter().map(|g| g.slots.len()).sum(),
                 drops: kept.iter().map(|b| b.index()).collect(),
                 cuts,
-                loans: Default::default(),
+                boundaries,
+                loans,
                 observed: h,
                 positions: m.parts,
                 literal: m.literal,
@@ -162,52 +201,34 @@ impl<'a, 'tcx: 'a> Reader<'a, 'tcx> {
 }
 
 fn questions(
-    h: &mut History,
-    cycle: &Cycle,
-    b: &Body<'_>,
-    steps: &[mir::Location],
-) -> Check<Vec<control::Cut>> {
-    let piece = h.piece.as_mut().ok_or(Error::Order)?;
+    h: &History,
+    m: &Machine<'_, '_>,
+    start: usize,
+    loans: &loans::Evidence,
+) -> Check<(Vec<control::Cut>, Vec<control::Cut>)> {
+    let piece = h.piece.as_ref().ok_or(Error::Order)?;
     let mut locations = Vec::new();
-    for bound in &mut piece.cuts {
-        let loc = cycle.cut(bound.before).ok_or(Error::Source)?;
-        if !steps.contains(&loc) {
-            return Err(Error::Order);
-        }
-        let failed = cycle.failures(b, loc).map_err(|_| Error::Ownership)?;
-        for (&slot, a) in bound.gap.active.iter().zip(&mut bound.gap.slots) {
-            if let Some(take) = &mut a.take {
-                if !*take && failed.is_empty() {
-                    return Err(Error::Order);
-                }
-                if !failed.is_empty() {
-                    *take = false;
-                    bound
-                        .failures
-                        .insert(slot, failed.iter().cloned().collect());
-                }
-            }
-        }
-        locations.push(control::Cut::before(loc));
+    for b in &piece.cuts {
+        let bracket = m.bound(&b.gap, &h.events, &h.turns, loans, start, Some(b.before))?;
+        locations.push(bracket.point(&m.path, m.body, bracket.first)?);
     }
-    h.gaps
-        .iter_mut()
+    let cuts = h
+        .gaps
+        .iter()
         .map(|gap| {
             let i = piece
                 .cuts
                 .iter()
                 .position(|b| b.gap.first <= gap.first && b.gap.last >= gap.last)
                 .ok_or(Error::Scope)?;
-            let bound = &piece.cuts[i];
-            if gap.active != bound.gap.active || gap.cut != bound.gap.cut {
+            let b = &piece.cuts[i];
+            if gap.active != b.gap.active || gap.cut != b.gap.cut {
                 return Err(Error::Scope);
-            }
-            for (a, v) in gap.slots.iter_mut().zip(&bound.gap.slots) {
-                a.take = v.take;
             }
             Ok(locations[i])
         })
-        .collect()
+        .collect::<Check<_>>()?;
+    Ok((cuts, locations))
 }
 
 pub(super) fn check(
@@ -242,19 +263,23 @@ pub(super) fn check(
         let mut row = vec![];
         for (path, &to) in tree.iter().zip(exits) {
             if paths.len() >= MAX_WAYS {
-                return Err(Error::Choices);
+                return Err(Error::Visits);
             }
             let (value, arrival) = reader.leaf(&prefix, path, to)?;
-            let dest = arrival.map(|key| {
-                let id = states.len() + 1;
-                let entry = key.entry;
-                *states.entry(key).or_insert_with(|| {
-                    let mut next = prefix.clone();
-                    next.push(path);
-                    work.push_back((entry, next));
-                    id
+            let dest = arrival
+                .map(|key| -> Check<_> {
+                    let id = states.len() + 1;
+                    let entry = key.entry;
+                    let roles = crate::steps::loops::suppliers::Key::of(f, &value.observed)
+                        .ok_or(Error::Ownership)?;
+                    Ok(*states.entry((key, roles)).or_insert_with(|| {
+                        let mut next = prefix.clone();
+                        next.push(path);
+                        work.push_back((entry, next));
+                        id
+                    }))
                 })
-            });
+                .transpose()?;
             row.push(dest);
             paths.push(Path {
                 via: path.via.clone(),
@@ -265,7 +290,11 @@ pub(super) fn check(
     }
     let mut proofs = Paths::from_entries(trees, paths).map_err(|_| Error::Choices)?;
     let verified = reader.census.verify(tcx, b)?;
+    let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+    loans::coverage(tcx, facts, &mut proofs)?;
+    edits::check(b, program, &mut proofs)?;
     control::join(&verified, program, &mut proofs)?;
+    loans::edits::check(facts, program, &mut proofs)?;
     Ok(proofs)
 }
 
@@ -284,4 +313,87 @@ fn replay_each_way_to_the_test() {
             assert_eq!(proofs.len(), 5);
         }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn compiler_and_source_pay_the_same_operations() {
+    use crate::steps::{compiler_test::with_compiler, read, values};
+    for fixture in [
+        "86/borrow_in_while",
+        "86/borrow_across_iterations",
+        "86/choices_in_while",
+    ] {
+        with_compiler(fixture, |tcx, mut file| {
+            let records = read(tcx, &mut file);
+            let mut failures = Vec::new();
+            for r in records.iter().skip(3) {
+                let (Ok(f), Ok(p)) = (&r.written, &r.lowered) else {
+                    failures.push(format!(
+                        "{} written {:?} lowered {:?}",
+                        r.name,
+                        r.written.as_ref().err().map(|e| (e.reason, e.site)),
+                        r.lowered.as_ref().err().map(|e| (e.reason, e.site))
+                    ));
+                    continue;
+                };
+                let expected = match values::evaluate(f) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        failures.push(format!("{} source {e:?}", r.name));
+                        continue;
+                    }
+                };
+                let proofs = match check(tcx, &file, r.def, f, p, p.iteration.as_ref().unwrap()) {
+                    Ok(h) => h,
+                    Err(e) => {
+                        failures.push(format!("{} compiler {e:?}", r.name));
+                        continue;
+                    }
+                };
+                let Some(pairs) = expected.pair(&proofs) else {
+                    failures.push(format!(
+                        "{} tree {} vs {}",
+                        r.name,
+                        expected.len(),
+                        proofs.len()
+                    ));
+                    continue;
+                };
+                for (index, (a, b)) in pairs.enumerate() {
+                    let b = &b.observed;
+                    for (u, v) in a
+                        .piece
+                        .iter()
+                        .flat_map(|p| &p.cuts)
+                        .zip(b.piece.iter().flat_map(|p| &p.cuts))
+                    {
+                        if u.failures != v.failures {
+                            failures.push(format!(
+                                "{} at {} {:?} vs {:?}",
+                                r.name, u.before, u.failures, v.failures
+                            ));
+                            break;
+                        }
+                    }
+                    for result in [
+                        compare("events", &a.events, &b.events),
+                        compare("turns", &a.turns, &b.turns),
+                        compare("closes", &a.closes, &b.closes),
+                        compare("loan ends", &a.shared.ends, &b.shared.ends),
+                        compare("debts", &[&a.shared.suspended], &[&b.shared.suspended]),
+                        compare("shared", &[&a.shared], &[&b.shared]),
+                        compare("breaks", &a.gaps, &b.gaps),
+                        super::agree(a, b),
+                    ] {
+                        if let Err(e) = result {
+                            failures.push(format!("{} visit {index} {e:?}", r.name));
+                            break;
+                        }
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "{}", failures.join("\n"));
+        });
+    }
 }

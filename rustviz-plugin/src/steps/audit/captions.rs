@@ -20,7 +20,7 @@ pub(super) enum Fact {
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
-    ReleaseAt(usize, usize),
+    ReleaseAt(usize, usize, #[serde(default)] Option<usize>),
     OneEnd(usize, usize, usize),
     Prior(usize),
     Way(usize, usize),
@@ -91,7 +91,9 @@ impl Sentence {
             Fact::Direct(..) => Fact::DirectAt(self.sites[0].start),
             // The first link is the return. The next one identifies
             // which issue it ends, including repeated call inputs.
-            Fact::Release(_) => Fact::ReleaseAt(self.sites[1].start, self.sites[0].start),
+            Fact::Release(i) => {
+                Fact::ReleaseAt(self.sites[1].start, self.sites[0].start, h.layer(i))
+            }
             Fact::Storage(i, n) => {
                 let history::End::Use(u) = &h.shared.ends[i].point else {
                     unreachable!()

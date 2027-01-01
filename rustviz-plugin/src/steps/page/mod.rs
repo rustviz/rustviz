@@ -106,6 +106,9 @@ pub(super) fn offer<'a>(
                 dimension: "page" | "marks",
                 ..
             } => Some(Notice::PageLimit),
+            Decision::TooLarge {
+                dimension: "loop", ..
+            } => Some(Notice::LoopLimit),
             Decision::TooLarge { .. } => Some(Notice::TooLong),
             Decision::Unchecked => Some(Notice::Unchecked),
             Decision::Inside => match (

@@ -10,10 +10,37 @@ pub(super) fn occurrence(h: &Facts<'_>, k: Id) -> Result<usize> {
     Ok(source.token.start)
 }
 
+impl Facts<'_> {
+    // Recover the dependency layer from the checked path of
+    // suppliers. An old, already settled parent imposes no order.
+    pub(in crate::steps::audit) fn layer(&self, end: usize) -> Option<usize> {
+        if self.entry == 0 && self.to.is_none() {
+            return None;
+        }
+        let e = &self.shared.ends[end];
+        let issue = e.issue;
+        let implicit = self.shared.arguments.get(&issue).and_then(|w| w.through);
+        let chain = &self.paths[&implicit.unwrap_or(issue)];
+        let point = e.at(&self.turns);
+        Some(
+            self.shared
+                .ends
+                .iter()
+                .filter(|p| {
+                    p.issue != issue && p.at(&self.turns) == point && chain.contains(&p.issue)
+                })
+                .count(),
+        )
+    }
+}
+
 impl Contract {
     pub(in crate::steps::audit) fn end_order(
         visits: &[Facts<'_>],
     ) -> Result<BTreeMap<usize, usize>> {
+        if visits.iter().any(|h| h.entry != 0) {
+            return Ok(BTreeMap::new());
+        }
         let mut levels = BTreeMap::<usize, usize>::new();
         let mut earlier = BTreeMap::<usize, BTreeSet<usize>>::new();
         for h in visits {

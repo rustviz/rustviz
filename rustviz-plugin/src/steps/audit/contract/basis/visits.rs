@@ -7,6 +7,7 @@ pub(super) struct Part {
     pub first: usize,
     pub entry: usize,
     pub to: Option<usize>,
+    pub parent: Option<usize>,
 }
 
 pub(in crate::steps::audit) struct Boundary {
@@ -51,17 +52,27 @@ impl Inputs {
                     mode: Mode::Move,
                     ..
                 } => {
-                    state.moved.insert(source.slot, source.token.start);
+                    if f.bindings[source.slot].scope == f.body.block {
+                        state.last_store.remove(&source.slot);
+                        state.moved.insert(source.slot, source.token.start);
+                    }
                     continue;
                 }
                 _ => continue,
             };
+            if f.bindings[slot].scope != f.body.block {
+                continue;
+            }
             state.installs.insert((slot, site.start));
+            if let Some(leaf) = e.arm_value {
+                state.installs.insert((slot, leaf.start));
+            }
             state.last_store.insert(slot, site.start);
             state.moved.remove(&slot);
         }
         ensure!(
-            state.last_store.len() == f.parameters,
+            (0..f.parameters)
+                .all(|s| state.last_store.contains_key(&s) || state.moved.contains_key(&s)),
             "missing argument at the test"
         );
         Ok(state)
@@ -79,22 +90,30 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
         );
         return Ok(vec![Part::default(); proofs.len()]);
     };
-    let mut parents: Vec<Option<&Proof>> = vec![None];
-    let mut classes = BTreeMap::new();
+    let mut parents: Vec<Option<(usize, &Proof)>> = vec![None];
     let mut result = vec![];
     for (entry, (words, edges)) in proofs.entries().enumerate() {
-        let parent = *parents.get(entry).context("unreachable test")?;
+        let owner = *parents.get(entry).context("unreachable test")?;
+        let parent = owner.map(|(_, p)| p);
         let first = parent.map_or(0, |p| p.observed.events.len());
-        let later = parent.is_some_and(|p| !p.observed.turns.is_empty());
+        let later = parent.is_some_and(|p| {
+            p.observed
+                .turns
+                .first()
+                .is_some_and(|t| t.fork.test == s.test)
+        });
         for (word, &to) in words.iter().zip(edges) {
             let current = &word.value;
             let h = &current.observed;
             let p = h.piece.as_ref().context("missing loop boundary")?;
             let repeat = if entry == 0 {
-                ensure!(word.via.is_empty(), "test in prologue");
+                ensure!(
+                    !word.via.iter().any(|c| c.test == s.test),
+                    "test in prologue"
+                );
                 true
             } else {
-                let [c] = &word.via[..] else {
+                let [c, ..] = &word.via[..] else {
                     bail!("missing test")
                 };
                 ensure!(c.test == s.test && c.arity == 2, "wrong test");
@@ -116,25 +135,45 @@ pub(super) fn parts(f: &Function, proofs: &Paths<Proof>) -> Result<Vec<Part>> {
                 );
             }
             if let Some(target) = to {
-                let arrival = Inputs::after(f, &h.events, entry != 0)?;
-                let number = classes.len() + 1;
-                ensure!(
-                    *classes.entry(arrival).or_insert(number) == target,
-                    "incoming values do not match the destination"
-                );
                 ensure!(
                     target <= parents.len() && target != 0,
                     "wrong discovery order"
                 );
                 if target == parents.len() {
-                    parents.push(Some(current));
+                    parents.push(Some((result.len(), current)));
                 }
             }
-            result.push(Part { entry, first, to });
+            result.push(Part {
+                entry,
+                first,
+                to,
+                parent: owner.map(|(i, _)| i),
+            });
         }
     }
     ensure!(parents.len() == proofs.entries().len(), "missing entry");
     Ok(result)
+}
+
+mod links;
+
+// Compare the actual signatures once all the receipts and restrictions
+// have been derived. A target number is a claim, never a premise here.
+pub(super) fn destinations(f: &Function, visits: &[Facts<'_>]) -> Result<()> {
+    let mut classes = BTreeMap::new();
+    for h in visits {
+        let Some(target) = h.to else { continue };
+        let arrival = (
+            Inputs::after(f, h.events, h.entry != 0)?,
+            links::Arriving::read(f, h)?,
+        );
+        let number = classes.len() + 1;
+        ensure!(
+            *classes.entry(arrival).or_insert(number) == target,
+            "incoming values do not match the destination"
+        );
+    }
+    Ok(())
 }
 
 // Look for *the next need*, independently of simulating a missing
@@ -170,7 +209,13 @@ fn required(facts: &[Facts<'_>], parts: &[Part], before: usize, slot: Slot) -> R
                     continue 'path
                 }
                 Action::Write { target, .. } if target.slot == slot => continue 'path,
-                Action::Read { source, .. } if source.slot == slot => {
+                Action::Read { source, .. }
+                | Action::Borrow { source, .. }
+                | Action::Load { source, .. }
+                | Action::Store { target: source, .. }
+                | Action::DropThrough { target: source, .. }
+                    if source.slot == slot =>
+                {
                     needed.push(Use::Read {
                         token: source.token,
                         later,
@@ -186,16 +231,52 @@ fn required(facts: &[Facts<'_>], parts: &[Part], before: usize, slot: Slot) -> R
             }
         }
     }
-    needed.dedup();
-    ensure!(needed.len() <= 1, "several different future demands");
-    Ok(needed.into_iter().next())
+    Ok(needed.into_iter().min_by_key(|u| match u {
+        Use::Read { token, later } => (*later, token.start),
+        Use::Insertion => (true, usize::MAX),
+    }))
 }
 
-pub(super) fn uses(facts: &mut [Facts<'_>], parts: &[Part]) -> Result<()> {
+// Follow the declaration, not the receipt. A store or another
+// occurrence of this edit is a second installation. A lexical
+// close discharges the question even if this slot opens again.
+fn written_again(facts: &[Facts<'_>], entry: usize, before: usize, slot: Slot) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut todo = vec![entry];
+    while let Some(next) = todo.pop() {
+        if !seen.insert(next) {
+            continue;
+        }
+        for h in facts.iter().filter(|h| h.entry == next) {
+            if h.boundaries.iter().any(|b| b.before == before)
+                || h.events[h.first..].iter().any(
+                    |e| matches!(e.action, Action::Write { target, .. } if target.slot == slot),
+                )
+            {
+                return true;
+            }
+            if !h.closes.iter().any(|c| c.slots.contains(&slot)) {
+                todo.extend(h.to);
+            }
+        }
+    }
+    false
+}
+
+pub(super) fn uses(f: &Function, facts: &mut [Facts<'_>], parts: &[Part]) -> Result<()> {
+    let mut refused = BTreeSet::new();
     let mut computed = BTreeMap::new();
     for h in &*facts {
         for b in &h.boundaries {
             for (&slot, a) in b.gap.active.iter().zip(&b.gap.slots) {
+                if a.assign
+                    && !f.bindings[slot].mutable
+                    && !h.closes.iter().any(|c| c.slots.contains(&slot))
+                    && h.to
+                        .is_some_and(|to| written_again(facts, to, b.before, slot))
+                {
+                    refused.insert((b.before, slot));
+                }
                 if a.take.is_some() && a.read {
                     if let std::collections::btree_map::Entry::Vacant(e) =
                         computed.entry((b.before, slot))
@@ -209,12 +290,11 @@ pub(super) fn uses(facts: &mut [Facts<'_>], parts: &[Part]) -> Result<()> {
     for h in facts {
         for b in &mut h.boundaries {
             for (&slot, a) in b.gap.active.iter().zip(&mut b.gap.slots) {
+                a.assign &= !refused.contains(&(b.before, slot));
                 if let Some(take) = &mut a.take {
                     if let Some(&Some(reason)) = computed.get(&(b.before, slot)) {
                         b.needs.insert(slot, reason);
                         *take = false;
-                    } else {
-                        ensure!(*take == a.read, "no use for a refused move");
                     }
                 }
             }
@@ -231,6 +311,7 @@ pub(super) fn uses(facts: &mut [Facts<'_>], parts: &[Part]) -> Result<()> {
             );
             for (a, b) in g.slots.iter_mut().zip(&b.gap.slots) {
                 a.take = b.take;
+                a.assign = b.assign;
             }
             ensure!(
                 g.slots == b.gap.slots,
@@ -252,7 +333,8 @@ pub(super) fn compare(h: &Facts<'_>, p: &history::Piece) -> Result<()> {
         for (&slot, a) in b.gap.active.iter().zip(&b.gap.slots) {
             let failures = claimed.failures.get(&slot);
             ensure!(
-                failures.is_some_and(|v| !v.is_empty()) == (a.take == Some(false)),
+                failures.is_none_or(|v| !v.is_empty() && a.take == Some(false))
+                    && (!b.needs.contains_key(&slot) || failures.is_some()),
                 "missing or extra move witness"
             );
             if let Some(&u) = b.needs.get(&slot) {
@@ -360,5 +442,128 @@ fn an_unchanged_program_still_owes_its_breaks_and_dates() {
             }
             assert!(Facts::check(&file, f, proof).is_err(), "accepted {damage}");
         }
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn recover_incoming_borrows_and_demands() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    for input in ["86/borrow_in_while", "86/borrow_across_iterations"] {
+        with_compiler(input, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let mut errors = vec![];
+            let mut seen = 0;
+            for r in &records {
+                let Ok(f) = &r.written else { continue };
+                if f.iteration.is_none() {
+                    continue;
+                }
+                seen += 1;
+                use crate::steps::audit::{Grid, Member};
+                if let Err(e) = Member::derive(&file, &Grid::new(&file), r) {
+                    errors.push(format!("{} {e:#}", r.name))
+                }
+            }
+            assert_eq!(seen, 10);
+            assert!(errors.is_empty(), "{}", errors.join("\n"));
+            let page = crate::steps::page::render(&file, &records);
+            crate::steps::audit::publish(tcx, &file, &records, page)
+                .unwrap_or_else(|e| panic!("{input} {e:#}"));
+        });
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_loop_and_adjacent_choices() {
+    use crate::steps::audit::{Grid, Member};
+    use crate::steps::{audit, compiler_test::with_compiler, evidence, page, read, replay, Trace};
+    with_compiler("86/choices_in_while", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut errors = Vec::new();
+        for r in records.iter().skip(3) {
+            if !matches!(r.proof, Some(Ok(_))) {
+                let compiler = r
+                    .lowered
+                    .as_ref()
+                    .ok()
+                    .zip(r.written.as_ref().ok())
+                    .map(|(p, f)| replay::exceeds_visits(tcx, &file, r.def, f, p));
+                errors.push(format!(
+                    "{} no proof {:?} {:?} {compiler:?}",
+                    r.name,
+                    r.values.as_ref().and_then(|h| h.as_ref().err()),
+                    r.proof.as_ref().and_then(|h| h.as_ref().err())
+                ));
+                continue;
+            }
+            if let Err(e) = Member::derive(&file, &Grid::new(&file), r) {
+                errors.push(format!("{} {e:#}", r.name));
+            }
+        }
+        assert!(errors.is_empty(), "{}", errors.join("\n"));
+        let page = page::render(&file, &records);
+        audit::publish(tcx, &file, &records, page).unwrap();
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn an_extra_read_in_the_next_iteration_or_after_the_loop() {
+    use crate::steps::{audit, compiler_test::with_compiler, evidence, page, read, Trace};
+    with_compiler("86/longer_borrows", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut replies = 0;
+        for r in records.iter().skip(1) {
+            let f = r.written.as_ref().ok().unwrap();
+            let slot = f.bindings.iter().position(|b| b.name == "p").unwrap();
+            let paths = r
+                .proof
+                .as_ref()
+                .and_then(|p| p.as_ref().ok())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{} {:?} {:?}",
+                        r.name,
+                        r.values.as_ref().and_then(|h| h.as_ref().err()),
+                        r.proof.as_ref().and_then(|h| h.as_ref().err())
+                    )
+                });
+            let visits =
+                Facts::check(&file, f, paths).unwrap_or_else(|e| panic!("{} {e:#}", r.name));
+            let test = f.iteration.as_ref().unwrap().keyword.first;
+            for line in [test, test + 1, f.body.block.last] {
+                let mut seen = false;
+                for g in visits
+                    .iter()
+                    .flat_map(|v| &v.gaps)
+                    .filter(|g| g.first == line)
+                {
+                    let a = &g.slots[g.active.iter().position(|&s| s == slot).unwrap()];
+                    let refuse = matches!(line, 7 | 15 | 36 | 44);
+                    assert_eq!(a.read, !refuse, "read p at {line}");
+                    assert_eq!(
+                        a.interference
+                            .as_ref()
+                            .and_then(|x| x.conflict.map(|(_, line)| line)),
+                        match line {
+                            7 | 15 => Some(12),
+                            36 | 44 => Some(39),
+                            _ => None,
+                        }
+                    );
+                    seen = true;
+                }
+                assert!(seen, "missing insertion at {line}");
+                replies += 1;
+            }
+        }
+        assert_eq!(replies, 12);
+        let page = page::render(&file, &records);
+        audit::publish(tcx, &file, &records, page).unwrap();
     });
 }

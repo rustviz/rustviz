@@ -291,7 +291,7 @@ impl Artist<'_> {
 
     fn side(&mut self, s: &Side) {
         let x = self.fig.x[s.slot];
-        let who = self.subject(Port::Column(s.slot));
+        let who = self.lane(s.slot);
         let (from, to) = (s.from, s.to);
         let (kind, side, tip, base, first, last) = if from > to {
             (

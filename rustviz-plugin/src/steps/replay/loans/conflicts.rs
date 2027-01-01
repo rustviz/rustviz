@@ -43,19 +43,25 @@ impl Walk<'_, '_> {
             if carrier.receipt != Some(id) {
                 return Err(bad(id, "wrong reaching reference"));
             }
-            let end = self.dead.get(&var.local).copied().unwrap_or(usize::MAX);
-            let next = self.carriers.next(var.local, carrier.first);
-            if next.is_none() && h.exit[slot] != State::Full(id) {
+            let end = self.death(var.local, carrier.first).unwrap_or(usize::MAX);
+            let next = self
+                .carriers
+                .next(var.local, carrier.first)
+                .filter(|&p| p < end);
+            if next.is_none()
+                && h.exit[slot] != State::Full(id)
+                && (h.piece.is_none() || end == usize::MAX)
+            {
                 return Err(bad(id, "missing last receipt"));
             }
             if next.is_some_and(|n| n >= end) {
                 return Err(bad(id, "installation after storage end"));
             }
             let mut earliest: Option<(invalidations::Conflict, Id)> = None;
-            for index in carrier.trail.iter().rev() {
-                let Some(&issue) = self.issued.get(index) else {
-                    continue;
-                };
+            let Origin::Issue(head) = carrier.origin else {
+                return Err(bad(id, "no origin"));
+            };
+            for issue in std::iter::successors(Some(head), |k| h.shared.loans[k].parent) {
                 let Some(&hit) = first.get(&issue) else {
                     continue;
                 };
@@ -65,9 +71,7 @@ impl Walk<'_, '_> {
                         continue;
                     }
                     let stop = self
-                        .dead
-                        .get(&vars[s].local)
-                        .copied()
+                        .death(vars[s].local, self.points[issue])
                         .ok_or(bad(id, "missing storage end"))?;
                     if point > stop || stop >= end {
                         return Err(bad(id, "reversed storage ends"));
@@ -77,7 +81,11 @@ impl Walk<'_, '_> {
                     }
                 } else if event >= closed[h.shared.loans[&issue].owner] {
                     return Err(bad(id, "conflict after owner close"));
-                } else if (point >= end) != (event >= closed[slot]) {
+                } else if end <= self.paid && point >= end {
+                    // This installation died in an earlier body.
+                    // Its matching close has already been paid.
+                    continue;
+                } else if end > self.paid && (point >= end) != (event >= closed[slot]) {
                     return Err(bad(id, "conflict and scope disagree"));
                 } else if point >= end || next.is_some_and(|n| n <= point) {
                     continue;

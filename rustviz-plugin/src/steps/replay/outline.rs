@@ -322,6 +322,27 @@ impl<'tcx> Route<'tcx> {
         program: &lowered::Program,
     ) -> Check<Self> {
         let mut route = Self::default();
+        // An entry pays only the part between two cuts. Keep the
+        // enclosing block and all declarations even when their
+        // initializers belong to a different tree.
+        if let Some(p) = &program.iteration {
+            let outer = syntax.blocks.first().ok_or(Error::Scope)?.span;
+            let at = syntax
+                .branches
+                .iter()
+                .find(|e| matches!(e.kind, E::Loop(..)))
+                .ok_or(Error::Scope)?
+                .span;
+            match via.iter().find(|c| c.test == p.syntax.test).map(|c| c.arm) {
+                None => route.skipped.push(outer.with_lo(at.lo())),
+                Some(arm) => {
+                    route.skipped.push(outer.with_hi(at.lo()));
+                    if arm == 0 {
+                        route.skipped.push(outer.with_lo(at.hi()));
+                    }
+                }
+            }
+        }
         let mut choices = via.iter();
         for e in &syntax.branches {
             if !route.entered(e.span) {
@@ -670,7 +691,7 @@ impl Outline {
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
         let formats = &program.formats;
-        let route = Route::read(file, types, &mut syntax, via, program)?;
+        let mut route = Route::read(file, types, &mut syntax, via, program)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -770,12 +791,36 @@ impl Outline {
                 }
                 (start, row) = (completed.end, completed.last);
                 match s.kind {
+                    S::Let(l) if matches!(l.pat.kind, hir::PatKind::Wild) => {
+                        if entered && route.entered(l.span) {
+                            let operand = l.init.ok_or(Error::Source)?;
+                            let E::Path(ref q) = operand.kind else {
+                                return Err(Error::Choices);
+                            };
+                            let Res::Local(id) = types.qpath_res(q, operand.hir_id) else {
+                                return Err(Error::Binding);
+                            };
+                            if !types.expr_adjustments(operand).is_empty()
+                                || l.els.is_some()
+                                || l.ty.is_some()
+                            {
+                                return Err(Error::Choices);
+                            }
+                            route.mentions.push((
+                                id,
+                                site(file, operand.span)?,
+                                token(file, l.pat.span, false)?,
+                            ));
+                        }
+                    }
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
                     S::Semi(e) | S::Expr(e)
-                        if entered && super::tracked_result(types.expr_ty(e)) =>
+                        if entered
+                            && route.entered(e.span)
+                            && super::tracked_result(types.expr_ty(e)) =>
                     {
                         discards.push(next)
                     }
@@ -811,6 +856,9 @@ impl Outline {
         }
         if let Some(p) = &program.iteration {
             let s = &p.syntax;
+            // The test can contain a block with declarations and
+            // real statement breaks. Both arms execute it.
+            let in_test = |start, end| s.test.start <= start && end <= s.test.end;
             // The outer close belongs to the leaf reaching Return.
             // Its leading interval belongs to the incoming tree.
             match via
@@ -820,13 +868,24 @@ impl Outline {
             {
                 None => {
                     blocks.retain(|(b, _)| b.end <= s.expression.start);
-                    intervals.retain(|g| g.next.start <= s.expression.start);
+                    intervals.retain(|g| g.next.start <= s.statement.start);
                 }
                 Some(0) => {
-                    blocks.retain(|(b, _)| s.body.start <= b.start && b.end <= s.body.end);
-                    intervals.retain(|g| g.start > s.body.start && g.next.start < s.body.end);
+                    blocks.retain(|(b, _)| {
+                        in_test(b.start, b.end) || (s.body.start <= b.start && b.end <= s.body.end)
+                    });
+                    intervals.retain(|g| {
+                        in_test(g.start, g.next.end)
+                            || (g.start > s.body.start && g.next.start < s.body.end)
+                    });
                 }
-                Some(1) => intervals.retain(|g| g.start >= s.expression.end),
+                Some(1) => {
+                    blocks.retain(|(b, _)| {
+                        in_test(b.start, b.end) || *b == outer || b.start >= s.expression.end
+                    });
+                    intervals
+                        .retain(|g| in_test(g.start, g.next.end) || g.start >= s.expression.end)
+                }
                 _ => return Err(Error::Choices),
             }
         }
@@ -888,7 +947,12 @@ impl Outline {
                 mutable: d.mutability.is_mut(),
                 declared,
                 scope,
-                entered,
+                entered: entered
+                    || (scope == outer
+                        && program.iteration.as_ref().is_some_and(|p| {
+                            token.start < p.syntax.expression.start
+                                && via.iter().any(|c| c.test == p.syntax.test)
+                        })),
                 uninitialized,
                 local,
                 initializer_close: match init.map(|e| &e.kind) {
@@ -1202,6 +1266,7 @@ impl Outline {
             return Err(Error::Destination);
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
+        route.mentions.sort_by_key(|(_, site, _)| site.start);
         let mentions = route
             .mentions
             .into_iter()

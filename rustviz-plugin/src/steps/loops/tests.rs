@@ -240,3 +240,185 @@ fn the_test_and_the_body_have_different_roles() {
         assert!(format!("{failure:#}").contains("wrong expression role"));
     });
 }
+
+#[test]
+fn address_combinations_can_exceed_the_page_limit() {
+    use crate::steps::Decision;
+    with_compiler("86/many_addresses", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let index = records
+            .iter()
+            .position(|r| r.name == "remember_addresses")
+            .unwrap();
+        let r = &records[index];
+        assert!(
+            replay::exceeds_visits(
+                tcx,
+                &file,
+                r.def,
+                r.written.as_ref().ok().unwrap(),
+                r.lowered.as_ref().ok().unwrap()
+            ),
+            "compiler stopped before reaching limit"
+        );
+        assert!(matches!(
+            records[index].decision,
+            Decision::TooLarge {
+                dimension: "loop",
+                measured: 65,
+                limit: 64
+            }
+        ));
+        let page = page::render(&file, &records);
+        assert!(
+            page.notes.iter().any(|n| {
+                n=="Not drawn, because its loop has too many different cases: `remember_addresses`."
+            }),
+            "{:?}",
+            page.notes
+        );
+        audit::publish(tcx, &file, &records, page).unwrap();
+        if let Decision::TooLarge { measured, .. } = &mut records[index].decision {
+            *measured -= 1;
+        }
+        let page = page::render(&file, &records);
+        assert!(audit::publish(tcx, &file, &records, page).is_err());
+    });
+}
+
+#[test]
+fn statements_and_tests_around_the_loop() {
+    with_compiler("69/other_loops", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        audit::publish(tcx, &file, &records, page).unwrap();
+    });
+}
+
+#[test]
+fn a_borrow_across_the_test_needs_the_right_use() {
+    with_compiler("86/borrow_in_while", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|entry| entry.drawn));
+        audit::publish(tcx, &file, &records, good).unwrap();
+        // Change both the visible sentence and its structured copy.
+        // A replacement of the same length also evades size checking.
+        for (was, now) in [
+            (
+                "back to read(r) on L8 in the next iteration",
+                "back to read(r) on L9 in the next iteration",
+            ),
+            ("That keeps b borrowed here.", "That keeps a borrowed here."),
+            (
+                "That can keep b borrowed here.",
+                "That keeps b borrowed here.",
+            ),
+            (
+                "read(r) on L18 after the loop",
+                "read(r) on L18 in the next iteration",
+            ),
+            (
+                "Immutable borrows of d from different iterations end together here.",
+                "This immutable borrow of d ends here.",
+            ),
+            (
+                "r is an immutable reference to a or b.",
+                "r is an immutable reference to b.",
+            ),
+            (
+                "[[8,8,12]],[[8,13,14]],[[9,13,14]]",
+                "[[8,8,12]],[[8,13,14]],[[8,13,14]]",
+            ),
+            ("[[6,12,13]],[[8,8,12]]", "[[6,12,13]],[[9,8,12]]"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(was), "{was}");
+            p.timeline_panel = p.timeline_panel.replace(was, now);
+            Document::parse(&p.timeline_panel).unwrap();
+            let why = audit::publish(tcx, &file, &records, p).expect_err(was);
+            assert!(
+                !format!("{why:#}").contains("timeline group sizes"),
+                "size alone rejected {was}"
+            );
+        }
+    });
+}
+
+#[test]
+fn two_identical_readers_cannot_discharge_a_missing_borrow() {
+    with_compiler("86/borrow_in_while", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let original = records;
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &original);
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "read_in_the_next_iteration")
+            .unwrap();
+        let h = r
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .nth(1)
+            .unwrap();
+        let proof = r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .values_mut()
+            .nth(1)
+            .unwrap();
+        for word in [h, &mut proof.observed] {
+            assert_eq!(word.shared.suspended.len(), 1);
+            let d = word.shared.suspended.values_mut().next().unwrap();
+            assert_eq!(d[0].uses[0].first, 8);
+            d[0].uses.clear();
+        }
+        let failure = audit::publish(tcx, &file, &records, page).unwrap_err();
+        assert!(
+            format!("{failure:#}").contains("checking the loop in read_in_the_next_iteration"),
+            "{failure:#}"
+        );
+    });
+}
+
+#[test]
+fn a_lifetime_can_outlast_the_last_copy_of_an_address() {
+    with_compiler("86/borrow_kept_by_a_copy", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let page = page::render(&file, &records);
+        assert!(page.inventory.iter().all(|entry| entry.drawn));
+        let doc = Document::parse(&page.timeline_panel).unwrap();
+        let repeated = "Immutable borrows of y from different iterations end together here.";
+        let line = |k: &str, row: &str| {
+            doc.descendants()
+                .filter(|e| {
+                    e.attribute("data-rv-kind") == Some(k)
+                        && e.attribute("data-rv-line") == Some(row)
+                        && e.attribute("data-tooltip-text") == Some(repeated)
+                })
+                .count()
+        };
+        assert_eq!((line("dot", "10"), line("arrow", "10")), (1, 0));
+        assert_eq!((line("dot", "21"), line("arrow", "21")), (1, 0));
+        // The final example reaches the exit with p either still
+        // pointing to x or actually pointing to y. Only the latter
+        // owes an arrow from p, while both can owe the joint end.
+        assert_eq!(line("arrow", "47"), 1);
+        assert_eq!(line("dot", "47"), 3);
+        audit::publish(tcx, &file, &records, page).unwrap();
+    });
+}

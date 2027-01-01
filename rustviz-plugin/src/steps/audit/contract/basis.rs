@@ -95,17 +95,25 @@ impl<'a> Facts<'a> {
                 literal: path.value.literal,
             });
         }
-        let (mut visits, extra): (Vec<_>, Vec<_>) = walks
-            .iter()
-            .map(|w| w.derive(file, &walks))
-            .collect::<Result<Vec<_>>>()?
-            .into_iter()
-            .unzip();
-        family::intersect(&mut visits)?;
-        edits::verify(file, &mut visits, &extra)?;
-        if f.iteration.is_some() {
-            visits::uses(&mut visits, &parts)?;
+        let mut visits = Vec::new();
+        let mut extra = Vec::new();
+        for w in &walks {
+            let parent = w.part.parent.map(|index| &visits[index]);
+            let (facts, mut extensions) = w
+                .derive(file, &walks, parent)
+                .with_context(|| format!("entry {}, word {}", w.part.entry, visits.len()))?;
+            if let Some(prev) = w.part.parent {
+                extensions.resume(&extra[prev], f, &facts);
+            }
+            visits.push(facts);
+            extra.push(extensions);
         }
+        family::intersect(&mut visits)?;
+        if f.iteration.is_some() {
+            visits::destinations(f, &visits)?;
+            visits::uses(f, &mut visits, &parts)?;
+        }
+        edits::verify(file, &mut visits, &parts, &extra)?;
         let mut discarded = BTreeMap::new();
         for (facts, (turns, shared, gaps, closes, exit, piece)) in visits.iter().zip(claims) {
             if let Some(p) = piece {
@@ -140,6 +148,8 @@ impl<'a> Facts<'a> {
                     "wrong held operands"
                 } else if got.ends != shared.ends {
                     "wrong last demand"
+                } else if got.suspended != shared.suspended {
+                    "wrong debt on a loop edge"
                 } else if got.carried != shared.carried {
                     "wrong needs at dispatch"
                 } else if got.at_reservation != shared.at_reservation {
@@ -216,15 +226,28 @@ impl<'a> Facts<'a> {
 }
 
 impl<'a> Basis<'a> {
-    fn derive(&self, file: &File, peers: &[Basis<'_>]) -> Result<(Facts<'a>, edits::Extra)> {
+    fn derive(
+        &self,
+        file: &File,
+        peers: &[Basis<'_>],
+        parent: Option<&Facts<'_>>,
+    ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
             turns,
             closes,
             breaks,
             boundaries,
-            forwarded,
+            mut forwarded,
             discards,
         } = self.syntax(file)?;
+        if let Some(p) = parent {
+            for (&id, steps) in &p.shared.forwarded {
+                ensure!(
+                    id < self.part.first && forwarded.insert(id, steps.clone()).is_none(),
+                    "overlapping forwarded operands"
+                );
+            }
+        }
         let mut sources = self.sources()?;
         let destruction = self.departures(&closes, &sources.exit)?;
         let contents::Objects {
@@ -233,16 +256,31 @@ impl<'a> Basis<'a> {
             targets,
         } = self.objects(&sources, &forwarded)?;
         let barriers = self.conflicts(&mut sources, &closes)?;
+        if let Some(p) = parent {
+            for (&k, r) in sources.references.range_mut(..self.part.first) {
+                if self.f.bindings[r.slot].scope != self.f.body.block {
+                    let prior = p
+                        .shared
+                        .references
+                        .get(&k)
+                        .context("missing prior receipt")?;
+                    r.lost = prior.lost;
+                    r.ancestor = prior.ancestor;
+                }
+            }
+        }
+        let future = self.future(peers)?;
         let later = self.later(&turns, peers, &sources)?;
         let (all, caller_bound) = family::ancestors(self.f, peers, &sources)?;
         let chains::Coverage {
             arguments,
             held,
-            ends,
+            mut ends,
             keepers,
             through: through_use,
             spans,
-        } = self.coverage(&sources, &turns, &later, &all)?;
+        } = self.coverage(&sources, &turns, &later, &all, &future, parent)?;
+        let suspended = self.crossing(&mut ends, &keepers, &turns, &future, parent)?;
         let gaps = self.gaps(file, &breaks, &sources, &keepers)?;
         let (sites, extra): (Vec<_>, Vec<_>) = boundaries.into_iter().unzip();
         let boundaries = sites
@@ -300,6 +338,7 @@ impl<'a> Basis<'a> {
                     references,
                     loans,
                     forwarded,
+                    suspended,
                     ends,
                     carried,
                     arguments,

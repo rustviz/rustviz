@@ -38,6 +38,17 @@ impl Basis<'_> {
                         && peer.positions.get(cut).is_none_or(|&p| p > t.fork.test.end),
                     "different operations on a common prefix"
                 );
+                for (receipt, need) in peer.future(peers)?.range(..cut) {
+                    let edge = later.entry(*receipt).or_insert_with(|| Edge {
+                        turn: n,
+                        at: (cut, t.fork.test.end),
+                        uses: BTreeMap::new(),
+                    });
+                    if edge.turn == n {
+                        edge.uses
+                            .extend(need.uses.iter().map(|&site| (site.start, site)));
+                    }
+                }
                 for e in &peer.events[cut..] {
                     let (source, birth) = match e.action {
                         Action::Read {
@@ -225,4 +236,156 @@ pub(super) fn intersect(facts: &mut [Facts<'_>]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// A use beyond this edge can keep the last installation of a
+// reference alive. Follow each name as far as the next definition
+// on each successor. A second visit to the same entry for the same
+// name adds precisely the same continuations.
+pub(super) type Future = BTreeMap<Id, Departed>;
+
+impl Basis<'_> {
+    pub(super) fn future(&self, peers: &[Basis<'_>]) -> Result<Future> {
+        use history::Action::*;
+        let mut result = Future::new();
+        let Some(target) = self.part.to else {
+            return Ok(result);
+        };
+        for (slot, b) in self.f.bindings.iter().enumerate() {
+            if !reference(&b.ty) || b.scope != self.f.body.block {
+                continue;
+            }
+            let Some((birth, receipt)) =
+                self.events
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find_map(|(i, e)| match e.action {
+                        Enter { slot: s }
+                        | Write {
+                            target: written::Place { slot: s, .. },
+                            ..
+                        } if s == slot => Some((i, Some(i))),
+                        Empty { slot: s } if s == slot => Some((i, None)),
+                        _ => None,
+                    })
+            else {
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            let mut pending = vec![target];
+            let mut sites = BTreeMap::new();
+            while let Some(entry) = pending.pop() {
+                if !seen.insert(entry) {
+                    continue;
+                }
+                'word: for peer in peers.iter().filter(|p| p.part.entry == entry) {
+                    for e in &peer.events[peer.part.first..] {
+                        match e.action {
+                            Empty { slot: s }
+                            | Enter { slot: s }
+                            | Write {
+                                target: written::Place { slot: s, .. },
+                                ..
+                            } if s == slot => continue 'word,
+                            Read { source, .. }
+                            | Borrow { source, .. }
+                            | Load { source, .. }
+                            | Mention { source, .. }
+                            | Store { target: source, .. }
+                            | DropThrough { target: source, .. }
+                                if source.slot == slot =>
+                            {
+                                sites.insert(source.token.start, source.token);
+                            }
+                            _ => (),
+                        }
+                    }
+                    pending.extend(peer.part.to);
+                }
+            }
+            if !sites.is_empty() {
+                result.insert(
+                    birth,
+                    Departed {
+                        slot,
+                        receipt,
+                        uses: sites.into_values().collect(),
+                    },
+                );
+            }
+        }
+        Ok(result)
+    }
+
+    pub(super) fn crossing(
+        &self,
+        ends: &mut Vec<LoanEnd>,
+        keepers: &[chains::Need],
+        turns: &[Turn],
+        future: &Future,
+        parent: Option<&Facts<'_>>,
+    ) -> Result<BTreeMap<Id, Vec<Departed>>> {
+        let mut crossing = BTreeMap::new();
+        if self.f.iteration.is_none() {
+            return Ok(crossing);
+        }
+        ends.retain(|e| {
+            e.issue >= self.part.first
+                || parent.is_some_and(|p| p.shared.suspended.contains_key(&e.issue))
+        });
+        let limit = self.events.len();
+        ensure!(
+            ends.iter().all(|e| e.at(turns).0 >= self.part.first),
+            "earlier payment at this entry"
+        );
+        let paid = ends.partition_point(|e| e.at(turns) < operation(limit));
+        for end in ends.split_off(paid) {
+            ensure!(
+                end.at(turns) == operation(limit) && self.part.to.is_some(),
+                "end outside visit"
+            );
+            let mut debts = vec![];
+            for n in keepers
+                .iter()
+                .filter(|n| n.demand.issue == end.issue && n.until == operation(limit))
+            {
+                let receipt = match n.demand.by {
+                    Holder::Parameter { slot } => {
+                        debts.push(Departed {
+                            slot,
+                            receipt: None,
+                            uses: vec![],
+                        });
+                        continue;
+                    }
+                    Holder::Named { receipt, .. }
+                    | Holder::Lifetime {
+                        receipt: Some(receipt),
+                        argument: None,
+                        ..
+                    } => receipt,
+                    Holder::Lifetime {
+                        slot,
+                        receipt: None,
+                        argument: None,
+                    } => {
+                        *future
+                            .iter()
+                            .find(|(_, d)| d.slot == slot)
+                            .context("missing declaration")?
+                            .0
+                    }
+                    _ => bail!("unnamed holder across test"),
+                };
+                debts.push(future.get(&receipt).context("no subsequent use")?.clone());
+            }
+            debts.sort_by_key(|d| (d.slot, d.receipt));
+            ensure!(
+                !debts.is_empty() && crossing.insert(end.issue, debts).is_none(),
+                "missing or duplicate edge demand"
+            );
+        }
+        Ok(crossing)
+    }
 }

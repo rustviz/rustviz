@@ -361,6 +361,21 @@ fn evidence(tcx: TyCtxt<'_>, file: &File, records: &mut [Record], trace: Trace) 
         for record in records {
             if let (Decision::Inside, Ok(f)) = (&record.decision, &record.written) {
                 let result = values::evaluate(f);
+                if matches!(result, Err(values::Error::Visits))
+                    && record
+                        .lowered
+                        .as_ref()
+                        .is_ok_and(|p| replay::exceeds_visits(tcx, file, record.def, f, p))
+                {
+                    // Both enumerations require a 65th row. No
+                    // truncated family may stand in for this body.
+                    record.decision = Decision::TooLarge {
+                        dimension: "loop",
+                        measured: paths::MAX_WAYS + 1,
+                        limit: paths::MAX_WAYS,
+                    };
+                    continue;
+                }
                 if let (Trace::Checked | Trace::Page, Ok(proposed), Ok(chain)) =
                     (trace, &result, &record.lowered)
                 {

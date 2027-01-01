@@ -76,13 +76,32 @@ pub enum Loss {
     Update(Id),
 }
 
+impl Loss {
+    /// A close is ordered separately by its brace.
+    pub(super) fn before(self, cut: Id) -> bool {
+        use Loss::*;
+        match self {
+            Move(k) | Replace(k) | Borrow(k) | Activation(k) | Read(k) | SharedBorrow(k)
+            | Reservation(k) | Update(k) => k < cut,
+            Close(_) => false,
+        }
+    }
+}
+
 /// The last requirement can be a use on this visit or a
 /// continuation that ceases to be possible at dispatch.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(untagged)]
 pub enum Requirement {
     Use(Id),
-    Entrance { turn: usize },
+    Entrance {
+        turn: usize,
+    },
+    /// A primary kill has already removed the restriction on a
+    /// pointer, but demand for the object continues across the cut.
+    Across {
+        cut: Id,
+    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]

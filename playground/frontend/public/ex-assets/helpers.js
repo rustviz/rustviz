@@ -92,9 +92,9 @@ function helpers(classname) {
     return release;
 }
 
-// A bit denotes one whole way through this body. Equal support means
-// the same leg in every column. A pin can refine an earlier pin or
-// replace a conflicting one. It never changes an insertion answer.
+// A bit denotes one way between control boundaries. Equal support
+// means the same leg in every column. A pin can refine an earlier
+// pin or replace a conflicting one. It never changes an edit answer.
 function followWays(timeline, events, dismiss) {
     const panels = [];
     for (const group of timeline.querySelectorAll('g[data-rv-owner]')) {
@@ -123,17 +123,30 @@ function followWays(timeline, events, dismiss) {
             }
             marks.push(item);
         }
+        // Selecting an arm in the body says nothing about the way
+        // into the loop or about a later visit leaving the test.
+        // Keep those visits lit. The sides carry the complete sets
+        // of ways through a body and through the exit respectively.
+        const ways = kind => {
+            const side = group.querySelector('[data-rv-kind="' + kind + '"]');
+            return side ? BigInt('0x' + side.dataset.rvWays) : 0n;
+        };
+        const back = ways('back'), leave = ways('leave');
+        const pieces = [back, leave, all & ~(back | leave)];
+        const part = mask => pieces.find(w => (w & mask) === mask) ?? all;
+        const keep = leg => leg | (all & ~part(leg));
         let fixed = [], hover;
         function withLeg(leg) {
-            return leg ? [...fixed.filter(w => w & leg), leg] : fixed;
+            return leg ? [...fixed.filter(w => w & keep(leg)), leg] : fixed;
         }
         function paint(printing = false) {
-            const live = printing ? all : withLeg(hover).reduce((a, w) => a & w, all);
+            const live = printing ? all : withLeg(hover).reduce((a, w) => a & keep(w), all);
             for (const {node, mask, triangle, drops, halo} of marks) {
                 node.style.opacity = (mask & live) ? '' : '.18';
                 if (triangle) {
                     triangle.style.opacity = (drops & live) ? '' : '.14';
-                    halo.style.display = (drops & live) === live ? '' : 'none';
+                    const selected = live & part(mask);
+                    halo.style.display = selected && (drops & selected) === selected ? '' : 'none';
                 }
             }
             for (const [mask, leg] of choices) {
@@ -195,10 +208,9 @@ function followWays(timeline, events, dismiss) {
 }
 
 function numberedPieces({pieces, items}) {
-    // One unnumbered underline belongs to the entire hover. If
-    // even one item has no link, show which items own that one.
-    return pieces.length > 1 ||
-        (pieces.length === 1 && items.some(item => !item.pieces.includes(1)));
+    // Number underlines only to distinguish the links of different
+    // claims. A single sentence can link several parts of a loop.
+    return items.some(item => item.pieces.length !== pieces.length);
 }
 
 function showClaims(tooltip, details) {

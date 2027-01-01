@@ -21,6 +21,9 @@ impl Payments {
 }
 
 struct Ends {
+    // A plural sentence can be identical with and without a
+    // return arrow. The carrier must actually hold the address.
+    sender: Option<Slot>,
     witness: (usize, Id),
     word: Sentence,
     row: usize,
@@ -74,6 +77,7 @@ impl Family<'_> {
                         Claim::Release { still, .. }
                         | Claim::Returned { still, .. }
                         | Claim::Away { still, .. }
+                        | Claim::Together { still, .. }
                         | Claim::Ends { still, .. } => still.take(),
                         _ => bail!("wrong payment"),
                     };
@@ -85,14 +89,47 @@ impl Family<'_> {
                             .rev()
                             .find(|t| (t.start..t.end).contains(&last.after)),
                     };
-                    let crossing =
-                        inner.map_or(all, |t| self.forks[&t.fork.test.start].choices[t.arm]);
+                    let crossing = if let Some(fork) = inner.and_then(|t| {
+                        self.forks
+                            .get(&t.fork.test.start)
+                            .map(|fork| fork.choices[t.arm])
+                    }) {
+                        fork
+                    } else if self.visits.iter().any(|v| v.history.entry != 0) {
+                        // Outside an ordinary arm the first decision
+                        // separates the test, body and continuation.
+                        let mask = |other: &Facts<'_>| {
+                            if h.entry == 0 {
+                                return other.entry == 0;
+                            }
+                            if other.entry == 0 {
+                                return false;
+                            }
+                            if end.at(&h.turns) < (h.turns[0].start, h.turns[0].fork.test.end) {
+                                return true;
+                            }
+                            h.to.is_some() == other.to.is_some()
+                        };
+                        self.visits
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, v)| mask(&v.history))
+                            .fold(0, |w, (i, _)| w | (1 << i))
+                    } else {
+                        all
+                    };
+                    let sender = match v.c.transfers.get(&(h.events.len() + k)).map(|t| t.from) {
+                        Some(Subject::Slot(x)) => Some(x),
+                        None | Some(Subject::Call(_)) => None,
+                        _ => bail!("unexpected return endpoint"),
+                    };
                     let group = index.entry(word.fact).or_default();
                     let n = group
                         .iter()
-                        .position(|g| g.word == word)
+                        .position(|g| g.word == word && g.sender == sender)
                         .unwrap_or_else(|| {
                             group.push(Ends {
+                                sender,
                                 witness: (i, k),
                                 row: change.row,
                                 word,
@@ -131,6 +168,7 @@ impl Family<'_> {
                     Claim::Release { still, .. }
                     | Claim::Returned { still, .. }
                     | Claim::Ends { still, .. }
+                    | Claim::Together { still, .. }
                     | Claim::Away { still, .. } => {
                         if let Some(mut r) = g.remaining {
                             r.possible = g.on != g.visits

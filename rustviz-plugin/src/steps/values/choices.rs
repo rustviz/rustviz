@@ -4,6 +4,7 @@
 use super::*;
 
 mod edits;
+pub(super) mod iteration;
 use std::collections::{BTreeMap, BTreeSet};
 
 type Sites = BTreeMap<usize, super::super::Site>;
@@ -18,27 +19,31 @@ impl Transfers {
     fn collect(paths: &Paths<History>) -> Check<Self> {
         let mut graph = Self::default();
         for path in paths.iter() {
-            let h = &path.value;
-            for (&receipt, r) in &h.shared.references {
-                let Write {
-                    input: Input::From(k),
-                    ..
-                } = h.events[receipt].action
-                else {
-                    continue;
-                };
-                for operand in h.shared.contributors(k) {
-                    let from = match h.events[operand].action {
-                        Read { source, .. } => source.slot,
-                        Borrow { source, access, .. } if access.through => source.slot,
-                        Borrow { .. } => continue,
-                        _ => return Err(Error::Carrier),
-                    };
-                    graph.0.entry(from).or_default().insert(r.slot);
-                }
-            }
+            graph.observe(&path.value)?;
         }
         Ok(graph)
+    }
+
+    fn observe(&mut self, h: &History) -> Check<()> {
+        for (&receipt, r) in &h.shared.references {
+            let Write {
+                input: Input::From(k),
+                ..
+            } = h.events[receipt].action
+            else {
+                continue;
+            };
+            for operand in h.shared.contributors(k) {
+                let from = match h.events[operand].action {
+                    Read { source, .. } => source.slot,
+                    Borrow { source, access, .. } if access.through => source.slot,
+                    Borrow { .. } => continue,
+                    _ => return Err(Error::Carrier),
+                };
+                self.0.entry(from).or_default().insert(r.slot);
+            }
+        }
+        Ok(())
     }
 
     // Even a transfer without a public issue can tie a local
@@ -103,7 +108,7 @@ fn entrance(turns: &[Turn], turn: usize) -> Date {
 
 fn date(turns: &[Turn], at: Requirement) -> Date {
     match at {
-        Requirement::Use(k) => event(k),
+        Requirement::Use(k) | Requirement::Across { cut: k } => event(k),
         Requirement::Entrance { turn } => entrance(turns, turn),
     }
 }
@@ -119,7 +124,12 @@ struct Name {
 type Names = BTreeMap<Id, Name>;
 type Tests = BTreeMap<Vec<usize>, BTreeMap<Id, Sites>>;
 
-fn uses(f: &Function, h: &History, tests: &mut Tests) -> Check<Names> {
+fn uses(
+    f: &Function,
+    h: &History,
+    tests: &mut Tests,
+    future: Option<&BTreeMap<Slot, Sites>>,
+) -> Check<Names> {
     let mut names = Names::new();
     let mut current = BTreeMap::new();
     for (id, e) in h.events.iter().enumerate() {
@@ -160,6 +170,17 @@ fn uses(f: &Function, h: &History, tests: &mut Tests) -> Check<Names> {
                 .ok_or(Error::Carrier)?
                 .uses
                 .push((id, token));
+        }
+    }
+    // A suspension is a right boundary of this word. In the
+    // interval calculation only, it sorts after every real use.
+    // Nothing at that index is ever paid as a use or an end.
+    if let Some(future) = future {
+        for (slot, sites) in future {
+            if let Some(n) = current.get(slot).and_then(|k| names.get_mut(k)) {
+                n.uses
+                    .extend(sites.values().map(|&site| (h.events.len(), site)));
+            }
         }
     }
     // The local numbering through the dispatch is common to every
@@ -356,6 +377,12 @@ impl Schedule {
                 .events
                 .iter()
                 .rposition(|e| matches!(e.action,Retire { slot: s } if s==slot))
+                .or_else(|| {
+                    h.piece
+                        .as_ref()
+                        .filter(|p| p.to.is_some())
+                        .map(|_| h.events.len())
+                })
                 .ok_or(Error::Carrier)?;
             for &issue in issues {
                 self.intervals.entry(issue).or_default().push(Stretch {
@@ -372,7 +399,7 @@ impl Schedule {
     // region does not start it again. Find the rightmost point of
     // the component touching the actual issue. Later arguments at
     // an equal end supersede earlier ones.
-    fn ends(&mut self, h: &History) -> Check<Vec<LoanEnd>> {
+    fn ends(&mut self, h: &History, incoming: Option<&BTreeSet<Id>>) -> Check<Vec<LoanEnd>> {
         let stops = h
             .events
             .iter()
@@ -384,7 +411,7 @@ impl Schedule {
                     None
                 }
             })
-            .collect::<BTreeMap<_, _>>();
+            .collect::<BTreeSet<_>>();
         // Replacements cut the *restriction* rooted in this
         // particular receipt. A prior move does not cut demand.
         let mut previous = BTreeMap::new();
@@ -396,7 +423,14 @@ impl Schedule {
         }
         let mut ends = vec![];
         for (&issue, loan) in &h.shared.loans {
-            let mut through = event(issue);
+            // The prefix already established uninterrupted demand
+            // through its last edge, including alternatives of old
+            // tests that are absent from this suffix.
+            let mut through = if incoming.is_some_and(|open| open.contains(&issue)) {
+                (h.first(), 0, 0)
+            } else {
+                event(issue)
+            };
             let mut last = None;
             for s in self.intervals.get(&issue).ok_or(Error::Carrier)? {
                 if event(s.start) > through {
@@ -410,26 +444,27 @@ impl Schedule {
             }
             let s = last.ok_or(Error::Carrier)?;
             let slot = loan.owner;
-            if let Some(&at) = reset.get(&loan.receipt).filter(|&&k| event(k) <= through) {
-                ends.push(LoanEnd::used(
-                    issue,
-                    at,
-                    Holder::Replaced {
-                        slot,
-                        last: s.until,
-                    },
-                ));
-            } else if let Some(&at) = stops.get(&slot).filter(|&&k| event(k) < through) {
-                ends.push(LoanEnd::used(
-                    issue,
-                    at,
-                    Holder::Storage {
-                        slot,
-                        last: s.until,
-                    },
-                ));
+            let last = if s.until == Requirement::Use(h.events.len()) {
+                Requirement::Across {
+                    cut: h.events.len(),
+                }
+            } else {
+                s.until
+            };
+            let death = stops
+                .range((slot, issue + 1)..=(slot, usize::MAX))
+                .next()
+                .map(|&(_, k)| k);
+            if let Some(&at) = reset
+                .get(&loan.receipt)
+                .filter(|&&k| event(k) <= through && death.is_none_or(|d| k < d))
+            {
+                ends.push(LoanEnd::used(issue, at, Holder::Replaced { slot, last }));
+            } else if let Some(at) = death.filter(|&k| event(k) < through) {
+                ends.push(LoanEnd::used(issue, at, Holder::Storage { slot, last }));
             } else {
                 match s.until {
+                    Requirement::Across { .. } => return Err(Error::Carrier),
                     Requirement::Use(k) => ends.push(LoanEnd::used(issue, k, s.by)),
                     Requirement::Entrance { turn } => ends.push(LoanEnd {
                         issue,
@@ -482,94 +517,112 @@ impl Active<'_> {
     }
 }
 
+fn pay(
+    f: &Function,
+    h: &mut History,
+    names: Names,
+    tests: &Tests,
+    transfers: &Transfers,
+    incoming: Option<&BTreeSet<Id>>,
+) -> Check<(Intervals, Supplies)> {
+    h.shared.caller_bound = transfers.caller_bound(f);
+    let supply = transfers.reaching(&h.shared);
+    let mut schedule = Schedule::named(h, names, tests, &supply);
+    schedule.inputs(f, h, &supply)?;
+    schedule.operands(h, &supply)?;
+    h.shared.ends = schedule.ends(h, incoming)?;
+    if let Some(arrived) = incoming {
+        let prefix = h.first();
+        h.shared
+            .ends
+            .retain(|end| end.issue >= prefix || arrived.contains(&end.issue));
+        if h.shared.ends.iter().any(|end| end.at(&h.turns).0 < prefix) {
+            return Err(Error::Carrier);
+        }
+    }
+    h.shared.carried = schedule.later;
+    let active = Active {
+        turns: &h.turns,
+        intervals: &schedule.intervals,
+        shared: &h.shared,
+    };
+    let access = |d: &Demand| match h.events[d.issue].action {
+        Borrow { access, .. } => access,
+        _ => unreachable!(),
+    };
+    let structural = h
+        .piece
+        .iter_mut()
+        .flat_map(|p| p.cuts.iter_mut().map(|b| &mut b.gap));
+    for g in h.gaps.iter_mut().chain(structural) {
+        let mut held = active.at((g.cut, g.first, 0))?;
+        for (&slot, a) in g.active.iter().zip(&mut g.slots) {
+            let Some(demands) = held.remove(&slot) else {
+                continue;
+            };
+            a.exclusive = false;
+            if let Some(t) = &mut a.take {
+                *t = false
+            }
+            a.read &= demands
+                .iter()
+                .all(|d| access(d).kind != BorrowKind::Mutable);
+            a.assign &= demands.iter().all(|d| access(d).through);
+            if let Some(t) = &mut a.through {
+                t.read = a.read;
+                t.write = false;
+            }
+            a.demands = demands;
+        }
+        if !held.is_empty() {
+            return Err(Error::Carrier);
+        }
+    }
+    let mut earlier = BTreeMap::new();
+    for (id, e) in h.events.iter().enumerate().skip(h.first()) {
+        if let Borrow {
+            source,
+            access:
+                Access {
+                    kind: BorrowKind::Reserved,
+                    ..
+                },
+            ..
+        } = e.action
+        {
+            if let Some(readers) = active.at(event(id))?.remove(&source.slot) {
+                if readers.iter().any(|d| {
+                    access(d).kind != BorrowKind::Shared
+                        || !matches!(
+                            d.by,
+                            Holder::Named { .. } | Holder::Lifetime { argument: None, .. }
+                        )
+                }) {
+                    return Err(Error::Carrier);
+                }
+                earlier.insert(id, readers);
+            }
+        }
+    }
+    h.shared.at_reservation = earlier;
+    Ok((schedule.intervals, supply))
+}
+
 pub(super) fn resolve(
     f: &Function,
     paths: &mut Paths<History>,
     hits: Vec<carriers::Hits>,
 ) -> Check<()> {
     let transfers = Transfers::collect(paths)?;
-    let caller_bound = transfers.caller_bound(f);
     let mut tests = Tests::new();
     let mut names = Vec::new();
     for p in paths.iter() {
-        names.push(uses(f, &p.value, &mut tests)?);
+        names.push(uses(f, &p.value, &mut tests, None)?);
     }
     let mut checks = Vec::new();
     for ((h, names), obstacles) in paths.values_mut().zip(names).zip(hits) {
-        h.shared.caller_bound.clone_from(&caller_bound);
-        let supply = transfers.reaching(&h.shared);
-        let mut schedule = Schedule::named(h, names, &tests, &supply);
-        schedule.inputs(f, h, &supply)?;
-        schedule.operands(h, &supply)?;
-        h.shared.ends = schedule.ends(h)?;
-        h.shared.carried = schedule.later;
-        let active = Active {
-            turns: &h.turns,
-            intervals: &schedule.intervals,
-            shared: &h.shared,
-        };
-        let access = |d: &Demand| match h.events[d.issue].action {
-            Borrow { access, .. } => access,
-            _ => unreachable!(),
-        };
-        for g in &mut h.gaps {
-            let mut held = active.at((g.cut, g.first, 0))?;
-            for (&slot, a) in g.active.iter().zip(&mut g.slots) {
-                let Some(demands) = held.remove(&slot) else {
-                    continue;
-                };
-                a.exclusive = false;
-                if let Some(t) = &mut a.take {
-                    *t = false
-                }
-                a.read &= demands
-                    .iter()
-                    .all(|d| access(d).kind != BorrowKind::Mutable);
-                a.assign &= demands.iter().all(|d| access(d).through);
-                if let Some(t) = &mut a.through {
-                    t.read = a.read;
-                    t.write = false;
-                }
-                a.demands = demands;
-            }
-            if !held.is_empty() {
-                return Err(Error::Carrier);
-            }
-        }
-        let mut earlier = BTreeMap::new();
-        for (id, e) in h.events.iter().enumerate() {
-            if let Borrow {
-                source,
-                access:
-                    Access {
-                        kind: BorrowKind::Reserved,
-                        ..
-                    },
-                ..
-            } = e.action
-            {
-                if let Some(readers) = active.at(event(id))?.remove(&source.slot) {
-                    if readers.iter().any(|d| {
-                        access(d).kind != BorrowKind::Shared
-                            || !matches!(
-                                d.by,
-                                Holder::Named { .. } | Holder::Lifetime { argument: None, .. }
-                            )
-                    }) {
-                        return Err(Error::Carrier);
-                    }
-                    earlier.insert(id, readers);
-                }
-            }
-        }
-        h.shared.at_reservation = earlier;
-        checks.push(edits::required(
-            f,
-            h,
-            &obstacles,
-            &schedule.intervals,
-            supply,
-        )?);
+        let (intervals, supply) = pay(f, h, names, &tests, &transfers, None)?;
+        checks.push(edits::required(f, h, &obstacles, &intervals, supply, None)?);
     }
     meet(paths);
     edits::check(paths, &checks)

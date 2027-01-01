@@ -661,8 +661,29 @@ fn qualifier(here: Option<Alternative>) -> &'static str {
     }
 }
 
+/// A use reached from the end of the loop body through its test.
+/// The date identifies the written use, not a particular execution.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum FutureUse {
+    Input(String),
+    Test {
+        holder: String,
+        line: usize,
+    },
+    Read {
+        holder: String,
+        call: Option<String>,
+        line: usize,
+        body: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum NextNeed {
+    Use {
+        line: usize,
+        later: bool,
+    },
     Call {
         function: String,
         line: usize,
@@ -674,6 +695,10 @@ pub enum NextNeed {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     Occupant(String, Kind),
+    PossiblyEmpty {
+        name: String,
+        moves: Vec<usize>,
+    },
     PriorMove {
         name: String,
         lines: Vec<usize>,
@@ -686,6 +711,12 @@ pub enum Claim {
         need: NextNeed,
     },
     BackToTest,
+    AcrossTest {
+        owner: String,
+        through: bool,
+        possible: bool,
+        uses: Vec<FutureUse>,
+    },
     LeaveWhile,
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
@@ -733,6 +764,11 @@ pub enum Claim {
     /// One named reference, two possible issuing arms.
     OneReturn(String),
     SelectedEnd(String),
+    Together {
+        access: Borrowing,
+        owner: String,
+        still: Option<Remaining>,
+    },
     Ends {
         reset: bool,
         access: Borrowing,
@@ -827,6 +863,7 @@ pub enum Claim {
     Return(Kind),
     Replaced(String, Kind),
     FirstReplacement,
+    ReplacementAfterSkip,
     MaybeReplaced {
         name: String,
         ty: Kind,
@@ -1105,7 +1142,9 @@ impl Line {
                 } else {
                     "This borrow"
                 };
-                loan.push(format!("{end} ends {}.", dates(until)));
+                if !until.is_empty() {
+                    loan.push(format!("{end} ends {}.", dates(until)));
+                }
                 if let Some((spelling, by)) = hidden {
                     return format!(
                         "{owner} has a value, but here {spelling} means {by}. {}",
@@ -1166,8 +1205,32 @@ impl Claim {
         use Claim::*;
         match self {
             BackToTest => "The end of the body leads back to the test.".into(),
+            AcrossTest{owner,through,possible,uses}=>{
+                let mut clauses=Vec::new();
+                for u in uses{
+                    clauses.push(match u{
+                        FutureUse::Input(holder)=>format!("the lifetime of the input {holder}"),
+                        FutureUse::Test{holder,line}=>format!("another use of {holder} at the test on L{line}"),
+                        FutureUse::Read{holder,call,line,body}=>{
+                            let action=call.as_ref().map_or_else(||format!("a use of {holder}"), |name|format!("{name}({holder})"));
+                            if *body{format!("a path back to {action} on L{line} in the next iteration")}
+                            else{format!("a path to {action} on L{line} after the loop")}
+                        }
+                    });
+                }
+                let effect=if *possible{"can keep"}else{"keeps"};
+                let star=if *through{"*"}else{""};
+                format!("Rust checks {}. That {effect} {star}{owner} borrowed here.",conjunction(&clauses))
+            }
             LeaveWhile => "This way leaves the loop, also after zero iterations.".into(),
             Occupant(x, ty) => format!("{x} {} {}.", ty.possession(), ty.at_gap()),
+            PossiblyEmpty { name, moves } => {
+                let mut sentence = format!("{name} may have no value yet.");
+                if !moves.is_empty(){
+                    sentence.push_str(&format!(" It may also have moved {}.", dates(moves)));
+                }
+                sentence
+            }
             PriorMove { name, lines, possible } => {
                 let tense = if *possible { "may have moved" } else { "moved" };
                 format!("{name} {tense} {}.", dates(lines))
@@ -1176,6 +1239,10 @@ impl Claim {
             CannotMove {state, allowed, name, need} => {
                 let before = state.say(*allowed);
                 match need {
+                    NextNeed::Use {line, later} => {
+                        let when = if *later { " in the next iteration" } else { "" };
+                        format!("{before} You can’t move it here, because L{line} needs {name}{when}.")
+                    }
                     NextNeed::Call {function, line, later} => {
                         let when = if *later { " in the next iteration" } else { "" };
                         format!("{before} You can’t move it here, because {function}({name}) on L{line} needs it{when}.")
@@ -1400,6 +1467,14 @@ impl Claim {
                 final_use(*here,std::slice::from_ref(last),Some(*line),*next),
                 end_of_borrow(owner, *access, *still)
             ),
+            Together{access,owner,still}=>{
+                let target=access.target(owner);
+                let kind=if access.kind==BorrowKind::Shared{"Immutable"}else{"Mutable"};
+                let mut s=format!("{kind} borrows of {target} from different iterations end together here");
+                if let Some(x)=still{s.push_str(&format!(", but {}",x.explain(owner)))}
+                s.push('.');
+                s
+            }
             Ends {reset:false,access,owner,still} => end_of_borrow(owner,*access,*still).replacen("this ","This ",1),
             Ends {reset:true,access,owner,..} => {
                 let kind=if access.kind==BorrowKind::Shared {"immutable"} else {"mutable"};
@@ -1501,6 +1576,7 @@ impl Claim {
                 format!("{noun} is returned to the caller.")
             }
             FirstReplacement => "The old String is dropped here only in the first iteration.".into(),
+            ReplacementAfterSkip => "The old String is dropped here only after zero iterations.".into(),
             MaybeReplaced { name, ty, still } => conditional_drop(name, ty, *still, "first"),
             Replaced(x, Kind::STRING) => format!("The String that {x} owned is dropped here."),
             Replaced(x, _) => format!("The old value of {x} is dropped here."),
@@ -1608,6 +1684,7 @@ pub enum Notice {
     DropHint,
     Crowded,
     TooLong,
+    LoopLimit,
     PageLimit,
     Unchecked,
 }
@@ -1618,7 +1695,7 @@ impl Notice {
         let reason = match self {
             Self::Outside => "RustViz doesn't cover everything used here yet",
             Self::EarlyReturn => "this version shows `return` only at the end of the function",
-            Self::Loop => "this version doesn’t show loops",
+            Self::Loop => "this version doesn’t show this kind of loop",
             Self::Generic => "this version doesn’t show generic functions",
             Self::NamedLifetime => "this version doesn’t show named lifetime parameters",
             Self::Destructure => "a `let` statement uses a destructuring pattern",
@@ -1679,6 +1756,8 @@ impl Notice {
             Self::Crowded => "too much happens on one line",
             Self::TooLong if one => "it’s too long",
             Self::TooLong => "they’re too long",
+            Self::LoopLimit if one => "its loop has too many different cases",
+            Self::LoopLimit => "their loops have too many different cases",
             Self::PageLimit => "the page would be too large",
             Self::Unchecked if one => "RustViz couldn’t check it",
             Self::Unchecked => "RustViz couldn’t check them",

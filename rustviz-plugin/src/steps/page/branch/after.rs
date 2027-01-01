@@ -141,7 +141,7 @@ impl After {
 
     fn intersect(&mut self, h: &History) {
         let mut queries = Vec::new();
-        for (k, _) in h.events.iter().enumerate() {
+        for (k, _) in h.events.iter().enumerate().skip(h.first()) {
             if let Some(at) = At::use_of(h, k) {
                 queries.push(((k, usize::MAX), at));
             }
@@ -151,7 +151,16 @@ impl After {
         }
         queries.sort_unstable();
         let mut active = BTreeMap::<Slot, [usize; 2]>::new();
-        let mut starts = h.shared.loans.keys().peekable();
+        let mut starts = h
+            .shared
+            .loans
+            .keys()
+            .filter(|&&k| {
+                k >= h.first()
+                    || h.shared.ends.iter().any(|e| e.issue == k)
+                    || h.shared.suspended.contains_key(&k)
+            })
+            .peekable();
         let mut ends = h.shared.ends.iter().peekable();
         let key = |i: Id| {
             let Action::Borrow { source, access, .. } = h.events[i].action else {

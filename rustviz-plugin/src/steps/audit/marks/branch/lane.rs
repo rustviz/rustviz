@@ -7,6 +7,9 @@ use super::*;
 pub(super) enum Stop {
     Start(Px, Access),
     Suspend(Px),
+    // The failed test has already run. Carry its final state
+    // through the arc without painting a vertical in the body.
+    Leave(Px, Px),
     Dot(Px, Px, Option<Access>),
     Return(Px),
     Pass(Px),
@@ -21,6 +24,7 @@ impl Stop {
         match *self {
             Stop::Start(y, ..)
             | Stop::Suspend(y)
+            | Stop::Leave(y, _)
             | Stop::Dot(y, ..)
             | Stop::Lost(y)
             | Stop::Return(y)
@@ -337,6 +341,11 @@ impl Lines {
                             "arrival in a continuing lane"
                         );
                         active = Some((at, state));
+                    }
+                    Stop::Leave(start, finish) => {
+                        let (_, state) = active.context("skip from a missing column")?;
+                        ensure!(start < finish && route.is_empty(), "bad leaving edge");
+                        active = Some((finish, state));
                     }
                     Stop::Suspend(_) => {
                         ensure!(

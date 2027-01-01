@@ -7,13 +7,21 @@ use crate::steps::{arithmetic::Step, Site};
 
 type Sites = BTreeMap<usize, Site>;
 
-#[derive(Debug, Default)]
+#[derive(Debug, PartialEq, Eq, Default)]
 pub(super) struct Index {
     tokens: BTreeMap<(Location, Slot), Sites>,
     pending: BTreeMap<(usize, Slot), BTreeSet<Location>>,
+    next: BTreeMap<Slot, BTreeSet<Location>>,
 }
 
 impl Index {
+    pub(super) fn note_exit(&mut self, slot: Slot, uses: BTreeSet<Location>) -> Check<()> {
+        if self.next.get(&slot).is_some_and(|old| *old != uses) {
+            return Err(bad(0, "inconsistent suspension"));
+        }
+        self.next.insert(slot, uses);
+        Ok(())
+    }
     pub(super) fn note(&mut self, turn: usize, slot: Slot, uses: BTreeSet<Location>) -> Check<()> {
         let wanted = self
             .pending
@@ -31,7 +39,7 @@ impl Index {
         h: &History,
         live: &relations::Live,
     ) -> Check<()> {
-        if m.visits.is_empty() {
+        if m.visits.is_empty() && h.piece.is_none() {
             return Ok(());
         }
         // An update can read its destination several times in the
@@ -96,6 +104,22 @@ pub(super) fn complete(paths: &mut crate::steps::Paths<super::super::Proof>) -> 
         }
     }
     for proof in paths.values_mut() {
+        for d in proof.observed.shared.suspended.values_mut().flatten() {
+            let Some(future) = proof.loans.departures.next.get(&d.slot) else {
+                if d.receipt.is_none() {
+                    continue;
+                }
+                return Err(bad(0, "missing later use"));
+            };
+            let mut uses = Sites::new();
+            for p in future {
+                let links = tokens
+                    .get(&(*p, d.slot))
+                    .ok_or(bad(0, "no token for later use"))?;
+                uses.extend(links.iter().map(|(&k, &v)| (k, v)));
+            }
+            d.uses = uses.into_values().collect();
+        }
         let pending = &proof.loans.departures.pending;
         for end in &mut proof.observed.shared.ends {
             let End::Entry { turn, departed } = &mut end.point else {

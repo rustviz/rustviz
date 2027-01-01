@@ -144,11 +144,15 @@ pub(super) fn locations(
             {
                 return Err(bad(i, "not a normal edge"));
             }
-        } else if w.facts.body.terminator_loc(loc.block) != loc
-            || !matches!(
-                w.facts.body[loc.block].terminator().kind,
-                mir::TerminatorKind::Return
-            )
+        } else if body.terminator_loc(loc.block) != loc
+            || !match body[loc.block].terminator().kind {
+                mir::TerminatorKind::Return => true,
+                mir::TerminatorKind::Goto { target } => matches!(
+                    body[target].terminator().kind,
+                    mir::TerminatorKind::FalseUnwind { .. }
+                ),
+                _ => false,
+            }
         {
             return Err(bad(i, "path exit"));
         }
@@ -392,14 +396,14 @@ pub(super) fn origins(
     let none = BTreeSet::new();
     for (l, c) in w.carriers.all() {
         let actual = &reach[component(c.region)?.as_usize()];
-        let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
+        let supplier = c.trail.iter().rev().find(|k| w.issued.contains_key(k));
         let expected = match &c.origin {
-            Origin::Issue(k) => Some(k),
+            Origin::Issue(k) => w.evidence.issues.get(k).map(|v| &v.index),
             Origin::Parameter(_) | Origin::Literal => None,
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
         if supplier != expected
-            || selected.len() != c.trail.len()
+            || (selected.len() != c.trail.len() && w.paid == 0)
             || !selected.is_subset(actual)
             || actual != all.get(&l).unwrap_or(&none)
         {

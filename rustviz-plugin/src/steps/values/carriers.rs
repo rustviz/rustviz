@@ -240,24 +240,30 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             return Err(Error::Carrier);
         }
     }
-    let mut ends = vec![events.len(); latest.len()];
+    let mut ends = vec![Vec::new(); latest.len()];
     for c in closes {
         for &s in &c.slots {
-            ends[s] = c.cut
+            ends[s].push(c.cut)
         }
     }
+    let death = |s: usize, birth: usize| {
+        let v = &ends[s];
+        v.get(v.partition_point(|&i| i <= birth))
+            .copied()
+            .unwrap_or(events.len())
+    };
     // A dormant receipt can be used again only if the *whole*
     // derivation can be extended. Consider the first conflict on
     // each link, including the death of a direct owner.
     let mut barriers = vec![];
     for (&id, r) in &shared.references {
-        let until = if let Some(&at) = replaced.get(&id) {
+        let until = death(r.slot, id).min(if let Some(&at) = replaced.get(&id) {
             at
         } else if latest[r.slot] == Some(id) {
-            ends[r.slot]
+            events.len()
         } else {
             continue; // consumed by a move
-        };
+        });
         let obstacle = shared
             .obligations(r.origin)
             .into_iter()
@@ -267,10 +273,10 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 if let Some(&(at, cause)) = losses.get(&k) {
                     (at < until).then_some(((at, true), k, cause))
                 } else if !f.bindings[owner].ty.is_reference()
-                    && ends[owner] <= until
+                    && death(owner, k) <= until
                     && f.bindings[owner].scope.end < f.bindings[r.slot].scope.end
                 {
-                    Some(((ends[owner], false), k, Loss::Close(owner)))
+                    Some(((death(owner, k), false), k, Loss::Close(owner)))
                 } else {
                     None
                 }

@@ -43,6 +43,7 @@ pub(super) enum Error {
         reason: &'static str,
     },
     Choices,
+    Visits,
     Joined {
         gap: usize,
         slot: Slot,
@@ -77,6 +78,8 @@ pub(super) struct Proof {
     /// Real instruction or incoming edge at each written break.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     cuts: Vec<control::Cut>,
+    #[serde(skip)]
+    boundaries: Vec<control::Cut>,
     #[serde(skip_serializing_if = "loans::Evidence::empty")]
     loans: loans::Evidence,
     /// Retain the compiler history as the independent source of
@@ -101,8 +104,8 @@ impl Proof {
             && self.answers == other.answers
             && self.drops == other.drops
             && self.cuts == other.cuts
-            && self.loans.empty()
-            && other.loans.empty()
+            && self.boundaries == other.boundaries
+            && self.loans == other.loans
             && self.positions == other.positions
             && self.literal == other.literal
             && self.observed == other.observed
@@ -775,6 +778,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             }
             S::StorageLive(local) => {
                 if let Some(slot) = self.outline.named(*local) {
+                    self.named[slot] = None;
                     let var = &self.outline.vars[slot];
                     if var.uninitialized {
                         self.record(var.declared.end, var.token.first, Empty { slot });
@@ -1074,6 +1078,16 @@ impl<'tcx> Machine<'_, 'tcx> {
         loop {
             self.arrive(bb)?;
             if Some(bb) == header && !seen.is_empty() {
+                // The generated if writes the discarded () of the
+                // true arm once per iteration without StorageDead.
+                for (i, local) in body.local_decls.iter().enumerate() {
+                    if local.ty.is_unit()
+                        && local.source_info.span == body.span
+                        && !local.is_user_variable()
+                    {
+                        self.scratch[i] = None;
+                    }
+                }
                 to = Some(bb);
                 break;
             }
@@ -1093,6 +1107,16 @@ impl<'tcx> Machine<'_, 'tcx> {
                     }
                 }
                 if self.program.controls.contains(&loc) {
+                    if self
+                        .program
+                        .iteration
+                        .as_ref()
+                        .is_some_and(|p| p.generated(s.source_info.span))
+                    {
+                        if let S::StorageDead(l) = s.kind {
+                            self.scratch[l.index()] = None;
+                        }
+                    }
                     continue;
                 }
                 if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
@@ -1355,6 +1379,21 @@ fn agree(proposed: &History, observed: &History) -> Check<()> {
     compare("exit", &proposed.exit, &observed.exit)
 }
 
+pub(super) fn exceeds_visits(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    f: &Function,
+    program: &lowered::Program,
+) -> bool {
+    program.iteration.as_ref().is_some_and(|cycle| {
+        matches!(
+            visits::check(tcx, file, def, f, program, cycle),
+            Err(Error::Visits)
+        )
+    })
+}
+
 pub(super) fn check(
     tcx: TyCtxt<'_>,
     file: &File,
@@ -1519,6 +1558,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
         let literal = self.literal;
         Ok(Proof {
             cuts: self.cuts(&observed, &loans)?,
+            boundaries: vec![],
             events: observed.events.len(),
             gaps: observed.gaps.len(),
             answers: observed.gaps.iter().map(|g| g.slots.len()).sum(),

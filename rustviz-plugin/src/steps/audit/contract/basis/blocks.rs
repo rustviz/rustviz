@@ -12,6 +12,7 @@ pub(super) struct Break {
     pub first: usize,
     pub last: usize,
     pub cut: Id,
+    pub byte: usize,
 }
 
 #[derive(Default)]
@@ -56,17 +57,14 @@ impl Basis<'_> {
                 scan.need(At::Enter(slot))?;
             }
         } else {
-            scan.operations
-                .nth(self.part.first.checked_sub(1).context("missing prefix")?);
+            if self.part.first > 0 {
+                scan.operations.nth(self.part.first - 1);
+            }
             scan.front = self.part.first;
         }
-        if let Some(s) = &self.f.iteration {
-            scan.while_piece(s)?;
-        } else {
-            let result = scan.scope(&self.f.body, true, None)?;
-            if self.f.result != Kind::UNIT || result.is_some() {
-                scan.need(At::Return)?;
-            }
+        let result = scan.scope(&self.f.body, true, None)?;
+        if self.part.to.is_none() && (self.f.result != Kind::UNIT || result.is_some()) {
+            scan.need(At::Return)?;
         }
         ensure!(scan.next().is_none(), "extra operation on selected way");
         ensure!(
@@ -91,6 +89,7 @@ impl Scan<'_> {
                 self.result.boundaries.push((
                     before,
                     Break {
+                        byte: from,
                         first: row(from) + 1,
                         last: row(before),
                         cut: self.basis.cut(|&p| p <= from),
@@ -124,51 +123,12 @@ impl Scan<'_> {
                     }
                 }
                 self.result.breaks.push(Break {
+                    byte: p,
                     first: row,
                     last: row,
                     cut,
                 });
             }
-        }
-        Ok(())
-    }
-
-    fn while_piece(&mut self, s: &crate::steps::loops::Syntax) -> Result<()> {
-        let b = self.basis;
-        let outer = &b.f.body;
-        let e = match (&outer.statements[..], &outer.tail) {
-            ([], Some(e)) => e,
-            ([stmt], None) => {
-                let written::Action::Evaluate(e) = &stmt.action else {
-                    bail!("expected while expression")
-                };
-                ensure!(
-                    stmt.complete == e.site && stmt.site == s.statement,
-                    "wrong detached semicolon"
-                );
-                e
-            }
-            _ => bail!("different outer block"),
-        };
-        ensure!(
-            e.site == s.expression && s.outer == outer.block,
-            "different loop extent"
-        );
-        if b.part.entry == 0 {
-            self.margins
-                .push((outer.block.start + 1, s.statement.start));
-            return Ok(());
-        }
-        self.expression(e)?;
-        if b.part.to.is_none() {
-            self.margins.push((e.site.end, outer.block.end - 1));
-            self.result.closes.push(Close {
-                block: outer.block,
-                statements: vec![s.statement],
-                cut: b.cut(|&p| p < outer.block.end),
-                slots: (0..b.f.parameters).collect(),
-                outer: true,
-            });
         }
         Ok(())
     }
@@ -183,9 +143,38 @@ impl Scan<'_> {
         };
         let mut statements = Vec::new();
         let mut from = block.start + 1;
+        let crossing = f.iteration.as_ref().filter(|_| outer);
+        let part = self.basis.part;
         for s in &scope.statements {
-            self.margins.push((from, s.site.start));
             statements.push(s.site);
+            if let Some(header) = crossing {
+                if s.site.start < header.statement.start && part.entry != 0 {
+                    // The close after a skip includes the whole
+                    // outer frame, even its earlier declarations.
+                    if let written::Action::Let { slot, .. } = s.action {
+                        slots.push(slot);
+                    }
+                    from = s.complete.end;
+                    continue;
+                }
+                if s.site == header.statement {
+                    if part.entry == 0 {
+                        self.margins.push((from, s.site.start));
+                        return Ok(None);
+                    }
+                    let written::Action::Evaluate(e) = &s.action else {
+                        bail!("no while at recorded header")
+                    };
+                    ensure!(e.site == header.expression, "wrong while expression");
+                    self.expression(e)?;
+                    if part.to.is_some() {
+                        return Ok(None);
+                    }
+                    from = s.complete.end;
+                    continue;
+                }
+            }
+            self.margins.push((from, s.site.start));
             from = s.complete.end;
             match &s.action {
                 written::Action::Let { slot, value } => {
@@ -232,11 +221,20 @@ impl Scan<'_> {
                 }
                 Enclosure::TailStatement(s) => s,
             };
-            self.margins.push((from, site.start));
+            let header = crossing.is_some_and(|s| s.statement == site);
+            if !header || part.entry == 0 {
+                self.margins.push((from, site.start));
+            }
+            if header && part.entry == 0 {
+                return Ok(None);
+            }
             statements.push(site);
             from = site.end;
             let delivery = delay.or_else(|| scope.outgoing.map(|_| block));
             result = self.delivered(e, delivery)?;
+            if header && part.to.is_some() {
+                return Ok(None);
+            }
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.
@@ -295,7 +293,7 @@ impl Scan<'_> {
                 body,
             } => {
                 self.need(At::Mention(*source, *pattern))?;
-                return self.expression(body);
+                return body.as_ref().map_or(Ok(None), |b| self.expression(b));
             }
             Form::Borrow {
                 source,

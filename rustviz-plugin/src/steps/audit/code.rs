@@ -84,7 +84,9 @@ impl Grid {
         let mut at = rustc_lexer::strip_shebang(&file.text).unwrap_or_default();
         for t in tokenize(&file.text[at..], FrontmatterAllowed::Yes) {
             let end = at + t.len as usize;
-            if t.kind == K::Ident && matches!(&file.text[at..end], "if" | "match" | "else") {
+            if t.kind == K::Ident
+                && matches!(&file.text[at..end], "if" | "match" | "else" | "while")
+            {
                 controls.insert(at, file.range(at, end).expect("whole token"));
             }
             at = end;

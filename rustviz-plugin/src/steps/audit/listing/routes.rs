@@ -12,13 +12,19 @@ use rustc_middle::mir::{self, TerminatorKind as T};
 pub(super) struct Extent {
     pub ways: usize,
     lanes: usize,
+    stopped: usize,
 }
 
 impl Extent {
-    const ONE: Self = Self { ways: 1, lanes: 1 };
+    const ONE: Self = Self {
+        ways: 1,
+        lanes: 1,
+        stopped: 0,
+    };
     pub(super) fn of(tcx: TyCtxt<'_>, r: &Record) -> Self {
         let mut total = Self::ONE;
         total.visit_body(tcx.hir_body_owned_by(r.def));
+        total.ways = total.ways.saturating_add(total.stopped);
         total
     }
 
@@ -52,6 +58,24 @@ impl<'tcx> Visitor<'tcx> for Extent {
         }
         let mut split = Self::default();
         match e.kind {
+            E::Loop(block, _, hir::LoopSource::While, _) => {
+                if let Some(hir::Expr {
+                    kind: E::If(test, yes, _),
+                    ..
+                }) = block.expr
+                {
+                    let mut round = Self::ONE;
+                    round.visit_expr(test);
+                    round.visit_expr(yes);
+                    self.stopped = self
+                        .stopped
+                        .saturating_add(self.ways)
+                        .saturating_add(round.ways);
+                    self.ways = 1;
+                    self.lanes = self.lanes.max(round.lanes);
+                }
+                return;
+            }
             E::If(test, yes, no) => {
                 self.visit_expr(test);
                 split.branch(Some(yes));
@@ -82,7 +106,11 @@ pub(super) fn arrivals(b: &mir::Body<'_>) -> Result<usize> {
             continue;
         }
         ensure!(done.insert(id), "repeated block");
-        let count = counts[id.index()];
+        let count = if matches!(b[id].terminator().kind, T::FalseUnwind { .. }) {
+            1
+        } else {
+            counts[id.index()]
+        };
         let term = b[id].terminator();
         if let T::Return = term.kind {
             total = total.saturating_add(count);
@@ -96,6 +124,10 @@ pub(super) fn arrivals(b: &mir::Body<'_>) -> Result<usize> {
             })
         {
             if b[next].is_cleanup {
+                continue;
+            }
+            if matches!(b[next].terminator().kind, T::FalseUnwind { .. }) {
+                total = total.saturating_add(count);
                 continue;
             }
             ensure!(!done.contains(&next), "cycle while counting routes");

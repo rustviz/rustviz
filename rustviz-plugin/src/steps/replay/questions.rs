@@ -283,7 +283,9 @@ pub(super) fn finish(
     }
     for (slot, var) in outline.vars.iter().enumerate() {
         if !var.entered {
-            if !revisions[slot].is_empty() || by_end.contains_key(&var.scope.end) {
+            if revisions[slot].last().is_some_and(|(k, _)| *k >= prefix)
+                || by_end.contains_key(&var.scope.end)
+            {
                 return Err(Error::Scope);
             }
             continue;

@@ -209,17 +209,7 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         };
         let expected_obstacle =
             if boundary.is_none() && matches!(r.decision, Decision::Outside | Decision::Inside) {
-                barriers::find(tcx, file, def, &locate).filter(|blocker| {
-                    // The checked loop itself is now admitted. A loop in a
-                    // rejected context still needs its original notice.
-                    !(blocker.kind == Notice::Loop
-                        && r.decision == Decision::Inside
-                        && r.lowered.as_ref().is_ok_and(|p| {
-                            p.iteration
-                                .as_ref()
-                                .is_some_and(|l| l.syntax.expression == blocker.site)
-                        }))
-                })
+                barriers::find(tcx, file, def, &locate)
             } else {
                 None
             };

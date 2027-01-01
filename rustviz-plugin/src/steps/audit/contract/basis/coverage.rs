@@ -46,15 +46,19 @@ impl Reasons {
         s: &Sources,
         later: &family::Later,
         all: &family::Ancestors,
+        future: &family::Future,
     ) -> Result<()> {
         for (slot, changes) in s.changes.iter().enumerate() {
             if all[slot].is_empty() {
                 continue;
             }
             if slot < b.f.parameters {
-                let &boundary = s
+                let boundary = s
                     .retired
                     .get(&slot)
+                    .and_then(|v| v.first())
+                    .copied()
+                    .or_else(|| b.part.to.map(|_| b.events.len()))
                     .context("loan into input without return")?;
                 for &issue in &all[slot] {
                     self.charge(
@@ -108,6 +112,7 @@ impl Reasons {
                     .map(|&k| operation(k))
                     .into_iter()
                     .chain(later.get(&id).map(|e| e.at))
+                    .chain(future.get(&id).map(|_| operation(b.events.len())))
                     .max();
                 if let Some(at) = last {
                     for &issue in &all[slot] {
@@ -228,7 +233,7 @@ struct Checked {
 }
 
 impl Checked {
-    fn sweep(&mut self, issue: Id, mut needs: Vec<Need>) -> Result<EndPoint> {
+    fn sweep(&mut self, issue: Id, mut needs: Vec<Need>, resume: Option<Id>) -> Result<EndPoint> {
         let mut runs = Vec::<Run>::new();
         needs.sort_by_key(|n| std::cmp::Reverse(n.from));
         // The stack contains disjoint runs of later requirements.
@@ -249,10 +254,18 @@ impl Checked {
         }
         let run = runs
             .iter()
-            .find(|r| r.start <= issue && operation(issue) < r.right.0)
+            .find(|r| match resume {
+                // Each span is open at its definition. To be a
+                // continuation, demand must straddle the initial cut.
+                Some(first) => r.start < first && r.right.0 .0 >= first,
+                None => r.start <= issue && operation(issue) < r.right.0,
+            })
             .context("issue with no connected demand")?;
         for mut n in needs {
-            if operation(n.from) >= run.right.0 || n.until <= operation(issue) {
+            if operation(n.from) >= run.right.0
+                || n.until <= operation(issue)
+                || resume.is_some_and(|k| n.until.0 < k)
+            {
                 continue;
             }
             ensure!(n.until <= run.right.0, "partial lifetime overlap");
@@ -270,9 +283,11 @@ impl Basis<'_> {
         turns: &[history::Turn],
         later: &family::Later,
         all: &family::Ancestors,
+        future: &family::Future,
+        parent: Option<&Facts<'_>>,
     ) -> Result<Coverage> {
         let mut reasons = Reasons::default();
-        reasons.names(self, s, later, all)?;
+        reasons.names(self, s, later, all, future)?;
         reasons.inputs(self, s, turns, all)?;
         let Reasons {
             per_issue,
@@ -289,8 +304,14 @@ impl Basis<'_> {
         };
         for (issue, needs) in per_issue {
             let slot = s.loans[&issue].owner;
-            let (when, _, by) = checked.sweep(issue, needs)?;
-            let last = if when.1 == usize::MAX {
+            let resume = parent
+                .filter(|p| p.shared.suspended.contains_key(&issue))
+                .map(|_| self.part.first);
+            let (when, _, by) = checked.sweep(issue, needs, resume)?;
+            let last = if when == operation(self.events.len()) {
+                ensure!(self.part.to.is_some(), "demand after return");
+                Requirement::Across { cut: when.0 }
+            } else if when.1 == usize::MAX {
                 Requirement::Use(when.0)
             } else {
                 let turn = turns
@@ -308,10 +329,18 @@ impl Basis<'_> {
                     && operation(id) <= when)
                     .then_some(id)
             });
-            let end = if let Some(at) = next {
-                LoanEnd::used(issue, at, Holder::Replaced { slot, last })
-            } else if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {
+            // The same slot can open again on a later iteration.
+            let death = s
+                .retired
+                .get(&slot)
+                .into_iter()
+                .flatten()
+                .copied()
+                .find(|&k| issue < k && operation(k) < when);
+            let end = if let Some(at) = death.filter(|&k| next.is_none_or(|n| k < n)) {
                 LoanEnd::used(issue, at, Holder::Storage { slot, last })
+            } else if let Some(at) = next {
+                LoanEnd::used(issue, at, Holder::Replaced { slot, last })
             } else if let Requirement::Entrance { turn } = last {
                 let mut departed = vec![];
                 for n in checked

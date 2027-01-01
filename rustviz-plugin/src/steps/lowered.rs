@@ -637,7 +637,8 @@ fn instructions<'tcx>(
             }
         }
         let last = b.terminator_loc(bb);
-        if forms.steps.contains_key(&last)
+        if controls.contains(&last)
+            || forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
         {

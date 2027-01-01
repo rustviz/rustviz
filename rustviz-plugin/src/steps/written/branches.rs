@@ -124,7 +124,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Ok(Form::Mention {
                 source,
                 pattern,
-                body: Box::new(self.expr(a.body, Use::Finish)?),
+                body: Some(Box::new(self.expr(a.body, Use::Finish)?)),
             });
         }
         if alternatives.is_empty() {
@@ -310,10 +310,14 @@ impl Position {
 fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
     match &e.form {
         Form::Mention { body, .. } => {
-            if position != Position::Unit || e.ty != Kind::UNIT || body.ty != e.ty {
+            if position != Position::Unit
+                || e.ty != Kind::UNIT
+                || body.as_ref().is_some_and(|b| b.ty != e.ty)
+            {
                 return Err((Match, e.site));
             }
-            expression(body, position)
+            body.as_ref()
+                .map_or(Ok(Cost::ONE), |b| expression(b, position))
         }
         Form::Choose { test, arms, .. } => {
             let reason = match (&arms[0].label, position) {
@@ -349,7 +353,7 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
         // The adjustments, modes and supplier of a pointer are
         // checked on the straight piece that creates it. A block
         // passes its position to its tail.
-        Form::Block(block) => scope(block, position),
+        Form::Block(block) => scope(block, position, None),
         Form::Read(_) | Form::Literal(_) | Form::Borrow { .. } | Form::Load(_) | Form::Share(_) => {
             Ok(Cost::ONE)
         }
@@ -414,8 +418,25 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
     }
 }
 
-fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, Site)> {
+fn scope(
+    b: &Scope,
+    position: Position,
+    header: Option<Site>,
+) -> Result<Cost, (crate::steps::Reason, Site)> {
+    // Count leaves up to a suspension separately from the product
+    // of alternatives which continue to the following statement.
+    let mut stopped = 0usize;
     let mut cost = Cost::ONE;
+    let mut append = |n: Cost, at: Option<Site>| {
+        if header.is_some() && header == at {
+            // The empty skip is the only arm which continues here.
+            stopped = cost.ways.saturating_add(n.ways - 1);
+            cost.ways = 1;
+            cost.lanes = cost.lanes.max(n.lanes - 1);
+        } else {
+            cost.then(n);
+        }
+    };
     let within = |p| {
         if matches!(position, Position::Operand | Position::Argument) {
             position
@@ -429,15 +450,20 @@ fn scope(b: &Scope, position: Position) -> Result<Cost, (crate::steps::Reason, S
             Action::Let { value: None, .. } => Cost::ONE,
             Action::Evaluate(e) => expression(e, within(Position::Unit))?,
         };
-        cost.then(n);
+        let at = match &s.action {
+            Action::Evaluate(e) => Some(e.site),
+            _ => None,
+        };
+        append(n, at);
     }
     if let Some(e) = &b.tail {
-        cost.then(expression(e, position)?);
+        append(expression(e, position)?, Some(e.site));
     }
+    cost.ways = cost.ways.saturating_add(stopped);
     Ok(cost)
 }
 
-pub(super) fn check(body: &Scope, outer: &hir::Block<'_>) -> Check<usize> {
+pub(super) fn check(body: &Scope, outer: &hir::Block<'_>, header: Option<Site>) -> Check<usize> {
     let at = outer.span;
     let position =
         if body.return_end().is_some() || body.tail.as_ref().is_some_and(|e| e.ty != Kind::UNIT) {
@@ -445,7 +471,7 @@ pub(super) fn check(body: &Scope, outer: &hir::Block<'_>) -> Check<usize> {
         } else {
             Position::Unit
         };
-    let Cost { ways, lanes } = scope(body, position).map_err(|(why, site)| {
+    let Cost { ways, lanes } = scope(body, position, header).map_err(|(why, site)| {
         // Keep the exact expression for the independent HIR
         // witness of a construct-specific notice.
         let pos = |p| at.lo() + BytePos((p - body.block.start) as u32);

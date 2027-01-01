@@ -44,7 +44,9 @@ impl Rows {
         match &e.form {
             Form::Mention { source, body, .. } => {
                 self.add(source.token.first, 1);
-                self.term(body, false);
+                if let Some(b) = body {
+                    self.term(b, false)
+                }
             }
             Form::Choose {
                 test,
@@ -139,25 +141,10 @@ fn machine(
 ) -> Result<Decision> {
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, record.def);
     let body = &facts.body;
-    if record.lowered.as_ref().is_ok_and(|p| p.iteration.is_some()) {
-        let mut headers = body.basic_blocks.iter_enumerated().filter_map(|(id, bb)| {
-            matches!(
-                bb.terminator().kind,
-                mir::TerminatorKind::FalseUnwind { .. }
-            )
-            .then_some(id)
-        });
-        let one = headers.next().context("missing loop header")?;
-        ensure!(
-            headers.next().is_none() && ways == 1 + 2 * body.basic_blocks.predecessors()[one].len(),
-            "loop arrival count"
-        );
-    } else {
-        ensure!(
-            ways == routes::arrivals(body)?,
-            "different number of returning walks"
-        );
-    }
+    ensure!(
+        ways == routes::arrivals(body)?,
+        "different number of returning walks"
+    );
     let mut counts = Uses(vec![0; body.local_decls.len()]);
     let mut locations = body.basic_blocks.len();
     for (id, block) in body.basic_blocks.iter_enumerated() {
@@ -478,7 +465,14 @@ pub(super) fn inspect(
             let p = chain.iteration.as_ref().unwrap();
             let s = f.iteration.as_ref().context("missing loop production")?;
             let row = Rows::busiest(f);
-            ensure!(row == f.busiest && f.ways == 1 + 2 * 2, "loop source cost");
+            let extent = routes::Extent::of(tcx, r);
+            ensure!(
+                row == f.busiest
+                    && extent.excess().is_none()
+                    && f.ways == extent.ways
+                    && chain.normal.len() == f.ways,
+                "loop source cost"
+            );
             if !p.agrees(f, s) {
                 Decision::Unchecked
             } else if let Some((line, transfers)) = row.filter(|(_, n)| *n > 16) {
@@ -488,7 +482,34 @@ pub(super) fn inspect(
                     limit: 16,
                 }
             } else {
-                machine(tcx, r, Some(&chain.size), f.ways)?
+                let charge = machine(tcx, r, Some(&chain.size), f.ways)?;
+                if charge == Decision::Inside
+                    && matches!(
+                        r.decision,
+                        Decision::TooLarge {
+                            dimension: "loop",
+                            ..
+                        }
+                    )
+                {
+                    use crate::steps::{paths::MAX_WAYS, replay};
+                    let current = lowered::read(tcx, file, r.def)
+                        .ok()
+                        .context("missing loop graph")?;
+                    ensure!(
+                        r.values.is_none()
+                            && r.proof.is_none()
+                            && replay::exceeds_visits(tcx, file, r.def, f, &current),
+                        "unwitnessed loop bound"
+                    );
+                    Decision::TooLarge {
+                        dimension: "loop",
+                        measured: MAX_WAYS + 1,
+                        limit: MAX_WAYS,
+                    }
+                } else {
+                    charge
+                }
             }
         }
         (Ok(f), Ok(chain)) => {

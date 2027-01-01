@@ -112,16 +112,20 @@ pub(super) fn check(
                 matches!(h.events[j].action, Action::Write { target, .. } if target.slot == s),
                 "replacement without a write"
             );
-            let last = h.events[..j].iter().rev().find_map(|e| match e.action {
-                Action::Enter { slot } if slot == s => Some(true),
-                Action::Write { target, .. } if target.slot == s => Some(true),
-                Action::Read {
-                    source,
-                    mode: Mode::Move,
-                    ..
-                } if source.slot == s => Some(false),
-                _ => None,
-            });
+            let opened = if b.scope == f.body.block { 0 } else { h.first };
+            let last = h.events[opened..j]
+                .iter()
+                .rev()
+                .find_map(|e| match e.action {
+                    Action::Enter { slot } if slot == s => Some(true),
+                    Action::Write { target, .. } if target.slot == s => Some(true),
+                    Action::Read {
+                        source,
+                        mode: Mode::Move,
+                        ..
+                    } if source.slot == s => Some(false),
+                    _ => None,
+                });
             empty |= last.is_none();
             last == Some(true)
         };
@@ -214,6 +218,12 @@ pub(super) fn check(
     {
         let expected = if end {
             "Its String is dropped here only after zero iterations."
+        } else if dot
+            .changes
+            .iter()
+            .all(|&(v, _)| visits[v].history.to.is_none())
+        {
+            "The old String is dropped here only after zero iterations."
         } else {
             "The old String is dropped here only in the first iteration."
         };

@@ -14,10 +14,10 @@ struct Loss {
 
 fn failures(paths: &Paths<History>, before: usize, slot: Slot) -> Check<BTreeSet<Failure>> {
     let entries = paths.entries().collect::<Vec<_>>();
-    let mut pending = vec![(0, None::<Loss>)];
+    let mut pending = VecDeque::from([(0, None::<Loss>)]);
     let mut seen = BTreeSet::new();
     let mut failed = BTreeSet::new();
-    while let Some((index, input)) = pending.pop() {
+    while let Some((index, input)) = pending.pop_front() {
         let key = input.as_ref().map(|v| (v.source, v.when));
         if !seen.insert((index, key)) {
             continue;
@@ -49,7 +49,7 @@ fn failures(paths: &Paths<History>, before: usize, slot: Slot) -> Check<BTreeSet
             let insert = p.cuts.iter().find(|g| g.before == before);
             for k in h.first()..=h.events.len() {
                 if let Some(v) = &mut loss {
-                    for t in h.turns.iter().filter(|t| t.start == k) {
+                    if let Some(t) = h.turns.first().filter(|t| p.from.is_some() && t.start == k) {
                         v.route
                             .push(if t.arm == 0 { Leg::Enter } else { Leg::Leave });
                     }
@@ -93,20 +93,34 @@ fn failures(paths: &Paths<History>, before: usize, slot: Slot) -> Check<BTreeSet
                         Leg::Entry
                     });
                 }
-                pending.push((next, loss));
+                pending.push_back((next, loss));
             }
         }
     }
-    Ok(failed)
+    Ok(crate::steps::loops::witnesses(failed))
 }
 
-pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
+pub(super) fn resolve(f: &Function, paths: &mut Paths<History>) -> Check<()> {
+    // A fixed binding has room for one installation in its storage
+    // lifetime. The prologue can reach every written store beyond
+    // the header. An insertion in the body can also reach itself.
+    // A body-local declaration starts fresh on the way back.
+    let beyond: BTreeSet<_> = paths
+        .entries()
+        .skip(1)
+        .flat_map(|(tree, _)| tree)
+        .flat_map(|p| &p.value.events[p.value.first()..])
+        .filter_map(|e| match e.action {
+            Write { target, .. } => Some(target.slot),
+            _ => None,
+        })
+        .collect();
     let mut queries = BTreeMap::new();
     for word in paths.iter() {
         let p = word.value.piece.as_ref().ok_or(Error::Choices)?;
         for b in &p.cuts {
             for (&slot, a) in b.gap.active.iter().zip(&b.gap.slots) {
-                if a.take.is_some() {
+                if a.take.is_some() && a.hidden_by.is_none() {
                     if let std::collections::btree_map::Entry::Vacant(entry) =
                         queries.entry((b.before, slot))
                     {
@@ -120,9 +134,25 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
         let p = h.piece.as_mut().ok_or(Error::Choices)?;
         for b in &mut p.cuts {
             for (&slot, a) in b.gap.active.iter().zip(&mut b.gap.slots) {
+                if a.hidden_by.is_some() {
+                    continue;
+                }
+                let binding = &f.bindings[slot];
+                if p.to.is_some()
+                    && !binding.mutable
+                    && binding.scope == f.body.block
+                    && (p.from.is_some() || beyond.contains(&slot))
+                {
+                    a.assign = false;
+                }
                 if let Some(take) = &mut a.take {
                     let reasons = &queries[&(b.before, slot)];
-                    if !*take && reasons.is_empty() {
+                    if !*take
+                        && reasons.is_empty()
+                        && matches!(a.state, State::Full(_))
+                        && a.demands.is_empty()
+                        && a.invalid.is_none()
+                    {
                         return Err(Error::Choices);
                     }
                     if !reasons.is_empty() {
@@ -143,6 +173,7 @@ pub(super) fn resolve(paths: &mut Paths<History>) -> Check<()> {
             }
             for (a, answer) in g.slots.iter_mut().zip(&b.gap.slots) {
                 a.take = answer.take;
+                a.assign = answer.assign;
             }
         }
     }

@@ -265,7 +265,7 @@ impl Request {
                     }
                 }
                 branch::Stage::Repeat(r) => {
-                    for s in 0..r.start.len() {
+                    for &s in r.start.keys() {
                         self.join(s, self.fixed);
                     }
                     for trail in [&r.test, &r.body, &r.leave] {

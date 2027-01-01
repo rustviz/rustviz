@@ -2,14 +2,15 @@
 //! The test includes arrivals from both the prologue and the body.
 //! Only the skip continues below the loop.
 use super::*;
-use crate::steps::loops::Syntax;
+use crate::steps::{loops::Syntax, words::BorrowKind};
 
 pub(in crate::steps::page) struct Repeat {
     pub keyword: Site,
     pub brace: Site,
     pub row: usize,
     pub returning: Ways,
-    pub start: Vec<Brush>,
+    pub start: BTreeMap<Slot, Brush>,
+    pub reasons: BTreeMap<Slot, Word>,
     pub test: Trail,
     pub body: Trail,
     pub leave: Trail,
@@ -27,18 +28,51 @@ impl Fold {
             .iter_mut()
             .partition(|v| v.h.piece.as_ref().unwrap().from.is_none());
         let mut root = self.trail(&mut incoming, f, file);
-        let mut start = vec![Brush::Full; f.parameters];
+        let mut start = BTreeMap::new();
         for v in &mut heads {
-            let p = v.h.piece.as_ref().unwrap();
-            let first = &p.cuts[0].gap;
-            for (&slot, a) in first.active.iter().zip(&first.slots) {
-                let ink = match a.state {
-                    State::Full(_) if f.bindings[slot].mutable => Brush::Full,
+            let h = v.h;
+            for (slot, b) in f.bindings.iter().enumerate() {
+                if b.scope != f.body.block || b.token.start >= s.statement.start {
+                    continue;
+                }
+                let last = state(h, slot, h.first());
+                if last != State::Empty {
+                    *self.supplied.entry(slot).or_default() |= v.bit;
+                }
+                let mut ink = match last {
+                    State::Full(k)
+                        if h.shared
+                            .references
+                            .get(&k)
+                            .is_some_and(|r| r.lost.is_some_and(|l| l.before(h.first()))) =>
+                    {
+                        Brush::Missing
+                    }
+                    State::Full(_) if b.mutable => Brush::Full,
                     State::Full(_) => Brush::Double,
                     _ => Brush::Missing,
                 };
+                for k in h
+                    .shared
+                    .ends
+                    .iter()
+                    .map(|e| e.issue)
+                    .chain(h.shared.suspended.keys().copied())
+                    .filter(|&k| k < h.first())
+                {
+                    if let Action::Borrow { source, access, .. } = h.events[k].action {
+                        if source.slot == slot {
+                            ink = ink.meet(if access.kind == BorrowKind::Mutable {
+                                Brush::Missing
+                            } else {
+                                Brush::Double
+                            });
+                        }
+                    }
+                }
                 v.strokes[slot] = Some(ink);
-                start[slot] = start[slot].meet(ink);
+                let brush = start.entry(slot).or_insert(Brush::Full);
+                *brush = brush.meet(ink);
             }
             // The two sentinels delimit the test, its selected arm
             // and the continuation. There is no common join.
@@ -48,18 +82,29 @@ impl Fold {
                 .position(|n| matches!(n,Next::Open(t,_) if t.test==s.test))
                 .unwrap();
             v.steps[boundary] = Next::Join;
+            let mut depth = 0;
             let last = v
                 .steps
                 .iter()
-                .rposition(|n| matches!(n, Next::Join))
-                .unwrap();
-            debug_assert!(last > boundary);
+                .enumerate()
+                .skip(boundary + 1)
+                .find_map(|(i, x)| {
+                    match x {
+                        Next::Open(..) => depth += 1,
+                        Next::Join if depth == 0 => return Some(i),
+                        Next::Join => depth -= 1,
+                        Next::Mark(_) => (),
+                    }
+                    None
+                })
+                .expect("end of while");
             v.steps.remove(last);
         }
         let returning = heads
             .iter()
             .filter(|v| v.h.piece.as_ref().unwrap().back)
             .fold(0, |bits, v| bits | v.bit);
+        let reasons = reasons(file, f, s, &heads);
         let test = self.trail(&mut heads, f, file);
         let (mut enter, mut skip): (Vec<_>, Vec<_>) = heads
             .into_iter()
@@ -82,6 +127,7 @@ impl Fold {
             brace,
             row: s.test.last,
             start,
+            reasons,
             test,
             body,
             leave,
@@ -96,8 +142,8 @@ impl Fold {
 pub(super) fn qualify(
     file: &File,
     s: &Syntax,
-    h: &History,
-    k: usize,
+    histories: &[&History],
+    (v, k): (usize, usize),
     slot: Slot,
     name: &str,
     mut word: Word,
@@ -106,6 +152,7 @@ pub(super) fn qualify(
         loops::{Demand, Leg},
         words::NextNeed,
     };
+    let h = histories[v];
     let p = h.piece.as_ref().unwrap();
     let g = &h.gaps[k];
     let b = p
@@ -117,33 +164,95 @@ pub(super) fn qualify(
         return word;
     };
     if let Claim::AtBreak(Line::Joined(Join::Unavailable { earlier, .. }, _), _) = &mut word.claim {
+        let incoming = witnesses
+            .iter()
+            .filter(|w| matches!(w.lost, Demand::Written(_)) && w.needed == Demand::Edit);
         *earlier = p.to.is_some()
             && p.from.is_some()
-            && witnesses
-                .iter()
-                .all(|w| w.needed == Demand::Edit && w.route.contains(&Leg::Back));
+            && incoming.clone().next().is_some()
+            && incoming
+                .into_iter()
+                .all(|w| w.route.contains(&Leg::Back) && !w.route.contains(&Leg::Entry));
         if *earlier {
             word = word.also(s.keyword);
         }
         return word;
     }
-    let Some(w) = witnesses.iter().find(|w| w.lost == Demand::Edit) else {
+    // An immediate obstruction already explains the refusal. A
+    // later use explains why a readable occupant cannot be taken.
+    if !g.slots[g.active.binary_search(&slot).unwrap()].read {
+        return word;
+    }
+    let Some(w) = witnesses
+        .iter()
+        .filter(|w| w.lost == Demand::Edit)
+        .min_by_key(|w| {
+            (
+                w.route.contains(&Leg::Back),
+                match w.needed {
+                    Demand::Written(p) => p,
+                    Demand::Edit => usize::MAX,
+                },
+            )
+        })
+    else {
         return word;
     };
     let later = w.route.contains(&Leg::Back);
     let need = match w.needed {
         Demand::Edit => NextNeed::SameMove,
         Demand::Written(byte) => {
-            let t = s
-                .actions
+            use crate::steps::history::{Action, Input};
+            let (i, h, token) = histories
                 .iter()
-                .find(|a| a.variable.start == byte)
+                .find_map(|h| {
+                    h.events
+                        .iter()
+                        .enumerate()
+                        .skip(h.first())
+                        .find_map(|(i, e)| {
+                            let source = match e.action {
+                                Action::Read { source, .. }
+                                | Action::Load { source, .. }
+                                | Action::Borrow { source, .. }
+                                | Action::DropThrough { target: source, .. }
+                                | Action::Store { target: source, .. } => source,
+                                _ => return None,
+                            };
+                            (source.slot == slot && source.token.start == byte).then_some((
+                                i,
+                                *h,
+                                source.token,
+                            ))
+                        })
+                })
                 .expect("next use");
-            word = word.also(t.helper).also(t.variable);
-            NextNeed::Call {
-                function: describe::path(file, t.helper),
-                line: t.variable.first,
-                later,
+            let call = h.events[i + 1..].iter().find_map(|e| match &e.action {
+                Action::Call {
+                    path,
+                    args,
+                    format: None,
+                    ..
+                } if matches!(&args[..],[Input::From(k)] if *k==i)
+                    && matches!(h.events[i].action, Action::Read { .. }) =>
+                {
+                    Some(*path)
+                }
+                _ => None,
+            });
+            if let Some(path) = call {
+                word = word.also(path).also(token);
+                NextNeed::Call {
+                    function: describe::path(file, path),
+                    line: token.first,
+                    later,
+                }
+            } else {
+                word = word.also(token);
+                NextNeed::Use {
+                    line: token.first,
+                    later,
+                }
             }
         }
     };
@@ -177,31 +286,17 @@ impl Holdings {
     pub(super) fn arrival(&mut self, h: &History) {
         let Some(p) = &h.piece else { return };
         if p.from.is_some() {
-            let g = &p.cuts[0].gap;
-            for (&s, a) in g.active.iter().zip(&g.slots) {
-                self.0.entry((s, None)).or_default().add(h, a.state);
+            for (s, _) in h.exit.iter().enumerate() {
+                if let Some(value) = last_state(h, s, h.first()) {
+                    self.0.entry((s, None)).or_default().add(h, value);
+                }
             }
         }
     }
 
-    pub(super) fn after(&mut self, h: &History, d: &Dot, k: Id) {
-        use history::Mode;
+    pub(super) fn after(&mut self, h: &History, d: &Dot, cut: Id) {
         let s = d.slot;
-        let occupant = h.events[..=k]
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(id, e)| match e.action {
-                Action::Read {
-                    source,
-                    mode: Mode::Move,
-                    ..
-                } if source.slot == s => Some(State::Moved(id)),
-                Action::Enter { slot } if slot == s => Some(State::Full(id)),
-                Action::Write { target, .. } if target.slot == s => Some(State::Full(id)),
-                _ => None,
-            })
-            .expect("active argument");
+        let occupant = state(h, s, cut);
         self.0
             .entry((s, Some(d.payment())))
             .or_default()
@@ -214,7 +309,16 @@ impl Holdings {
             .map(|(key, states)| {
                 let s = key.0;
                 let b = &f.bindings[s];
-                let claim = if states.losses.is_empty() {
+                let claim = if states.empty {
+                    if states.full || !states.losses.is_empty() {
+                        Claim::PossiblyEmpty {
+                            name: b.label.clone(),
+                            moves: states.dates(),
+                        }
+                    } else {
+                        Claim::Empty(b.label.clone())
+                    }
+                } else if states.losses.is_empty() {
                     Claim::Occupant(b.label.clone(), b.ty.clone())
                 } else {
                     Claim::PriorMove {
@@ -228,4 +332,131 @@ impl Holdings {
             })
             .collect()
     }
+}
+
+fn state(h: &History, s: Slot, cut: Id) -> State {
+    last_state(h, s, cut).expect("visible binding")
+}
+fn last_state(h: &History, s: Slot, cut: Id) -> Option<State> {
+    h.events[..cut]
+        .iter()
+        .enumerate()
+        .rev()
+        .find_map(|(id, e)| match e.action {
+            Action::Read {
+                source,
+                mode: history::Mode::Move,
+                ..
+            } if source.slot == s => Some(State::Moved(id)),
+            Action::Enter { slot } if slot == s => Some(State::Full(id)),
+            Action::Write { target, .. } if target.slot == s => Some(State::Full(id)),
+            Action::Empty { slot } if slot == s => Some(State::Empty),
+            _ => None,
+        })
+}
+
+// Explain the *owner's* restriction at the brace. The future uses
+// belong to the carriers, including those keeping only the lifetime.
+// No one path has to contain all of the named uses.
+fn reasons(
+    file: &File,
+    f: &Function,
+    s: &Syntax,
+    heads: &[&mut Visit<'_>],
+) -> BTreeMap<Slot, Word> {
+    use crate::steps::words::FutureUse;
+    use history::Input;
+    let mut calls = BTreeMap::new();
+    let mut held = BTreeMap::<Slot, BTreeMap<usize, FutureUse>>::new();
+    let mut support = BTreeMap::<Slot, Ways>::new();
+    let mut sites = BTreeMap::<Slot, BTreeMap<usize, Site>>::new();
+    let mut indirect = BTreeSet::new();
+    let mut ways = 0;
+    for v in heads {
+        let h = v.h;
+        for e in &h.events[h.first()..] {
+            let Action::Call {
+                path,
+                args,
+                format: None,
+                ..
+            } = &e.action
+            else {
+                continue;
+            };
+            if let [Input::From(k)] = &args[..] {
+                if let Action::Read { source, .. } = h.events[*k].action {
+                    calls.insert(source.token.start, *path);
+                }
+            }
+        }
+    }
+    for v in heads
+        .iter()
+        .filter(|v| v.h.piece.as_ref().unwrap().to.is_some())
+    {
+        ways |= v.bit;
+        let h = v.h;
+        for (&issue, debts) in &h.shared.suspended {
+            let Action::Borrow { source, access, .. } = h.events[issue].action else {
+                unreachable!()
+            };
+            let owner = source.slot;
+            let links = sites.entry(owner).or_default();
+            links.insert(source.token.start, source.token);
+            if access.through {
+                indirect.insert(owner);
+            }
+            *support.entry(owner).or_default() |= v.bit;
+            let reasons = held.entry(owner).or_default();
+            for debt in debts {
+                let b = &f.bindings[debt.slot];
+                let name = &b.label;
+                links.insert(b.token.start, b.token);
+                if debt.uses.is_empty() {
+                    reasons.insert(b.token.start, FutureUse::Input(name.clone()));
+                }
+                for &at in &debt.uses {
+                    links.insert(at.start, at);
+                    let holder = name.clone();
+                    let line = at.first;
+                    let usage = if at.start < s.body.start {
+                        FutureUse::Test { holder, line }
+                    } else {
+                        let call = calls.get(&at.start).map(|&site| {
+                            links.insert(site.start, site);
+                            describe::path(file, site)
+                        });
+                        FutureUse::Read {
+                            holder,
+                            line,
+                            call,
+                            body: at.end <= s.body.end,
+                        }
+                    };
+                    reasons.insert(at.start, usage);
+                }
+            }
+        }
+    }
+    held.into_iter()
+        .map(|(slot, uses)| {
+            let brace = Site {
+                first: s.body.last,
+                start: s.body.end - 1,
+                ..s.body
+            };
+            let claim = Claim::AcrossTest {
+                owner: f.bindings[slot].label.clone(),
+                uses: uses.into_values().collect(),
+                through: indirect.contains(&slot),
+                possible: support[&slot] != ways,
+            };
+            let mut word = Word::new(Fact::At(brace.start), claim, brace).also(s.keyword);
+            for &t in sites[&slot].values() {
+                word = word.also(t)
+            }
+            (slot, word)
+        })
+        .collect()
 }

@@ -51,6 +51,7 @@ struct Open {
     names: Vec<(Keeper, Ways)>,
     several: bool,
     dates: BTreeSet<usize>,
+    crosses: bool,
     sites: BTreeMap<usize, Site>,
     count: usize,
 }
@@ -66,7 +67,12 @@ impl Open {
     ) {
         self.several |= several;
         self.count += 1;
-        self.dates.extend(until);
+        self.crosses |= until.is_empty();
+        if self.crosses {
+            self.dates.clear()
+        } else {
+            self.dates.extend(until);
+        }
         let mut add = |labels: &[String], kind| {
             let access = Borrowing {
                 kind,
@@ -140,11 +146,13 @@ impl Accesses {
         all
     }
 
-    fn reasons(&self, ways: Ways, losses: Vec<Loss<'_>>) -> Vec<Obstruction> {
+    fn reasons(&self, ways: Ways, losses: Vec<Loss<'_>>, repeating: bool) -> Vec<Obstruction> {
         let mut list = Vec::<(Obstruction, Ways, bool)>::new();
         for l in losses {
             let site = l.links[2];
-            let certain = self.0[&(site.start, site.end)] & ways == ways;
+            // In a loop, the spelling can occur again after the
+            // question. Only the arrivals carrying this loss count.
+            let certain = !repeating && self.0[&(site.start, site.end)] & ways == ways;
             let cause = l.why.phrase_key();
             let pos = list.iter().position(|(o, _, fixed)| {
                 o.owner == l.owner
@@ -361,7 +369,7 @@ impl Accesses {
                         }
                     }
                 }
-                joint.obstacles = self.reasons(ways, losses);
+                joint.obstacles = self.reasons(ways, losses, f.iteration.is_some());
             }
             joint.until = open.dates.into_iter().collect();
             joint.several = open.several;
@@ -431,7 +439,7 @@ impl Accesses {
             let Fact::Gap(k, _) = interval.word.fact else {
                 unreachable!()
             };
-            word = repeat::qualify(file, syntax, histories[*v], k, s, name, word);
+            word = repeat::qualify(file, syntax, histories, (*v, k), s, name, word);
         }
         Interval {
             first: first.first,

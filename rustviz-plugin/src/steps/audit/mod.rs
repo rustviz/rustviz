@@ -127,7 +127,14 @@ impl<'a> Member<'a> {
             .as_ref()
             .and_then(|v| v.as_ref().ok())
             .context("missing replay")?;
-        ensure!(histories.len() == f.ways, "wrong number of visits");
+        ensure!(
+            if f.iteration.is_some() {
+                (f.ways..=super::paths::MAX_WAYS).contains(&histories.len())
+            } else {
+                histories.len() == f.ways
+            },
+            "wrong number of visits"
+        );
         let visits = Facts::check(file, f, histories)?;
         let mut reads_through = vec![0; f.bindings.len()];
         let mut required_reads = BTreeMap::new();
@@ -245,6 +252,9 @@ fn members<'a>(
                 dimension: "marks" | "page",
                 ..
             } => (false, Some(Notice::PageLimit)),
+            Decision::TooLarge {
+                dimension: "loop", ..
+            } => (false, Some(Notice::LoopLimit)),
             Decision::TooLarge { .. } => (false, Some(Notice::TooLong)),
             Decision::Crowded { .. } => (false, Some(Notice::Crowded)),
             Decision::Inside | Decision::Unchecked => (false, Some(Notice::Unchecked)),

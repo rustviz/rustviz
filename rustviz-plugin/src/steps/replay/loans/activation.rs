@@ -59,7 +59,7 @@ impl Walk<'_, '_> {
                 earlier.insert(k);
             }
         }
-        if earlier.is_empty() {
+        if earlier.is_empty() || i < self.paid {
             return Ok(());
         }
         // Every private reservation here borrows through a fresh
@@ -79,9 +79,10 @@ impl Walk<'_, '_> {
                     .outline
                     .named(local)
                     .ok_or(bad(i, "anonymous reader at reservation"))?;
-                let issue = *self.issued.get(&k).ok_or(bad(i, "private reader"))?;
-                let by = self.named_holder(slot, k, i);
-                names.push(Demand { issue, by });
+                for &issue in self.active[i].get(&k).ok_or(bad(i, "private reader"))? {
+                    let by = self.named_holder(&h.shared, slot, issue, i);
+                    names.push(Demand { issue, by });
+                }
                 observed.insert(k);
             }
         }
@@ -129,7 +130,9 @@ impl Walk<'_, '_> {
                 if data.assigned_place().as_local() != Some(local)
                     || self.carriers.at(local, step).and_then(|c| c.trail.last()) != Some(&index)
                     || !self.alive(index, step)
-                    || expected.insert(index, activate).is_some()
+                    || expected
+                        .insert(index, activate)
+                        .is_some_and(|old| old != activate)
                 {
                     return Err(bad(step, "activation operand"));
                 }

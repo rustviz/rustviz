@@ -95,9 +95,13 @@ fn branches_have_a_complete_checked_ledger_and_a_finite_limit() {
         [
             ("before", "Inside"),
             ("many", "TooLarge"),
-            ("looping", "Outside"),
+            ("looping", "Inside"),
             ("after", "Inside")
         ]
+    );
+    assert_eq!(
+        controls[2]["proof"]["Ok"]["exits"],
+        json!([[1], [2, null], [2, null]])
     );
     assert_eq!(controls[1]["dimension"], "ways");
     assert_eq!(controls[1]["limit"], 64);

@@ -283,7 +283,14 @@ impl Interval {
                     && a.take != Some(true)
                     && a.invalid.is_none()
                     && *several == many
-                    && *until == [h.date(last)?.0]
+                    && if last == (h.events.len(), usize::MAX) {
+                        until.is_empty()
+                            && a.demands
+                                .iter()
+                                .any(|d| h.shared.suspended.contains_key(&d.issue))
+                    } else {
+                        *until == [h.date(last)?.0]
+                    }
             }
         };
         ensure!(valid, "sentence contradicts the answer");

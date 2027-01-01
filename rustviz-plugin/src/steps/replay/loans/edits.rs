@@ -6,7 +6,7 @@ use super::super::{control::Cut, lowered, Paths, Proof};
 use super::*;
 use mir::BasicBlock;
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 struct Watch {
     issue: Id,
     first: usize,
@@ -15,8 +15,8 @@ struct Watch {
     missing: Vec<Location>,
 }
 
-#[derive(Default, Debug)]
-pub(super) struct Watches(BTreeMap<usize, Watch>);
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(super) struct Watches(BTreeMap<(usize, Id), Watch>);
 
 impl Evidence {
     pub(in crate::steps::replay) fn checks_edits(&self) -> bool {
@@ -36,10 +36,13 @@ impl Watches {
             let Some(set) = w.origins.get(&var.local) else {
                 continue;
             };
-            for index in set {
-                let Some(&issue) = w.issued.get(index) else {
+            // Each generation has its own start and first conflict.
+            // A static borrow index can describe several of them.
+            for (&issue, witness) in &w.evidence.issues {
+                let index = &witness.index;
+                if !set.contains(index) {
                     continue;
-                };
+                }
                 if !w
                     .carriers
                     .all()
@@ -47,7 +50,7 @@ impl Watches {
                 {
                     return Err(bad(issue, "unwatched named loan"));
                 }
-                let watch = watches.0.entry(*index).or_insert_with(|| Watch {
+                let watch = watches.0.entry((*index, issue)).or_insert_with(|| Watch {
                     issue,
                     first: w.points[issue],
                     slots: BTreeSet::new(),
@@ -61,7 +64,7 @@ impl Watches {
     }
 
     pub(super) fn observe(&mut self, i: usize, loc: Location, required: &BTreeSet<usize>) {
-        for (index, w) in &mut self.0 {
+        for ((index, _), w) in &mut self.0 {
             if w.first <= i && w.until.is_some_and(|(end, _)| i < end) && !required.contains(index)
             {
                 w.missing.push(loc);
@@ -295,4 +298,41 @@ pub(in crate::steps::replay) fn check(
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_repeated_write_conflicts_with_each_new_borrow() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("86/borrow_across_iterations", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records
+            .iter()
+            .find(|r| r.name == "unused_reference_in_the_body")
+            .unwrap();
+        let proofs = r.proof.as_ref().unwrap().as_ref().unwrap();
+        let proof = &proofs
+            .iter()
+            .find(|p| p.value.loans.issues.len() == 2)
+            .unwrap()
+            .value;
+        let mut times = vec![];
+        let mut sites = BTreeSet::new();
+        for (&id, witness) in &proof.loans.issues {
+            sites.insert(witness.index);
+            let watch = proof
+                .loans
+                .edits
+                .0
+                .values()
+                .find(|w| w.issue == id)
+                .expect("each occurrence needs its own first invalidation");
+            let (stop, cause) = watch.until.expect("write after this borrow");
+            assert!(watch.first <= stop && watch.slots.len() == 1);
+            assert_eq!(row(&proof.observed, cause).unwrap(), 36);
+            times.push((watch.first, stop));
+        }
+        assert_eq!(sites.len(), 1);
+        assert!(times[0].1 < times[1].0);
+    });
 }

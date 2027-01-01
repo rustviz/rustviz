@@ -36,7 +36,12 @@ fn corresponding(v: &Facts<'_>, e: &history::LoanEnd, w: &Facts<'_>) -> Result<D
         | (Retire { slot: x }, Retire { slot: y }) => x == y,
         _ => false,
     };
-    let mut positions = w.events.iter().enumerate().filter(|(_, e)| same(&e.action));
+    let mut positions = w
+        .events
+        .iter()
+        .enumerate()
+        .skip(w.first)
+        .filter(|(_, e)| same(&e.action));
     let (id, _) = positions.next().context("no corresponding use")?;
     ensure!(positions.next().is_none(), "several occurrences of one use");
     Ok((id, usize::MAX))
@@ -56,6 +61,9 @@ pub(super) fn throughout(
         passing &= passing - 1;
         let w = &arrivals[i].history;
         let date = corresponding(h, e, w)?;
+        if w.shared.suspended.keys().any(|&k|
+            (k,usize::MAX)<=date && matches!(w.events[k].action,
+                Action::Borrow{source,access,..} if source.slot==owner && access.through==(place==BorrowedPlace::Referent))) { continue }
         if !w.shared.ends.iter().any(|end| {
             matches!(w.events[end.issue].action,
                 Action::Borrow{source,access,..}

@@ -7,17 +7,23 @@ use chains::{Need, Sources};
 impl Basis<'_> {
     pub(super) fn gaps(
         &self,
-        file: &File,
+        _file: &File,
         breaks: &[blocks::Break],
         s: &Sources,
         keepers: &[Need],
     ) -> Result<Vec<Gap>> {
         let mut gaps = Vec::new();
-        for &blocks::Break { first, last, cut } in breaks {
+        for &blocks::Break {
+            first,
+            last,
+            cut,
+            byte,
+        } in breaks
+        {
             let mut visible = BTreeMap::new();
             let mut active = Vec::new();
             for (slot, b) in self.f.bindings.iter().enumerate() {
-                if !s.changes[slot].is_empty() && b.declared.last < first && last <= b.scope.last {
+                if !s.changes[slot].is_empty() && b.declared.end <= byte && byte < b.scope.end {
                     active.push(slot);
                     visible.insert(&b.name, slot);
                 }
@@ -29,7 +35,7 @@ impl Basis<'_> {
                 demand,
             } in keepers
             {
-                if !(from < cut && (cut, file.lines[first - 1]) <= until) {
+                if !(from < cut && (cut, byte) <= until) {
                     continue;
                 }
                 let x = s.loans[&demand.issue].owner;

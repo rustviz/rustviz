@@ -196,7 +196,7 @@ impl Reader<'_> {
                 ensure!(lost, "a restriction alone does not require a new value");
             }
         }
-        if !a.keepers.is_empty() {
+        if !a.until.is_empty() {
             self.take(if a.several || a.keepers.len() > 1 {
                 ". The last borrow"
             } else {

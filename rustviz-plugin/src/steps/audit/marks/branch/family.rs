@@ -251,12 +251,30 @@ impl Dot {
                 && b.ty == Kind::STRING
                 && self.destroyed == self.ways & initial(visits)
             {
-                old.claim = Claim::FirstReplacement;
+                let loop_ = f
+                    .iteration
+                    .as_ref()
+                    .context("missing loop on first arrival")?;
+                let inside = self.changes.iter().all(|&(v, i)| {
+                    let visit = &visits[v];
+                    let position = visit.history.positions[visit.c.columns[s].changes[i].order];
+                    (loop_.body.start..loop_.body.end).contains(&position)
+                });
+                old.claim = if inside {
+                    Claim::FirstReplacement
+                } else {
+                    Claim::ReplacementAfterSkip
+                };
             } else if self.destroyed != self.ways {
                 let still = self.changes.iter().all(|&(v, i)| {
                     let visit = &visits[v];
                     let store = visit.c.columns[s].changes[i].order;
-                    visit.history.events[..store]
+                    let birth = if b.scope == f.body.block {
+                        0
+                    } else {
+                        visit.history.first
+                    };
+                    visit.history.events[birth..store]
                         .iter()
                         .any(|e| match e.action {
                             Action::Enter { slot } => slot == s,
@@ -426,8 +444,9 @@ pub(in crate::steps::audit) fn forks(
                     }
                 } else if f.bindings[s].token.start < t.fork.extent.start && (touched || expires) {
                     fork.columns.insert(s);
-                    let first = &col.changes[0];
-                    if first.order >= t.start {
+                    let arrived=h.events[..h.first].iter().any(|e|matches!(e.action,
+                        Action::Enter{slot}|Action::Empty{slot}|Action::Write{target:crate::steps::written::Place{slot,..},..} if slot==s));
+                    if !arrived && col.changes.first().is_some_and(|c| c.order >= t.start) {
                         let receipt = first_receipt(col, paid)?;
                         let event = &h.events[receipt.order];
                         let site = event.arm_value.context("missing initial supplier")?;

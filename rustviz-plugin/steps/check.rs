@@ -746,6 +746,10 @@ fn checked(file: &str) -> Vec<Value> {
                 continue;
             }
             let h = &r["values"]["Ok"];
+            if r["written"]["Ok"]["iteration"].is_object() {
+                iterations::family(h, proof);
+                continue;
+            }
             assert_eq!(proof["events"], h["events"].as_array().unwrap().len());
             assert_eq!(proof["gaps"], h["gaps"].as_array().unwrap().len());
             let drops = h["events"]

@@ -25,7 +25,11 @@ pub(super) enum Fact {
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.
-    ReleaseAt(usize, usize),
+    ReleaseAt(
+        usize,
+        usize,
+        #[serde(skip_serializing_if = "Option::is_none")] Option<usize>,
+    ),
     /// One returning call, followed by its two possible issue sites.
     OneEnd(usize, usize, usize),
     Prior(usize),

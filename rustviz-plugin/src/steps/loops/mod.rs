@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::collections::BTreeSet;
 
 pub(super) mod compiler;
+pub(super) mod suppliers;
 #[cfg(test)]
 mod tests;
 
@@ -16,47 +17,6 @@ pub(super) struct Syntax {
     pub keyword: Site,
     pub test: Site,
     pub body: Site,
-    pub actions: Vec<Action>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) enum Operation {
-    Replace,
-    Take,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Action {
-    pub kind: Operation,
-    pub statement: Site,
-    pub variable: Site,
-    pub call: Site,
-    pub helper: Site,
-    pub definition: String,
-}
-
-// Body(0) is both ends of an empty body. Test is a port, never a
-// written insertion. A closed scope has no successor at all.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub(super) enum Point {
-    Before,
-    Test,
-    Body(usize),
-    After,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) enum Boundary {
-    Comment,
-    Unfinished,
-    Gap(Point),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-pub(super) struct Newline {
-    pub byte: usize,
-    pub row: usize,
-    pub at: Boundary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -88,4 +48,19 @@ pub(super) struct Failure {
     pub route: Vec<Leg>,
     pub needed: Demand,
     pub when: Arrival,
+}
+
+// The same two endpoints can be related by infinitely many walks.
+// State one shortest witness for each pair of operations and ages.
+// Every leg is supplied by the search which found that witness.
+pub(super) fn witnesses(all: BTreeSet<Failure>) -> BTreeSet<Failure> {
+    let mut first = std::collections::BTreeMap::new();
+    for v in all {
+        let key = (v.lost, v.on, v.needed, v.when);
+        let entry = first.entry(key).or_insert_with(|| v.clone());
+        if v.route.len() < entry.route.len() {
+            *entry = v
+        }
+    }
+    first.into_values().collect()
 }

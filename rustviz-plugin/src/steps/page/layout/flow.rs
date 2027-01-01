@@ -129,7 +129,10 @@ impl Links {
             } = e;
             let brush = pen.brush;
             let a = pen.when.y(rows) + pen.shoulder;
-            let at = if branches.states.is_empty() {
+            let at = if branches.states.is_empty()
+                || branches.legs.contains_key(&pen.ways)
+                || slot >= branches.changing.len()
+            {
                 None
             } else {
                 let event = fig
@@ -445,8 +448,7 @@ impl Drawing<'_> {
         let tests = r.test.ways;
         let yes = r.body.ways;
         let no = r.leave.ways;
-        let count = r.start.len();
-        for (s, brush) in r.start.into_iter().enumerate() {
+        for (&s, &brush) in &r.start {
             let incoming = self.pen[s].take().expect("incoming binding");
             self.edge(s, incoming, head, 0);
             self.pen[s] = Some(Pen {
@@ -459,10 +461,10 @@ impl Drawing<'_> {
         self.trail(r.test);
         let switch = self.allocate(r.row, Track::default());
         let mut exits = vec![];
-        for s in 0..count {
+        for &s in r.start.keys() {
             let stem = self.pen[s].take().unwrap();
             self.edge(s, stem, switch, 0);
-            exits.push(stem.brush);
+            exits.push((s, stem.brush));
             self.pen[s] = Some(Pen {
                 when: switch,
                 shoulder: 0,
@@ -473,15 +475,20 @@ impl Drawing<'_> {
         self.trail(r.body);
         let back = self.allocate(last, Track::default());
         let after = self.allocate(last, Track::default());
-        for (s, brush) in exits.into_iter().enumerate() {
-            let pen = self.pen[s].take().unwrap();
-            self.edge(s, pen, back, 0);
-            self.pen[s] = Some(Pen {
-                when: after,
-                shoulder: 0,
-                ways: no,
-                brush,
-            });
+        if exits.is_empty() {
+            exits.push((self.no_variable, Brush::Control));
+        }
+        for (s, brush) in exits {
+            if s != self.no_variable {
+                let pen = self.pen[s].take().unwrap();
+                self.edge(s, pen, back, 0);
+                self.pen[s] = Some(Pen {
+                    when: after,
+                    shoulder: 0,
+                    ways: no,
+                    brush,
+                });
+            }
             let sides = [
                 (
                     back,
@@ -495,7 +502,12 @@ impl Drawing<'_> {
                 (switch, after, no, no, Claim::LeaveWhile, r.keyword, r.brace),
             ];
             for (from, to, ways, next, claim, token, other) in sides {
-                let link = Word::new(Fact::At(token.start), claim, token).also(other);
+                let link = if from == back {
+                    r.reasons.get(&s).cloned()
+                } else {
+                    None
+                }
+                .unwrap_or_else(|| Word::new(Fact::At(token.start), claim, token).also(other));
                 self.links.sides.push((
                     from,
                     to,
@@ -655,7 +667,12 @@ fn space(trail: &Trail, pad: &mut [Room]) {
                 for child in [&r.test, &r.body, &r.leave] {
                     space(child, pad);
                 }
-                for p in pad.iter_mut().take(r.start.len()) {
+                if r.start.is_empty() {
+                    let p = pad.last_mut().unwrap();
+                    p.side = p.side.max(92);
+                }
+                for &s in r.start.keys() {
+                    let p = &mut pad[s];
                     p.side = p.side.max(92);
                 }
             }

@@ -254,24 +254,32 @@ pub(super) fn walks<'tcx>(
     let mut controls = markers.statements;
     if let Some(cycle) = cycle {
         for (block, row) in b.basic_blocks.iter_enumerated() {
+            // For a pattern test a jump to the header can inherit
+            // the desugaring span. Both the header and each incoming
+            // goto have already been checked against this exact loop.
+            let term = row.terminator();
+            if cycle.generated(term.source_info.span) {
+                match term.kind {
+                    T::FalseUnwind { .. } if block == cycle.header() => (),
+                    T::Goto { target } if target == cycle.header() => (),
+                    _ => return Err((Branch, term.source_info.span)),
+                }
+                controls.insert(b.terminator_loc(block));
+            }
             for (statement_index, s) in row.statements.iter().enumerate() {
                 let loc = mir::Location {
                     block,
                     statement_index,
                 };
-                if cycle.generated(s.source_info.span) || cycle.body_unit(loc) {
+                if cycle.generated(s.source_info.span) {
                     controls.insert(loc);
                 }
             }
         }
     }
-    // At most two incoming records per header for this language.
-    // Charge the prologue once and the complete test tree twice.
-    size.ways = if let Some(head) = header {
-        ways.saturating_add(suffix[head.index()])
-    } else {
-        ways
-    };
+    // Each static tree is read once here. The visit bound is
+    // checked again as distinct arrivals are discovered.
+    size.ways = ways;
     if ways > MAX_WAYS {
         return Err((
             Budget {

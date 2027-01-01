@@ -1,10 +1,9 @@
-//! Exercise the second reader with copies of the compiler's inputs.
+//! Exercise the generated control inventory on copies of G.
 use super::*;
 use crate::steps::{compiler_test::with_compiler, read as records};
-use rustc_borrowck::consumers::BorrowIndex;
 
 #[test]
-fn every_generated_role_and_conflict_must_agree() {
+fn a_generated_local_and_a_jump_must_belong_to_the_loop() {
     with_compiler("69/line_breaks", |tcx, mut file| {
         let rows = records(tcx, &mut file);
         let r = rows
@@ -12,76 +11,51 @@ fn every_generated_role_and_conflict_must_agree() {
             .find(|r| r.name == "detached_semicolon")
             .unwrap();
         let program = r.lowered.as_ref().ok().unwrap().iteration.as_ref().unwrap();
-        let facts = get_body_with_borrowck_facts(tcx, r.def);
-        let outline = outline::read(tcx, &file, r.def).unwrap();
-        let attempt = |b| skeleton::read(tcx, &file, b, &outline);
-        let b = &facts.body;
-        assert_eq!(attempt(b).unwrap(), program.schedule);
-
-        let mut raw = facts.input_facts.as_deref().unwrap().clone();
-        no_conflicts(facts, &raw).unwrap();
-        raw.loan_invalidated_at
-            .push((raw.cfg_edge[0].0, BorrowIndex::ZERO));
-        assert!(no_conflicts(facts, &raw).is_err());
-
+        let b = &get_body_with_borrowck_facts(tcx, r.def).body;
+        let check = |body| graph(&file, body, program.syntax.clone(), program.context);
+        assert!(check(b).unwrap() == **program);
         let mut changed = b.clone();
-        let written = changed
-            .local_decls
-            .iter()
-            .find(|d| {
-                d.ty.is_unit()
-                    && file.site(d.source_info.span) == Some(outline.syntax.expression)
-                    && !d.source_info.span.from_expansion()
-            })
-            .unwrap()
-            .source_info
-            .span;
         let generated = changed
             .local_decls
             .iter_mut()
-            .find(|d| {
-                d.ty.is_unit()
-                    && file.site(d.source_info.span) == Some(outline.syntax.expression)
-                    && d.source_info.span.from_expansion()
-            })
+            .find(|d| d.ty.is_unit() && program.generated(d.source_info.span))
             .unwrap();
-        generated.source_info.span = written;
-        assert!(attempt(&changed).is_err());
-
+        generated.source_info.span = b.span;
+        assert!(check(&changed).is_err());
         let mut changed = b.clone();
-        let (&(bb, _), _) = program
-            .schedule
-            .choices
-            .iter()
-            .find(|(_, label)| **label == Leg::Back)
-            .unwrap();
+        let bb = *program.back.first().unwrap();
         changed.basic_blocks.as_mut()[bb].terminator_mut().kind = T::Goto {
             target: mir::START_BLOCK,
         };
-        assert!(attempt(&changed).is_err());
+        assert!(check(&changed).is_err());
+    });
+}
 
-        let mut changed = b.clone();
-        let cleanup = changed
-            .basic_blocks
-            .as_mut()
-            .iter_mut()
-            .find(|d| d.is_cleanup && matches!(d.terminator().kind, T::Drop { .. }))
-            .unwrap();
-        cleanup.terminator_mut().kind = T::UnwindResume;
-        assert!(attempt(&changed).is_err());
-
-        let mut changed = b.clone();
-        let at = *program.schedule.moves.keys().next().unwrap();
-        let S::Assign(a) = &mut changed.basic_blocks.as_mut_preserves_cfg()[at.block].statements
-            [at.statement_index]
-            .kind
-        else {
-            panic!()
-        };
-        let Rvalue::Use(Operand::Move(place)) = a.1 else {
-            panic!()
-        };
-        a.1 = Rvalue::Use(Operand::Copy(place));
-        assert!(attempt(&changed).is_err());
+#[test]
+fn the_body_and_the_surrounding_code_have_separate_continuations() {
+    with_compiler("86/borrow_in_while", |tcx, mut file| {
+        let rows = records(tcx, &mut file);
+        let mut absent = vec![];
+        for r in rows.iter().skip(3) {
+            match (&r.written, &r.lowered) {
+                (Ok(f), Ok(p)) if crate::steps::agree(p, f) => {
+                    let edges = p
+                        .normal
+                        .entries()
+                        .map(|(_, v)| v.to_vec())
+                        .collect::<Vec<_>>();
+                    assert_eq!(edges.len(), 2);
+                    assert_eq!(edges[0], [Some(1)]);
+                    assert_eq!(edges[1].last(), Some(&None));
+                    assert!(edges[1][..edges[1].len() - 1].iter().all(|v| *v == Some(1)));
+                }
+                (a, b) => absent.push((
+                    &r.name,
+                    a.as_ref().err().map(|e| &e.reason),
+                    b.as_ref().err().map(|e| &e.reason),
+                )),
+            }
+        }
+        assert!(absent.is_empty(), "{absent:?}");
     });
 }

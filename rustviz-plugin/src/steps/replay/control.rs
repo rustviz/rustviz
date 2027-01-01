@@ -391,21 +391,38 @@ impl<'tcx> Machine<'_, 'tcx> {
         turns: &[Turn],
         loans: &loans::Evidence,
     ) -> Check<Bracket> {
+        self.bound(g, events, turns, loans, 0, None)
+    }
+
+    // Byte positions also distinguish two statement breaks sharing
+    // one line. A backward jump in the witness precedes this piece.
+    pub(super) fn bound(
+        &self,
+        g: &Gap,
+        events: &[Event],
+        turns: &[Turn],
+        loans: &loans::Evidence,
+        start: usize,
+        before: Option<usize>,
+    ) -> Check<Bracket> {
         if turns.len() != self.visits.len() || g.cut > self.points.len() {
             return Err(Error::Choices);
         }
-        let mut first = g.cut.checked_sub(1).map_or(0, |k| self.points[k]);
+        let mut first = start.max(g.cut.checked_sub(1).map_or(0, |k| self.points[k]));
         let mut last = self.path.len().checked_sub(1).ok_or(Error::Order)?;
         let mut join = None;
         for (turn, visit) in turns.iter().zip(&self.visits) {
-            if g.first > turn.fork.extent.last {
+            if before.map_or(g.first > turn.fork.extent.last, |b| {
+                b >= turn.fork.extent.end
+            }) {
                 first = first.max(visit.after);
-            } else if g.last <= turn.fork.test.last {
+            } else if before.map_or(g.last <= turn.fork.test.last, |b| b <= turn.fork.test.start) {
                 last = last.min(visit.first.checked_sub(1).ok_or(Error::Order)?);
-            } else if turn.fork.arms[turn.arm]
-                .body
-                .is_some_and(|arm| arm.first < g.first && g.last <= arm.last)
-            {
+            } else if turn.fork.arms[turn.arm].body.is_some_and(|arm| {
+                before.map_or(arm.first < g.first && g.last <= arm.last, |b| {
+                    arm.start < b && b < arm.end
+                })
+            }) {
                 first = first.max(visit.entry);
                 last = last.min(visit.after);
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
@@ -417,9 +434,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         // after a nested scope beyond all its silent deaths.
         for v in &self.outline.vars {
             if let Some(&dead) = self.dead.get(&v.local) {
-                if v.scope.last < g.first {
+                if before.map_or(v.scope.last < g.first, |b| b >= v.scope.end) {
                     first = first.max(dead);
-                } else if g.last <= v.scope.last {
+                } else if before.map_or(g.last <= v.scope.last, |b| b < v.scope.end) {
                     last = last.min(dead - 1);
                 } else {
                     return Err(Error::Scope);
@@ -511,7 +528,7 @@ pub(super) struct Bracket {
 }
 
 impl Bracket {
-    fn point(&self, path: &[mir::Location], body: &Body<'_>, at: usize) -> Check<Cut> {
+    pub(super) fn point(&self, path: &[mir::Location], body: &Body<'_>, at: usize) -> Check<Cut> {
         if !(self.first..=self.last).contains(&at) {
             return Err(Error::Order);
         }
@@ -680,16 +697,24 @@ pub(super) fn join(
     proofs: &mut Paths<Proof>,
 ) -> Check<()> {
     let mut visits = BTreeMap::new();
-    for (i, path) in proofs.iter().enumerate() {
+    let entries = proofs
+        .entries()
+        .enumerate()
+        .flat_map(|(entry, (tree, _))| std::iter::repeat_n(entry, tree.len()));
+    for (i, (entry, path)) in entries.zip(proofs.iter()).enumerate() {
         let way = 1u64.checked_shl(i as u32).ok_or(Error::Choices)?;
         let h = &path.value.observed;
         if path.value.cuts.len() != h.gaps.len() {
             return Err(Error::Scope);
         }
-        let structural = h.piece.iter().flat_map(|p| p.cuts.iter()).map(|b| {
-            let loc = program.iteration.as_ref()?.cut(b.before)?;
-            Some((Some(b.before), &b.gap, Cut::before(loc)))
-        });
+        let bounds = h.piece.as_ref().map_or(&[][..], |p| p.cuts.as_slice());
+        if bounds.len() != path.value.boundaries.len() {
+            return Err(Error::Scope);
+        }
+        let structural = bounds
+            .iter()
+            .zip(&path.value.boundaries)
+            .map(|(b, &cut)| Some((Some(b.before), &b.gap, cut)));
         let physical = h
             .gaps
             .iter()
@@ -697,11 +722,17 @@ pub(super) fn join(
             .map(|(g, &cut)| Some((None, g, cut)));
         for item in physical.chain(structural) {
             let (before, g, cut) = item.ok_or(Error::Order)?;
-            let prefix = h
-                .turns
-                .iter()
-                .take_while(|t| t.fork.test.last < g.first)
-                .map(|t| t.arm)
+            // Only continuations of one entry share their prefix.
+            // Other arrivals can carry entirely different addresses.
+            let prefix = std::iter::once(entry)
+                .chain(
+                    h.turns
+                        .iter()
+                        .take_while(|t| {
+                            before.map_or(t.fork.test.last < g.first, |b| t.fork.test.end <= b)
+                        })
+                        .map(|t| t.arm),
+                )
                 .collect::<Vec<_>>();
             let frontier = visits
                 .entry((g.first, g.last, before))

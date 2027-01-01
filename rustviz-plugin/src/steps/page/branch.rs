@@ -69,6 +69,14 @@ impl Trail {
     fn control(&mut self, plan: &Plan, slot: Slot, incoming: bool) -> usize {
         let mut width = 0;
         for stage in &mut self.stages {
+            if let Stage::Repeat(r) = stage {
+                if r.start.is_empty() {
+                    width = width.max(1);
+                }
+                for child in [&mut r.test, &mut r.body, &mut r.leave] {
+                    width = width.max(child.control(plan, slot, incoming));
+                }
+            }
             let Stage::Split { fork, slots, arms } = stage else {
                 continue;
             };
@@ -233,7 +241,11 @@ fn steps(
                     else {
                         unreachable!("end without a borrow")
                     };
-                    Fact::ReleaseAt(source.token.start, at)
+                    Fact::ReleaseAt(
+                        source.token.start,
+                        at,
+                        order::layer(h, h.shared.ends[r].issue),
+                    )
                 }
                 Fact::Storage(i, n) => {
                     Fact::StorageAt(h.shared.loans[&h.shared.ends[i].issue].owner, n)
@@ -266,7 +278,14 @@ fn steps(
             let position = d.install.unwrap_or(index.0);
             d.words.iter_mut().for_each(&mut word);
             if h.piece.is_some() && d.after.is_some() {
-                states.after(h, d, position);
+                let cut = if index.1 == usize::MAX {
+                    position + 1
+                } else {
+                    position
+                };
+                if d.slot < h.exit.len() {
+                    states.after(h, d, cut);
+                }
             }
             if !expired.is_empty() {
                 lost.entry(d.payment()).or_default().extend(expired);
@@ -383,8 +402,12 @@ impl Plan {
         }
     }
 
-    pub(super) fn rank(&self, h: &History, issue: Id) -> usize {
-        self.end_order[&order::token(h, issue)]
+    pub(super) fn rank(&self, h: &History, issue: Id) -> (std::cmp::Reverse<Option<usize>>, usize) {
+        let token = order::token(h, issue);
+        (
+            std::cmp::Reverse(order::layer(h, issue)),
+            self.end_order.get(&token).copied().unwrap_or(token),
+        )
     }
 
     pub(super) fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
@@ -645,7 +668,8 @@ pub(super) fn entrance(file: &File, fork: &Fork, i: usize) -> (Claim, Site) {
         Label::Skip => (
             Claim::Skip,
             file.keyword(fork.extent.start, fork.test.start, "if")
-                .expect("if before test"),
+                .or_else(|| file.keyword(fork.extent.start, fork.test.start, "while"))
+                .expect("keyword before test"),
         ),
     }
 }
@@ -694,7 +718,7 @@ impl Fold {
                 return None;
             };
             let t = m.arrow.as_ref()?;
-            let Fact::ReleaseAt(issue, anchor) = t.word.fact else {
+            let Fact::ReleaseAt(issue, anchor, None) = t.word.fact else {
                 return None;
             };
             let Claim::Returned { call, .. } = &t.word.claim else {
@@ -800,7 +824,11 @@ impl Fold {
                     );
                 }
                 old.claim = if destroyed != ways && destroyed == initial && ty == Kind::STRING {
-                    Claim::FirstReplacement
+                    if history.piece.as_ref().is_some_and(|p| p.to.is_some()) {
+                        Claim::FirstReplacement
+                    } else {
+                        Claim::ReplacementAfterSkip
+                    }
                 } else if destroyed != ways {
                     Claim::MaybeReplaced {
                         name,

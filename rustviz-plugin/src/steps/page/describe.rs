@@ -315,25 +315,50 @@ impl Book<'_> {
             }
             // A date on a line concerns the borrowed object. A
             // pointer can leave scope before that object's final use.
-            let last = answer
-                .demands
-                .iter()
-                .map(|d| &h.shared.ends[self.until[&d.issue]])
-                .max_by_key(|e| e.demand(&h.turns))
-                .unwrap();
-            let (site, date) = match last.requirement() {
-                history::Requirement::Use(k) => (last_use(f, h, k), h.events[k].row),
-                history::Requirement::Entrance { turn } => {
-                    let t = &h.turns[turn];
-                    (
-                        branch::entrance(self.file, &t.fork, t.arm).1,
-                        t.fork.arms[t.arm]
-                            .body
-                            .map_or(t.fork.test.last, |b| b.first),
+            let mut beyond = std::collections::BTreeSet::new();
+            for d in &answer.demands {
+                if h.shared.suspended.contains_key(&d.issue)
+                    || matches!(
+                        h.shared.ends[self.until[&d.issue]].requirement(),
+                        history::Requirement::Across { .. }
                     )
+                {
+                    beyond.insert(d.issue);
                 }
+            }
+            let until = if !beyond.is_empty() {
+                links.push(f.iteration.as_ref().unwrap().keyword);
+                for issue in beyond {
+                    for debt in h.shared.suspended.get(&issue).into_iter().flatten() {
+                        links.extend(debt.uses.iter().copied());
+                    }
+                }
+                Vec::new()
+            } else {
+                let last = answer
+                    .demands
+                    .iter()
+                    .map(|d| &h.shared.ends[self.until[&d.issue]])
+                    .max_by_key(|e| e.demand(&h.turns))
+                    .unwrap();
+                let (site, date) = match last.requirement() {
+                    history::Requirement::Across { .. } => {
+                        unreachable!("continuation classified above")
+                    }
+                    history::Requirement::Use(k) => (last_use(f, h, k), h.events[k].row),
+                    history::Requirement::Entrance { turn } => {
+                        let t = &h.turns[turn];
+                        (
+                            branch::entrance(self.file, &t.fork, t.arm).1,
+                            t.fork.arms[t.arm]
+                                .body
+                                .map_or(t.fork.test.last, |b| b.first),
+                        )
+                    }
+                };
+                links.push(site);
+                vec![date]
             };
-            links.push(site);
             self.suppliers(&answer.demands, &mut links);
             Line::Borrowed {
                 restriction,
@@ -343,7 +368,7 @@ impl Book<'_> {
                     .demands
                     .iter()
                     .any(|d| d.issue != answer.demands[0].issue),
-                until: vec![date],
+                until,
                 hidden,
             }
         } else if let Some((spelling, by)) = hidden {
@@ -426,7 +451,17 @@ fn release_order(h: &History, plan: &branch::Plan) -> Vec<Id> {
     let mut ids: Vec<_> = (0..h.shared.ends.len()).collect();
     ids.sort_by_key(|&id| {
         let end = &h.shared.ends[id];
-        (end.at(&h.turns), plan.rank(h, end.issue))
+        let actual = match &end.point {
+            End::Use(u) => matches!(u.by, Holder::Named { .. } | Holder::Argument { .. }),
+            End::Entry { departed, .. } => departed.iter().all(|d| {
+                d.receipt.is_some_and(|r| {
+                    h.shared
+                        .obligations(h.shared.references[&r].origin)
+                        .contains(&end.issue)
+                })
+            }),
+        };
+        (end.at(&h.turns), plan.rank(h, end.issue), actual)
     });
     ids
 }
@@ -480,6 +515,7 @@ fn unsettled(
         h.closes
             .iter()
             .flat_map(|c| &c.statements)
+            .chain(f.body.statements.iter().map(|s| &s.site))
             .filter(|s| s.start <= token.start && token.end <= s.end)
             .min_by_key(|s| s.end - s.start)
             .expect("an assignment is in a statement")
@@ -499,7 +535,7 @@ fn unsettled(
                 mode: Mode::Move,
                 ..
             } => full[source.slot] = false,
-            Borrow { source, .. } if f.bindings[source.slot].mutable => {
+            Borrow { source, .. } if id >= h.first() && f.bindings[source.slot].mutable => {
                 rows[source.slot].push((source.token.first, e.row));
             }
             // The old value can still be used in the operand, so
@@ -530,6 +566,9 @@ fn unsettled(
     }
     for (&receipt, loss) in losses {
         let slot = h.shared.references[&receipt].slot;
+        if matches!(loss.dot,Fact::Event(k) if k<h.first()) {
+            continue;
+        }
         match (loss.dot, &loss.cause) {
             (Fact::Event(k), Change::Assignment | Change::Update) => {
                 rows[slot].push((h.events[k].row, finish(loss.site)));
@@ -582,6 +621,12 @@ pub(super) fn body(
     let mut unsettled = unsettled(file, f, h, &losses);
     let mut stops = vec![BTreeMap::new(); f.bindings.len()];
     for (&id, loss) in &losses {
+        if h.shared.references[&id]
+            .lost
+            .is_some_and(|l| l.before(h.first()))
+        {
+            continue;
+        }
         stops[h.shared.references[&id].slot].insert(id, loss.dot);
     }
     for (slot, var) in f.bindings.iter().enumerate() {
@@ -1065,6 +1110,17 @@ impl Book<'_> {
             self.h.shared.ends[self.releases[r]].at(&self.h.turns)
         });
         let mut brush = held(self.f, s);
+        for &k in self.h.shared.suspended.keys() {
+            if (k, usize::MAX) <= point && self.h.shared.loans[&k].owner == s {
+                let Borrow { access, .. } = self.h.events[k].action else {
+                    unreachable!()
+                };
+                if access.kind == BorrowKind::Mutable {
+                    return Brush::Missing;
+                }
+                brush = Brush::Double;
+            }
+        }
         for (rank, &id) in self.releases.iter().enumerate() {
             let end = &self.h.shared.ends[id];
             if self.h.shared.loans[&end.issue].owner == s
@@ -1311,18 +1367,34 @@ impl Book<'_> {
         // separate tracks can end at the very same return.
         // Name the place that stays borrowed from the remaining
         // issue, independently of the place being released.
-        let still = self.h.shared.ends.iter().find_map(|other| {
-            if (other.issue, usize::MAX) > point || other.at(&self.h.turns) <= point {
-                return None;
-            }
-            let Borrow { source, access, .. } = self.h.events[other.issue].action else {
-                unreachable!("end without an issue")
-            };
-            (source.slot == owner).then(|| Remaining {
-                place: access.place(),
-                possible: false,
+        let still = self
+            .h
+            .shared
+            .ends
+            .iter()
+            .find_map(|other| {
+                if (other.issue, usize::MAX) > point || other.at(&self.h.turns) <= point {
+                    return None;
+                }
+                let Borrow { source, access, .. } = self.h.events[other.issue].action else {
+                    unreachable!("end without an issue")
+                };
+                (source.slot == owner).then(|| Remaining {
+                    place: access.place(),
+                    possible: false,
+                })
             })
-        });
+            .or_else(|| {
+                self.h.shared.suspended.keys().find_map(|&k| {
+                    let Borrow { source, access, .. } = self.h.events[k].action else {
+                        unreachable!()
+                    };
+                    (source.slot == owner && (k, usize::MAX) <= point).then(|| Remaining {
+                        place: access.place(),
+                        possible: false,
+                    })
+                })
+            });
         if direct && self.join_return(id, end, owner, after, still) {
             return;
         }
@@ -1792,7 +1864,62 @@ impl Book<'_> {
             while let Some((rank, release)) =
                 ends.next_if(|&(_, k)| h.shared.ends[k].at(&h.turns) < (id, usize::MAX))
             {
-                self.release(rank, release, &h.shared.ends[release]);
+                let end = &h.shared.ends[release];
+                let same = |other: usize| {
+                    let e = &h.shared.ends[other];
+                    e.at(&h.turns) == end.at(&h.turns)
+                        && self.plan.rank(h, e.issue) == self.plan.rank(h, end.issue)
+                };
+                if ends.peek().is_some_and(|&(_, other)| same(other)) {
+                    continue;
+                }
+                let together = rank != 0 && same(self.releases[rank - 1]);
+                let start = self.body.moments.len();
+                self.release(rank, release, end);
+                if together {
+                    for m in &mut self.body.moments[start..] {
+                        for w in m
+                            .dots
+                            .iter_mut()
+                            .flat_map(|d| &mut d.words)
+                            .chain(m.arrow.iter_mut().map(|a| &mut a.word))
+                        {
+                            match &w.claim {
+                                Claim::Ends {
+                                    access,
+                                    owner,
+                                    still,
+                                    ..
+                                }
+                                | Claim::Away {
+                                    access,
+                                    owner,
+                                    still,
+                                    ..
+                                }
+                                | Claim::Returned {
+                                    access,
+                                    owner,
+                                    still,
+                                    ..
+                                }
+                                | Claim::Release {
+                                    access,
+                                    owner,
+                                    still,
+                                    ..
+                                } => {
+                                    w.claim = Claim::Together {
+                                        access: *access,
+                                        owner: owner.clone(),
+                                        still: *still,
+                                    };
+                                }
+                                _ => (),
+                            }
+                        }
+                    }
+                }
             }
             while let Some(end) = closes.next_if(|end| end.cut == id) {
                 while let Some((_, _, build, field)) =

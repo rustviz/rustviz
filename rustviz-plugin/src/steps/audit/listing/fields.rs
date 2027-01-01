@@ -11,9 +11,17 @@ use rustc_hir::{
 use rustc_middle::ty;
 
 #[derive(Default)]
-struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
+struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>, Vec<(Span, Span)>);
 
 impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
+    fn visit_local(&mut self, l: &'tcx hir::LetStmt<'tcx>) {
+        if matches!(l.pat.kind, hir::PatKind::Wild) {
+            if let Some(e) = l.init.filter(|e| matches!(e.kind, E::Path(_))) {
+                self.1.push((l.pat.span, e.span))
+            }
+        }
+        intravisit::walk_local(self, l);
+    }
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
             // The invocation can end a loan. Its generated calls
@@ -73,10 +81,27 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
+        let paid = if let Some(p) = &h.piece {
+            let header = syntax
+                .0
+                .iter()
+                .find(|e| matches!(e.kind, E::Loop(..)))
+                .and_then(|e| locate(e.span))
+                .context("missing loop")?;
+            match (p.from, p.to) {
+                (None, Some(_)) => 0..header.start,
+                (Some(_), Some(_)) => header.start..header.end,
+                (Some(_), None) => header.start..usize::MAX,
+                _ => bail!("no incident loop"),
+            }
+        } else {
+            0..usize::MAX
+        };
         visit(
             file,
             types,
             &syntax,
+            paid,
             &h.events[h.first()..],
             h.first(),
             &h.turns,
@@ -181,6 +206,7 @@ fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
+    paid: std::ops::Range<usize>,
     events: &[history::Event],
     first: usize,
     turns: &[history::Turn],
@@ -193,7 +219,7 @@ fn visit<'tcx>(
     let mut mentions = events.iter().filter_map(|e| match e.action {
         Action::Mention {
             source, pattern, ..
-        } => Some((source.token, pattern)),
+        } if pattern.start > source.token.start => Some((source.token, pattern)),
         _ => None,
     });
     let mut suppliers = BTreeMap::new();
@@ -201,6 +227,19 @@ fn visit<'tcx>(
     let mut returns = BTreeMap::new();
     let mut loads = BTreeMap::new();
     for event in events {
+        if let Action::Mention {
+            source, pattern, ..
+        } = event.action
+        {
+            if pattern.start < source.token.start {
+                ensure!(
+                    syntax.1.iter().any(
+                        |&(p, s)| locate(p) == Some(pattern) && locate(s) == Some(source.token)
+                    ),
+                    "missing wildcard declaration"
+                );
+            }
+        }
         if let Some(s) = event.arm_value {
             ensure!(
                 suppliers.insert(s.start, s).is_none(),
@@ -252,6 +291,9 @@ fn visit<'tcx>(
         let Some(at) = locate(e.span.source_callsite()) else {
             continue;
         };
+        if !paid.contains(&at.start) {
+            continue;
+        }
         if let E::Unary(hir::UnOp::Deref, base) = e.kind {
             if let Some(ptr) = locate(base.span) {
                 if let Some((_, &(name, row))) = loads.range(ptr.start..ptr.end).next() {
@@ -283,9 +325,6 @@ fn visit<'tcx>(
         }
         if e.span.from_expansion() {
             continue;
-        }
-        if matches!(e.kind, E::Loop(..)) && choices.len() == 0 {
-            outside.push(at);
         }
         if matches!(e.kind, E::If(..) | E::Match(..) | E::Loop(..))
             && !outside

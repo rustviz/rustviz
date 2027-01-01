@@ -451,6 +451,10 @@ pub(super) struct Shared {
     /// The index is the identity used on the page.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<LoanEnd>,
+    /// Restrictions still present on a suspension, with the
+    /// definitions and uses which require them across the edge.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub suspended: std::collections::BTreeMap<Id, Vec<Departed>>,
     /// For a named receipt holding a local loan, the last dispatch
     /// with a possible later use of that receipt. Used independently
     /// of the lifetime of any one base in its path.
@@ -547,6 +551,7 @@ impl Shared {
             && self.loans.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
+            && self.suspended.is_empty()
             && self.carried.is_empty()
             && self.arguments.is_empty()
             && self.at_reservation.is_empty()
@@ -615,7 +620,7 @@ pub(super) struct Loan {
     pub parent: Option<Id>,
 }
 
-/// Exactly one end per issue *on this word*. A use on an unchosen
+/// The first loss on this continuation. A use on an unchosen
 /// continuation can keep a loan alive through dispatch. On that word
 /// there need not be any operation at the end.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -686,7 +691,7 @@ impl LoanEnd {
     /// the point where a restriction on a pointer to it ceases.
     pub fn demand(&self, turns: &[Turn]) -> (Id, usize) {
         match self.requirement() {
-            Requirement::Use(id) => (id, usize::MAX),
+            Requirement::Use(id) | Requirement::Across { cut: id } => (id, usize::MAX),
             Requirement::Entrance { turn } => (turns[turn].start, turns[turn].fork.test.end),
         }
     }
@@ -707,6 +712,9 @@ impl LoanEnd {
             End::Use(u) => h.events[u.after].row,
             End::Entry { turn, .. } => {
                 let t = &h.turns[turn];
+                if turn == 0 && t.arm == 1 && h.piece.as_ref().is_some_and(|p| p.from.is_some()) {
+                    return t.fork.join;
+                }
                 t.fork.arms[t.arm]
                     .body
                     .map_or(t.fork.test.last, |b| b.first)

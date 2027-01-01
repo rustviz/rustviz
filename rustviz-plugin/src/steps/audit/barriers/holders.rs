@@ -28,6 +28,12 @@ impl<'tcx> Index<'_, 'tcx> {
             child = id;
             let Node::Expr(call) = parent else { continue };
             if call.span.from_expansion() {
+                if call
+                    .span
+                    .is_desugaring(rustc_span::DesugaringKind::WhileLoop)
+                {
+                    self.enclosing(e.span, call, within);
+                }
                 continue;
             }
             self.enclosing(e.span, call, within);

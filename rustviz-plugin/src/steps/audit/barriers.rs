@@ -79,6 +79,7 @@ pub(super) fn find(
                 index.operand(e);
                 index.expression(e);
                 match e.kind {
+                    E::Loop(_, _, hir::LoopSource::While, _) => (),
                     E::Loop(..) => index.add(Loop, e.span),
                     E::Ret(..) if !terminal(e, index.body.value) => index.add(EarlyReturn, e.span),
                     E::Binary(op, ..) => match op.node {

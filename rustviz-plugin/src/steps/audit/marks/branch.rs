@@ -348,7 +348,7 @@ impl<'a> Ink<'a> {
             let separate = actual != ways;
             ensure!(
                 !separate || (mark.kind == "fn" && ways & actual == ways),
-                "glyph on wrong paths"
+                "glyph on wrong paths for {fact:?}, expected {actual:x}, got {ways:x}"
             );
             if mark.kind == "arrow" {
                 self.arrows.push((ways, mark));
@@ -381,7 +381,6 @@ impl<'a> Ink<'a> {
             "back" | "leave" => {
                 ensure!(
                     m.f.iteration.is_some()
-                        && s < m.f.parameters
                         && self
                             .sides
                             .insert((s, mark.kind == "back"), (ways, mark))
@@ -461,12 +460,21 @@ impl<'a> Ink<'a> {
         grid: &mut Grid,
         family: &Family<'_>,
         centers: &mut Vec<Px>,
-        through: usize,
+        through: &BTreeSet<Slot>,
         mut bounds: Bounds,
     ) -> Result<Bounds> {
         let neutral = centers.len();
         if let Some((_, j)) = self.rings.iter().find(|((s, _), _)| *s == neutral) {
             centers.push(j.x);
+        } else if through.contains(&neutral) {
+            let (_, side) = self
+                .sides
+                .get(&(neutral, true))
+                .context("missing control lane")?;
+            let [_, _, _, start, _] = children(side.el)?;
+            centers.push(number(
+                start.attribute("cx").context("missing control ring")?,
+            )?);
         }
         let mut ranges: Vec<_> = centers.iter().map(|&x| (x, x)).collect();
         for (&k, fork) in &family.forks {
@@ -564,7 +572,11 @@ impl<'a> Ink<'a> {
                 (8 * family.visits[0].c.columns[s].label.width() as Px + 4).max(52)
             };
             // Include the outer edge of the 11px hover target.
-            let room = if s < through { room.max(82) } else { room };
+            let room = if through.contains(&s) {
+                room.max(82)
+            } else {
+                room
+            };
             ensure!(lo - room >= bounds.right, "overlapping column envelopes");
             bounds.include(lo - room, hi + room);
         }
@@ -690,10 +702,28 @@ pub(super) fn read(
         ink.decode(m, mark, grid, &mut family)?;
     }
     ensure!(family.dots.is_empty(), "missing branch dot");
-    let through = m.f.iteration.as_ref().map_or(0, |_| m.f.parameters);
-    area = ink.lanes(grid, &family, &mut centers, through, area)?;
+    let mut through = BTreeSet::new();
+    if let Some(s) = &m.f.iteration {
+        for v in family.visits.iter().filter(|v| v.history.entry == 0) {
+            let inputs = &v
+                .history
+                .boundaries
+                .last()
+                .context("missing margin before loop")?;
+            ensure!(
+                inputs.before == s.statement.start
+                    && (through.is_empty() || through.iter().eq(&inputs.gap.active)),
+                "different frames at the test"
+            );
+            through.extend(inputs.gap.active.iter().copied());
+        }
+        if through.is_empty() {
+            through.insert(centers.len());
+        }
+    }
+    area = ink.lanes(grid, &family, &mut centers, &through, area)?;
     if let Some(loop_) = &m.f.iteration {
-        ink.routes(grid, &mut family, m.f, loop_, &centers)?;
+        ink.routes(file, grid, &mut family, m.f, loop_, &centers, &through)?;
     }
     ink.paired(&mut family, &centers)?;
     // Adjacent pending dots on one physical lane must leave

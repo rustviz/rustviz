@@ -935,6 +935,17 @@ impl Contract {
             Action::Write { target, .. } | Action::Store { target, .. } => (target.slot, false),
             _ => bail!("loss outside an assignment"),
         };
+        if k < h.first {
+            let target = h.events[k..h.first]
+                .iter()
+                .find_map(|e| match e.action {
+                    Action::Write { target, .. } | Action::Store { target, .. } => Some(target),
+                    _ => None,
+                })
+                .context("earlier replacement without a store")?;
+            ensure!(target.slot == slot, "wrong earlier installation");
+            return Ok(target);
+        }
         let dot = self
             .columns
             .get(slot)
@@ -980,6 +991,7 @@ impl Contract {
             h.closes
                 .iter()
                 .flat_map(|c| &c.statements)
+                .chain(f.body.statements.iter().map(|s| &s.site))
                 .filter(|s| (s.start..s.end).contains(&token.start))
                 .max_by_key(|s| s.start)
                 .map(|s| s.last)
@@ -988,6 +1000,7 @@ impl Contract {
         // The borrow checker skips a statement after a return.
         let body = h.closes.iter().find(|c| c.outer);
         let end = match body.and_then(|b| b.statements.last()) {
+            None if h.to.is_some() => f.body.return_end(),
             Some(&s) => Self::return_end(file, s)?,
             None => None,
         };
@@ -1059,7 +1072,7 @@ impl Contract {
             }
             for r in h.shared.references.values().filter(|r| r.slot == slot) {
                 match r.lost {
-                    Some(Loss::SharedBorrow(k)) => {
+                    Some(Loss::SharedBorrow(k)) if k >= h.first => {
                         let Action::Borrow { source, .. } = h.events[k].action else {
                             bail!("missing shared address")
                         };
@@ -1070,7 +1083,7 @@ impl Contract {
                             .context("missing immutable borrow dot")?;
                         rows.push((source.token.first, dot.row));
                     }
-                    Some(Loss::Replace(k) | Loss::Update(k)) => {
+                    Some(Loss::Replace(k) | Loss::Update(k)) if k >= h.first => {
                         let target = self.assignment(h, k)?;
                         rows.push((h.events[k].row, finish(target.token)?));
                     }
@@ -1556,7 +1569,8 @@ impl Contract {
                 } => {
                     ensure!(
                         source.token.first == row
-                            && source.token.end <= pattern.start
+                            && (source.token.end <= pattern.start
+                                || pattern.end <= source.token.start)
                             && file.snippet(*pattern) == "_",
                         "missing wildcard"
                     );

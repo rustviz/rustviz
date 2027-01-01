@@ -268,6 +268,7 @@ impl<'tcx> Search<'_, 'tcx> {
                 E::Binary(op, ..) if op.node == hir::BinOpKind::And => self.record(op.span, And),
                 E::Binary(op, ..) if op.node == hir::BinOpKind::Or => self.record(op.span, Or),
                 E::Ret(_) if Some(e.hir_id) != self.last => self.record(e.span, EarlyReturn),
+                E::Loop(_, _, hir::LoopSource::While, _) => (),
                 E::Loop(..) => self.record(e.span, Loop),
                 _ => {}
             }

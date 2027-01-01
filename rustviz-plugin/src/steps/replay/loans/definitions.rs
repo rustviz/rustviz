@@ -11,8 +11,8 @@ impl Definitions {
         let history = self.0.entry(local).or_default();
         if let Some(prior) = history.last() {
             if prior.first >= c.first
-                || prior.receipt.is_none()
-                || c.receipt <= prior.receipt
+                || (prior.receipt.is_none() && c.receipt.is_some())
+                || (prior.receipt.is_some() && c.receipt <= prior.receipt)
                 || prior.region != c.region
             {
                 return Err(bad(c.first, "out-of-order reference definition"));

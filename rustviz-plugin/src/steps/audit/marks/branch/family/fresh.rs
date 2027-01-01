@@ -64,7 +64,7 @@ fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
     );
     let owner = source.slot;
     let (name, path) = &v.c.calls[&call];
-    let key = Fact::ReleaseAt(source.token.start, path.start);
+    let key = Fact::ReleaseAt(source.token.start, path.start, None);
     let id = *v.c.printed.get(&key).context("no return for this issue")?;
     let tr = v.c.transfers.get_mut(&id).context("no returning arrow")?;
     ensure!(
@@ -181,8 +181,8 @@ pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Ret
     Ok(Some(Return {
         owners: [x.owner, y.owner],
         keys: [
-            Fact::ReleaseAt(x.issue.start, anchor),
-            Fact::ReleaseAt(y.issue.start, anchor),
+            Fact::ReleaseAt(x.issue.start, anchor, None),
+            Fact::ReleaseAt(y.issue.start, anchor, None),
         ],
         call: x.call,
         stem,

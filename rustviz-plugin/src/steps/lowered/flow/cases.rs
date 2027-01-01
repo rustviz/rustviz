@@ -6,6 +6,7 @@
 use super::*;
 use crate::steps::history::{Label, Selector};
 
+#[derive(PartialEq, Eq)]
 pub(in crate::steps) struct Match {
     pub span: Span,
     pub tag: Option<mir::Local>,

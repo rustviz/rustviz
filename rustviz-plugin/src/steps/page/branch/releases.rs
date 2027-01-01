@@ -26,6 +26,7 @@ use crate::steps::words::Remaining;
 fn remainder(w: &mut Word) -> &mut Option<Remaining> {
     match &mut w.claim {
         Claim::Returned { still, .. }
+        | Claim::Together { still, .. }
         | Claim::Ends { still, .. }
         | Claim::Release { still, .. }
         | Claim::Away { still, .. } => still,

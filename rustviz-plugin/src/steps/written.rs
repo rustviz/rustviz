@@ -200,7 +200,7 @@ pub(super) enum Form {
     Mention {
         source: Place,
         pattern: Site,
-        body: Box<Expr>,
+        body: Option<Box<Expr>>,
     },
     Choose {
         /// The switch can test the inner operand of one or more
@@ -595,6 +595,7 @@ pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> b
 
 struct Reader<'a, 'tcx> {
     positions: &'a super::roles::Positions,
+    iteration: Option<super::loops::Syntax>,
     bangs: BTreeSet<BytePos>,
     branching: bool,
     cx: TyCtxt<'tcx>,
@@ -926,6 +927,39 @@ impl<'tcx> Reader<'_, 'tcx> {
             source(self.cx, stmt.hir_id, here)?;
             let statement = ranges.next(stmt)?;
             let action = match stmt.kind {
+                S::Let(l)
+                    if matches!(l.pat.kind, hir::PatKind::Wild)
+                        && l.els.is_none()
+                        && l.ty.is_none()
+                        && matches!(l.source, hir::LocalSource::Normal)
+                        && l.super_.is_none()
+                        && self.cx.hir_parent_iter(stmt.hir_id).any(
+                            |(_, n)| matches!(n,hir::Node::Expr(e) if matches!(e.kind,E::Loop(..))),
+                        ) =>
+                {
+                    // A PlaceMention with no branch, no binding and
+                    // no new storage. Require a bare, unadjusted name.
+                    let expr = l.init.ok_or((Pattern, l.span))?;
+                    self.positions.require(
+                        expr,
+                        super::roles::Entry::Value(super::roles::Input::Finish),
+                    )?;
+                    let place = self.place(expr)?;
+                    source(self.cx, l.pat.hir_id, l.pat.span)?;
+                    let pattern = self.file.token(l.pat.span, false)?;
+                    self.charge(place.token);
+                    self.branching = true;
+                    Action::Evaluate(Expr {
+                        site: statement,
+                        ungrouped: statement,
+                        ty: Kind::UNIT,
+                        form: Form::Mention {
+                            source: place,
+                            pattern,
+                            body: None,
+                        },
+                    })
+                }
                 S::Let(l)
                     if l.els.is_none()
                         && l.super_.is_none()
@@ -1287,6 +1321,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.matching(e.span, ungrouped, test, arms)?
             }
             E::Match(_, _, hir::MatchSource::Postfix) => return Err((Match, e.span)),
+            E::Loop(generated, _, hir::LoopSource::While, _) => {
+                self.iteration(e, site, ungrouped, generated)?
+            }
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }
@@ -1354,6 +1391,7 @@ pub(super) fn at_positions(
     }
     let mut r = Reader {
         positions,
+        iteration: None,
         bangs,
         branching: false,
         cx: tcx,
@@ -1380,10 +1418,11 @@ pub(super) fn at_positions(
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let (iteration, scope) = match r.iteration(block, &result)? {
-        Some((syntax, scope)) => (Some(syntax), scope),
-        None => (None, r.block(block, true, Use::Finish)?),
-    };
+    let scope = r.block(block, true, Use::Finish)?;
+    let mut iteration = r.iteration.take();
+    if let Some(s) = &mut iteration {
+        iteration::locate(&scope, s, block.span)?;
+    }
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
@@ -1403,12 +1442,8 @@ pub(super) fn at_positions(
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
-    let ways = if iteration.is_some() {
-        // The prologue, then a complete Boolean choice from each
-        // of the incoming and returning records.
-        1 + 2 * 2
-    } else if r.branching {
-        branches::check(&scope, block)?
+    let ways = if r.branching {
+        branches::check(&scope, block, iteration.as_ref().map(|s| s.expression))?
     } else {
         1
     };

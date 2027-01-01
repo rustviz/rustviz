@@ -9,7 +9,7 @@ use rustc_middle::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Formal {
     call: Id,
     argument: usize,
@@ -213,7 +213,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     return Err(bad(i, "argument lifetime"));
                 }
                 let &(point, region) = edges.get(&c.region).ok_or(bad(i, "formal region"))?;
-                if point != table.mid_index(loc).as_usize() || !taken.insert(region) {
+                if point != table.mid_index(loc).as_usize() || !taken.insert((region, i)) {
                     return Err(bad(i, "call constraint"));
                 }
                 if matches!(
@@ -257,7 +257,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if self
                         .saved
                         .insert(p.local, Holder::Argument { operand, call })
-                        .is_some()
+                        .is_some_and(|prev| !matches!(prev,Holder::Argument{call:old,..} if self.points[old] <= self.paid))
                     {
                         return Err(bad(i, "reused operand"));
                     }

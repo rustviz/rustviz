@@ -12,6 +12,7 @@ enum Phase {
     Close(usize),
     Literal,
     Split,
+    Leave,
     Entrance(usize),
     Join(std::cmp::Reverse<usize>),
     Event,
@@ -234,7 +235,14 @@ impl Geometry {
             if omitted.contains(&s) {
                 continue;
             }
-            let y = self.event_height(id)?;
+            if id < h.first && r.lost.is_none_or(|l| l.before(h.first)) {
+                continue;
+            }
+            let y = if id < h.first {
+                Px::MIN
+            } else {
+                self.event_height(id)?
+            };
             let next = following.insert(s, (id, y));
             let end = next.map_or(Px::MAX, |(_, n)| n);
             ensure!(y < end, "coincident receipts");
@@ -321,6 +329,21 @@ impl Geometry {
         Ok(())
     }
 
+    // A false test enters the continuation at the far port. An
+    // entrance release is below this port, not above a common join.
+    pub fn leaving(&mut self, t: &history::Turn, split: Px, port: Px) -> Result<()> {
+        ensure!(t.start == t.end && split < port, "nonempty skip");
+        for (phase, y) in [(Phase::Split, split), (Phase::Leave, port)] {
+            ensure!(
+                self.order
+                    .insert((t.start, t.fork.test.end, phase), y)
+                    .is_none(),
+                "repeated while exit"
+            );
+        }
+        Ok(())
+    }
+
     pub fn boundaries(
         &mut self,
         index: usize,
@@ -338,6 +361,20 @@ impl Geometry {
             ensure!(self.order.insert(split, y).is_none(), "repeated split");
         }
         ensure!(self.order.insert(join, bottom).is_none(), "repeated join");
+        Ok(())
+    }
+
+    // A call or comparison can supply a test without a named
+    // result. Check every paid mark up to dispatch. Each required
+    // input still owes its own mark in the ordinary inventory.
+    pub fn test(&self, t: &history::Turn, top: Px, bottom: Px) -> Result<()> {
+        let split = (t.start, t.fork.test.end, Phase::Split);
+        ensure!(
+            self.order
+                .range(..split)
+                .all(|(_, y)| top < *y && *y < bottom),
+            "test outside the loop"
+        );
         Ok(())
     }
 

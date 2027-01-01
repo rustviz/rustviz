@@ -841,13 +841,15 @@ impl Reader<'_> {
                     ))?;
                 }
                 self.demands(owner, restriction, holders, hidden.is_some())?;
-                self.take(if *several {
-                    ". The last of these borrows"
-                } else {
-                    ". This borrow"
-                })?;
-                self.take(" ends")?;
-                self.dates(until)?;
+                if !until.is_empty() {
+                    self.take(if *several {
+                        ". The last of these borrows"
+                    } else {
+                        ". This borrow"
+                    })?;
+                    self.take(" ends")?;
+                    self.dates(until)?;
+                }
                 if hidden.is_none() {
                     self.permission(owner, restriction, allowed)?;
                 }
@@ -876,7 +878,74 @@ impl Reader<'_> {
         use Claim::*;
         match claim {
             BackToTest => self.take("The end of the body leads back to the test")?,
+            AcrossTest {
+                owner,
+                through,
+                possible,
+                uses,
+            } => {
+                use crate::steps::words::FutureUse;
+                ensure!(!uses.is_empty(), "edge without a later use");
+                self.take("Rust checks ")?;
+                for (n, u) in uses.iter().enumerate() {
+                    if n > 0 {
+                        if uses.len() > 2 {
+                            self.take(",")?
+                        }
+                        if n + 1 == uses.len() {
+                            self.take(" and")?
+                        }
+                        self.take(" ")?;
+                    }
+                    match u {
+                        FutureUse::Input(x) => {
+                            self.take(format!("the lifetime of the input {x}"))?
+                        }
+                        FutureUse::Test { holder, line } => {
+                            self.take(format!("another use of {holder} at the test on L{line}"))?
+                        }
+                        FutureUse::Read {
+                            holder,
+                            call,
+                            line,
+                            body,
+                        } => {
+                            self.take(if *body {
+                                "a path back to "
+                            } else {
+                                "a path to "
+                            })?;
+                            if let Some(name) = call {
+                                self.take(format!("{name}({holder})"))?
+                            } else {
+                                self.take(format!("a use of {holder}"))?
+                            }
+                            self.take(format!(" on L{line}"))?;
+                            self.take(if *body {
+                                " in the next iteration"
+                            } else {
+                                " after the loop"
+                            })?;
+                        }
+                    }
+                }
+                self.take(". That ")?;
+                self.take(if *possible { "can keep " } else { "keeps " })?;
+                if *through {
+                    self.take("*")?
+                }
+                self.take(owner)?;
+                self.take(" borrowed here")?;
+            }
             LeaveWhile => self.take("This way leaves the loop, also after zero iterations")?,
+            PossiblyEmpty { name, moves } => {
+                self.take(name)?;
+                self.take(" may have no value yet")?;
+                if !moves.is_empty() {
+                    self.take(". It may also have moved")?;
+                    self.dates(moves)?;
+                }
+            }
             Occupant(x, t) => {
                 self.take(format!("{x} {} ", possession(t)))?;
                 self.noun(t, false, true)?;
@@ -904,6 +973,15 @@ impl Reader<'_> {
                 self.line(state, *allowed)?;
                 self.take(". You can’t move it here")?;
                 match need {
+                    NextNeed::Use { line, later } => {
+                        self.take(", because L")?;
+                        self.take(line.to_string())?;
+                        self.take(" needs ")?;
+                        self.take(name)?;
+                        if *later {
+                            self.take(" in the next iteration")?;
+                        }
+                    }
                     NextNeed::SameMove => {
                         self.take(". Rust checks a path back to this move in the next iteration with no new value for ")?;
                         self.take(name)?;
@@ -1095,6 +1173,9 @@ impl Reader<'_> {
                     "is assigned to "
                 })?;
                 self.take(name)?;
+            }
+            ReplacementAfterSkip => {
+                self.take("The old String is dropped here only after zero iterations")?
             }
             FirstReplacement => {
                 self.take("The old String is dropped here only in the first iteration")?
@@ -1319,6 +1400,29 @@ impl Reader<'_> {
             SelectedEnd(owner) => {
                 self.take(format!("This immutable borrow of {owner} ends here"))?
             }
+            Together {
+                owner,
+                access,
+                still,
+            } => {
+                self.take(if access.kind == BorrowKind::Shared {
+                    "Immutable"
+                } else {
+                    "Mutable"
+                })?;
+                self.take(" borrows of ")?;
+                self.target(owner, access.through)?;
+                self.take(" from different iterations end together here")?;
+                if let Some(place) = still {
+                    self.take(", but ")?;
+                    self.target(owner, place.place == BorrowedPlace::Referent)?;
+                    self.take(if place.possible {
+                        " may still be borrowed"
+                    } else {
+                        " is still borrowed"
+                    })?;
+                }
+            }
             Ends {
                 reset,
                 access,
@@ -1455,7 +1559,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::VectorElements if several => "each uses `vec!` with elements",
         Notice::VectorElements => "it uses `vec!` with elements",
         Notice::EarlyReturn => "this version shows `return` only at the end of the function",
-        Notice::Loop => "this version doesn’t show loops",
+        Notice::Loop => "this version doesn’t show this kind of loop",
         Notice::Generic => "this version doesn’t show generic functions",
         Notice::NamedLifetime => "this version doesn’t show named lifetime parameters",
         Notice::Destructure => "a `let` statement uses a destructuring pattern",
@@ -1506,6 +1610,8 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::Crowded => "too much happens on one line",
         Notice::TooLong if several => "they’re too long",
         Notice::TooLong => "it’s too long",
+        Notice::LoopLimit if several => "their loops have too many different cases",
+        Notice::LoopLimit => "its loop has too many different cases",
         Notice::PageLimit => "the page would be too large",
         Notice::Unchecked if several => "RustViz couldn’t check them",
         Notice::Unchecked => "RustViz couldn’t check it",

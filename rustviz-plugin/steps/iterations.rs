@@ -1,6 +1,7 @@
 //! Single edits with the same flags as the driver. Each declaration
 //! in the batch has its own parameters and one insertion.
 use super::*;
+mod borrows;
 use std::collections::{BTreeMap, BTreeSet};
 
 // Group by written byte, independently of event numbers on each pass.
@@ -179,18 +180,25 @@ fn a_loop_brace_can_finish_before_its_semicolon() {
 }
 
 #[test]
-fn only_the_stated_while_class_is_new() {
+fn a_while_can_have_a_test_statements_and_a_continuation() {
     let rows = trace("membership", "69/other_loops");
     for r in &rows[2..] {
-        let expect = if r["name"] == "hidden_loop" {
-            "Inside"
-        } else {
-            "Outside"
+        let expect = match r["name"].as_str().unwrap() {
+            "explicit_break" | "plain_loop" | "erased_action" | "returned" => "Outside",
+            _ => "Inside",
         };
         assert_eq!(r["decision"], expect, "{}", r["name"]);
     }
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("steps/69/other_loops.rs");
     let page = output("page", "a hidden loop", &file);
+    for entry in page["inventory"].as_array().unwrap() {
+        assert_eq!(
+            entry["drawn"],
+            entry["decision"] == "Inside",
+            "{}",
+            entry["name"]
+        );
+    }
     let last = page["inventory"].as_array().unwrap().last().unwrap();
     assert_eq!(last["name"], "hidden_loop");
     assert_eq!(last["decision"], "Author");
@@ -233,6 +241,22 @@ fn check_batch(
     source: &str,
     predictions: &BTreeMap<usize, (String, Option<&'static str>)>,
 ) {
+    let mut actual = diagnostics(dir, source, &predictions.keys().copied().collect());
+    for (&start, (name, prediction)) in predictions {
+        let expected: BTreeSet<_> = prediction.iter().map(|s| s.to_string()).collect();
+        let result = actual.remove(&start).unwrap_or_default();
+        assert_eq!(
+            result, expected,
+            "{name}, page says {prediction:?}, compiler says {result:?}"
+        );
+    }
+}
+
+fn diagnostics(
+    dir: &Path,
+    source: &str,
+    starts: &BTreeSet<usize>,
+) -> BTreeMap<usize, BTreeSet<String>> {
     let path = dir.join("edits_in_while.rs");
     std::fs::write(&path, source).unwrap();
     let out = Command::new(std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into()))
@@ -269,19 +293,12 @@ fn check_batch(
             .filter(|s| s["is_primary"] == true)
         {
             let byte = span["byte_start"].as_u64().unwrap() as usize;
-            let (&start, _) = predictions.range(..=byte).next_back().unwrap();
+            let &start = starts.range(..=byte).next_back().unwrap();
             actual.entry(start).or_default().insert(code.into());
         }
     }
     assert_eq!(out.status.success(), actual.is_empty(), "{err}");
-    for (&start, (name, prediction)) in predictions {
-        let expected: BTreeSet<_> = prediction.iter().map(|s| s.to_string()).collect();
-        let result = actual.remove(&start).unwrap_or_default();
-        assert_eq!(
-            result, expected,
-            "{name}, page says {prediction:?}, compiler says {result:?}"
-        );
-    }
+    actual
 }
 
 #[test]
@@ -508,4 +525,42 @@ fn read_the_move_and_assignment_on_the_same_line() {
     assert!(svg.contains("make moves a String into s."));
     assert!(svg.contains("s moves into take."));
     assert_eq!(count("connector"), 0);
+}
+
+pub(super) fn family(values: &Value, proof: &Value) {
+    assert_eq!(values["exits"], proof["exits"]);
+    let exits = values["exits"].as_array().unwrap();
+    let words = values["words"].as_array().unwrap();
+    let proofs = proof["words"].as_array().unwrap();
+    assert_eq!(words.len(), proofs.len());
+    let mut i = 0;
+    let mut reachable = BTreeSet::from([0]);
+    for (entry, tree) in exits.iter().enumerate() {
+        assert!(reachable.contains(&entry));
+        for next in tree.as_array().unwrap() {
+            if let Some(to) = next.as_u64() {
+                assert!((1..exits.len()).contains(&(to as usize)));
+                reachable.insert(to as usize);
+            }
+            assert_eq!(words[i]["via"], proofs[i]["via"]);
+            let h = &words[i]["value"];
+            let p = &proofs[i]["value"];
+            assert_eq!(p["events"], h["events"].as_array().unwrap().len());
+            assert_eq!(p["gaps"], h["gaps"].as_array().unwrap().len());
+            assert_eq!(!h["piece"]["to"].is_null(), !next.is_null());
+            assert_eq!(!h["piece"]["from"].is_null(), entry != 0);
+            assert_eq!(
+                p["drops"].as_array().unwrap().len(),
+                h["events"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .skip(h["piece"]["first"].as_u64().unwrap() as usize)
+                    .filter(|e| e["op"] == "Drop" || e["op"] == "DropThrough")
+                    .count()
+            );
+            i += 1;
+        }
+    }
+    assert_eq!(i, words.len());
 }

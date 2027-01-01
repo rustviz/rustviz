@@ -171,6 +171,7 @@ impl Arrivals<'_> {
         let mut issues = BTreeMap::new();
         let mut lifetime = false;
         let mut last = BTreeSet::new();
+        let mut crosses = false;
         let mut witness = None;
         let mut all_loans = true;
         let mut groups = Vec::<(String, bool, Option<(Change, usize)>)>::new();
@@ -236,8 +237,9 @@ impl Arrivals<'_> {
                     ..
                 } => {
                     restrictions.extend_from_slice(&w.sites);
-                    ensure!(until.len() == 1, "missing last demand");
-                    last.insert(until[0]);
+                    ensure!(until.len() <= 1, "several dates for one visit");
+                    crosses |= until.is_empty();
+                    last.extend(until.iter().copied());
                     several |= many;
                     lifetime |= restriction.lifetime;
                     for d in &a.demands {
@@ -299,7 +301,11 @@ impl Arrivals<'_> {
                     if !obstructions.contains(&triple) {
                         obstructions.push(triple);
                     }
-                    let certain = self.certain(forks, *w.sites.last().unwrap());
+                    // A previous occurrence of this spelling may have
+                    // supplied the loss. Arm containment proves certainty
+                    // only without a return edge. Otherwise count premises.
+                    let certain =
+                        f.iteration.is_none() && self.certain(forks, *w.sites.last().unwrap());
                     if certain {
                         proof.certain.insert(n);
                     }
@@ -346,7 +352,7 @@ impl Arrivals<'_> {
                 self.state == Access::None && reference(&b.ty),
                 "access despite extension"
             );
-            actual = if b.mutable && last.is_empty() {
+            actual = if b.mutable && last.is_empty() && !crosses {
                 Access::ReadWrite
             } else {
                 Access::Read
@@ -357,7 +363,10 @@ impl Arrivals<'_> {
         }
         let mut general =
             proof.extension.is_some() || !proof.targets.is_empty() || !groups.is_empty();
-        if !general && !last.is_empty() {
+        if crosses {
+            last.clear()
+        }
+        if !general && (crosses || !last.is_empty()) {
             if all_loans {
                 let Claim::AtBreak(
                     Line::Borrowed {
