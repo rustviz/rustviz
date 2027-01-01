@@ -8,16 +8,21 @@ impl Reader<'_> {
         ensure!(!o.causes.is_empty(), "missing cause of loss");
         if let Some(prev) = before {
             ensure!(
-                !o.possible && !prev.possible,
-                "uncertain action in conjunction"
+                o.possible == prev.possible,
+                "different certainty in a group"
             );
             self.target(&o.owner, o.through)?;
-            let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
-                bail!("a disjunction cannot account for all arrivals alongside a second reason");
-            };
-            if !matches!(verb, Change::Activation(Some(_)) | Change::Checked(_)) && verb == current
-            {
-                return self.dates(rows);
+            if !o.possible {
+                let ([(verb, _)], [(current, rows)]) = (&prev.causes[..], &o.causes[..]) else {
+                    bail!(
+                        "a disjunction cannot account for all arrivals alongside a second reason"
+                    );
+                };
+                if !matches!(verb, Change::Activation(Some(_)) | Change::Checked(_))
+                    && verb == current
+                {
+                    return self.dates(rows);
+                }
             }
         } else {
             self.subject(&o.owner, o.through)?;
@@ -158,9 +163,12 @@ impl Reader<'_> {
         }
         let mut run = 0;
         for (i, o) in a.obstacles.iter().enumerate() {
-            if run == 0 || o.possible {
+            if i == 0 || o.possible != a.obstacles[i - 1].possible {
                 next(self)?;
                 self.conflict(o, None)?;
+            } else if o.possible {
+                self.take(", or ")?;
+                self.conflict(o, Some(&a.obstacles[i - 1]))?;
             } else {
                 let more = a.obstacles.get(i + 1).is_some_and(|r| !r.possible);
                 self.take(match (more, run) {
@@ -193,8 +201,12 @@ impl Reader<'_> {
             && (lost || allowed.through().is_none())
         {
             self.take(format!(", so you can’t use {x}"))?;
-            if self.offer(" until you assign it a new value", allowed)? {
-                ensure!(lost, "a restriction alone does not require a new value");
+            if a.via.is_some() {
+                self.offer("’s old value", allowed)?;
+            } else {
+                if self.offer(" until you assign it a new value", allowed)? {
+                    ensure!(lost, "a restriction alone does not require a new value");
+                }
             }
         }
         if !a.keepers.is_empty() {
@@ -205,6 +217,9 @@ impl Reader<'_> {
             })?;
             self.take(" ends")?;
             self.dates(&a.until)?;
+        }
+        if let Some(why) = &a.via {
+            self.would_keep(why, x, allowed.offers_assignment())?;
         }
         if let Some(t) = allowed.through() {
             if !lost && !hidden && a.extension.is_none() {

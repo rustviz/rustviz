@@ -187,8 +187,8 @@ impl Basis<'_> {
                 let (slot, receipt) = match by {
                     Holder::Named { slot, receipt } => {
                         ensure!(
-                            s.references[&receipt].origin == Origin::Issue(issue),
-                            "not a direct reader"
+                            s.obligations(&s.references[&receipt]).contains(&issue),
+                            "missing actual requirement"
                         );
                         (slot, receipt)
                     }

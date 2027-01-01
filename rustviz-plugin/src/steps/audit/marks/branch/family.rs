@@ -511,6 +511,7 @@ impl<'a> Family<'a> {
         family.paired = fresh::derive(f, &mut family)?;
         family.collect_ends()?;
         family.calls()?;
+        family.results(f)?;
         for (v, visit) in family.visits.iter().enumerate() {
             let bit = 1 << v;
             let c = &visit.c;

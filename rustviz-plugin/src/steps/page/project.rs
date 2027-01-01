@@ -2,7 +2,7 @@
 //! one shared by several sentences, goes or stays as a whole. Dots
 //! closing different names at one brace need not go together.
 use super::{model::*, *};
-use crate::steps::words::{Claim, Delivery};
+use crate::steps::words::{Claim, Delivery, Receipt};
 use std::collections::BTreeSet;
 
 // Disjoint sets for columns, event occurrences and one fixed point
@@ -135,15 +135,16 @@ impl Request {
         }
         for r in h.shared.references.values() {
             match r.origin {
-                history::Origin::Issue(i) => self.join(r.slot, self.events + i),
+                history::Origin::Issue(i) | history::Origin::Result(i) => {
+                    self.join(r.slot, self.events + i)
+                }
                 history::Origin::Parameter(s) => self.join(r.slot, s),
                 history::Origin::Literal => {}
             }
         }
         for (&operand, arg) in &h.shared.arguments {
             self.join(self.events + operand, self.events + arg.call);
-            self.join(self.events + arg.call, self.events + arg.issue);
-            if let Some(i) = arg.through {
+            for &i in &arg.issues {
                 self.join(self.events + arg.call, self.events + i);
             }
         }
@@ -189,6 +190,10 @@ impl Request {
                         Claim::CallStarts(_)
                             | Claim::UnusedResult(..)
                             | Claim::Result(..)
+                            | Claim::ReferenceResult {
+                                to: Receipt::Argument(_) | Receipt::Unused,
+                                ..
+                            }
                             | Claim::Finish {
                                 to: Delivery::Unused | Delivery::Call(_),
                                 ..

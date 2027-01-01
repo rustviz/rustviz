@@ -3,6 +3,7 @@
 //! endpoints, and there must be room for its whole path.
 use super::captions::Fact;
 use super::*;
+use unicode_width::UnicodeWidthStr;
 
 type Point = (Px, Px);
 // At a common byte and cut, an entire close precedes the fork.
@@ -28,6 +29,9 @@ fn cut(p: Subject) -> Px {
 }
 
 fn arm(port: Subject, word: &Claim) -> Px {
+    if let Claim::FieldBorrow { place, .. } = word {
+        return 34 + 14 * place.width() as Px;
+    }
     match port {
         Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
         Subject::Build(..) => cut(port) + 26,
@@ -273,10 +277,7 @@ impl Geometry {
             Move(k) | Replace(k) | Borrow(k) | Read(k) | SharedBorrow(k) | Reservation(k)
             | Update(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
-                let history::Origin::Issue(head) = reference.origin else {
-                    bail!("no local supplier")
-                };
-                let k = reference.ancestor.unwrap_or(head);
+                let k = reference.obstacle().context("no local supplier")?;
                 let owner = h.shared.loans[&k].owner;
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
@@ -496,9 +497,15 @@ impl Geometry {
     // outline. Counting endpoints would admit a doubled-back stroke.
     pub fn route(&mut self, el: Element<'_>, id: Id, t: &Transfer) -> Result<Px> {
         use Subject::*;
-        let [hit, shaft, head] = children(el)?;
+        let ([hit, shaft, head], field) = if let Claim::FieldBorrow { place, .. } = &t.word.claim {
+            let [hit, shaft, head, label] = children(el)?;
+            ([hit, shaft, head], Some((place, label)))
+        } else {
+            (children(el)?, None)
+        };
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
+            || matches!(t.word.claim, Claim::ReturnBorrow(_))
             || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..} | Claim::Away{access,..}
             if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
@@ -509,6 +516,8 @@ impl Geometry {
         if matches!(
             t.word.claim,
             Claim::Borrow { .. }
+                | Claim::ReturnBorrow(_)
+                | Claim::FieldBorrow { .. }
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }
                 | Claim::Away { .. }
@@ -666,6 +675,34 @@ impl Geometry {
                 ),
             ],
         )?;
+        if let Some((name, label)) = field {
+            let Slot(owner) = t.from else {
+                bail!("unowned field name")
+            };
+            let mut ink = Tag::open(label, "text")?;
+            ink.expect("class", "label")?;
+            ink.expect("style", "font-size:12px")?;
+            ink.expect("text-anchor", "middle")?;
+            let x = ink.coord("x")?;
+            let half = 7 * name.width() as Px;
+            // Check the actual clearances. No other column may
+            // intervene, even when it has no event on this row.
+            ensure!(
+                t.to == Caller
+                    && matches!(t.word.fact, Fact::Event(_))
+                    && self
+                        .columns
+                        .range(..owner)
+                        .next_back()
+                        .is_none_or(|(_, p)| *p + 16 < b)
+                    && x - half >= b + 23
+                    && x + half <= a - 11
+                    && ink.coord("y")? + 7 == y
+                    && text(label)? == name,
+                "wrong field name or position"
+            );
+            ink.finish()?;
+        }
         self.bounds.include(lo - 6, hi + 6);
         self.spans.entry(y).or_default().push((lo, hi));
         for (port, x) in [(t.from, a), (t.to, b)] {

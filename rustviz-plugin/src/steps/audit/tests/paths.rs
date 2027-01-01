@@ -1,4 +1,4 @@
-//! Corrupt both readings alike. Look for the particular check that
+//! Alter both readings alike. Look for the particular check that
 //! refuses the result, including evidence unused by the drawing.
 use super::*;
 use history::{Action, End, History, State};
@@ -11,7 +11,7 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
         evidence(tcx, &file, &mut records, Trace::Page);
         let grid = Grid::new(&file);
         let record = records.iter_mut().find(|r| r.name == function).unwrap();
-        Member::derive(&file, &grid, record).unwrap();
+        Member::derive(tcx, &file, &grid, record).unwrap();
         let proposed = record.values.as_mut().unwrap().as_mut().unwrap();
         let observed = record.proof.as_mut().unwrap().as_mut().unwrap();
         for (v, (a, b)) in proposed.values_mut().zip(observed.values_mut()).enumerate() {
@@ -38,14 +38,95 @@ fn refused(source: &str, function: &'static str, change: Change, message: &'stat
             matches!(result, Err(replay::Error::Different { .. })),
             "{function}"
         );
-        let error = Member::derive(&file, &grid, record)
-            .err()
-            .expect("accepted shared mistake");
+        // Check this derivation even when an earlier compiler
+        // comparison also refuses the changed pair of readings.
+        let error = Facts::check(
+            tcx,
+            record.def,
+            &file,
+            record.written.as_ref().ok().unwrap(),
+            observed,
+        )
+        .err()
+        .expect("accepted shared mistake");
+        assert!(Member::derive(tcx, &file, &grid, record).is_err());
         assert!(
             format!("{error:#}").contains(message),
             "{function}: {error:#}"
         );
     });
+}
+
+#[test]
+fn two_borrows_of_the_same_owner_still_need_two_contributions() {
+    refused(
+        "75/common_input",
+        "print_title",
+        |visit, h| {
+            if visit == 1 {
+                let (&call, leaves) = h.shared.contributing.iter_mut().next().unwrap();
+                let issues = &h.shared.results[&call];
+                assert_eq!(issues.len(), 2);
+                assert_eq!(
+                    h.shared.loans[&issues[0]].owner,
+                    h.shared.loans[&issues[1]].owner
+                );
+                assert_eq!(leaves.len(), 2);
+                leaves.pop_first().unwrap();
+            }
+            None
+        },
+        "wrong operands contributing to result",
+    );
+    reject_word_change(
+        "75/common_input",
+        "using title keeps b borrowed and may also keep a borrowed.",
+        "using title keeps a borrowed and may also keep b borrowed.",
+    );
+}
+
+#[test]
+fn a_result_needs_each_input_at_the_choice_and_on_every_arm() {
+    refused(
+        "63/one_heading",
+        "calendar",
+        |_, h| {
+            assert_eq!(h.shared.carried.remove(&11), Some(0));
+            None
+        },
+        "wrong needs at dispatch",
+    );
+    refused(
+        "63/one_heading",
+        "calendar",
+        |v, h| {
+            if v == 1 {
+                let [a, b] = h.shared.ends.as_mut_slice() else {
+                    panic!()
+                };
+                assert_eq!((a.issue, b.issue), (3, 6));
+                let End::Entry { departed, .. } = &mut b.point else {
+                    panic!()
+                };
+                let [last] = departed.as_mut_slice() else {
+                    panic!()
+                };
+                assert_eq!(last.uses.len(), 2);
+                last.uses.pop();
+            }
+            None
+        },
+        "wrong last demand",
+    );
+    refused(
+        "63/one_heading",
+        "calendar",
+        |_, h| {
+            assert!(h.shared.contributing.get_mut(&10).unwrap().remove(&6));
+            None
+        },
+        "wrong operands contributing to result",
+    );
 }
 
 const SAMPLE: &str = "43/one_visit";
@@ -389,7 +470,7 @@ fn no_visit_can_lend_its_occupant_to_the_join() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let record = records.iter().find(|r| r.name == "maybe").unwrap();
-        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
         let slot = 5;
         let b = &m.f.bindings[slot];
         let facts = premises(&m, slot, 9);
@@ -433,7 +514,7 @@ fn a_possible_loan_has_one_actual_date() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let record = records.iter().find(|r| r.name == "either").unwrap();
-        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
         let facts = premises(&m, 1, 10);
         let Claim::AtBreak(_, rights) = *facts[0] else {
             panic!()
@@ -587,7 +668,7 @@ fn selecting_another_declaration_does_not_empty_the_old_one() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let record = records.iter().find(|r| r.name == "send").unwrap();
-        let m = Member::derive(&file, &Grid::new(&file), record).unwrap();
+        let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
         let b = &m.f.bindings[1];
         let facts = premises(&m, 1, 10);
         let Claim::AtBreak(_, rights) = *facts[0] else {

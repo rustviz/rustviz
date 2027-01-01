@@ -6,9 +6,52 @@ use rustc_middle::ty::adjustment::{
 };
 
 impl<'tcx> Reader<'_, 'tcx> {
+    // Only the final returned address can have a field path. The
+    // base must be a shared parameter. The receiver of a method
+    // is the parameter at position zero.
+    pub(super) fn field_address(&mut self, field: &hir::Expr<'tcx>) -> Check<Form> {
+        let E::Field(base, ident) = field.kind else {
+            return Err((Projection, field.span));
+        };
+        self.plain(field)?;
+        source(self.cx, base.hir_id, base.span)?;
+        let place = self.local(base)?;
+        let bad = (Projection, field.span);
+        let ty::Ref(_, owner, hir::Mutability::Not) = *self.types.expr_ty(base).kind() else {
+            return Err(bad);
+        };
+        let ty::Adt(adt, args) = *owner.kind() else {
+            return Err(bad);
+        };
+        if place.slot >= self.parameters
+            || !adt.is_struct()
+            || !adt.did().is_local()
+            || !args.is_empty()
+            || !matches!(self.types.expr_adjustments(base),
+                [Step {kind: Adjust::Deref(DerefAdjustKind::Builtin),target}] if *target==owner)
+        {
+            return Err(bad);
+        }
+        let index = self.types.field_index(field.hir_id);
+        let def = adt.non_enum_variant().fields.get(index).ok_or(bad)?;
+        if def.name != ident.name || def.ty(self.cx, args) != self.types.expr_ty(field) {
+            return Err(bad);
+        }
+        let token = self.file.written(ident.span)?;
+        self.charge(place.token);
+        Ok(Form::FieldAddress {
+            source: place,
+            field: crate::steps::history::ProjectedField {
+                index: index.index(),
+                token,
+                name: self.file.snippet(token).to_owned(),
+            },
+        })
+    }
+
     // All accepted implicit borrows have one of two shapes:
     // borrow this named value, or dereference once and then borrow.
-    fn autoref(&self, e: &hir::Expr<'tcx>) -> Check<(Ty<'tcx>, BorrowKind)> {
+    pub(super) fn autoref(&self, e: &hir::Expr<'tcx>) -> Check<(Ty<'tcx>, BorrowKind)> {
         use BorrowKind::*;
         let ty = self.types.expr_ty(e);
         let (prefix, last) = self
@@ -47,7 +90,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         Ok((base, mode))
     }
 
-    fn lent(
+    pub(super) fn lent(
         &mut self,
         e: &hir::Expr<'tcx>,
         source: Place,
@@ -220,7 +263,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Adjustment, e.span));
             }
         }
-        self.lend_temporary(x, ty, BorrowKind::Shared, None)
+        // The call receives the entire address expression. The
+        // producer nested inside it keeps its own scope and date.
+        Ok(Expr {
+            site: self.file.written(e.span)?,
+            ungrouped: self.file.ungrouped(e)?,
+            ..self.lend_temporary(x, ty, BorrowKind::Shared, None)?
+        })
     }
 
     pub(super) fn lend_temporary(
@@ -255,24 +304,312 @@ impl<'tcx> Reader<'_, 'tcx> {
         })
     }
 
-    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind) -> Check<Form> {
+    // For a dot call the receiver is operand zero. Path calls,
+    // including Type::method(&x), already have all their operands.
+    pub(super) fn program_call(
+        &mut self,
+        local: LocalDefId,
+        path: Site,
+        at: Span,
+        result: Kind,
+        receiver: Option<&hir::Expr<'tcx>>,
+        rest: &[hir::Expr<'tcx>],
+    ) -> Check<Form> {
+        let (output, interface) =
+            signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
+                TypeLimit(..) => (reason, at),
+                _ => (Call, at),
+            })?;
+        if output != result
+            || interface.inputs.len() != rest.len() + usize::from(receiver.is_some())
+        {
+            return Err((Type, at));
+        }
+        // A shared result still cannot borrow through a mutable input.
+        if matches!(result, Kind::Shared(_))
+            && rest.iter().any(|arg| {
+                matches!(
+                    self.types.expr_ty(arg).kind(),
+                    ty::Ref(_, _, hir::Mutability::Mut)
+                )
+            })
+        {
+            return Err((Call, at));
+        }
+        let selected = interface.selected.clone();
+        self.interfaces
+            .insert(local.local_def_index.as_u32(), interface);
+        let mut args = vec![];
+        if let Some(r) = receiver {
+            let id = local.to_def_id();
+            let imp = self.cx.inherent_impl_of_assoc(id).ok_or((Call, at))?;
+            let owner = self.cx.type_of(imp).instantiate_identity().skip_norm_wip();
+            if !self.cx.associated_item(id).is_method()
+                || !matches!(*self.types.expr_ty_adjusted(r).kind(),ty::Ref(_,base,hir::Mutability::Not) if base==owner)
+            {
+                return Err((Call, at));
+            }
+            // A shared pointer is an argument like any other. For
+            // an owner require one implicit loan of the named place.
+            args.push(if self.types.expr_ty(r).is_ref() {
+                self.expr(r, Use::Argument)?
+            } else {
+                let place = self.local(r)?;
+                if self.autoref(r)? != (owner, BorrowKind::Shared) {
+                    return Err((Adjustment, r.span));
+                }
+                self.lent(r, place, Access::SHARED, None)?
+            });
+        }
+        for arg in rest {
+            args.push(self.borrowed_argument(arg)?);
+        }
+        Ok(Form::Call {
+            path,
+            definition: self.cx.def_path_str(local),
+            args,
+            selected,
+            range: None,
+            slice_of: None,
+            text: None,
+        })
+    }
+
+    // A direct path can take &s or an existing shared reference.
+    // Method notation on that reference can also add a built-in
+    // dereference and reborrow. plain() checks that exact adjustment.
+    pub(super) fn string_view(
+        &mut self,
+        path: Site,
+        id: DefId,
+        result: Kind,
+        receiver: &hir::Expr<'tcx>,
+    ) -> Check<Form> {
+        if result != Kind::STR {
+            return Err((Call, receiver.span));
+        }
+        let arg = self.expr(receiver, Use::Argument)?;
+        if arg.ty != Kind::Shared(Ground::String) {
+            return Err((Type, receiver.span));
+        }
+        let slot = match arg.form {
+            Form::Read(p) if self.bindings[p.slot].ty == arg.ty => p.slot,
+            Form::Borrow {
+                source,
+                access,
+                forward: None,
+            } if access.direct_shared() && self.bindings[source.slot].ty == Kind::STRING => {
+                source.slot
+            }
+            _ => return Err((Expression, receiver.span)),
+        };
+        Ok(Form::Call {
+            path,
+            definition: self.cx.def_path_str(id),
+            args: vec![arg],
+            selected: vec![0],
+            range: None,
+            slice_of: Some(slot),
+            text: None,
+        })
+    }
+
+    // A shared address of a clone can be the slice argument
+    // of push_str. Its String is dropped at this statement.
+    fn pushed_slice(&mut self, e: &hir::Expr<'tcx>, statement: Site) -> Check<Expr> {
+        let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) = e.kind else {
+            return self.expr(e, Use::Argument);
+        };
+        if !matches!(place.kind, E::MethodCall(..)) || !self.string_slice(e) {
+            return self.expr(e, Use::Argument);
+        }
+        source(self.cx, e.hir_id, e.span)?;
+        let site = self.file.written(e.span)?;
+        let id = self
+            .types
+            .type_dependent_def_id(place.hir_id)
+            .ok_or((Call, place.span))?;
+        if Some(id) != self.cx.lang_items().clone_fn()
+            || !self.file.snippet(statement).ends_with(';')
+        {
+            return Err((Expression, e.span));
+        }
+        let value = self.expr(place, Use::Argument)?;
+        if value.ty != Kind::STRING || !matches!(value.form, Form::Call { .. }) {
+            return Err((Type, place.span));
+        }
+        self.charge(site);
+        self.discards.push((statement, Kind::STRING));
+        let ungrouped = self.file.ungrouped(e)?;
+        let address = Expr {
+            site,
+            ungrouped,
+            ty: Kind::Shared(Ground::String),
+            form: Form::BorrowTemporary(Box::new(value)),
+        };
+        Ok(Expr {
+            site,
+            ungrouped,
+            ty: Kind::STR,
+            form: Form::Slice(Box::new(address)),
+        })
+    }
+
+    // Check the owner of len and is_empty as well as the name. Vec, String
+    // and a local type can each have a method with this name.
+    pub(super) fn on_str(&self, id: DefId) -> bool {
+        !id.is_local()
+            && (self
+                .cx
+                .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id)
+                || (matches!(self.cx.item_name(id).as_str(), "len" | "is_empty")
+                    && self.cx.inherent_impl_of_assoc(id).is_some_and(|imp| {
+                        self.cx
+                            .type_of(imp)
+                            .instantiate_identity()
+                            .skip_norm_wip()
+                            .is_str()
+                    })))
+    }
+
+    // A String in method notation needs the same conversion as
+    // an explicit &s argument. The shared address has no written &.
+    fn string_receiver(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        let [Step {
+            kind: Adjust::Deref(DerefAdjustKind::Overloaded(op)),
+            target: view,
+        }, Step {
+            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+            target,
+        }] = self.types.expr_adjustments(e)
+        else {
+            return Err((Adjustment, e.span));
+        };
+        let source = self.local(e)?;
+        if op.mutbl.is_mut()
+            || self.bindings[source.slot].ty != Kind::STRING
+            || !view.is_str()
+            || !matches!(target.kind(), ty::Ref(_, inner, hir::Mutability::Not) if inner == view)
+        {
+            return Err((Adjustment, e.span));
+        }
+        self.charge(source.token);
+        let site = self.file.written(e.span)?;
+        let ungrouped = self.file.ungrouped(e)?;
+        let loan = Expr {
+            site,
+            ungrouped,
+            ty: Kind::Shared(Ground::String),
+            form: Form::Borrow {
+                source,
+                access: Access::SHARED,
+                forward: None,
+            },
+        };
+        Ok(Expr {
+            site,
+            ungrouped,
+            ty: Kind::STR,
+            form: Form::Slice(Box::new(loan)),
+        })
+    }
+
+    pub(super) fn str_call(
+        &mut self,
+        path: Site,
+        id: DefId,
+        result: Kind,
+        receiver: &hir::Expr<'tcx>,
+    ) -> Check<Form> {
+        let trim = self
+            .cx
+            .is_diagnostic_item(rustc_span::Symbol::intern("str_trim"), id);
+        let arg = if self.types.expr_ty(receiver).is_ref() {
+            self.expr(receiver, Use::Argument)?
+        } else {
+            self.string_receiver(receiver)?
+        };
+        let expected = if trim {
+            Kind::STR
+        } else if self.cx.item_name(id).as_str() == "is_empty" {
+            Kind::Value(Ground::Bool)
+        } else {
+            Kind::Value(Ground::Usize)
+        };
+        if result != expected || arg.ty != Kind::STR {
+            return Err((Type, receiver.span));
+        }
+        Ok(Form::Call {
+            path,
+            definition: self.cx.def_path_str(id),
+            args: vec![arg],
+            selected: if trim { vec![0] } else { vec![] },
+            range: None,
+            slice_of: None,
+            text: None,
+        })
+    }
+
+    pub(super) fn method(&mut self, e: &hir::Expr<'tcx>, result: Kind, usage: Use) -> Check<Form> {
         let E::MethodCall(segment, receiver, rest, _) = e.kind else {
             return Err((Call, e.span));
         };
         if !receiver.span.from_expansion() {
             source(self.cx, receiver.hir_id, receiver.span)?;
         }
-        let (base, mode) = self.autoref(receiver)?;
         let id = self
             .types
             .type_dependent_def_id(e.hir_id)
             .ok_or((Call, e.span))?;
+        if let Some(local) = id.as_local() {
+            if (segment.args().span_ext().is_some() && !segment.args().args.is_empty())
+                || self
+                    .types
+                    .node_args(e.hir_id)
+                    .iter()
+                    .any(|a| a.as_region().is_none())
+            {
+                return Err((Call, e.span));
+            }
+            let path = self.file.written(segment.ident.span)?;
+            self.charge(path);
+            return self.program_call(local, path, e.span, result, Some(receiver), rest);
+        }
+        if self.on_str(id) {
+            if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
+                return Err((Call, e.span));
+            }
+            let path = self.file.written(segment.ident.span)?;
+            self.charge(path);
+            return self.str_call(path, id, result, receiver);
+        }
+        if self.cx.inherent_impl_of_assoc(id).is_some()
+            && self
+                .cx
+                .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id)
+            && matches!(
+                self.types.expr_ty(receiver).kind(),
+                ty::Ref(_, _, hir::Mutability::Not)
+            )
+        {
+            if !rest.is_empty() || !self.types.node_args(e.hir_id).is_empty() {
+                return Err((Call, e.span));
+            }
+            let path = self.file.written(segment.ident.span)?;
+            self.charge(path);
+            return self.string_view(path, id, result, receiver);
+        }
+        let (base, mode) = self.autoref(receiver)?;
         let ty::Adt(adt, _) = *base.kind() else {
             return Err((Type, receiver.span));
         };
         let string = self.cx.is_lang_item(adt.did(), hir::LangItem::String);
         let vector = self.cx.is_diagnostic_item(rustc_span::sym::Vec, adt.did());
         let length = Kind::Value(Ground::Usize);
+        let slice = string
+            && self
+                .cx
+                .is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), id);
         let expected = if self.cx.lang_items().clone_fn() == Some(id) {
             string && rest.is_empty() && result == Kind::STRING && mode == BorrowKind::Shared
         } else {
@@ -286,6 +623,13 @@ impl<'tcx> Reader<'_, 'tcx> {
                 return Err((Call, e.span));
             }
             match self.cx.item_name(id).as_str() {
+                "as_str" => {
+                    slice
+                        && rest.is_empty()
+                        && result == Kind::STR
+                        && mode == BorrowKind::Shared
+                        && !self.types.expr_ty(receiver).is_ref()
+                }
                 name @ ("len" | "is_empty") => {
                     (string || vector)
                         && rest.is_empty()
@@ -340,7 +684,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         };
         let mut args = vec![first];
         for a in rest {
-            args.push(self.borrowed_argument(a)?);
+            args.push(match usage {
+                Use::MethodStatement(stmt) if string && mode == BorrowKind::Reserved => {
+                    self.pushed_slice(a, stmt)?
+                }
+                _ => self.borrowed_argument(a)?,
+            });
         }
         let path = self.file.written(segment.ident.span)?;
         self.charge(path);
@@ -348,6 +697,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition: self.cx.def_path_str(id),
             text: None,
+            range: None,
+            slice_of: if slice {
+                Some(self.local(receiver)?.slot)
+            } else {
+                None
+            },
+            selected: if slice { vec![0] } else { vec![] },
             args,
         })
     }

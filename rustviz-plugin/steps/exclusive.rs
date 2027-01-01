@@ -173,10 +173,13 @@ fn silent_inputs_cannot_cross_a_possible_mutation() {
             ("independent", "Inside"),
             ("inspect", "Inside"),
             ("shared", "Inside"),
-            ("append", "Outside"),
+            ("append", "Inside"),
         ]
     );
     assert_eq!(rows[1]["written"]["Err"]["reason"], "ChangedOperand");
+    let append = &rows[6]["proof"]["Ok"]["loans"];
+    assert_eq!(append["temporaries"].as_object().unwrap().len(), 1);
+    assert_eq!(append["activations"].as_object().unwrap().len(), 1);
     let h = &rows[5]["values"]["Ok"];
     assert_eq!(gap(h, 23)[0]["through"], json!({"read":true,"write":false}));
     assert_eq!(gap(h, 26)[0]["through"]["write"], true);
@@ -224,9 +227,11 @@ fn free(n: u8) -> P { P(n) }
         .collect();
     assert_eq!(
         json!(reasons),
-        json!(["FunctionItem", "ImplItem", "ImplItem", "Call", null])
+        json!(["FunctionItem", "ImplItem", null, null, null])
     );
-    assert_eq!(cases[4]["decision"], "Inside");
+    for row in &cases[2..] {
+        assert_eq!(row["decision"], "Inside");
+    }
 }
 
 #[test]

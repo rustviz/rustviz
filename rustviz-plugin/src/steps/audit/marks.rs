@@ -562,9 +562,20 @@ fn arrows(
                 "end_borrow"
             } else if matches!(
                 t.word.claim,
-                Claim::Borrow { .. } | Claim::CallBorrow { .. }
+                Claim::Borrow { .. }
+                    | Claim::CallBorrow { .. }
+                    | Claim::FieldBorrow { .. }
+                    | Claim::ReturnBorrow(_)
             ) {
                 "borrow"
+            } else if matches!(
+                &t.word.claim,
+                Claim::ReferenceResult {
+                    form: crate::steps::words::ResultForm::Converted,
+                    ..
+                } | Claim::SliceRead(..)
+            ) {
+                "slice"
             } else if t.moves {
                 "move"
             } else {
@@ -577,6 +588,8 @@ fn arrows(
             .with_context(|| format!("route of event {id}"))?;
         let (up, down) = if t.from == t.to {
             (16, 16)
+        } else if matches!(t.word.claim, Claim::FieldBorrow { .. }) {
+            (20, 6)
         } else if t.from == Subject::Caller || t.to == Subject::Caller {
             (14, 6)
         } else {

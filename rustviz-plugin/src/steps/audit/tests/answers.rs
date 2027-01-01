@@ -4,6 +4,9 @@
 use super::*;
 use history::{Demand, Holder, Loss, State, Through};
 
+mod returned;
+mod sentences;
+
 fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sentence: Option<&str>) {
     with_compiler(example, |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -16,16 +19,17 @@ fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sente
         edit(a);
         edit(b);
         assert_eq!(a, b);
-        let err = if let Some(text) = sentence {
+        // A compiler witness can reject the same change earlier at
+        // publication. Require the page derivation's own diagnosis.
+        let err = Facts::check(tcx, r.def, &file, r.written.as_ref().ok().unwrap(), proof)
+            .err()
+            .expect("accepted changed history");
+        if let Some(text) = sentence {
             let draft = page::render(&file, &records);
             assert!(draft.inventory.iter().any(|e| e.name == name && e.drawn));
             assert!(draft.timeline_panel.contains(text), "{text}");
-            publish(tcx, &file, &records, draft).unwrap_err()
-        } else {
-            Facts::check(&file, r.written.as_ref().ok().unwrap(), proof)
-                .err()
-                .expect("accepted changed history")
-        };
+            publish(tcx, &file, &records, draft).unwrap_err();
+        }
         assert!(format!("{err:#}").contains(reason), "{err:#}");
     });
 }
@@ -184,7 +188,7 @@ fn wrong_words(
         evidence(tcx, &file, &mut records, Trace::Page);
         let r = records.iter().find(|r| r.name == function).unwrap();
         let f = r.written.as_ref().ok().unwrap();
-        let mut member = Member::derive(&file, &Grid::new(&file), r).unwrap();
+        let mut member = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
         let h = member.visits.pop().unwrap();
         let mut c = member.contracts.pop().unwrap();
         assert!(member.visits.is_empty() && member.contracts.is_empty());
@@ -197,7 +201,7 @@ fn wrong_words(
             .find(|claim| claim.say().contains(sentence))
             .expect("missing changed sentence");
         speech::check(claim, &claim.say()).unwrap();
-        let err = c.statements(f, &h).unwrap_err();
+        let err = c.statements(&file, f, &h).unwrap_err();
         assert!(format!("{err:#}").contains(reason), "{err:#}");
     });
 }

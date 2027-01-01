@@ -59,3 +59,99 @@ The lists branch shares its bracket history. Only then apply
 drawn bodies separately by complete source and heading. Every
 one must remain drawn. This is a regression test on the existing
 lessons and example files, separate from the argument.
+
+## Where a definition stops
+
+There are two different intervals. A name has a sequence of
+values. The use at a write belongs to the old value. The new
+one can be used only *after* that instruction. The actual last
+use or a switch requiring the old value must fall in this
+interval. Read all definitions and uses in instruction order.
+Only a private argument local and the function's result have
+one installation by construction. No calculation of a last
+use for a name may run to the end of the function before the
+next installation has been found.
+
+Demand on a loan can go further. A saved input continues to
+need its address, including predecessors, to its own call.
+A transfer into an input lifetime can require it to Return.
+On each issue take the part connected to the issue by demand
+with no intervening break. Clip this interval at the first
+replacement or storage end of its pointer base. Clip each
+ancestor separately. The demand that would have continued
+further is evidence for *why* it ends there. It has no power
+to tie a later use through a new pointer to the old address.
+
+For a dispatch shared by two written questions, distinguish
+the physical switch from a consequence already decided on
+this visit. The former contributes both continuations to
+liveness. The latter contributes just the selected one. A
+reader can recover the grouping from the dates of the
+compiled switches and the choices justified by the operands.
+
+## The same call after a different number of steps
+
+In check_score the first argument to lead is the old current.
+The second argument is already borrowed. On the right of ||
+we assign current a new address. On the next line we can
+already ask for a new statement. The call keeps both actual
+inputs. In addition, the lifetime of the saved first input
+requires the new loan through the same declaration.
+
+All visits with this prefix give the same holders at that
+break. But one continuation will run equal_score and one will
+skip it. The future lead is event 21 or event 17 in the
+original example. Event numbers identify a call **within**
+one visit. Across visits identify the enclosing call and the
+particular saved operand by their two source occurrences.
+There is no loop, and the instruction reader has checked the
+written call and all its actual inputs before identifying it
+this way. Use the same identity for a demand through a
+lifetime as for the address the call actually receives.
+
+For a string slice, is_empty takes the same single shared
+input as len. Its Boolean result is independent of the
+lifetime. There is no new transfer rule here. Check that the
+method belongs to the inherent implementation on str, takes
+exactly that shared reference, and supplies bool. This matters
+when the input was returned by an earlier call and its last
+use is on just one side of a logical operator.
+
+## Two issues at the same first change
+
+Line 28 of [another_cover](84/chosen_title.rs) borrows b
+twice. The two inputs are separate issues. The first conflict
+for each is the mutable access on line 34. Taking just the
+head of the list of conflicts placed one triple on the page.
+Rustc refuses a later read even when *either* one of these
+two borrows is the only reference to b passed on that arm.
+When all arrivals have one signature the other argument can
+be found among its links. Here there is no single call site
+and that argument was lost in the join.
+
+Use the rule of [67](67-carriers.md) for every distinct
+triple. Each visit supplies one first change. Keep each issue
+of the result whose first conflict is exactly that change.
+They all supply the same reason and date. The separate reading
+knows the mandatory inputs of the signature and can check
+each argument link independently. All direct shared borrows of
+the same value required by this result conflict together there.
+No other loan on that visit can use this argument to justify
+an additional link. Keep repetitions across visits only once
+by issue site and operation. The sentence groups by owner as
+before. This changes no stroke or wording.
+
+## First regression comparison
+
+I built the two parent drivers separately. For each revision
+of each example I used edition 2024, requested the page and
+kept the file path, full source identity, body name, range
+and inventory decision. I compared with the joined driver
+on the same sources. Counting once per body and revision,
+3,465 drawings were required. All survived. The new inventory
+had 3,489 drawings in 529 lesson files and 2,221 test files.
+The one additional source, 5/shared.rs, is a module using
+super. The existing file selection test compiled it with its
+enclosing program. The plugin's 296 library and 575 lesson
+tests passed. The comparison concerns presence. The page
+reader checks content separately on each drawing.

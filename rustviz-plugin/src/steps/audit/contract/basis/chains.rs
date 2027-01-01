@@ -8,6 +8,10 @@ use history::Action::*;
 
 pub(super) struct Sources {
     pub references: BTreeMap<Id, Reference>,
+    pub results: history::Results,
+    pub contributing: BTreeMap<Id, BTreeSet<Id>>,
+    pub returned: Option<Id>,
+    pub returned_by: BTreeMap<Id, Id>,
     pub loans: BTreeMap<Id, Loan>,
     pub paths: BTreeMap<Id, Vec<Id>>,
     /// Last use that actually needs the value. The region can
@@ -19,14 +23,27 @@ pub(super) struct Sources {
     pub retired: BTreeMap<Slot, Id>,
 }
 
+// Immediate issues are indexed by the producing call. Only a
+// result with a checked application can be a source of issues.
+pub(super) fn heads<'a>(results: &'a history::Results, origin: &'a Origin) -> Result<&'a [Id]> {
+    Ok(match origin {
+        Origin::Issue(i) => std::slice::from_ref(i),
+        Origin::Result(k) => results.get(k).context("unknown result")?,
+        Origin::Literal | Origin::Parameter(_) => &[],
+    })
+}
+
 impl Sources {
-    /// Public loans along the actual inputs to this receipt.
-    /// The page reader obtains these paths from the operations.
-    pub(super) fn obligations(&self, r: &Reference) -> &[Id] {
-        match r.origin {
-            Origin::Parameter(_) | Origin::Literal => &[],
-            Origin::Issue(head) => &self.paths[&head],
-        }
+    pub(super) fn obligations(&self, r: &Reference) -> BTreeSet<Id> {
+        let heads: &[Id] = match &r.origin {
+            Origin::Literal | Origin::Parameter(_) => &[],
+            Origin::Issue(k) => std::slice::from_ref(k),
+            Origin::Result(call) => &self.results[call],
+        };
+        heads
+            .iter()
+            .flat_map(|k| self.paths[k].iter().copied())
+            .collect()
     }
 }
 
@@ -51,6 +68,10 @@ impl Basis<'_> {
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];
         let mut references = BTreeMap::<Id, Reference>::new();
         let mut loans = BTreeMap::new();
+        let mut results = history::Results::new();
+        let mut contributing = BTreeMap::<Id, BTreeSet<Id>>::new();
+        let mut returned = None;
+        let mut returned_by = BTreeMap::<Id, Id>::new();
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
         let mut last = BTreeMap::new();
         let mut value_last = BTreeMap::new();
@@ -146,7 +167,23 @@ impl Basis<'_> {
                     access,
                 } => {
                     let owner = source.slot;
-                    require(owner, receipt)?;
+                    if owner < f.bindings.len() {
+                        require(owner, receipt)?;
+                    } else {
+                        ensure!(
+                            !access.through
+                                && access.kind == BorrowKind::Shared
+                                && receipt < id
+                                && matches!(
+                                    self.events[receipt].action,
+                                    Call {
+                                        result: Kind::STRING,
+                                        ..
+                                    }
+                                ),
+                            "wrong temporary owner"
+                        );
+                    }
                     let parent = if access.through {
                         ensure!(
                             matches!(f.bindings[owner].ty, Kind::Mutable(_)),
@@ -156,7 +193,29 @@ impl Basis<'_> {
                             .get(&receipt)
                             .context("missing reborrow supplier")?;
                         match r.origin {
-                            Origin::Issue(k) => Some(k),
+                            Origin::Issue(k) => {
+                                if let Some(&call) = returned_by.get(&k) {
+                                    returned_by.insert(id, call);
+                                }
+                                Some(k)
+                            }
+                            Origin::Result(call) => {
+                                let [k] = results[&call][..] else {
+                                    bail!("no single mutable input")
+                                };
+                                ensure!(
+                                    matches!(
+                                        self.events[call].action,
+                                        Call {
+                                            result: Kind::Mutable(_),
+                                            ..
+                                        }
+                                    ),
+                                    "shared result as mutable supplier"
+                                );
+                                returned_by.insert(id, call);
+                                Some(k)
+                            }
                             Origin::Parameter(_) => None,
                             Origin::Literal => bail!("reborrow from literal"),
                         }
@@ -214,17 +273,67 @@ impl Basis<'_> {
                     );
                     continue;
                 }
+                Call {
+                    ref args,
+                    ref result,
+                    ref requires,
+                    ..
+                } => {
+                    if reference(result) {
+                        // Contributing positions are checked by syntax. Distinct
+                        // positions can require exactly the same set of issues.
+                        let mut needs = BTreeSet::new();
+                        let mut leaves = BTreeSet::new();
+                        for r in requires {
+                            let origin = match args[r.position] {
+                                Input::Constant => Origin::Literal,
+                                Input::From(v) if v < id => match self.events[v].action {
+                                    Borrow { .. } => {
+                                        leaves.insert(v);
+                                        Origin::Issue(v)
+                                    }
+                                    Read { receipt, .. } => {
+                                        leaves.insert(v);
+                                        references
+                                            .get(&receipt)
+                                            .context("no reference input")?
+                                            .origin
+                                    }
+                                    Call { .. } => {
+                                        leaves.extend(
+                                            contributing
+                                                .get(&v)
+                                                .context("missing result sources")?,
+                                        );
+                                        Origin::Result(v)
+                                    }
+                                    _ => bail!("wrong reference argument"),
+                                },
+                                _ => bail!("no reference producer"),
+                            };
+                            needs.extend(heads(&results, &origin)?.iter().copied());
+                        }
+                        results.insert(id, needs.into_iter().collect());
+                        contributing.insert(id, leaves);
+                    }
+                    continue;
+                }
+                Return {
+                    input: Input::From(k),
+                } if matches!(f.result, Kind::Mutable(_)) => {
+                    ensure!(
+                        k < id
+                            && matches!(self.events[k].action,Borrow{source,access,..}
+                        if source.slot<f.parameters && access.through && access.kind==BorrowKind::Mutable)
+                            && returned.replace(k).is_none(),
+                        "wrong returned reborrow"
+                    );
+                    continue;
+                }
                 Compute {
                     site: _,
                     operator: _,
                     kind: _,
-                    args: _,
-                    result: _,
-                }
-                | Call {
-                    path: _,
-                    definition: _,
-                    format: _,
                     args: _,
                     result: _,
                 }
@@ -270,6 +379,7 @@ impl Basis<'_> {
                         ..
                     } if k < id => match self.events[k].action {
                         Borrow { .. } => Origin::Issue(k),
+                        Call { .. } if results.contains_key(&k) => Origin::Result(k),
                         Read { receipt, .. } => {
                             references
                                 .get(&receipt)
@@ -286,6 +396,7 @@ impl Basis<'_> {
                         slot,
                         origin,
                         lost: None,
+                        conflicts: Vec::new(),
                         ancestor: None,
                     },
                 );
@@ -300,12 +411,20 @@ impl Basis<'_> {
             changes[slot].push((id, state));
         }
         ensure!(due.is_empty(), "missing named destruction");
+        ensure!(
+            returned.is_some() == matches!(f.result, Kind::Mutable(_)),
+            "missing final reborrow"
+        );
         let exit = changes
             .iter()
             .map(|v| v.last().map_or(State::Empty, |p| p.1))
             .collect();
         Ok(Sources {
             references,
+            results,
+            contributing,
+            returned,
+            returned_by,
             loans,
             paths,
             value_last,
@@ -316,10 +435,12 @@ impl Basis<'_> {
         })
     }
 
-    // A second route to the date in a sentence. Follow deliveries
-    // between holders, without consulting issues, paths or storage
-    // ends. Each operand is a leaf. Each named receipt can supply
-    // later receipts, so propagate their dates in reverse order.
+    // Date the explanations independently of the intervals below.
+    // Follow actual deliveries backwards. A call first needs *all*
+    // its reference arguments until completion. A later use of the
+    // result extends only the inputs selected by the declaration.
+    // Reverse evaluation order reaches an enclosing call before its
+    // operands, and a pointer's users before its installation.
     pub(super) fn through_use(
         &self,
         s: &Sources,
@@ -327,47 +448,70 @@ impl Basis<'_> {
         later: &family::Later,
     ) -> Result<BTreeMap<Holder, family::When>> {
         let mut dates = BTreeMap::new();
-        let mut last: BTreeMap<_, _> = s
-            .last
-            .iter()
-            .map(|(&receipt, &use_at)| (receipt, operation(use_at)))
-            .collect();
-        // On this visit a demand can cease at dispatch. That is also
-        // a use boundary for anyone who passed the address to us.
-        for (&receipt, edge) in later {
-            let at = last.entry(receipt).or_insert(edge.at);
-            *at = (*at).max(edge.at);
+        let mut need = vec![None; self.events.len()];
+        let extend =
+            |d: &mut Option<family::When>, end| *d = Some(d.map_or(end, |old| old.max(end)));
+        for (&id, r) in &s.references {
+            let at = operation(s.last.get(&id).copied().unwrap_or(id));
+            ensure!(r.slot < self.f.bindings.len(), "unnamed pointer receipt");
+            need[id] = Some(later.get(&id).map_or(at, |edge| edge.at.max(at)));
         }
-        let extend = |last: &mut BTreeMap<Id, family::When>, source: Id, date| -> Result<()> {
-            let (Read { receipt, .. } | Borrow { receipt, .. }) = self.events[source].action else {
-                bail!("not a reference operand");
-            };
-            if s.references.contains_key(&receipt) {
-                let end = last.get_mut(&receipt).context("missing pointer use")?;
-                *end = (*end).max(date);
+        for (i, e) in self.events.iter().enumerate().rev() {
+            let date = need[i];
+            if let Some(r) = s.references.get(&i) {
+                let end = date.context("undated reference")?;
+                dates.insert(
+                    Holder::Named {
+                        slot: r.slot,
+                        receipt: i,
+                    },
+                    end,
+                );
             }
-            Ok(())
-        };
-        for (&operand, &Waiting { call, .. }) in arguments {
-            let end = operation(call - 1); // Complete, checked by coverage
-            dates.insert(Holder::Argument { operand, call }, end);
-            extend(&mut last, operand, end)?;
-        }
-        for (&receipt, r) in s.references.iter().rev() {
-            let end = last.get(&receipt).copied().unwrap_or(operation(receipt));
-            dates.insert(
-                Holder::Named {
-                    slot: r.slot,
-                    receipt,
-                },
-                end,
-            );
-            if let Write {
-                input: Input::From(source),
-                ..
-            } = self.events[receipt].action
-            {
-                extend(&mut last, source, end)?;
+            match &e.action {
+                Write {
+                    input: Input::From(k),
+                    ..
+                } if s.references.contains_key(&i) => {
+                    extend(&mut need[*k], date.context("missing reference delivery")?);
+                }
+                Write {
+                    input: Input::From(k),
+                    ..
+                } if s.results.contains_key(k) => {
+                    let end = operation(i);
+                    dates.insert(Holder::Element { call: *k }, end);
+                    extend(&mut need[*k], end);
+                }
+                Call { args, requires, .. } => {
+                    for (position, a) in args.iter().enumerate() {
+                        let Input::From(k) = *a else { continue };
+                        let Some(w) = arguments.get(&k) else { continue };
+                        ensure!(w.call == i, "operand owed to another call");
+                        let mut end = operation(i - 1);
+                        if requires.iter().any(|r| r.position == position) {
+                            if let Some(use_at) = date {
+                                end = end.max(use_at);
+                            }
+                        }
+                        dates.insert(
+                            Holder::Argument {
+                                operand: k,
+                                call: i,
+                            },
+                            end,
+                        );
+                        extend(&mut need[k], end);
+                    }
+                }
+                Read { receipt, .. } | Borrow { receipt, .. }
+                    if s.references.contains_key(receipt) =>
+                {
+                    if let Some(end) = date {
+                        extend(&mut need[*receipt], end);
+                    }
+                }
+                _ => {}
             }
         }
         Ok(dates)

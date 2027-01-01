@@ -182,6 +182,13 @@ pub(super) struct Arrow {
 }
 
 impl Arrow {
+    pub fn field(&self) -> Option<&str> {
+        match &self.word.claim {
+            Claim::FieldBorrow { place, .. } => Some(place),
+            _ => None,
+        }
+    }
+
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
             Claim::CallBorrow { access, .. }
@@ -189,7 +196,11 @@ impl Arrow {
             | Claim::Borrow { access, .. }
             | Claim::Away { access, .. }
             | Claim::Release { access, .. } => Some(access),
-            Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
+            Claim::ReturnBorrow(_) => Some(Borrowing {
+                kind: super::super::words::BorrowKind::Mutable,
+                through: true,
+            }),
+            Claim::FieldBorrow { .. } | Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
             _ => None,
         }
     }

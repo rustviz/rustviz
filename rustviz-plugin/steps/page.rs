@@ -4,13 +4,17 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod answers;
 mod both;
 mod choices;
 mod grouping;
 mod inside;
 mod key;
 mod notices;
+mod pointer_losses;
 mod receipts;
+mod result_copies;
+mod results_at_choices;
 mod short_circuit;
 mod stops;
 mod temporary_loans;
@@ -74,6 +78,709 @@ fn marks<'a>(doc: &'a Document<'a>, kind: &'a str) -> impl Iterator<Item = Node<
 
 fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
     n.attribute("data-rv-line") == Some(line) && n.attribute("data-rv-label") == Some(subject)
+}
+
+#[test]
+fn a_single_bound_has_its_own_token_and_its_own_role() {
+    use super::check_insertion;
+    let page = draw("64/two_halves");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, side, links) in [
+        ("4", "end", json!([[[4, 23, 29]], [[4, 20, 30]]])),
+        ("5", "start", json!([[[5, 22, 28]], [[5, 21, 31]]])),
+    ] {
+        let expected =
+            format!("Rust copies middle as the {side} of the range passed to Index::index.");
+        for kind in ["arrow", "dot"] {
+            let sign = marks(&doc, kind).find(|n| at(*n, row, "middle")).unwrap();
+            assert_eq!(sign.attribute("data-tooltip-text"), Some(expected.as_str()));
+            assert_eq!(details(sign)["pieces"], links);
+        }
+    }
+    let src = include_str!("64/two_halves.rs");
+    check_insertion(src, 7, "let line = line;", false, &[("E0505", 7, 5)]);
+    check_insertion(src, 8, "let line = line;", true, &[]);
+}
+
+#[test]
+fn the_arrow_to_the_caller_points_to_the_producer_inside_the_return() {
+    for (case, expected) in [
+        (
+            "last_reference",
+            &[
+                (5, "s is copied to the caller.", json!([[[5, 8, 9]]])),
+                (9, "s is copied to the caller.", json!([[[9, 11, 12]]])),
+                (13, "s is copied to the caller.", json!([[[13, 4, 5]]])),
+            ][..],
+        ),
+        (
+            "last_field",
+            &[
+                (
+                    8,
+                    "The caller receives an immutable reference to self.0.",
+                    json!([[[8, 16, 20]], [[8, 21, 22]]]),
+                ),
+                (
+                    15,
+                    "The caller receives an immutable reference to self.n.",
+                    json!([[[15, 13, 17]], [[15, 18, 19]]]),
+                ),
+            ][..],
+        ),
+        (
+            "last_owner",
+            &[
+                (6, "s moves to the caller.", json!([[[6, 12, 13]]])),
+                (12, "x is copied to the caller.", json!([[[12, 11, 12]]])),
+                (
+                    17,
+                    "The String from String::new moves to the caller.",
+                    json!([[[17, 11, 22]]]),
+                ),
+            ][..],
+        ),
+        (
+            "earlier_return",
+            &[(17, "s moves to the caller.", json!([[[17, 11, 12]]]))][..],
+        ),
+    ] {
+        let page = draw(&format!("49/{case}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let arrows = marks(&doc, "arrow")
+            .filter(|n| n.attribute("data-rv-to") == Some("caller"))
+            .collect::<Vec<_>>();
+        assert_eq!(arrows.len(), expected.len());
+        for (n, (row, text, pieces)) in arrows.into_iter().zip(expected) {
+            assert_eq!(
+                n.attribute("data-rv-line")
+                    .unwrap()
+                    .parse::<usize>()
+                    .unwrap(),
+                *row
+            );
+            assert_eq!(n.attribute("data-tooltip-text"), Some(*text));
+            assert_eq!(&details(n)["pieces"], pieces);
+        }
+        if case == "last_owner" {
+            let end = marks(&doc, "dot").find(|&n| at(n, "9", "waiting")).unwrap();
+            assert!(end.has_attribute("data-rv-drop"));
+            assert!(!marks(&doc, "line").any(|n| n.attribute("data-rv-line") == Some("12")));
+        }
+    }
+}
+
+#[test]
+fn the_dashes_name_the_call_when_the_last_argument_comes_later() {
+    for (case, slot, owner, method, receiver, start, col, finish, mutable) in [
+        ("ready", "r", "y", "push_str", 7, 7, 6, 10, false),
+        ("same_row", "old", "s", "push_str", 5, 5, 6, 5, false),
+        ("same_row", "view", "s", "push_str", 10, 11, 9, 11, true),
+        (
+            "ready_values",
+            "before",
+            "values",
+            "push",
+            5,
+            5,
+            11,
+            7,
+            false,
+        ),
+        (
+            "ready_values",
+            "view",
+            "s",
+            "push_str()",
+            12,
+            12,
+            6,
+            15,
+            true,
+        ),
+    ] {
+        let page = draw(&format!("48/{case}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let binding = if mutable {
+            format!("{slot}’s old value")
+        } else {
+            slot.into()
+        };
+        let what = if start == finish {
+            format!("{owner} was borrowed mutably")
+        } else {
+            format!("{method} borrowed {owner} mutably once its arguments were ready,")
+        };
+        let prefix = format!("{what} on L{finish}, so you can’t use {binding}.");
+        let word = method.strip_suffix("()").unwrap_or(method);
+        let token = json!([[start, col, col + word.len()]]);
+        let line = finish.to_string();
+        let dash = marks(&doc, "line").find(|&n| at(n, &line, slot)).unwrap();
+        let cause = dash.attribute("data-tooltip-text").unwrap();
+        assert!(cause.starts_with(&prefix), "{cause}");
+        assert_eq!(
+            details(dash)["pieces"].as_array().unwrap().last(),
+            Some(&token)
+        );
+        if receiver != finish {
+            let wait = if case == "ready" {
+                format!("{method} reserves a mutable borrow of {owner}. That’s allowed while {slot} borrows {owner}, because this immutable borrow ends before {method} uses its mutable borrow.")
+            } else {
+                format!("{method} reserves a mutable borrow of {owner}. The reservation still allows reads.")
+            };
+            let release=format!("{method} borrows {owner} mutably for the call. That borrow ends when {method} returns.");
+            for (row, caption) in [(receiver, wait), (finish, release)] {
+                let date = row.to_string();
+                assert!(
+                    marks(&doc, "arrow")
+                        .any(|a| a.attribute("data-rv-line") == Some(date.as_str())
+                            && a.attribute("data-tooltip-text") == Some(caption.as_str())),
+                    "{case} {caption}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_call_has_one_distinct_label_on_all_its_signs_and_arrows() {
+    fn check(case: &str, src: &str, names: &[(&str, usize, usize)]) {
+        let page = draw(&format!("47/{case}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        for &(label, row, from) in names {
+            let printed = label.strip_suffix("()").unwrap_or(label);
+            let to = from + printed.len();
+            assert_eq!(&src.lines().nth(row - 1).unwrap()[from..to], printed);
+            let link = json!([[row, from, to]]);
+            let sign = marks(&doc, "fn")
+                .find(|&n| details(n)["pieces"][0] == link)
+                .unwrap_or_else(|| panic!("{case} line {row} col {from}"));
+            let id = sign.attribute("data-rv-var").unwrap();
+            assert_eq!(sign.attribute("data-rv-label"), Some(label));
+            for mark in doc.descendants().filter(|n| n.has_attribute("data-rv-id")) {
+                for (end, attr) in [
+                    ("data-rv-var", "data-rv-label"),
+                    ("data-rv-to", "data-rv-to-label"),
+                ] {
+                    if mark.attribute(end) == Some(id) {
+                        assert_eq!(mark.attribute(attr), Some(label));
+                    }
+                }
+            }
+        }
+    }
+    check(
+        "same_number",
+        include_str!("47/same_number.rs"),
+        &[
+            ("number()", 7, 17),
+            ("take()", 8, 15),
+            ("take()", 8, 20),
+            ("crate::take", 12, 4),
+            ("println!", 16, 4),
+        ],
+    );
+    check(
+        "same_owner",
+        include_str!("47/same_owner.rs"),
+        &[("make()", 7, 15), ("make()", 11, 20), ("r#type()", 15, 17)],
+    );
+    check(
+        "same_getter",
+        include_str!("47/same_getter.rs"),
+        &[("name()", 10, 20), ("name()", 16, 9)],
+    );
+    check(
+        "same_slice",
+        include_str!("47/same_slice.rs"),
+        &[
+            ("as_str()", 4, 19),
+            ("as_str()", 10, 19),
+            ("as_str()", 17, 17),
+        ],
+    );
+}
+
+#[test]
+fn sentences_distinguish_the_call_from_the_value_and_keep_the_same_source() {
+    for (case,expected) in [
+        ("same_number",&[
+        ("arrow","number is copied into take()."),
+        ("arrow","take is copied into crate::take."),
+        ("arrow","println! borrows println immutably until it returns."),
+        ][..]),
+        ("same_owner",&[
+        ("arrow","make() moves a String into make."),
+        ("arrow","The result of make() moves into make (field 0 of Some)."),
+        ("arrow","r#type() moves a String into r#type."),
+        ][..]),
+        ("same_getter",&[
+        ("arrow","name is assigned the immutable reference that name() returns. By name()’s signature, using name keeps book borrowed."),
+        ("line","copy holds the immutable reference returned by name()."),
+        ("line","book moved on L12, so you can’t use copy. By name()’s signature, using copy would keep book borrowed."),
+        ("fn","The immutable reference that name() returns isn’t used."),
+        ][..]),
+        ("same_slice",&[
+        ("arrow","as_str is assigned an immutable reference into s."),
+        ("arrow","as_str is assigned a slice of the String that s refers to."),
+        ("arrow","as_str is assigned the immutable reference that as_str() returns."),
+        ][..]),
+    ] {
+        let page=draw(&format!("47/{case}"));
+        let doc=Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        for &(kind,sentence) in expected {
+            assert!(marks(&doc,kind).any(|n|n.attribute("data-tooltip-text")==Some(sentence)), "{case} {sentence}");
+        }
+    }
+}
+
+#[test]
+fn the_dashes_name_the_assignment_target_but_the_dot_dates_delivery() {
+    for (example, binding, owner, row, delivered, mutable) in [
+        ("split_assignment", "r", "s", 5, 6, true),
+        ("split_assignment", "r", "n", 11, 12, false),
+        ("split_inputs", "r", "y", 8, 9, false),
+        ("split_inputs", "copy", "y", 8, 9, true),
+    ] {
+        let page = draw(&format!("46/{example}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let at_delivery = delivered.to_string();
+        let dot = marks(&doc, "dot")
+            .find(|&n| at(n, &at_delivery, owner))
+            .unwrap();
+        assert_eq!(dot.has_attribute("data-rv-drop"), owner != "n");
+        let suffix = if mutable { "’s old value" } else { "" };
+        let intro =
+            format!("{owner} was reassigned on L{row}, so you can’t use {binding}{suffix}.");
+        let mut rows = vec![at_delivery];
+        if example == "split_inputs" {
+            rows.push("11".into());
+        }
+        for line_at in rows {
+            let line = marks(&doc, "line")
+                .find(|&n| at(n, &line_at, binding))
+                .unwrap();
+            let sentence = line.attribute("data-tooltip-text").unwrap();
+            assert!(sentence.starts_with(&intro), "{sentence}");
+            let data = details(line);
+            assert_eq!(
+                data["pieces"].as_array().unwrap().last(),
+                Some(&json!([[row, 4, 5]]))
+            );
+        }
+    }
+}
+
+#[test]
+fn the_dashes_follow_the_first_conflict_of_a_required_input() {
+    for (example, label, row, text, site) in [
+        ("change_order", "r", "9", "y moved on L9", [9, 8, 9]),
+        ("change_order", "r", "14", "y moved on L14", [14, 8, 9]),
+        (
+            "kept_slice",
+            "copy",
+            "11",
+            "push_str borrowed y mutably once its arguments were ready, on L11",
+            [8, 6, 14],
+        ),
+        (
+            "second_view",
+            "b",
+            "10",
+            "s was borrowed mutably on L10",
+            [10, 15, 16],
+        ),
+        (
+            "second_view",
+            "copy",
+            "13",
+            "s was borrowed mutably on L13",
+            [13, 6, 14],
+        ),
+        (
+            "closed_pair",
+            "r",
+            "13",
+            "y went out of scope on L13",
+            [13, 4, 5],
+        ),
+    ] {
+        let page = draw(&format!("45/{example}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let line = marks(&doc, "line").find(|&n| at(n, row, label)).unwrap();
+        assert!(line
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(&format!("{text}, so you can’t use {label}.")));
+        let data = details(line);
+        assert_eq!(
+            data["pieces"].as_array().unwrap().last(),
+            Some(&json!([site]))
+        );
+    }
+}
+
+#[test]
+fn a_heading_describes_the_binding_and_the_line_describes_the_reborrow() {
+    let page = draw("43/waiting_method");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let heading = marks(&doc, "header").find(|&n| at(n, "9", "p")).unwrap();
+    assert_eq!(
+        heading.attribute("data-tooltip-text"),
+        Some("p: &mut u8, which can be moved. *p is a u8, so reading it makes a copy. p isn’t mut, so you can’t reassign it. The mut in &mut is for writing through p.")
+    );
+    let lines = marks(&doc, "line")
+        .filter(|n| n.attribute("data-rv-label") == Some("p"))
+        .map(|n| n.attribute("data-tooltip-text").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains("You can read or write through p."));
+    assert!(lines[1].contains("you can’t write through it or move it here."));
+    assert_eq!(lines[0], lines[2]);
+}
+
+#[test]
+fn the_page_separates_a_receiver_from_an_impl_and_an_unsupported_call() {
+    let book = draw("43/book_methods");
+    let card = draw("43/typed_methods");
+    for (v, expected) in [
+        (
+            &book,
+            json!([null, "MutableReceiver", "Receiver", "Outside"]),
+        ),
+        (
+            &card,
+            json!([null, "MutableReceiver", "MutableReceiver", "Impl"]),
+        ),
+    ] {
+        let reasons: Vec<_> = v["inventory"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["notice"].clone())
+            .collect();
+        assert_eq!(json!(reasons), expected);
+    }
+    assert_eq!(book["notes"].as_array().unwrap().len(), 3);
+    assert!(book["notes"][1]
+        .as_str()
+        .unwrap()
+        .contains("takes `self` by mutable reference"));
+    assert!(book["notes"][2]
+        .as_str()
+        .unwrap()
+        .contains("shared receiver like `&self`"));
+    assert_eq!(card["notes"].as_array().unwrap().len(), 2);
+    assert!(card["notes"][0]
+        .as_str()
+        .unwrap()
+        .contains("belongs to a trait implementation"));
+    assert!(card["notes"][1]
+        .as_str()
+        .unwrap()
+        .contains("each takes `self` by mutable reference"));
+}
+
+#[test]
+fn a_temporary_is_linked_to_its_whole_argument_and_ends_at_the_semicolon() {
+    for (case, borrow, drop) in [
+        (
+            "42/fresh_source",
+            json!([[[5, 8, 38], [6, 12, 26]], [[4, 11, 19]]]),
+            json!([[[7, 5, 6]]]),
+        ),
+        (
+            "42/scoped_clone",
+            json!([[[6, 19, 33]], [[6, 10, 18]]]),
+            json!([[[7, 8, 9]]]),
+        ),
+    ] {
+        let page = draw(case);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let name = Some("the temporary String");
+        let made = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == name)
+            .unwrap();
+        assert_eq!(made.attribute("data-rv-event"), Some("move"));
+        assert_eq!(made.attribute("data-rv-label"), Some("clone"));
+        let used = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-label") == name)
+            .unwrap();
+        assert_eq!(used.attribute("data-rv-event"), Some("borrow"));
+        assert_eq!(used.attribute("data-rv-to-label"), Some("push_str"));
+        assert_eq!(used.attribute("data-tooltip-text"),Some("push_str borrows the temporary String immutably as a string slice until it returns."));
+        assert_eq!(details(used)["pieces"], borrow);
+        let ends = marks(&doc, "dot")
+            .filter(|a| {
+                a.attribute("data-rv-label") == name && a.attribute("data-rv-drop") == Some("true")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(details(ends[0])["pieces"], drop);
+        assert_eq!(ends[0].attribute("data-rv-line"), Some("7"));
+    }
+}
+
+#[test]
+fn a_dashed_arrow_to_the_caller_names_and_underlines_the_projected_field() {
+    for (case, name, spans) in [
+        (
+            "41/named_fields",
+            "left",
+            json!([[[9, 29, 33]], [[9, 34, 38]]]),
+        ),
+        (
+            "41/named_fields",
+            "right",
+            json!([[[10, 30, 34]], [[10, 35, 40]]]),
+        ),
+        ("41/saved_field", "1", json!([[[7, 9, 13]], [[7, 14, 15]]])),
+        (
+            "41/spelled_field",
+            "r#type",
+            json!([[[10, 18, 22]], [[11, 13, 19]]]),
+        ),
+        ("41/field_bound", "n", json!([[[7, 9, 13]], [[7, 14, 15]]])),
+    ] {
+        let text = format!("The caller receives an immutable reference to self.{name}.");
+        check_field_arrow(case, "self", &text, spans);
+    }
+}
+
+#[test]
+fn the_caller_can_receive_a_slice_or_a_reference_to_the_string_itself() {
+    for (case, text, pieces) in [
+        (
+            "50/book_name",
+            "The caller receives a slice of the String in self.name.",
+            json!([[[9, 30, 34]], [[9, 35, 39]]]),
+        ),
+        (
+            "50/book_name",
+            "The caller receives an immutable reference to self.author.",
+            json!([[[10, 35, 39]], [[10, 40, 46]]]),
+        ),
+        (
+            "50/title_slice",
+            "The caller receives a slice of the String in self.1.",
+            json!([[[8, 13, 17]], [[8, 18, 19]]]),
+        ),
+        (
+            "50/saved_name",
+            "The caller receives a slice of the String in self.name.",
+            json!([[[9, 13, 17]], [[10, 17, 21]]]),
+        ),
+        (
+            "50/choice_name",
+            "The caller receives a slice of the String in self.name.",
+            json!([[[7, 16, 20]], [[7, 21, 25]]]),
+        ),
+    ] {
+        check_field_arrow(case, "self", text, pieces);
+    }
+}
+
+#[test]
+fn the_visible_field_starts_with_the_parameter_that_supplies_the_address() {
+    for (case, root, text, links) in [
+        (
+            "57/second_title",
+            "second",
+            "The caller receives a slice of the String in second.name.",
+            json!([[[8, 5, 11]], [[8, 12, 16]]]),
+        ),
+        (
+            "57/other_title",
+            "other",
+            "The caller receives a slice of the String in other.name.",
+            json!([[[9, 9, 14]], [[9, 15, 19]]]),
+        ),
+        (
+            "57/pair_number",
+            "pair₁",
+            "The caller receives an immutable reference to pair₁.1.",
+            json!([[[10, 16, 20]], [[10, 21, 22]]]),
+        ),
+        (
+            "57/last_flag",
+            "r#final",
+            "The caller receives an immutable reference to r#final.r#type.",
+            json!([[[9, 7, 14]], [[10, 9, 15]]]),
+        ),
+    ] {
+        check_field_arrow(case, root, text, links);
+    }
+}
+
+fn check_field_arrow(case: &str, root: &str, text: &str, spans: Value) {
+    let page = draw(case);
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut arrows =
+        marks(&doc, "arrow").filter(|a| a.attribute("data-tooltip-text") == Some(text));
+    let arrow = arrows.next().unwrap();
+    assert!(arrows.next().is_none());
+    assert_eq!(arrow.attribute("data-rv-label"), Some(root));
+    assert_eq!(arrow.attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(arrow.attribute("data-rv-to-label"), Some("caller"));
+    assert_eq!(
+        arrow
+            .attribute("data-rv-line")
+            .unwrap()
+            .parse::<u64>()
+            .unwrap(),
+        spans[0][0][0].as_u64().unwrap()
+    );
+    assert_eq!(details(arrow)["pieces"], spans);
+    let mut labels = arrow.children().filter(|n| n.has_tag_name("text"));
+    let place = text.strip_suffix('.').unwrap().rsplit_once(' ').unwrap().1;
+    assert_eq!(labels.next().unwrap().text(), Some(place));
+    assert!(labels.next().is_none());
+    let path = arrow
+        .children()
+        .find(|n| n.attribute("class") == Some("shaft arrow-shaft"))
+        .unwrap();
+    assert_eq!(path.attribute("stroke-width"), Some("2"));
+    assert_eq!(path.attribute("stroke-dasharray"), Some("5 3"));
+    // The caller may have a distinct loan of a binding with the same spelling.
+    let parameter = arrow.attribute("data-rv-var").unwrap();
+    assert!(
+        !marks(&doc, "arrow").any(|a| a.attribute("data-rv-event") == Some("end_borrow")
+            && a.attribute("data-rv-to") == Some(parameter))
+    );
+}
+
+#[test]
+fn underline_each_occurrence_of_an_argument_in_its_own_call() {
+    let page = draw("40/operand_sites");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let pair = marks(&tl, "arrow")
+        .find(|n| {
+            n.attribute("data-tooltip-text")
+                .unwrap()
+                .starts_with("both is assigned")
+        })
+        .unwrap();
+    assert_eq!(
+        details(pair)["pieces"],
+        json!([[[8, 15, 19]], [[8, 8, 12]], [[8, 20, 21]], [[8, 23, 24]]])
+    );
+    let links = marks(&tl, "fn")
+        .filter(|n| n.attribute("data-rv-line") == Some("14"))
+        .map(|n| details(n)["pieces"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links,
+        [
+            json!([[[14, 4, 6]], [[14, 7, 10]]]),
+            json!([[[14, 13, 15]], [[14, 16, 19]]])
+        ]
+    );
+}
+
+#[test]
+fn every_named_holder_and_every_argument_has_its_own_link() {
+    for (example, sentence, links) in [
+        (
+            "44/two_holders",
+            "by p (from n) and q (from n).",
+            json!([
+                [[9, 14, 15]],
+                [[10, 8, 9]],
+                [[10, 14, 15]],
+                [[11, 8, 9]],
+                [[13, 8, 9]],
+                [[11, 12, 13]]
+            ]),
+        ),
+        (
+            "44/two_holders",
+            "by q (from n).",
+            json!([
+                [[9, 14, 15]],
+                [[11, 8, 9]],
+                [[10, 14, 15]],
+                [[13, 8, 9]],
+                [[10, 8, 9]],
+                [[11, 12, 13]]
+            ]),
+        ),
+        (
+            "44/waiting_pair",
+            "by look.",
+            json!([
+                [[9, 8, 9]],
+                [[11, 4, 5]],
+                [[11, 6, 10]],
+                [[11, 11, 12]],
+                [[10, 13, 14]],
+                [[10, 8, 9]]
+            ]),
+        ),
+        (
+            "44/waiting_pair",
+            "by p and look.",
+            json!([
+                [[16, 9, 10]],
+                [[17, 8, 9]],
+                [[18, 4, 5]],
+                [[18, 6, 10]],
+                [[18, 11, 12]],
+                [[21, 8, 9]],
+                [[17, 13, 14]]
+            ]),
+        ),
+        (
+            "44/two_views",
+            "copy holds the immutable reference returned by as_str.",
+            json!([[[6, 8, 12]], [[4, 18, 24]]]),
+        ),
+        (
+            "44/holder_result",
+            "s is borrowed immutably by pair.",
+            json!([
+                [[5, 12, 13]],
+                [[8, 17, 18]],
+                [[8, 12, 16]],
+                [[8, 20, 21]],
+                [[12, 4, 12]],
+                [[6, 13, 14]],
+                [[6, 8, 9]],
+                [[7, 12, 13]],
+                [[7, 8, 9]]
+            ]),
+        ),
+    ] {
+        let page = draw(example);
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut lines = marks(&doc, "line")
+            .filter(|n| n.attribute("data-tooltip-text").unwrap().contains(sentence))
+            .peekable();
+        assert!(lines.peek().is_some(), "{sentence}");
+        for line in lines {
+            assert_eq!(details(line)["pieces"], links, "{sentence}");
+        }
+    }
+}
+
+#[test]
+fn the_end_of_a_loan_links_every_saved_argument_that_required_it() {
+    let page = draw("40/several_routes");
+    let tl = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let ends = marks(&tl, "arrow")
+        .filter(|n| {
+            n.attribute("data-tooltip-text")
+                .unwrap()
+                .contains("ends here")
+        })
+        .map(|n| details(n)["pieces"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        ends,
+        [
+            json!([[[10, 4, 8]], [[7, 13, 14]], [[10, 9, 10]]]),
+            json!([[[10, 4, 8]], [[8, 13, 14]], [[10, 9, 10]], [[10, 12, 13]]])
+        ]
+    );
 }
 
 #[test]
@@ -197,6 +904,102 @@ fn omitted_drawings_keep_all_rows_and_all_original_dates() {
     assert!(marks(&timeline, "line").all(|n| n.attribute("data-rv-line-end") != Some("14")));
     assert!(marks(&timeline, "line")
         .any(|n| n.attribute("data-tooltip-text") == Some("s moved on L13, so you can’t use s.")));
+}
+
+#[test]
+fn a_mutable_result_points_back_to_the_call_and_forward_to_its_last_use() {
+    let page = draw("54/update_count");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let returned = marks(&doc, "arrow").find(|&n| at(n, "4", "n")).unwrap();
+    assert_eq!(returned.attribute("data-rv-to"), Some("caller"));
+    assert_eq!(returned.attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(details(returned)["pieces"], json!([[[4, 4, 5]]]));
+    let held = marks(&doc, "line").find(|&n| at(n, "9", "count")).unwrap();
+    assert_eq!(
+        details(held)["pieces"],
+        json!([[[8, 12, 17]], [[9, 8, 9]], [[9, 12, 16]], [[10, 5, 6]]])
+    );
+    let q = marks(&doc, "line").find(|&n| at(n, "16", "q")).unwrap();
+    assert_eq!(details(q)["pieces"], json!([[[16, 8, 9]], [[15, 14, 18]]]));
+    let view = marks(&doc, "line").find(|&n| at(n, "23", "view")).unwrap();
+    assert_eq!(
+        view.attribute("data-tooltip-text"),
+        Some("view holds an immutable reborrow of the reference returned by slot.")
+    );
+
+    let page = draw("54/unused_id");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut signs = marks(&doc, "fn").filter(|&n| at(n, "9", "id"));
+    let sign = signs.next().unwrap();
+    assert!(signs.next().is_none());
+    assert_eq!(details(sign)["pieces"], json!([[[9, 4, 6]], [[9, 7, 13]]]));
+    assert_eq!(
+        sign.attribute("data-tooltip-text"),
+        Some("The mutable reference that id returns isn’t used.")
+    );
+}
+
+#[test]
+fn the_test_uses_both_numbers_and_each_arm_returns_only_its_own_address() {
+    let page = draw("53/larger_number");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (name, via, point, address) in [("a", "1", 8, 17), ("b", "2", 13, 28)] {
+        let dot = marks(&doc, "dot")
+            .find(|&n| at(n, "4", name) && n.attribute("data-rv-ways") == Some("3"))
+            .unwrap();
+        assert!(dot.children().any(|n| n.has_tag_name("path")));
+        assert_eq!(details(dot)["pieces"], json!([[[4, point, point + 1]]]));
+        let returned = marks(&doc, "arrow").find(|&n| at(n, "4", name)).unwrap();
+        assert_eq!(returned.attribute("data-rv-ways"), Some(via));
+        assert_eq!(returned.attribute("data-rv-to"), Some("caller"));
+        assert_eq!(
+            details(returned)["pieces"],
+            json!([[[4, address, address + 1]]])
+        );
+    }
+    for (line, name) in [("15", "first"), ("19", "n")] {
+        let dot = marks(&doc, "dot").find(|&n| at(n, line, name)).unwrap();
+        assert_eq!(dot.attribute("data-rv-ways"), Some("3"));
+        assert!(dot.children().any(|n| n.has_tag_name("path")));
+        assert_eq!(
+            dot.attribute("data-tooltip-text").unwrap(),
+            format!("What {name} points to is copied for this test.")
+        );
+    }
+}
+
+#[test]
+fn trim_names_the_owner_and_the_call_that_finishes_using_it() {
+    let page = draw("52/length");
+    let timeline = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let select = |kind, words: &str| {
+        let mut found = marks(&timeline, kind)
+            .filter(|n| n.attribute("data-tooltip-text").unwrap().contains(words));
+        let mark = found.next().unwrap();
+        assert!(found.next().is_none());
+        details(mark)["pieces"].clone()
+    };
+    assert_eq!(
+        select(
+            "arrow",
+            "Its result is passed to len, so this borrow ends on L9."
+        ),
+        json!([[[9, 12, 13]], [[9, 14, 18]], [[9, 21, 24]]])
+    );
+    assert_eq!(
+        select(
+            "fn",
+            "The immutable reference that trim returns is passed to len."
+        ),
+        json!([[[9, 14, 18]], [[9, 21, 24]], [[9, 12, 13]]])
+    );
+    assert_eq!(
+        select(
+            "arrow",
+            "len has returned, so this immutable borrow of s ends here."
+        ),
+        json!([[[9, 21, 24]], [[9, 12, 13]], [[9, 14, 18]]])
+    );
 }
 
 #[test]
@@ -1596,6 +2399,350 @@ fn diamonds_link_the_actual_variant_and_the_assembly_order() {
 }
 
 #[test]
+fn a_qualified_call_links_the_whole_path_and_labels_its_result() {
+    for (example,label,caption,pieces) in [
+        ("factory","P::new","P::new moves a P into first.",json!([[[13,16,22]],[[13,8,13]]])),
+        ("factory","Self::new","Self::new moves a P to the caller.",json!([[[7,30,39]]])),
+        ("picker","Choice::pick","r is assigned the immutable reference that Choice::pick returns. By Choice::pick’s signature, using r keeps a and b borrowed.",json!([[[9,12,24]],[[9,8,9]],[[9,25,27]],[[9,29,31]]])),
+    ]{
+        let p=draw(&format!("33/{example}"));
+        let doc=Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut edges=marks(&doc,"arrow").filter(|a|a.attribute("data-rv-label")==Some(label) && a.attribute("data-tooltip-text")==Some(caption));
+        assert_eq!(details(edges.next().unwrap())["pieces"],pieces);
+        assert!(edges.next().is_none());
+    }
+}
+
+#[test]
+fn a_slice_through_a_reference_is_neither_an_owner_copy_nor_a_new_loan() {
+    let p = draw("34/after_call");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut slices = marks(&doc, "arrow").filter(|n| n.attribute("data-rv-event") == Some("slice"));
+    let from_call = slices.next().unwrap();
+    assert_eq!(from_call.attribute("data-tooltip-text"),Some("id returns an immutable reference to a String. z is assigned a slice of that String. By id’s signature, using z keeps s borrowed."));
+    assert_eq!(
+        details(from_call)["pieces"],
+        json!([[[6, 18, 20]], [[6, 8, 9]], [[6, 21, 23]]])
+    );
+    let later = slices.next().unwrap();
+    assert_eq!(
+        later.attribute("data-tooltip-text"),
+        Some("A slice of the String that p refers to goes into z.")
+    );
+    assert_eq!(
+        details(later)["pieces"],
+        json!([[[13, 18, 19]], [[13, 8, 9]]])
+    );
+    assert!(slices.next().is_none());
+    assert_eq!(
+        marks(&doc, "arrow")
+            .filter(|a| a.attribute("data-rv-event") == Some("borrow")
+                && a.attribute("data-rv-label") == Some("s"))
+            .count(),
+        2
+    );
+    let text = p["timeline_panel"].as_str().unwrap();
+    assert!(text.contains("q holds a slice of the String that id’s result refers to."));
+    assert!(!text.contains("z holds the immutable reference returned by id."));
+    assert!(text.contains("By id’s signature, using z would keep s borrowed."));
+}
+
+#[test]
+fn a_converted_argument_highlights_both_calls_and_the_original_borrow() {
+    let p = draw("34/str_return");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut signs = marks(&doc, "fn").filter(|&n| at(n, "9", "id"));
+    let name = signs.next().unwrap();
+    let sign = signs.next().unwrap();
+    assert!(signs.next().is_none());
+    assert_eq!(name.attribute("data-rv-var"), sign.attribute("data-rv-var"));
+    assert_eq!(details(name)["items"][0]["fact"], json!({"Function":3}));
+    assert_eq!(details(sign)["items"][0]["fact"], json!({"Event":3}));
+    assert_eq!(sign.attribute("data-tooltip-text"),Some("id returns an immutable reference to a String. A slice of that String is passed to first. Using it keeps s borrowed."));
+    assert_eq!(
+        details(sign)["pieces"],
+        json!([[[9, 18, 20]], [[9, 12, 17]], [[9, 21, 23]]])
+    );
+    let returned = marks(&doc, "arrow").find(|&n| at(n, "4", "s")).unwrap();
+    assert_eq!(returned.attribute("data-rv-event"), Some("slice"));
+    assert_eq!(
+        returned.attribute("data-tooltip-text"),
+        Some("A slice of the String that s refers to goes to the caller.")
+    );
+
+    let p = draw("34/coerced_inputs");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for name in ["x", "y"] {
+        let borrow = marks(&doc, "arrow").find(|&n| at(n, "8", name)).unwrap();
+        assert_eq!(borrow.attribute("data-rv-event"), Some("borrow"));
+        let expected=format!("{name} is borrowed immutably as a string slice by longest. Its result goes to r, so this borrow ends on L10.");
+        assert!(borrow
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .starts_with(&expected));
+    }
+    let result = marks(&doc, "arrow")
+        .find(|&n| at(n, "8", "longest"))
+        .unwrap();
+    assert_eq!(result.attribute("data-rv-event"), Some("copy"));
+    assert_eq!(
+        details(result)["pieces"],
+        json!([[[8, 12, 19]], [[8, 8, 9]], [[8, 20, 22]], [[8, 24, 26]]])
+    );
+}
+
+#[test]
+fn the_receiver_is_the_name_at_the_input_even_if_two_owners_are_required() {
+    let p = draw("38/slice_origins");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut results =
+        marks(&doc, "arrow").filter(|a| a.attribute("data-rv-label") == Some("as_str"));
+    let method = results.next().unwrap();
+    assert_eq!(method.attribute("data-tooltip-text"), Some("a is assigned a slice of the String that p refers to. By as_str’s signature, using a keeps x and y borrowed."));
+    assert_eq!(
+        details(method)["pieces"],
+        json!([[[8, 14, 20]], [[8, 8, 9]], [[8, 12, 13]]])
+    );
+    let function = results.next().unwrap();
+    assert_eq!(function.attribute("data-tooltip-text"), Some("b is assigned the immutable reference that as_str returns. By as_str’s signature, using b keeps x and y borrowed."));
+    assert_eq!(
+        details(function)["pieces"],
+        json!([[[9, 12, 18]], [[9, 8, 9]], [[9, 19, 20]]])
+    );
+    assert!(results.next().is_none());
+}
+
+#[test]
+fn both_spellings_link_the_result_to_the_original_argument() {
+    let p = draw("38/saved_string");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    for (binding, call, pieces) in [
+        (
+            "v",
+            "as_str",
+            json!([[[7, 14, 20]], [[7, 8, 9]], [[7, 12, 13]]]),
+        ),
+        (
+            "same",
+            "String::as_str",
+            json!([[[8, 15, 29]], [[8, 8, 12]], [[8, 30, 31]]]),
+        ),
+    ] {
+        let incoming = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == Some(binding))
+            .unwrap();
+        assert_eq!(incoming.attribute("data-rv-label"), Some(call));
+        assert_eq!(incoming.attribute("data-tooltip-text").unwrap(),format!("{binding} is assigned a slice of the String that p refers to. By {call}’s signature, using {binding} keeps text borrowed."));
+        assert_eq!(details(incoming)["pieces"], pieces);
+        let arg = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to") == incoming.attribute("data-rv-var"))
+            .unwrap();
+        assert_eq!(arg.attribute("data-rv-event"), Some("copy"));
+        assert_eq!(arg.attribute("data-rv-label"), Some("p"));
+        assert_eq!(details(arg)["pieces"][1], pieces[0]);
+    }
+}
+
+#[test]
+fn the_elided_result_underlines_the_input_selected_by_the_declaration() {
+    let p = draw("39/elided_receiver");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut args = marks(&doc, "arrow").filter(|a| a.attribute("data-rv-to-label") == Some("z"));
+    for (name, needed, pieces) in [
+        (
+            "ordinary",
+            "s",
+            json!([[[12, 14, 22]], [[12, 8, 9]], [[12, 12, 13]]]),
+        ),
+        (
+            "aliased",
+            "y",
+            json!([[[19, 14, 21]], [[19, 8, 9]], [[19, 22, 24]]]),
+        ),
+    ] {
+        let mark = args.next().unwrap();
+        assert_eq!(mark.attribute("data-rv-label"), Some(name));
+        assert_eq!(mark.attribute("data-tooltip-text").unwrap(),format!("z is assigned the immutable reference that {name} returns. By {name}’s signature, using z keeps {needed} borrowed."));
+        assert_eq!(details(mark)["pieces"], pieces);
+    }
+    assert!(args.next().is_none());
+}
+
+#[test]
+fn the_receiver_token_and_its_two_different_arguments_have_separate_ranges() {
+    let p = draw("39/receiver_bounds");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let own = marks(&doc, "header")
+        .find(|a| a.attribute("data-rv-label") == Some("self"))
+        .unwrap();
+    // Exclude the ampersand and lifetime from the name of the binding.
+    assert_eq!(details(own)["pieces"], json!([[[6, 25, 29]]]));
+    for (target, pieces) in [
+        (
+            "via",
+            json!([
+                [[13, 16, 20]],
+                [[13, 8, 11]],
+                [[13, 14, 15]],
+                [[13, 21, 23]]
+            ]),
+        ),
+        (
+            "direct",
+            json!([
+                [[14, 17, 29]],
+                [[14, 8, 14]],
+                [[14, 30, 32]],
+                [[14, 34, 36]]
+            ]),
+        ),
+    ] {
+        let a = marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == Some(target))
+            .unwrap();
+        assert!(a
+            .attribute("data-tooltip-text")
+            .unwrap()
+            .ends_with("keeps b and s borrowed."));
+        assert_eq!(details(a)["pieces"], pieces);
+    }
+}
+
+#[test]
+fn a_method_called_as_str_can_return_a_literal() {
+    let p = draw("39/receiver_paths");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let at = |name| {
+        marks(&doc, "arrow")
+            .find(|a| a.attribute("data-rv-to-label") == Some(name))
+            .unwrap()
+    };
+    assert_eq!(at("other").attribute("data-tooltip-text"),Some("other is assigned the immutable reference that as_str returns. By as_str’s signature, using other keeps d borrowed."));
+    let input = at("select");
+    assert_eq!(input.attribute("data-rv-event"), Some("copy"));
+    assert_eq!(
+        input.attribute("data-tooltip-text"),
+        Some("v is copied into select.")
+    );
+    let result = at("z");
+    assert_eq!(result.attribute("data-rv-event"), Some("slice"));
+    assert_eq!(result.attribute("data-tooltip-text"),Some("select returns an immutable reference to a String. z is assigned a slice of that String. By select’s signature, using z keeps t borrowed."));
+    assert_eq!(
+        details(result)["pieces"],
+        json!([[[13, 20, 26]], [[13, 8, 9]], [[13, 27, 29]]])
+    );
+}
+
+#[test]
+fn only_the_method_arrow_names_the_storage() {
+    let p = draw("32/namesake");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut edges = marks(&doc, "arrow").filter(|a| a.attribute("data-rv-label") == Some("as_str"));
+    let slice = edges.next().unwrap();
+    assert_eq!(
+        slice.attribute("data-tooltip-text"),
+        Some("a is assigned an immutable reference into s.")
+    );
+    assert_eq!(
+        details(slice)["pieces"],
+        json!([[[6, 14, 20]], [[6, 8, 9]], [[6, 12, 13]]])
+    );
+    let other = edges.next().unwrap();
+    assert_eq!(other.attribute("data-tooltip-text"),Some("b is assigned the immutable reference that as_str returns. By as_str’s signature, using b keeps s borrowed."));
+    assert_eq!(
+        details(other)["pieces"],
+        json!([[[7, 12, 18]], [[7, 8, 9]], [[7, 19, 21]]])
+    );
+    assert!(edges.next().is_none());
+}
+
+#[test]
+fn a_literal_backed_reference_has_an_underline_without_a_local_issue() {
+    let p = draw("32/two_inputs");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut arrows =
+        marks(&doc, "arrow").filter(|a| a.attribute("data-rv-label") == Some("longest"));
+    let edge = arrows.next().unwrap();
+    assert_eq!(edge.attribute("data-tooltip-text"),Some("result is assigned the immutable reference that longest returns. By longest’s signature, using result keeps string1 borrowed."));
+    assert_eq!(
+        details(edge)["pieces"],
+        json!([[[9, 17, 24]], [[9, 8, 14]], [[9, 25, 41]], [[9, 43, 50]]])
+    );
+    assert!(arrows.next().is_none());
+}
+
+#[test]
+fn a_reference_result_has_one_arrow_and_a_range_for_each_requirement() {
+    let page = draw("30/longest");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let arrows = marks(&doc, "arrow");
+    let mut input = 0;
+    let mut output = 0;
+    let mut released = 0;
+    for a in arrows.filter(|m| {
+        m.attribute("data-rv-line")
+            .unwrap()
+            .parse::<usize>()
+            .unwrap()
+            <= 13
+    }) {
+        let text = a.attribute("data-tooltip-text").unwrap();
+        let d = details(a);
+        let role = a.attribute("data-rv-event").unwrap();
+        if text.contains("by longest.") {
+            assert_eq!(role, "borrow");
+            assert!(text.contains("Its result goes to r, so this borrow ends on L10."));
+            assert!(!text.contains("until it returns"));
+            assert_eq!(d["pieces"][3], json!([[10, 4, 12]]));
+            input += 1;
+        } else if text.contains("that longest returns.") {
+            assert_eq!(role, "copy");
+            assert_eq!(text,"r is assigned the immutable reference that longest returns. By longest’s signature, using r keeps x and y borrowed.");
+            assert_eq!(
+                d["pieces"],
+                json!([[[8, 12, 19]], [[8, 8, 9]], [[8, 20, 22]], [[8, 24, 26]]])
+            );
+            output += 1;
+        } else if role == "end_borrow" {
+            assert!(text.starts_with("println! has returned"));
+            assert_eq!(d["pieces"][0], json!([[10, 4, 12]]));
+            released += 1;
+        }
+    }
+    assert_eq!((input, output, released), (2, 1, 2));
+    assert!(!page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("points to"));
+}
+
+#[test]
+fn the_expired_result_names_the_move_and_links_both_issues() {
+    let page = draw("30/longest");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let marks: Vec<_> = marks(&doc, "line")
+        .filter(|m| {
+            m.attribute("data-rv-label") == Some("z") && m.attribute("data-rv-line") == Some("17")
+        })
+        .collect();
+    let [z] = marks[..] else {
+        panic!("expected the break after x = y")
+    };
+    assert_eq!(z.attribute("data-tooltip-text"), Some("y moved on L17, so you can’t use z. By longest’s signature, using z would keep x and y borrowed."));
+    assert_eq!(
+        details(z)["pieces"],
+        json!([
+            [[16, 8, 9]],
+            [[16, 12, 19]],
+            [[16, 21, 22]],
+            [[15, 26, 27]],
+            [[16, 25, 26]],
+            [[17, 8, 9]]
+        ])
+    );
+}
+
+#[test]
 fn literal_fields_have_no_track_of_their_own() {
     let page = draw("14/constants");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -1750,7 +2897,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     assert!(marks(&doc, "arrow").any(|m| m.attribute("data-tooltip-text") == Some("suffix borrows what r points to mutably for the call. That borrow ends when suffix returns.")));
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
-        "s was borrowed mutably once push_str’s arguments were ready, on L21, so you can’t use old."
+        "push_str borrowed s mutably once its arguments were ready, on L21, so you can’t use old."
     );
     assert_eq!(
         details(line("25", "s"))["items"][0]["text"],
@@ -1835,13 +2982,225 @@ fn a_specific_reason_needs_a_source_obstruction() {
 }
 
 #[test]
+fn the_first_loss_names_the_conflicting_owner_and_keeps_both_links() {
+    let p = draw("36/two_changes");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let stroke = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    for name in ["r", "q"] {
+        let lost = stroke("13", name);
+        assert_eq!(lost.attribute("data-tooltip-text").unwrap(),
+            format!("b was borrowed mutably on L13, so you can’t use {name}. By either’s signature, using {name} would keep a and b borrowed."));
+        let link = details(lost);
+        assert_eq!(link["pieces"][2][0][0], 10);
+        assert_eq!(link["pieces"][4][0][0], 10);
+        assert_eq!(link["pieces"][5][0][0], 13);
+    }
+    let shared = stroke("18", "s").attribute("data-tooltip-text").unwrap();
+    assert!(shared.contains("by r (from either). The last of these borrows ends on L19."));
+}
+
+#[test]
+fn a_forwarded_result_keeps_its_own_sign() {
+    let page = draw("30/forward");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let phrase = "The immutable reference that keep returns is passed to see. Using it keeps x and y borrowed.";
+    assert_eq!(
+        marks(&doc, "fn")
+            .filter(|m| m.attribute("data-tooltip-text").unwrap().contains(phrase))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn the_existing_sign_links_the_unused_call_and_its_selected_positions() {
+    let mut pages = std::collections::BTreeMap::new();
+    for (file, row, name, count, expected) in [
+        (
+            "30/last_use",
+            "6",
+            "id",
+            1,
+            json!([[[6, 4, 6]], [[6, 7, 9]]]),
+        ),
+        (
+            "37/unused_copies",
+            "8",
+            "id",
+            1,
+            json!([[[8, 4, 6]], [[8, 7, 8]]]),
+        ),
+        (
+            "37/unused_ends",
+            "7",
+            "both",
+            2,
+            json!([[[7, 4, 8]], [[7, 9, 11]], [[7, 13, 15]]]),
+        ),
+        (
+            "37/unused_ends",
+            "10",
+            "both",
+            1,
+            json!([[[8, 4, 8]], [[9, 8, 10]], [[10, 8, 10]]]),
+        ),
+        (
+            "37/unused_ends",
+            "14",
+            "both",
+            3,
+            json!([[[14, 4, 8]], [[14, 9, 14]], [[14, 16, 21]]]),
+        ),
+        (
+            "37/unused_signs",
+            "11",
+            "as_str",
+            1,
+            json!([[[11, 6, 12]], [[11, 4, 5]]]),
+        ),
+        (
+            "37/unused_signs",
+            "12",
+            "pass",
+            1,
+            json!([[[12, 4, 8]], [[12, 9, 19]]]),
+        ),
+        ("37/unused_inputs", "10", "fixed", 1, json!([[[10, 4, 9]]])),
+        (
+            "37/unused_inputs",
+            "12",
+            "consume",
+            1,
+            json!([[[12, 4, 11]]]),
+        ),
+        (
+            "37/unused_inputs",
+            "13",
+            "choose",
+            2,
+            json!([[[13, 4, 10]], [[13, 11, 12]]]),
+        ),
+    ] {
+        let page = pages.entry(file).or_insert_with(|| draw(file));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let mut signs: Vec<_> = marks(&doc, "fn").filter(|&m| at(m, row, name)).collect();
+        assert_eq!(signs.len(), count, "{file} line {row}");
+        let phrase = format!("The immutable reference that {name} returns isn’t used.");
+        signs.retain(|m| m.attribute("data-tooltip-text") == Some(&phrase));
+        assert_eq!(signs.len(), 1);
+        let d = details(signs[0]);
+        assert!(d["items"][0]["fact"]["Function"].is_number());
+        assert_eq!(d["pieces"], expected);
+    }
+}
+
+#[test]
+fn each_copy_points_to_its_own_call_even_with_two_on_one_line() {
+    let page = draw("37/unused_copies");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for shape in ["arrow", "dot"] {
+        let copies: Vec<_> = marks(&doc, shape).filter(|&m| at(m, "15", "p")).collect();
+        assert_eq!(copies.len(), 2);
+        for (m, start) in copies.into_iter().zip([4, 11]) {
+            assert_eq!(
+                m.attribute("data-tooltip-text"),
+                Some("p is copied into id. The reference it returns isn’t used.")
+            );
+            assert_eq!(
+                details(m)["pieces"],
+                json!([[[15, start + 3, start + 4]], [[15, start, start + 2]]])
+            );
+        }
+    }
+    let kept = marks(&doc, "arrow").find(|&m| at(m, "9", "p")).unwrap();
+    assert_eq!(
+        kept.attribute("data-tooltip-text"),
+        Some("p is copied into id.")
+    );
+    let end = marks(&doc, "arrow").find(|&m| at(m, "10", "id")).unwrap();
+    assert_eq!(end.attribute("data-rv-event"), Some("end_borrow"));
+    assert_eq!(
+        end.attribute("data-tooltip-text"),
+        Some("The result of id isn’t used, so this immutable borrow of x ends here.")
+    );
+}
+
+#[test]
+fn a_literal_or_a_nested_call_alone_still_needs_the_outer_sign() {
+    let page = draw("37/unused_signs");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, name) in [("8", "keep"), ("9", "text"), ("10", "keep")] {
+        let mut signs = marks(&doc, "fn").filter(|&m| at(m, row, name));
+        let d = details(signs.next().unwrap());
+        assert!(signs.next().is_none());
+        assert!(d["items"][0]["fact"]["Event"].is_number());
+        assert_eq!(
+            d["items"][0]["text"],
+            format!("The immutable reference that {name} returns isn’t used.")
+        );
+    }
+    let inner = marks(&doc, "fn").find(|&m| at(m, "10", "text")).unwrap();
+    assert_eq!(
+        inner.attribute("data-tooltip-text"),
+        Some("The immutable reference that text returns is passed to keep.")
+    );
+    let slice = marks(&doc, "arrow").find(|&m| at(m, "14", "p")).unwrap();
+    assert_eq!(slice.attribute("data-rv-event"), Some("slice"));
+    assert_eq!(slice.attribute("data-tooltip-text"), Some("A slice of the String that p refers to goes into pass. The reference it returns isn’t used."));
+}
+
+#[test]
+fn link_each_input_but_name_only_the_distinct_owners() {
+    let page = draw("30/positions");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let copies: Vec<_> = marks(&doc, "arrow")
+        .filter(|m| {
+            m.attribute("data-rv-to-label") == Some("c")
+                && m.attribute("data-rv-event") == Some("copy")
+        })
+        .collect();
+    let [to_c] = copies[..] else {
+        panic!("missing call to both")
+    };
+    assert_eq!(to_c.attribute("data-tooltip-text"), Some("c is assigned the immutable reference that both returns. By both’s signature, using c keeps x borrowed."));
+    assert_eq!(
+        details(to_c)["pieces"],
+        json!([[[24, 12, 16]], [[24, 8, 9]], [[24, 17, 18]], [[24, 20, 21]]])
+    );
+
+    let page = draw("31/through");
+    let panel = page["timeline_panel"].as_str().unwrap();
+    assert!(panel.contains("By join’s signature, using q keeps x, y, and z borrowed."));
+    assert!(panel.contains("x was reassigned on L18, so you can’t use copy. By join’s signature, using copy would keep x, y, and z borrowed."));
+}
+
+#[test]
+fn a_static_result_does_not_credit_the_result_with_extending_a_borrow() {
+    let page = draw("31/permanent");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (label, call) in [("a", "fixed"), ("b", "keep"), ("c", "keep")] {
+        let mut received =
+            marks(&doc, "arrow").filter(|m| m.attribute("data-rv-to-label") == Some(label));
+        let arrow = received.next().unwrap();
+        assert_eq!(
+            arrow.attribute("data-tooltip-text").unwrap(),
+            format!("{label} is assigned the immutable reference that {call} returns.")
+        );
+        assert_eq!(details(arrow)["pieces"].as_array().unwrap().len(), 2);
+        assert!(received.next().is_none());
+    }
+}
+
+#[test]
 fn a_lowered_block_is_no_evidence_of_a_written_one() {
     let p = draw("16/reasons");
-    assert_eq!(p["notes"],json!([
-        "Not drawn, because RustViz doesn't cover everything used here yet: `construct`, `pair`, `ignore`.",
-        "Not drawn, because an assignment has a block on the right: `braced`.",
-        "Not drawn, because it’s inside an `impl`: `P::new`."
-    ]));
+    assert_eq!(
+        p["notes"],
+        json!([
+            "Not drawn, because RustViz doesn't cover everything used here yet: `pair`, `ignore`.",
+            "Not drawn, because an assignment has a block on the right: `braced`.",
+        ])
+    );
     let reasons: Vec<_> = p["inventory"]
         .as_array()
         .unwrap()
@@ -1852,8 +3211,8 @@ fn a_lowered_block_is_no_evidence_of_a_written_one() {
         json!(reasons),
         json!([
             null,
-            "Impl",
-            "Outside",
+            null,
+            null,
             "Outside",
             "Outside",
             "BlockAssignment",

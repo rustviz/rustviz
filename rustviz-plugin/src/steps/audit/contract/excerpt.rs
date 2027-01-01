@@ -138,6 +138,7 @@ impl Obligations {
         for r in h.shared.references.values() {
             match r.origin {
                 Origin::Issue(i) => self.pair(Name(r.slot), Name(h.shared.loans[&i].owner)),
+                Origin::Result(i) => self.pair(Name(r.slot), Call(i)),
                 Origin::Parameter(p) => self.pair(Name(r.slot), Name(p)),
                 Origin::Literal => {}
             }
@@ -178,7 +179,11 @@ impl Obligations {
             }
             // The second sentence on an input sign reports an
             // independent delivery. So does a product sent to a call.
-            if t.sign.len() > 1 || matches!((t.from, t.to), (Subject::Build(..), Subject::Call(_)))
+            if t.sign.len() > 1
+                || matches!((t.from, t.to), (Subject::Build(..), Subject::Call(_)))
+                || t.sign
+                    .iter()
+                    .any(|s| matches!(s.claim, Claim::ReferenceResult { .. }))
             {
                 self.root(key);
             }

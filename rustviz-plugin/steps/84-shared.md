@@ -75,3 +75,34 @@ multiline legs and checks at the start of a call. tests/corpus.rs
 and tests/delivery.rs update the expected witnesses and the
 four counts which rose. The latter registers the separate
 short_circuit tests. See [84-public](84-public.md).
+
+## Joining 75-choices
+
+These are the integration edits, excluding files taken unchanged
+from a parent. The new module audit/witnesses/holders/bindings
+checks the limit set by a replacement or retirement.
+
+| Existing files in src/steps | Reason |
+| --- | --- |
+| written, written/borrowing, barriers/expressions, audit/barriers/expressions | Preserve all three kinds of input, including a written address, a converted reference and a temporary. Keep the entire operand span. Recognize the str predicate. |
+| history, values, values/carriers, values/choices/edits | Keep each installation and its possibly plural set of required arguments. Keep the first name of the returned address for later writes through it. |
+| lowered, lowered/borrowing, lowered/temporaries, lowered/transfers | Account once for a loan of a clone used as a slice. Retain the order of the definitions, with one installation of a private pointer. |
+| replay/mod, replay/outline, replay/boolean, replay/control | Follow the choice of supplier, final writes and calls. Compare waiting holders by source occurrence across continuations. |
+| replay/loans, replay/loans/calls, replay/loans/relations, replay/loans/pointers, replay/loans/contents, replay/loans/conflicts, replay/loans/format | Use the reaching assignment for each late use, conversion and argument. Retain separate compiler evidence for each one. Check both input and result lifetime commitments. |
+| page/branch, page/branch/gaps, page/describe, page/describe/loss, words, words/across | Join the owners required by calls across the actual visits, including replacements and the date of the activation. |
+| audit/contract, audit/contract/basis, audit/contract/basis/blocks, audit/contract/basis/blocks/arms, audit/contract/basis/conflicts, audit/contract/basis/coverage | Check deliveries, conflicts and holders. A temporary can have a restriction without a replaceable slot. |
+| audit/contract/loans, audit/contract/loans/conflicts, audit/contract/references/claims, audit/contract/references/claims/ends, audit/contract/statements, audit/contract/statements/suppliers | Check the reason, owner and wording for an end or loss, even when a call borrows a private value or a pointer was replaced. |
+| audit/listing/cost, audit/listing/fields, audit/listing/fields/temporaries, audit/witnesses, audit/witnesses/holders, audit/witnesses/holders/lifetimes | Recover the call sites, edge identities, private loans and actual dates of each installed value. |
+| audit/marks/branch/family/gaps, audit/speech, audit/speech/across | Read back the combined links and explanations. |
+
+In rustviz-plugin/steps, check.rs provides the one-definition
+assertion for chosen, coercions, fields, indexing, mutable_results
+and shared_results. temporary_loans uses the separate private
+issue ledger. page keeps both parents' tests. short_circuit
+exercises the new lessons and checks the edited programs.
+page/short_circuit counts each issue tied at a loss.
+docs/element-ids.md describes the combined evidence.
+In rustviz-lib/tests, common/page, common/page/loans and
+common/page/loans/edits read the combined public links and
+isolate competing issues of the same owner in compiler edits. delivery/short_circuit supplies
+the new lessons to the public edit check.

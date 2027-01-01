@@ -56,3 +56,34 @@ every answer. This measures the cases in this set before the
 join with step 7. A public edit starts from just the program
 text and the two finished panels. No checked history or date
 chosen by the drawing code is an input.
+
+## A different installation can hide the diagnostic
+
+In [another_cover](84/chosen_title.rs), after line 34, the
+page says the changes to a and b prevent a read of title.
+Rustc rejects the read at both changes but identifies the borrows
+on line 26. The first obstacle to that installation was the
+change to a. The link for the change to b starts with the other
+installation on line 28. Restricting the competitors to links
+between first obstacles and their loans misses line 26's borrow
+of b. In [second_game](84/score_sheet.rs) the same thing happens
+with reassignment, which gives E0506.
+
+For each highlighted pair require either a direct diagnostic or
+two witnesses. The original edit must provoke the right error
+at the exact operation with a shared loan of the very same
+declaration on the incoming paths. Recover those loans from the
+public borrow marks and supplies. In a copy give the competing
+receivers fresh places of their original types. The control must
+compile. Add the same read and require the very same error at
+the same operation with the highlighted issue and the added
+use. Neither a diagnostic for a different owner nor a later
+operation on this owner can substitute for the original one.
+This is an experiment on these programs. A control that changes
+the validity of the unedited program fails the check.
+
+The eighteen pages including both new programs supplied 121
+functions, 119 drawings, the same two pattern notices, 4,147
+hovers and 2,845 edits. This count records the first join.
+The original compiler errors and the isolated controls agreed
+with the refusal and with each linked issue.

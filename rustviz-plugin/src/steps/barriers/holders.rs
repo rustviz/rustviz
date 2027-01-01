@@ -18,12 +18,46 @@ impl<'tcx> Search<'_, 'tcx> {
         }
     }
 
+    pub(super) fn operation(&mut self, call: crate::steps::written::Application<'tcx>) {
+        use crate::steps::written::Application::*;
+        match call {
+            Function(path, args) => {
+                self.visit_expr(path);
+                self.arguments(args.iter(), false);
+            }
+            Method(object, args) => {
+                self.visit_expr(object);
+                self.arguments(args.iter(), self.types.expr_ty_adjusted(object).is_ref());
+            }
+            Index {
+                object,
+                key,
+                bounds,
+                ..
+            } => {
+                self.visit_expr(object);
+                if let Some(fields) = bounds {
+                    self.arguments(fields.iter().map(|f| f.expr), true);
+                } else {
+                    self.arguments(std::iter::once(key), true);
+                }
+            }
+        }
+    }
+
     // A direct argument can be a complete decision. Beneath a
     // non-decision argument that privilege is gone, including in
     // further calls. A decision argument may itself have decisions
     // in its result positions.
-    pub(super) fn arguments(&mut self, args: &'tcx [hir::Expr<'tcx>], receiver: bool) {
-        let reference = receiver || args.iter().any(|a| self.types.expr_ty_adjusted(a).is_ref());
+    fn arguments(
+        &mut self,
+        args: impl Iterator<Item = &'tcx hir::Expr<'tcx>> + Clone,
+        receiver: bool,
+    ) {
+        let reference = receiver
+            || args
+                .clone()
+                .any(|a| self.types.expr_ty_adjusted(a).is_ref());
         let outer = self.part;
         for a in args {
             let direct = branch(a);

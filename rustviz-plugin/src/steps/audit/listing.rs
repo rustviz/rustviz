@@ -4,6 +4,7 @@
 mod authors;
 mod cost;
 mod fields;
+pub(super) use fields::expressions;
 mod names;
 mod routes;
 use super::*;
@@ -151,12 +152,40 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         choices::inspect(tcx, file, r, &locate)?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
-            for b in &f.bindings {
+            // The receiver is the only binding written with an
+            // unescaped reserved name. Check the actual first pattern,
+            // including the explicit self: &Self form.
+            let receiver = if let rustc_hir::Node::ImplItem(_) = tcx.hir_node_by_def_id(def) {
+                tcx.hir_body_owned_by(def)
+                    .params
+                    .first()
+                    .and_then(|p| match p.pat.kind {
+                        rustc_hir::PatKind::Binding(_, _, name, _)
+                            if name.name == rustc_span::kw::SelfLower =>
+                        {
+                            Some(name.span)
+                        }
+                        _ => None,
+                    })
+            } else {
+                None
+            };
+            ensure!(receiver.is_none() || f.parameters > 0, "missing receiver");
+            for (i, b) in f.bindings.iter().enumerate() {
                 // Debug names and symbols are NFC. A leading r# is
-                // required in the display only for a reserved word.
+                // required in the display only for other reserved words.
                 let sym = rustc_span::Symbol::intern(&b.name);
                 let reserved = rustc_span::Ident::new(sym, tcx.def_span(def)).is_reserved();
-                if reserved {
+                if let (0, Some(span)) = (i, receiver) {
+                    ensure!(
+                        sym == rustc_span::kw::SelfLower
+                            && b.spelling == "self"
+                            && matches!(b.ty, Kind::Shared(_))
+                            && locate(span) == Some(b.token)
+                            && fragment(file, b.token) == Some("self"),
+                        "wrong receiver"
+                    );
+                } else if reserved {
                     ensure!(
                         fragment(file, b.token).is_some_and(|s| s.starts_with("r#"))
                             && b.spelling.strip_prefix("r#") == Some(b.name.as_str()),
@@ -274,6 +303,9 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::BlockAssignment => Notice::BlockAssignment,
         Reason::MutableBlock => Notice::MutableBlock,
         Reason::ImplItem => Notice::Impl,
+        Reason::MutableReceiver => Notice::MutableReceiver,
+        Reason::Receiver => Notice::Receiver,
+        Reason::MutableSupplier => Notice::MutableSupplier,
         Reason::DropCall => Notice::DropCall,
         Reason::VectorElements => Notice::VectorElements,
         _ => Notice::Outside,

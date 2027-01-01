@@ -307,6 +307,39 @@ The reference can remain usable until its source moves, changes or goes
 out of scope. [Reassigning a reference](rustviz-plugin/steps/68-receipts.md)
 can change which object it points to.
 
+A [function returning a shared reference](rustviz-plugin/steps/30-results.md)
+can keep several arguments borrowed. In `let r = longest(&x, &y);`, if
+both inputs and the output share a lifetime, both x and y must stay
+borrowed while the result is needed. The result arrow goes from
+`longest` to r. Its hover links the required inputs. A
+[lifetime bound](rustviz-plugin/steps/31-bounds.md) can keep both
+owners borrowed even when the inputs have different lifetime names.
+In [`pair(p, p)`](rustviz-plugin/steps/40-witnesses.md), the hover
+points to both occurrences of p even when they borrow one owner.
+In a [getter](rustviz-plugin/steps/41-fields.md) that returns
+`&self.n`, a dashed arrow connects self to the caller. Hover over it
+to see the field name. A [mutable receiver](rustviz-plugin/steps/43-headings.md)
+gets a notice. For a parameter like `p: &mut u8`, read the line at
+the point where you want to write through p.
+
+The signature tells us which borrows must last. It can leave open
+which place the result points to. In [next_count](rustviz-plugin/steps/56/next_count.rs),
+follow the [mutable reference](rustviz-plugin/steps/54-mutable.md)
+returned by `slot`. The borrow through `current` ends one line
+before the borrow of `total`. Compare [a copied element and a
+borrowed slice](rustviz-plugin/steps/55-index.md). Look for
+[the same bound at opposite ends](rustviz-plugin/steps/64-ranges.md)
+of two slices and see [which inputs a result needs](rustviz-plugin/steps/56-answers.md).
+The [combined rules](rustviz-plugin/steps/51-joined.md) explain
+why a reference can become unusable after its borrow ends.
+If only one arm uses the result, [follow the two ends](rustviz-plugin/steps/63-results.md)
+of the borrow of `s` in `optional_print`.
+If an arm uses a slice or blocks a later use of a pointer,
+look at [which operation matters](rustviz-plugin/steps/64-repairs.md).
+In `a_score`, try changing either score before and after
+[the copy through `m`](rustviz-plugin/steps/65-copy.md).
+Compare a named index with [a choice inside brackets](rustviz-plugin/steps/65-brackets.md).
+
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
 a literal template and whole variables. For example, `println!("{x}")`
@@ -342,6 +375,10 @@ place r points to. What if you pass r itself? Compare
 [passing r and passing {r}](rustviz-plugin/steps/19-pointers.md).
 Or try `let r = &v; v.push(r.len());` and hover over the
 [reservation](rustviz-plugin/steps/19/activation.rs).
+
+In [`s.push_str(&s.clone());`](rustviz-plugin/steps/42-temporary.md)
+the clone has its own column. Follow it to the triangle at the
+semicolon. The next statement can still use `s`.
 
 The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.
@@ -511,6 +548,11 @@ on one arm. When is `a` free again? Try the commented read in
 [two](rustviz-plugin/steps/68/two_intervals.rs). Why can it
 [conflict with line 13](rustviz-plugin/steps/68-receipts.md)
 even though `p` already points to `b` there?
+
+What changes when the reference comes from a call? In
+[print_title](rustviz-plugin/steps/75/common_input.rs), `choose`
+always returns its first argument. Why must a use of `title`
+[keep the second argument borrowed](rustviz-plugin/steps/75-choices.md)?
 
 Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same

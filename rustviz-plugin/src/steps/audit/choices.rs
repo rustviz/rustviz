@@ -220,6 +220,29 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
         if e.span.from_expansion() {
             return;
         }
+        if self.reason != Reason::DropCall {
+            if let Some(call) = super::application::Application::find(self.types, e) {
+                let takes_reference = call.takes_reference(self.types);
+                self.visit_expr(call.prefix);
+                let saved = (self.argument, self.direct);
+                for arg in call.arguments {
+                    self.argument = saved.0
+                        || !matches!(
+                            arg.kind,
+                            E::If(..)
+                                | E::Match(
+                                    _,
+                                    _,
+                                    hir::MatchSource::Normal | hir::MatchSource::Postfix
+                                )
+                        );
+                    self.direct = Some((arg.hir_id, takes_reference));
+                    self.visit_expr(arg);
+                }
+                (self.argument, self.direct) = saved;
+                return;
+            }
+        }
         match e.kind {
             E::Call(f, _) if self.reason == Reason::DropCall => {
                 self.found =
@@ -237,29 +260,7 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
                 }
             }
             E::Let(l) => self.pattern(l.pat),
-            E::Call(_, args) | E::MethodCall(_, _, args, _) => {
-                let takes_reference = args
-                    .iter()
-                    .any(|arg| self.types.expr_ty_adjusted(arg).is_ref())
-                    || matches!(e.kind,E::MethodCall(_,base,..)if self.types.expr_ty_adjusted(base).is_ref());
-                let saved = (self.argument, self.direct);
-                for arg in args {
-                    self.argument = saved.0
-                        || !matches!(
-                            arg.kind,
-                            E::If(..)
-                                | E::Match(
-                                    _,
-                                    _,
-                                    hir::MatchSource::Normal | hir::MatchSource::Postfix
-                                )
-                        );
-                    self.direct = Some((arg.hir_id, takes_reference));
-                    self.visit_expr(arg);
-                }
-                (self.argument, self.direct) = saved;
-                return;
-            }
+
             E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs)
                 if self.reason == Reason::BlockAssignment && self.at(rhs.span) =>
             {

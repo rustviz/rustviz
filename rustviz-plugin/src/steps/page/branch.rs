@@ -387,6 +387,9 @@ pub(super) struct Plan {
     pub starts: BTreeSet<usize>,
     // All destinations visible at a single starred operation.
     pub objects: BTreeMap<usize, BTreeSet<Slot>>,
+    // At the same call, an argument can carry a different loan
+    // on each arrival. Retain sets of joint requirements.
+    pub inputs: BTreeMap<usize, Vec<Vec<String>>>,
     // A mark joined to another one requires a clear interval
     // on every visit, including any release after an input.
     ends: BTreeSet<usize>,
@@ -441,6 +444,15 @@ impl Plan {
                     result
                         .temporaries
                         .insert(site.end, (site, kind.clone(), true));
+                }
+                if let Action::Call { path, .. } = e.action {
+                    if h.shared.results.contains_key(&id) {
+                        let sets = result.inputs.entry(path.start).or_default();
+                        let owners = describe::result_owners(f, h, id);
+                        if !sets.contains(&owners) {
+                            sets.push(owners);
+                        }
+                    }
                 }
                 if let Action::Store { target: source, .. } | Action::Load { source, .. } = e.action
                 {
@@ -631,7 +643,7 @@ impl Plan {
                 continue;
             }
             number += 1;
-            let call = describe::path(file, path);
+            let call = describe::path(file, path, f);
             let mut label = format!("{call} result");
             if number > 1 {
                 label.push_str(&crate::steps::words::number(number));

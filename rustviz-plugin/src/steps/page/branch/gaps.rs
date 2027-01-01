@@ -20,7 +20,7 @@ struct Addresses {
 }
 
 impl Addresses {
-    fn observe(&mut self, f: &Function, h: &History, receipt: Id) {
+    fn observe(&mut self, f: &Function, h: &History, receipt: Id, word: &Word) {
         use history::Origin;
         let r = &h.shared.references[&receipt];
         if let Origin::Issue(k) = r.origin {
@@ -32,11 +32,21 @@ impl Addresses {
         let name = if r.origin == Origin::Literal {
             Referent::Literal
         } else {
-            let owner = &f.bindings[h.shared.referent(receipt).expect("address")];
+            let slot = h.shared.referent(receipt).expect("address");
+            let owner = &f.bindings[slot];
             if !self.origins.contains(&owner.token) {
                 self.origins.push(owner.token);
             }
-            describe::referent(owner)
+            match &word.claim {
+                Claim::AtBreak(
+                    Line::Reference(_, target) | Line::MutableReference(_, target),
+                    _,
+                ) => target.clone(),
+                _ if owner.ty.is_reference() && slot >= f.parameters => {
+                    Referent::Received(owner.label.clone())
+                }
+                _ => describe::referent(owner),
+            }
         };
         if !self.targets.contains(&name) {
             self.targets.push(name);
@@ -103,6 +113,7 @@ impl Open {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Loss<'a> {
     owner: &'a str,
     through: bool,
@@ -217,6 +228,7 @@ impl Accesses {
         let mut states = States::default();
         let mut open = Open::default();
         let mut losses = vec![];
+        let mut sources = vec![];
         let mut addresses = Addresses::default();
         let mut hidden = None;
         let mut same = true;
@@ -241,7 +253,7 @@ impl Accesses {
             states.add(h, a.state);
             if let State::Full(r) = a.state {
                 if b.ty.is_reference() && hidden.is_none() && a.invalid.is_none() {
-                    addresses.observe(f, h, r);
+                    addresses.observe(f, h, r, &i.word);
                 }
             }
             let Claim::AtBreak(reason, _) = &i.word.claim else {
@@ -253,17 +265,46 @@ impl Accesses {
                     owner,
                     cause,
                     line,
+                    via,
                     ..
-                } => losses.push(Loss {
-                    owner,
-                    through: *through,
-                    why: cause,
-                    line: *line,
-                    bit,
-                    links: i.word.pieces[1 + usize::from(hidden.is_some())..]
-                        .try_into()
-                        .expect("owner, issue and conflict"),
-                }),
+                } => {
+                    let (prefix, triple) = i.word.pieces.split_at(i.word.pieces.len() - 3);
+                    if let Some(why) = via {
+                        sources.push((why, &prefix[1 + usize::from(hidden.is_some())..]));
+                    }
+                    let loss = Loss {
+                        owner,
+                        through: *through,
+                        why: cause,
+                        line: *line,
+                        bit,
+                        links: triple.try_into().expect("owner, issue and conflict"),
+                    };
+                    losses.push(loss);
+                    // Two required arguments can borrow one base.
+                    // Preserve every issue tied at the first change,
+                    // even without a common call after the join.
+                    let State::Full(receipt) = a.state else {
+                        unreachable!()
+                    };
+                    let r = &h.shared.references[&receipt];
+                    if matches!(r.origin, history::Origin::Result(_)) {
+                        for &(issue, change) in &r.conflicts {
+                            if Some(change) != r.lost {
+                                continue;
+                            }
+                            let Action::Borrow { source, .. } = h.events[issue].action else {
+                                unreachable!()
+                            };
+                            if source.token != triple[1] {
+                                losses.push(Loss {
+                                    links: [triple[0], source.token, triple[2]],
+                                    ..loss
+                                });
+                            }
+                        }
+                    }
+                }
                 Line::Borrowed {
                     restriction,
                     holders,
@@ -348,6 +389,37 @@ impl Accesses {
                 // links, even when neighbouring triples share a token.
                 // A healthy arrival's address isn't part of this claim.
                 word.pieces = word.pieces[..1 + usize::from(hidden.is_some())].to_vec();
+                // The signature explains every use only if every arrival
+                // carries this result and requires the same owners. A loss
+                // on an intermediate pointer can have no call in its links.
+                if let Some(&(why, prefix)) = sources.first() {
+                    let same_call = entries.iter().all(|(v, i)| {
+                        let h = histories[*v];
+                        let Fact::Gap(k, _) = i.word.fact else {
+                            unreachable!()
+                        };
+                        let gap = &h.gaps[k];
+                        let State::Full(receipt) =
+                            gap.slots[gap.active.binary_search(&s).unwrap()].state
+                        else {
+                            return false;
+                        };
+                        let origin = h.shared.references[&receipt].origin;
+                        let history::Origin::Result(call) = describe::supplier(h, origin) else {
+                            return false;
+                        };
+                        matches!(h.events[call].action, Action::Call{path,..} if path == prefix[0])
+                            && describe::result_owners(f, h, call) == why.owners
+                    });
+                    if same_call {
+                        joint.via = Some(why.clone());
+                        for &site in sources.into_iter().flat_map(|(_, links)| links) {
+                            if !losses.iter().any(|loss| loss.links.contains(&site)) {
+                                word = word.also(site);
+                            }
+                        }
+                    }
+                }
                 let mut seen = BTreeSet::new();
                 for loss in &losses {
                     if seen.insert((loss.links[1].start, loss.links[2].start)) {

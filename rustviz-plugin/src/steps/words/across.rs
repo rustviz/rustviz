@@ -70,7 +70,10 @@ impl Obstruction {
         // govern this subject too. A named call stays with its date.
         if let Some(p) = prior {
             if let ([(a, _)], [(b, lines)]) = (&p.causes[..], &self.causes[..]) {
-                if a == b && !matches!(b, Change::Activation(Some(_)) | Change::Checked(_)) {
+                if !self.possible
+                    && a == b
+                    && !matches!(b, Change::Activation(Some(_)) | Change::Checked(_))
+                {
                     return format!("{text} {}", dates(lines));
                 }
             }
@@ -126,14 +129,18 @@ impl Across {
                 facts.push(k.borrowing(name));
             }
         }
-        for group in self.obstacles.chunk_by(|a, b| !a.possible && !b.possible) {
+        for group in self.obstacles.chunk_by(|a, b| a.possible == b.possible) {
             let mut prior = None;
             let mut clauses = Vec::new();
             for reason in group {
                 clauses.push(reason.explain(prior));
                 prior = Some(reason);
             }
-            facts.push(conjunction(&clauses));
+            facts.push(if group[0].possible {
+                clauses.join(", or ")
+            } else {
+                conjunction(&clauses)
+            });
         }
         if let Some(e) = &self.extension {
             facts.push(e.explain(name));
@@ -155,7 +162,11 @@ impl Across {
             && !allowed.read()
             && (!hidden || !self.obstacles.is_empty())
         {
-            answer.push_str(&format!(", {}", unavailable(name, allowed)));
+            if self.via.is_some() && allowed.offers_assignment() {
+                answer.push_str(&format!(", so you can’t use {name}’s old value"));
+            } else {
+                answer.push_str(&format!(", {}", unavailable(name, allowed)));
+            }
         }
         if !self.until.is_empty() {
             let which = if self.several || self.keepers.len() > 1 {
@@ -166,6 +177,9 @@ impl Across {
             answer.push_str(&format!(". {which} ends {}", dates(&self.until)));
         }
         answer.push('.');
+        if let Some(why) = &self.via {
+            answer.push_str(&why.sentence(name, allowed.offers_assignment()));
+        }
         if pointer {
             answer.push(' ');
             answer.push_str(&through_permission(name, allowed));

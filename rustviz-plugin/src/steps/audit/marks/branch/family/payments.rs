@@ -186,6 +186,91 @@ impl Family<'_> {
     }
 }
 
+impl Family<'_> {
+    // Regroup by the written expression after checking the result,
+    // its required positions and the individual visit's owners. A
+    // label is unconditional exactly when it has full support. Keep
+    // the remaining simultaneous requirements together by arrival.
+    pub(super) fn results(&mut self, f: &Function) -> Result<()> {
+        let mut visits = BTreeMap::<usize, Vec<Vec<String>>>::new();
+        for v in &self.visits {
+            for (&call, loans) in &v.history.shared.results {
+                let mut names = vec![];
+                for i in loans {
+                    let slot = v.history.shared.loans[i].owner;
+                    let label = &f.bindings[slot].label;
+                    if !names.contains(label) {
+                        names.push(label.clone());
+                    }
+                }
+                visits
+                    .entry(v.c.calls[&call].1.start)
+                    .or_default()
+                    .push(names);
+            }
+        }
+        let mut groups = BTreeMap::new();
+        for (site, sets) in visits {
+            let mut count = BTreeMap::new();
+            for labels in &sets {
+                for name in labels {
+                    *count.entry(name).or_insert(0) += 1;
+                }
+            }
+            let all = sets.len();
+            let common = sets[0]
+                .iter()
+                .filter(|x| count[x] == all)
+                .cloned()
+                .collect::<Vec<_>>();
+            let rest = sets
+                .iter()
+                .map(|set| {
+                    set.iter()
+                        .filter(|x| count[x] != all)
+                        .cloned()
+                        .collect::<BTreeSet<_>>()
+                })
+                .collect::<BTreeSet<_>>();
+            let options = rest
+                .into_iter()
+                .filter(|s| !s.is_empty() || common.len() != count.len())
+                .map(|s| s.into_iter().collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            groups.insert(site, (common, options));
+        }
+        for v in &mut self.visits {
+            let c = &mut v.c;
+            for w in c
+                .transfers
+                .values_mut()
+                .flat_map(|t| std::iter::once(&mut t.word).chain(&mut t.sign))
+                .chain(c.free.values_mut().map(|s| &mut s.word))
+                .chain(
+                    c.columns
+                        .iter_mut()
+                        .flat_map(|col| &mut col.changes)
+                        .flat_map(|d| &mut d.words),
+                )
+            {
+                if let Claim::ReferenceResult {
+                    owners,
+                    alternatives,
+                    ..
+                } = &mut w.claim
+                {
+                    let first = w.sites.first().context("missing result expression")?;
+                    let (always, options) =
+                        groups.get(&first.start).context("missing result visit")?;
+                    owners.clone_from(always);
+                    alternatives.clone_from(options);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 // Check the pairs of incidences with their own sites first, including
 // all the supplying writes discovered by contract::loans. A common
 // call has just one reservation and one return on all its visits.

@@ -166,6 +166,7 @@ impl Arrivals<'_> {
         let mut causes = BTreeMap::new();
         let mut obstructions = vec![];
         let mut restrictions = vec![];
+        let mut sources = Vec::new();
         let mut keepers = Vec::<(Keeper, Ways)>::new();
         let mut several = false;
         for (n, &(bit, w)) in self.reasons.iter().enumerate() {
@@ -191,12 +192,17 @@ impl Arrivals<'_> {
                         if !objects.contains(&owner.token) {
                             objects.push(owner.token);
                         }
-                        match &owner.ty {
-                            Kind::Shared(t) | Kind::Mutable(t) if root < f.parameters => {
-                                Referent::External(t.clone(), owner.label.clone())
+                        match line(w)? {
+                            Line::Reference(_, value) | Line::MutableReference(_, value) => {
+                                value.clone()
                             }
-                            Kind::Value(_) => Referent::Local(owner.label.clone()),
-                            _ => bail!("no object behind a reference"),
+                            _ => match &owner.ty {
+                                Kind::Shared(t) | Kind::Mutable(t) if root < f.parameters => {
+                                    Referent::External(t.clone(), owner.label.clone())
+                                }
+                                Kind::Value(_) => Referent::Local(owner.label.clone()),
+                                _ => Referent::Received(owner.label.clone()),
+                            },
                         }
                     } else {
                         ensure!(
@@ -275,18 +281,47 @@ impl Arrivals<'_> {
                     cause,
                     line,
                     hidden,
+                    via,
+                    ..
                 } => {
                     ensure!(
                         ptr == name
                             && a.invalid.is_some()
                             && self.state == Access::None
                             && *hidden == self.winner
-                            && w.sites.len() == 4 + usize::from(self.winner.is_some()),
+                            && if via.is_some() {
+                                w.sites.len() >= 5 + usize::from(self.winner.is_some())
+                            } else {
+                                w.sites.len() == 4 + usize::from(self.winner.is_some())
+                            },
                         "wrong unusable reference"
                     );
-                    let triple = &w.sites[w.sites.len() - 3..];
-                    if !obstructions.contains(&triple) {
-                        obstructions.push(triple);
+                    let (prefix, triple) = w.sites.split_at(w.sites.len() - 3);
+                    if let Some(call) = via {
+                        sources.push((call, &prefix[1 + usize::from(self.winner.is_some())..]));
+                    }
+                    let links: [Site; 3] = triple.try_into().unwrap();
+                    if !obstructions.contains(&links) {
+                        obstructions.push(links);
+                    }
+                    // Read the required loans of the signature.
+                    // Every direct input from this owner meets the
+                    // same incompatible operation, including repeats.
+                    let State::Full(receipt) = a.state else {
+                        bail!("missing reference")
+                    };
+                    if let history::Origin::Result(call) = h.shared.references[&receipt].origin {
+                        for &issue in &h.shared.results[&call] {
+                            let Action::Borrow { source, .. } = h.events[issue].action else {
+                                bail!("missing argument loan")
+                            };
+                            if f.bindings[source.slot].token == links[0] {
+                                let other = [links[0], source.token, links[2]];
+                                if !obstructions.contains(&other) {
+                                    obstructions.push(other);
+                                }
+                            }
+                        }
                     }
                     let certain = self.certain(forks, *w.sites.last().unwrap());
                     if certain {
@@ -343,6 +378,49 @@ impl Arrivals<'_> {
             let (reason, links) = extension(file, f, h, c, s, x)?;
             proof.extension = Some(reason);
             extra = links;
+        }
+        // Check the supplying expression against every actual installation,
+        // including arrivals where a different obstacle came first.
+        if let Some(&(why, prefix)) = sources.first() {
+            let mut common = true;
+            for &(bit, w) in &self.reasons {
+                let (h, contract) = visits[bit.trailing_zeros() as usize];
+                let Fact::Gap(k, _) = w.fact else {
+                    unreachable!()
+                };
+                let g = &h.gaps[k];
+                let a = &g.slots[g.active.binary_search(&s).unwrap()];
+                let call = match a.state {
+                    State::Full(receipt) => match h.shared.references[&receipt].origin {
+                        history::Origin::Issue(i) => h.returned_by.get(&i).copied(),
+                        history::Origin::Result(call) => Some(call),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let Some(call) = call else {
+                    common = false;
+                    break;
+                };
+                let (head, site) = &contract.calls[&call];
+                let mut owners = vec![];
+                for i in &h.shared.results[&call] {
+                    let label = &f.bindings[h.shared.loans[i].owner].label;
+                    if !owners.contains(label) {
+                        owners.push(label.clone());
+                    }
+                }
+                if *site != prefix[0]
+                    || owners != why.owners
+                    || why.signature.as_ref().is_some_and(|x| x != head)
+                {
+                    common = false;
+                    break;
+                }
+            }
+            if common {
+                proof.via = Some(why.clone());
+            }
         }
         let mut general =
             proof.extension.is_some() || !proof.targets.is_empty() || !groups.is_empty();
@@ -426,6 +504,7 @@ impl Arrivals<'_> {
                 keepers,
                 until: last.into_iter().collect(),
                 several,
+                via: proof.via.clone(),
                 obstacles,
                 opposite,
                 extension: proof.extension.clone(),
@@ -440,6 +519,15 @@ impl Arrivals<'_> {
                 output.sites = vec![b.token];
                 if let Some(k) = self.selector {
                     output.sites.push(f.bindings[k].token);
+                }
+                if proof.via.is_some() {
+                    for (_, prefix) in sources {
+                        for &s in prefix {
+                            if !obstructions.iter().any(|links| links.contains(&s)) {
+                                output = output.to(Some(s));
+                            }
+                        }
+                    }
                 }
                 output.sites.extend(obstructions.into_iter().flatten());
                 output = output.with_sites(&restrictions);

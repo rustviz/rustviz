@@ -334,6 +334,103 @@ impl Source<'_> {
 
 mod loans;
 
+// Recover the chosen input from the public geometry. An unused
+// result gets its own track only if no arrow belongs to the call.
+fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a str> {
+    let mut signs = BTreeMap::new();
+    let mut counts = BTreeMap::new();
+    for sign in group
+        .children()
+        .filter(|m| m.attribute("data-rv-kind") == Some("fn"))
+    {
+        let id = sign.attribute("data-rv-var").unwrap();
+        *counts.entry(id).or_insert(0usize) += 1;
+        let name = sign.attribute("data-rv-label").unwrap();
+        let text = format!("The immutable reference that {name} returns isn’t used.");
+        let mutable = format!("The mutable reference that {name} returns isn’t used.");
+        if [text, mutable]
+            .iter()
+            .any(|t| sign.attribute("data-tooltip-text") == Some(t))
+        {
+            assert!(signs.insert(id, sign).is_none());
+        }
+    }
+    let mut endpoints = BTreeMap::new();
+    for arrow in group
+        .children()
+        .filter(|m| m.attribute("data-rv-kind") == Some("arrow"))
+    {
+        for (port, input) in [("data-rv-to", true), ("data-rv-var", false)] {
+            let id = arrow.attribute(port).unwrap();
+            if signs.contains_key(id) {
+                endpoints
+                    .entry(id)
+                    .or_insert_with(Vec::new)
+                    .push((input, arrow));
+            }
+        }
+    }
+    let mut reads = BTreeSet::new();
+    for (id, sign) in signs {
+        let hit = sign.first_element_child().unwrap();
+        let x = number(hit, "x") + 10;
+        let y = number(hit, "y") + 13;
+        let d = caption(sign, source);
+        let mut incoming = BTreeMap::new();
+        let mut ends = BTreeMap::new();
+        for (input, arrow) in endpoints.remove(id).unwrap_or_default() {
+            let mut points = arrow
+                .first_element_child()
+                .unwrap()
+                .attribute("points")
+                .unwrap()
+                .split_whitespace();
+            let pt = if input {
+                points.next_back()
+            } else {
+                points.next()
+            }
+            .unwrap();
+            let (u, v) = pt.split_once(',').unwrap();
+            let at = (u.parse::<usize>().unwrap(), v.parse::<usize>().unwrap());
+            // Disjoint arrows can share a height. Order the
+            // operands by their own facts and check both axes.
+            let fact = &caption(arrow, source).items[0].fact;
+            if input {
+                let k = fact["Event"]
+                    .as_u64()
+                    .or_else(|| fact["Direct"][0].as_u64())
+                    .unwrap();
+                assert!(incoming.insert(k, (at, arrow)).is_none());
+            } else {
+                assert_eq!(arrow.attribute("data-rv-event"), Some("end_borrow"));
+                assert!(ends.insert(fact["Release"].as_u64().unwrap(), at).is_none());
+            }
+        }
+        assert_eq!(counts[id], (incoming.len() + ends.len()).max(1));
+        if let Some((_, &((u, v), arrow))) = incoming.last_key_value() {
+            assert_eq!((x.abs_diff(u), y), (10, v));
+            if arrow.attribute("data-rv-var").unwrap().starts_with('v')
+                && matches!(
+                    arrow.attribute("data-rv-event"),
+                    Some("copy" | "slice" | "move")
+                )
+            {
+                let input = caption(arrow, source);
+                assert_eq!(input.pieces[1], d.pieces[0]);
+                reads.insert(arrow.attribute("data-rv-id").unwrap());
+            }
+        } else if let Some((_, &(u, v))) = ends.first_key_value() {
+            assert_eq!((x.abs_diff(u), y), (10, v));
+        } else {
+            assert!(d.items[0].fact["Event"].is_number());
+            continue;
+        }
+        assert!(d.items[0].fact["Function"].is_number());
+    }
+    reads
+}
+
 // A tested subject and a temporary lent in its evaluation can
 // both finish on the two arms of the same if let. A tested
 // subject can also have no rings and a common drop. Its choice
@@ -401,26 +498,28 @@ impl Temporary {
     }
 }
 
+fn mask(node: Node<'_, '_>, key: &str) -> u64 {
+    let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
+    assert_ne!(set, 0);
+    set
+}
+
+// Each receipt has one supplier per visit. There can be
+// several at a written break, including indirect suppliers.
+fn visits(node: Node<'_, '_>) -> impl Iterator<Item = u32> {
+    let bits = if node.has_attribute("data-rv-ways") {
+        mask(node, "data-rv-ways")
+    } else {
+        1
+    };
+    (0..u64::BITS).filter(move |i| bits & (1u64 << i) != 0)
+}
+
 fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, r: &mut Report) {
     // The diagram paints lines first. Recover possible issues for
     // the subject of each line independently of the text on it.
     let mut issues: BTreeMap<_, Vec<[usize; 3]>> = BTreeMap::new();
     let mut exclusive_issues = BTreeSet::new();
-    let mask = |node: Node<'_, '_>, key: &str| {
-        let set = u64::from_str_radix(node.attribute(key).unwrap(), 16).unwrap();
-        assert_ne!(set, 0);
-        set
-    };
-    // Each receipt has one supplier per visit. There can be
-    // several at a written break, including indirect suppliers.
-    let visits = |node: Node<'_, '_>| {
-        let bits = if node.has_attribute("data-rv-ways") {
-            mask(node, "data-rv-ways")
-        } else {
-            1
-        };
-        (0..u64::BITS).filter(move |i| bits & (1u64 << i) != 0)
-    };
     let mut suppliers = loans::Suppliers::new();
     let pointers: BTreeSet<_> = group
         .children()
@@ -456,7 +555,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         .filter(|n| n.attribute("data-rv-kind") == Some("arrow"))
     {
         let event = mark.attribute("data-rv-event").unwrap();
-        if !matches!(event, "borrow" | "move" | "copy") {
+        if !matches!(event, "borrow" | "move" | "copy" | "slice") {
             continue;
         }
         let from = mark.attribute("data-rv-var").unwrap();
@@ -506,6 +605,220 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
         issues.entry(from).or_default().push(site);
     }
+    // Match the origin link on a reference stroke to the arrow
+    // that delivered the result, including when a later name is a copy.
+    let mut string_inputs = BTreeSet::new();
+    let mut slices = BTreeSet::new();
+    let mut labels = BTreeSet::new();
+    for mark in group
+        .children()
+        .filter(|n| n.attribute("data-rv-kind") == Some("header"))
+    {
+        let name = mark.attribute("data-rv-label").unwrap();
+        let slot = mark.attribute("data-rv-var").unwrap();
+        labels.insert(name.trim_start_matches("r#"));
+        let d = caption(mark, source);
+        if d.items[0].text.starts_with(&format!("{name}: &String,")) {
+            string_inputs.insert(slot);
+        } else if d.items[0].text.starts_with(&format!("{name}: &str,")) {
+            slices.insert(slot);
+        }
+    }
+    let mut returns = loans::Results {
+        slices,
+        ..Default::default()
+    };
+    // A call has the same label at every endpoint. It cannot have
+    // the label of a variable in this function, even in its own let.
+    let mut calls = BTreeMap::new();
+    for mark in group.children().filter(|n| n.has_attribute("data-rv-id")) {
+        for (end, label) in [
+            ("data-rv-var", "data-rv-label"),
+            ("data-rv-to", "data-rv-to-label"),
+        ] {
+            if let Some(id) = mark.attribute(end).filter(|id| id.starts_with('f')) {
+                let name = mark.attribute(label).unwrap();
+                assert!(!labels.contains(name.trim_start_matches("r#")), "{name}");
+                assert_eq!(*calls.entry(id).or_insert(name), name);
+            }
+        }
+    }
+    let unused = unused_signs(group, source);
+    for mark in group.children().filter(|n| {
+        matches!(
+            n.attribute("data-rv-event"),
+            Some("copy" | "slice" | "move")
+        )
+    }) {
+        let d = caption(mark, source);
+        let to = mark.attribute("data-rv-to-label").unwrap();
+        let call = mark.attribute("data-rv-label").unwrap();
+        let slot = mark.attribute("data-rv-to").unwrap();
+        let direct = format!("{to} is assigned the immutable reference that {call} returns.");
+        let converted = format!("{call} returns an immutable reference to a String. {to} is assigned a slice of that String.");
+        let mut text = d.items[0].text.as_str();
+        let suffix = " The reference it returns isn’t used.";
+        if unused.contains(mark.attribute("data-rv-id").unwrap()) {
+            text = text
+                .strip_suffix(suffix)
+                .expect("unused result on the argument");
+            match mark.attribute("data-rv-event").unwrap() {
+                "copy" => assert_eq!(text, format!("{call} is copied into {to}.")),
+                "move" => assert_eq!(text, format!("{call} moves into {to}.")),
+                _ => {}
+            }
+        } else {
+            assert!(!text.ends_with(suffix));
+        }
+        if mark.attribute("data-rv-event") == Some("move") {
+            let prefix = format!(
+                "{to} is assigned the mutable reference that {call} returns. By {call}’s signature, using {to} keeps "
+            );
+            if let Some(rest) = text.strip_prefix(&prefix) {
+                let owner = rest
+                    .strip_suffix(" borrowed.")
+                    .expect("owner of mutable loan");
+                assert!(pointers.contains(slot));
+                let [origin, _, operand] = d.pieces.as_slice() else {
+                    panic!("missing mutable argument")
+                };
+                // A later use of the moved pointer can trigger both
+                // E0382 and a conflict on the loan passed to the call.
+                // Carry its site even across the result arrow.
+                let function = mark.attribute("data-rv-var").unwrap();
+                let mut inputs = group.children().filter(|arrow| {
+                    arrow.attribute("data-rv-event") == Some("borrow")
+                        && arrow.attribute("data-rv-to") == Some(function)
+                });
+                let arrow = inputs.next().expect("missing mutable borrow");
+                assert!(inputs.next().is_none());
+                assert_eq!(arrow.attribute("data-rv-label"), Some(owner));
+                let base = arrow.attribute("data-rv-var").unwrap();
+                let input = caption(arrow, source);
+                let site = input.pieces[0][0];
+                let arg = source.bytes(operand[0]);
+                let used = source.bytes(site);
+                assert!(exclusive_issues.contains(&site));
+                assert_eq!(input.pieces.get(1), Some(origin));
+                assert!(arg.start <= used.start && used.end <= arg.end);
+                assert!(visits(mark).eq(visits(arrow)));
+                let at = track(arrow.first_element_child().unwrap()).next().unwrap();
+                let supply = loans::Supply {
+                    at,
+                    from: base,
+                    issue: Some(site),
+                };
+                for visit in visits(mark) {
+                    assert!(suppliers
+                        .entry((function, visit))
+                        .or_default()
+                        .insert(at, supply)
+                        .is_none());
+                }
+                returns.link(function, origin[0], call, Some(owner.to_owned()));
+                assert!(returns.mutable.insert(origin[0], site).is_none());
+            }
+            continue;
+        }
+        let sliced = mark.attribute("data-rv-event") == Some("slice");
+        let returned = format!("{call} returns an immutable reference to a String. The caller receives a slice of that String.");
+        let target = if slot == "caller" {
+            "to the caller".to_owned()
+        } else {
+            format!("into {to}")
+        };
+        let read = format!("A slice of the String that {call} refers to goes {target}.");
+        assert_eq!(
+            sliced,
+            text.starts_with(&converted) || text == read || text == returned
+        );
+        if text == returned {
+            assert_eq!(slot, "caller");
+        }
+        if text == read {
+            let input = mark.attribute("data-rv-var").unwrap();
+            assert!(string_inputs.contains(input));
+            assert!(slot == "caller" || slot.starts_with('f') || returns.slices.contains(slot));
+        }
+        let through = text
+            .strip_prefix(&format!("{to} is assigned a slice of the String that "))
+            .and_then(|s| s.split_once(" refers to."));
+        if let Some((receiver, _)) = through {
+            assert!(matches!(
+                call.strip_suffix("()").unwrap_or(call).rsplit("::").next(),
+                Some("as_str" | "r#as_str")
+            ));
+            assert!(returns.slices.contains(slot));
+            assert_eq!(d.pieces.len(), 3);
+            assert!(group.children().any(|arrow| {
+                arrow.attribute("data-rv-event") == Some("copy")
+                    && string_inputs.contains(arrow.attribute("data-rv-var").unwrap())
+                    && arrow.attribute("data-rv-label") == Some(receiver)
+                    && arrow.attribute("data-rv-to-label") == Some(call)
+                    && arrow.attribute("data-rv-to") == mark.attribute("data-rv-var")
+                    && caption(arrow, source).pieces.get(1) == Some(&d.pieces[0])
+            }));
+        }
+        if let Some(tail) = text
+            .strip_prefix(&direct)
+            .or_else(|| text.strip_prefix(&converted))
+            .or_else(|| through.map(|(_, tail)| tail))
+        {
+            if text.starts_with(&converted) {
+                assert!(returns.slices.contains(slot));
+                returns.via_string.insert(d.pieces[0][0]);
+            } else if string_inputs.contains(slot) {
+                returns.via_string.insert(d.pieces[0][0]);
+            }
+            let kept = if tail.is_empty() {
+                None
+            } else {
+                Some(
+                    tail.strip_prefix(&format!(
+                        "{} {to} ",
+                        loans::using(source, call, d.pieces[0][0])
+                    ))
+                    .and_then(|s| {
+                        s.strip_prefix("keeps ")
+                            .or_else(|| s.strip_prefix("may keep "))
+                    })
+                    .and_then(|s| s.strip_suffix(" borrowed."))
+                    .unwrap()
+                    .to_owned(),
+                )
+            };
+            returns.link(
+                mark.attribute("data-rv-var").unwrap(),
+                d.pieces[0][0],
+                call,
+                kept,
+            );
+        } else if let Some(owner) = d.items[0]
+            .text
+            .strip_prefix(&format!("{to} is assigned an immutable reference into "))
+            .and_then(|s| s.strip_suffix('.'))
+        {
+            assert!(matches!(
+                call.strip_suffix("()").unwrap_or(call).rsplit("::").next(),
+                Some("as_str" | "r#as_str")
+            ));
+            assert_eq!(d.pieces.len(), 3);
+            assert!(group.children().any(|arrow| {
+                arrow.attribute("data-rv-event") == Some("borrow")
+                    && arrow.attribute("data-rv-label") == Some(owner)
+                    && arrow.attribute("data-rv-to-label") == Some(call)
+                    && arrow.attribute("data-rv-to") == mark.attribute("data-rv-var")
+                    && caption(arrow, source).pieces.get(1) == Some(&d.pieces[0])
+            }));
+            returns.link(
+                mark.attribute("data-rv-var").unwrap(),
+                d.pieces[0][0],
+                call,
+                Some(owner.to_owned()),
+            );
+        }
+    }
+    returns.inputs(group, source, &pointers);
     // A receipt across a block close has two dots instead of an
     // arrow. Pair the source occurrence, declaration and brace before
     // using that transfer to explain any conflict in the edit tests.
@@ -612,6 +925,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         issues,
         exclusive: exclusive_issues,
         suppliers,
+        returns,
         types: BTreeMap::new(),
     };
     let mut headers = BTreeMap::new();
@@ -1212,7 +1526,6 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     kind @ (Notice::EarlyReturn
                     | Notice::Loop
                     | Notice::Generic
-                    | Notice::NamedLifetime
                     | Notice::Destructure
                     | Notice::LetChain
                     | Notice::And
@@ -1240,25 +1553,22 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(f.notice_site.is_some());
                     Some(kind)
                 }
-                Some(Notice::IfArgument) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("if") && tail.contains('('));
-                    Some(Notice::IfArgument)
-                }
-                Some(Notice::MatchArgument) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("match") && tail.contains('('));
-                    Some(Notice::MatchArgument)
-                }
-                Some(Notice::IfWithReference) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("if") && tail.contains('('));
-                    Some(Notice::IfWithReference)
-                }
-                Some(Notice::MatchWithReference) => {
-                    let tail = &normalized[f.heading.end..];
-                    assert!(tail.contains("match") && tail.contains('('));
-                    Some(Notice::MatchWithReference)
+                Some(
+                    kind @ (Notice::IfArgument
+                    | Notice::MatchArgument
+                    | Notice::IfWithReference
+                    | Notice::MatchWithReference),
+                ) => {
+                    let site = f.notice_site.as_ref().expect("missing choice");
+                    let keyword = if matches!(kind, Notice::IfArgument | Notice::IfWithReference) {
+                        "if"
+                    } else {
+                        "match"
+                    };
+                    assert!(normalized[site.start..site.end].contains(keyword));
+                    // An operand can also appear between brackets.
+                    assert!(normalized[f.heading.end..site.start].contains(['(', '[']));
+                    Some(kind)
                 }
                 Some(Notice::PatternBinding) => {
                     let tail = &normalized[f.heading.end..];
@@ -1276,6 +1586,23 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 Some(Notice::BlockAssignment) => {
                     assert!(normalized[f.heading.end..].contains('='));
                     Some(Notice::BlockAssignment)
+                }
+                Some(Notice::MutableReceiver | Notice::Receiver) => {
+                    assert!(normalized[..f.heading.start].contains("impl"));
+                    assert!(normalized[f.heading.start..f.heading.end].contains("self"));
+                    if f.notice == Some(Notice::MutableReceiver) {
+                        Some(Notice::MutableReceiver)
+                    } else {
+                        Some(Notice::Receiver)
+                    }
+                }
+                Some(Notice::ResultPlace) => {
+                    assert!(normalized[f.heading.end..].contains('*'));
+                    Some(Notice::ResultPlace)
+                }
+                Some(Notice::MutableSupplier) => {
+                    assert!(normalized[f.heading.end..].contains('('));
+                    Some(Notice::MutableSupplier)
                 }
                 Some(Notice::MutableBlock) => {
                     assert!(normalized[f.heading.end..].contains('{'));
@@ -1318,8 +1645,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Outside => "RustViz doesn't cover everything used here yet",
             Notice::EarlyReturn => "this version shows `return` only at the end of the function",
             Notice::Loop => "this version doesn’t show loops",
-            Notice::Generic => "this version doesn’t show generic functions",
-            Notice::NamedLifetime => "this version doesn’t show named lifetime parameters",
+            Notice::Generic => "this version doesn’t show functions with type or const parameters",
             Notice::Destructure => "a `let` statement uses a destructuring pattern",
             Notice::LetChain => "a chain of conditions includes a `let`",
             Notice::And => "this version doesn’t show `&&`",
@@ -1345,7 +1671,7 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             }
             Notice::VectorRepeat => "this version doesn’t show `vec![value; count]`",
             Notice::Unreachable => "this version doesn’t show `unreachable!`",
-            Notice::EmptyTest => "this version doesn’t show the `is_empty` method",
+            Notice::EmptyTest => "the `is_empty` method comes from another crate",
             Notice::StringComparison => "this version doesn’t show comparisons of strings",
             Notice::NotPosition => {
                 "this version shows `!` only when it reverses the whole `if` test"
@@ -1368,9 +1694,18 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                 "this version doesn’t show patterns with fields, such as `Some(_)`"
             }
             Notice::BlockAssignment => "an assignment has a block on the right",
+            Notice::Impl if names.len() == 1 => "it belongs to a trait implementation",
+            Notice::Impl => "each belongs to a trait implementation",
+            Notice::MutableReceiver if names.len() == 1 => "it takes `self` by mutable reference",
+            Notice::MutableReceiver => "each takes `self` by mutable reference",
+            Notice::Receiver => "this version needs a shared receiver like `&self`",
+            Notice::ResultPlace => {
+                "this version can’t tell which value a returned reference points to"
+            }
+            Notice::MutableSupplier => {
+                "a call returns a reference tied to a borrow through a mutable reference"
+            }
             Notice::MutableBlock => "a block gives a mutable reference",
-            Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
-            Notice::Impl => "each is inside an `impl`",
             Notice::DropCall if names.len() == 1 => "it calls `drop`",
             Notice::DropCall => "each calls `drop`",
             Notice::VectorElements if names.len() == 1 => "it uses `vec!` with elements",

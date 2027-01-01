@@ -60,7 +60,7 @@ pub(in crate::steps::audit) fn subjects(
                 choice,
                 split: pattern.is_some(),
                 path,
-                call: spelling(fragment(file, path).context("tested callee")?),
+                call: spelling(fragment(file, path).context("tested callee")?, m.f),
                 kind: result.clone(),
                 control: grid.control(file, choice.start, fork.test.start, keyword)?,
                 pattern,

@@ -401,3 +401,111 @@ fn the_check_at_the_call_uses_the_place_after_the_change() {
     assert_eq!(gap(previous, 48)[3]["read"], true);
     assert_eq!(gap(previous, 49)[3]["read"], true);
 }
+
+#[test]
+fn a_later_argument_can_change_the_name_but_not_the_saved_address() {
+    // Six visits. The call can have several different event numbers
+    // and still owes the two original addresses on every visit.
+    let scores = checked("84/score_sheet");
+    let books = checked("84/chosen_title");
+    for row in [&scores[3], &books[2]] {
+        assert_eq!(paths(row).len(), 6);
+        let mut calls = std::collections::BTreeSet::new();
+        for p in paths(row) {
+            let h = &p["value"];
+            let results = h["shared"]["results"].as_object().unwrap();
+            assert_eq!(results.len(), 1);
+            let (call, issues) = results.iter().next().unwrap();
+            calls.insert(call);
+            let lines = issues
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| {
+                    h["events"][i.as_u64().unwrap() as usize]["source"]["token"]["first"]
+                        .as_u64()
+                        .unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(lines, [12, 13]);
+        }
+        assert!(calls.len() > 1);
+    }
+    let score = include_str!("84/score_sheet.rs");
+    for (line, slot, edit, code) in [
+        (15, 2, "home += 1;", Some("E0506")),
+        (15, 3, "away += 1;", Some("E0506")),
+        (15, 4, "current = &home;", None),
+        (17, 2, "home += 1;", Some("E0506")),
+        (18, 2, "home += 1;", None),
+        (18, 3, "away += 1;", None),
+    ] {
+        probe(score, &scores[3], line, slot, "assign", edit, code);
+    }
+    let title = include_str!("84/chosen_title.rs");
+    probe(title, &books[2], 15, 4, "assign", "title = &a;", None);
+    for (line, slot, edit, code) in [
+        (15, 2, "a.push('!');", Some("E0502")),
+        (15, 3, "b.push('?');", Some("E0502")),
+        (20, 2, "a.push('!');", None),
+    ] {
+        probe(title, &books[2], line, slot, "exclusive", edit, code);
+    }
+    for (src, row, line, name, edit, denials) in [
+        (
+            score,
+            &scores[3],
+            20,
+            "best",
+            "above_zero(best);",
+            [("E0506", 18, 13), ("E0506", 19, 12)],
+        ),
+        (
+            score,
+            &scores[4],
+            33,
+            "score",
+            "above_zero(score);",
+            [("E0506", 31, 24), ("E0506", 32, 24)],
+        ),
+        (
+            score,
+            &scores[5],
+            46,
+            "other",
+            "above_zero(other);",
+            [("E0506", 44, 37), ("E0506", 45, 39)],
+        ),
+        (
+            title,
+            &books[2],
+            22,
+            "name",
+            "show(name);",
+            [("E0502", 20, 12), ("E0502", 21, 13)],
+        ),
+        (
+            title,
+            &books[3],
+            35,
+            "title",
+            "show(title);",
+            [("E0502", 33, 26), ("E0502", 34, 26)],
+        ),
+    ] {
+        let slot = row["written"]["Ok"]["bindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|b| b["name"] == name)
+            .unwrap();
+        for visit in paths(row) {
+            assert_eq!(
+                gap(&visit["value"], line)[slot]["read"],
+                false,
+                "{name} on L{line}"
+            );
+        }
+        check_insertion(src, line, edit, false, &denials);
+    }
+}

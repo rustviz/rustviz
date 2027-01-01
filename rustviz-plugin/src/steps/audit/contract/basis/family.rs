@@ -142,22 +142,43 @@ pub(super) fn ancestors(
             if !reference(&peer.f.bindings[target.slot].ty) {
                 continue;
             }
-            let source = match peer
-                .events
-                .get(k)
-                .context("missing reference input")?
-                .action
-            {
-                Action::Read { source, .. } => source,
-                Action::Borrow { source, access, .. } if access.through => source,
-                Action::Borrow { .. } => continue,
-                _ => bail!("no reference operand"),
-            };
-            ensure!(
-                reference(&peer.f.bindings[source.slot].ty),
-                "address from non-reference"
-            );
-            from[target.slot].insert(source.slot);
+            // The statement account records the direct argument
+            // positions. Walk them back to local reads, including
+            // any intermediate, unnamed results.
+            let mut pending = vec![k];
+            let mut seen = BTreeSet::new();
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let place = match &peer
+                    .events
+                    .get(id)
+                    .context("missing reference input")?
+                    .action
+                {
+                    Action::Call { args, requires, .. } => {
+                        for route in requires {
+                            if let Input::From(v) =
+                                *args.get(route.position).context("missing selected input")?
+                            {
+                                ensure!(v < id, "address from a later operation");
+                                pending.push(v);
+                            }
+                        }
+                        continue;
+                    }
+                    Action::Read { source, .. } => source,
+                    Action::Borrow { source, access, .. } if access.through => source,
+                    Action::Borrow { .. } => continue,
+                    _ => bail!("no reference operand"),
+                };
+                ensure!(
+                    reference(&peer.f.bindings[place.slot].ty),
+                    "address from non-reference"
+                );
+                from[target.slot].insert(place.slot);
+            }
         }
     }
     // Replacing a value does not retract its contribution to

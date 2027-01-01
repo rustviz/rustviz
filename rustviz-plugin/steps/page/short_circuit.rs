@@ -164,3 +164,29 @@ fn a_conflict_at_a_call_can_need_a_date_of_its_own() {
         && n.attribute("data-rv-ways")==Some("3")
         && n.attribute("data-tooltip-text")==Some("What page points to was checked for a mutable borrow when record started on L26, so you can’t use saved until you assign it a new value.")));
 }
+
+#[test]
+fn two_borrows_of_the_same_book_can_lose_their_later_use_together() {
+    let page = draw("84/chosen_title");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = marks(&doc, "line").find(|n| at(*n, "34", "title")).unwrap();
+    let word = details(line);
+    assert_eq!(line.attribute("data-tooltip-text"), Some("a was borrowed mutably on L33 and b on L34, so you can’t use title until you assign it a new value."));
+    assert_eq!(
+        word["pieces"],
+        json!([
+            [[26, 12, 17]],
+            [[25, 64, 65]],
+            [[28, 24, 25]],
+            [[34, 6, 10]],
+            [[28, 28, 29]],
+            [[25, 49, 50]],
+            [[26, 28, 29]],
+            [[33, 6, 10]]
+        ])
+    );
+    assert_eq!(
+        word["items"][0]["pieces"],
+        json!([1, 2, 3, 4, 2, 5, 4, 6, 7, 8])
+    );
+}

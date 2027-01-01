@@ -1,6 +1,7 @@
 //! One constructor for text, source references and their SVG marks.
 //! The caller supplies every word before this module assigns any ink.
 use super::{layout::*, model::*, *};
+use crate::steps::words::Claim;
 use std::fmt::Write;
 
 mod code;
@@ -13,10 +14,15 @@ pub(super) fn draw(file: &File, scene: &Scene) -> (String, String, Vec<(usize, u
     let mut links: Links = BTreeMap::new();
     for fig in &scene.figures {
         for &(s, p) in &fig.body.tokens {
-            links
-                .entry((s.start, s.end))
-                .or_default()
-                .push((fig.body.owner, p));
+            let mut link = |a, b| links.entry((a, b)).or_default().push((fig.body.owner, p));
+            if matches!(p, Port::Function(_)) && file.snippet(s).starts_with('[') {
+                // The two brackets name one operation. Names in
+                // between still have their own independent colours.
+                link(s.start, s.start + 1);
+                link(s.end - 1, s.end);
+            } else {
+                link(s.start, s.end);
+            }
         }
     }
     let (source, first) = code::panel(file, scene, &css, &links);
@@ -235,7 +241,13 @@ impl Artist<'_> {
         let color = match p {
             Port::Function(i) => {
                 let site = self.fig.body.calls[&i].1;
-                ink(self.links[&(site.start, site.end)][0].1)
+                // For a subscript the first token is the opening bracket.
+                let (_, names) = self
+                    .links
+                    .range((site.start, 0)..=(site.start, site.end))
+                    .next()
+                    .unwrap();
+                ink(names[0].1)
             }
             _ => ink(p),
         };
@@ -559,6 +571,17 @@ impl Artist<'_> {
             _ if matches!(arrow.word.fact, Fact::Release(_) | Fact::ReleaseAt(..)) => "end_borrow",
             _ if loan.is_some() => "borrow",
             Port::Caller => "init_ref_param",
+            _ if matches!(
+                arrow.word.claim,
+                Claim::SliceRead(..)
+                    | Claim::ReferenceResult {
+                        form: crate::steps::words::ResultForm::Converted,
+                        ..
+                    }
+            ) =>
+            {
+                "slice"
+            }
             _ if arrow.moved => "move",
             _ => "copy",
         };
@@ -581,6 +604,11 @@ impl Artist<'_> {
         let angle = ((y as f64) - (v as f64))
             .atan2((x as f64) - (u as f64))
             .to_degrees();
-        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/></g>"#).unwrap();
+        write!(self.out,r#"<g {attrs} {who} data-rv-to="{to}" data-rv-to-label="{label}" data-rv-event="{event}"><polyline class="hit" points="{path}" stroke-width="11"/><polyline class="shaft arrow-shaft" points="{path}" stroke-width="{width}"{dash}/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate({x} {y}) rotate({angle:.3})"/>"#).unwrap();
+        if let Some(name) = arrow.field() {
+            let cx = usize::midpoint(a.item.start, a.item.end) + 6;
+            write!(self.out,r#"<text class="label" style="font-size:12px" text-anchor="middle" x="{cx}" y="{}">{}</text>"#,a.y-7,xml(name)).unwrap();
+        }
+        self.out.push_str("</g>");
     }
 }

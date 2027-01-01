@@ -38,7 +38,6 @@ impl<'tcx> Machine<'_, 'tcx> {
             input: Input::Computed(id),
             row: Some(row),
             constant: None,
-            text: None,
         }
     }
 

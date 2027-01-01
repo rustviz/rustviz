@@ -231,6 +231,20 @@ impl File {
         self.site(span).ok_or((Reason::MissingSource, span))
     }
 
+    // Compare a proposed link to the raw operand coordinates in
+    // the selected source file. Do not pass either through written.
+    pub(super) fn exact(&self, link: Site, operand: Span) -> bool {
+        !operand.is_dummy()
+            && link.start < link.end
+            && self.text.get(link.start..link.end).is_some()
+            && (self.original.start_pos.0 as usize).checked_add(link.start)
+                == Some(operand.lo().0 as usize)
+            && (self.original.start_pos.0 as usize).checked_add(link.end)
+                == Some(operand.hi().0 as usize)
+            && self.line(link.start) == link.first
+            && self.line(link.end - 1) == link.last
+    }
+
     pub fn statements(&self, span: Span) -> Check<Statements<'_>> {
         let block = self.written(span)?;
         Ok(Statements {
@@ -300,6 +314,17 @@ impl File {
             range = Some(range.map_or(here, |s| s.to(here)));
         }
         exact(range.ok_or(missing)?)
+    }
+
+    // For an implicit receiver the debug span includes the ampersand
+    // and any written lifetime. A comment can also contain "self".
+    pub fn binding(&self, span: Span, name: rustc_span::Symbol) -> Check<Site> {
+        if name != rustc_span::kw::SelfLower {
+            return self.token(span, false);
+        }
+        let range = self.written(span)?;
+        self.keyword(range.start, range.end, "self")
+            .ok_or((Reason::MissingSource, span))
     }
 
     // Parentheses belong to an expression span. Locate the keyword

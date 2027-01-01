@@ -244,3 +244,53 @@ fn the_triangle_and_the_store_are_stops_for_old() {
     let after = src.replace("    );", "    ); let _ = &old;");
     check_compiler(&after, &[("E0506", 7, 6), ("E0506", 15, 14)]);
 }
+
+#[test]
+fn the_borrow_in_another_column_stops_a_returned_reference() {
+    // In before, b changes on the very row that brings r into scope.
+    let full = draw("51/grouped_calls");
+    let doc = Document::parse(full["timeline_panel"].as_str().unwrap()).unwrap();
+    let change = center(marks(&doc, "dot").find(|&m| at(m, "22", "b")).unwrap());
+    let last = marks(&doc, "scope")
+        .find(|&m| at(m, "21", "r") && ends(m).1 == change)
+        .unwrap();
+    assert_eq!(faded(last), ["1.6", "1.6"]);
+    let lost = marks(&doc, "line").find(|&m| at(m, "22", "r")).unwrap();
+    assert_eq!(ends(lost).0, change);
+    assert_eq!(
+        lost.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+
+    // In after the call is already over above the last row. There
+    // is no statement break there but one could add an expression.
+    // Bring the closing brace up a line. No row starts in between.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("same_row.rs");
+    let text = include_str!("../51/grouped_calls.rs");
+    std::fs::write(&file, text.replace(")\n    ); }", ")); }")).unwrap();
+    let short = super::output("page", "same_row", &file);
+    for (page, close) in [(&full, "28"), (&short, "27")] {
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let dot = |row, label| center(marks(&doc, "dot").find(|&m| at(m, row, label)).unwrap());
+        let start = dot("27", "b");
+        let end = dot(close, "r");
+        assert!(start < end);
+        let join = marks(&doc, "connector")
+            .find(|&m| m.attribute("data-rv-label") == Some("r") && ends(m) == (start, end))
+            .unwrap();
+        assert!(join
+            .children()
+            .filter(|p| p.is_element())
+            .all(|p| p.attribute("stroke-dasharray") == Some("4 3")));
+        if close == "28" {
+            assert_eq!(
+                join.attribute("data-rv-state"),
+                Some("full_privilege_uninit")
+            );
+            assert!(!join.has_attribute("opacity"));
+        } else {
+            assert_eq!(faded(join), ["1.6", "1.6"]);
+        }
+    }
+}

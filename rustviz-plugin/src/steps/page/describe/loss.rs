@@ -87,11 +87,14 @@ impl Obstruction {
                 };
                 let row = h.events[call - 1].row;
                 let cause = if through && f.bindings[source.slot].mutable {
-                    Change::Checked(path(file, site))
+                    Change::Checked(path(file, site, f))
                 } else {
-                    Change::Activation(
-                        (receiver.first.min(site.first) < row).then(|| path(file, site)),
-                    )
+                    let start = if through || !h.turns.is_empty() {
+                        receiver.first.min(site.first)
+                    } else {
+                        site.first
+                    };
+                    Change::Activation((start < row).then(|| path(file, site, f)))
                 };
                 (when, through, cause, site, row)
             }

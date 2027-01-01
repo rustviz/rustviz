@@ -24,12 +24,15 @@ impl Contract {
                 }
                 let at = occurrence(h, i)?;
                 let loan = h.shared.loans.get(&i).context("borrow without loan")?;
-                let held = h.shared.arguments.get(&i).and_then(|a| a.through);
-                ensure!(
-                    held.is_none() || loan.parent.is_none(),
-                    "two parents for a release"
-                );
-                if let Some(k) = held.or(loan.parent) {
+                // A formatting address must be released before each
+                // outstanding head of the value being printed.
+                let supplied = h
+                    .shared
+                    .arguments
+                    .get(&i)
+                    .into_iter()
+                    .flat_map(|w| w.issues.iter().copied().skip(1));
+                for k in supplied.chain(loan.parent) {
                     ensure!(k < i, "parent not yet issued");
                     earlier.entry(at).or_default().insert(occurrence(h, k)?);
                 }

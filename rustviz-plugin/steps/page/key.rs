@@ -31,13 +31,15 @@ fn arrow(mark: Node<'_, '_>) -> &'static str {
             assert_eq!(mark.attribute("data-rv-var"), Some("caller"));
             "from-caller"
         }
-        ("move", "4", None) | ("copy", "2", None)
+        ("move", "4", None) | ("copy" | "slice", "2", None)
             if mark.attribute("data-rv-to") == Some("caller") =>
         {
             "to-caller"
         }
         ("move", "4", None) => "move",
-        ("copy", "2", None) => "copy",
+        // A conversion makes a new &str. The thin, solid arrow
+        // carries that Copy value. Its caption says how it arose.
+        ("copy" | "slice", "2", None) => "copy",
         other => panic!("unrecognized arrow {other:?}"),
     }
 }

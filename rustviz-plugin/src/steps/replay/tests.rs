@@ -278,7 +278,7 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
                 0 => shape.records.swap(0, 1),
                 1 => shape.records[1].argument = 0,
                 2 => args.swap(0, 1),
-                3 => h.shared.arguments.get_mut(&7).unwrap().through = None,
+                3 => h.shared.arguments.get_mut(&7).unwrap().issues.truncate(1),
                 _ => {
                     h.shared.ends.remove(0);
                 }
@@ -439,6 +439,32 @@ fn even_an_immediate_has_an_origin_a_value_and_a_date() {
                     .is_err());
             }
         }
+    });
+}
+
+#[test]
+fn a_correct_first_loss_does_not_excuse_an_omitted_second_conflict() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("30/longest", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "replace")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut h = values::evaluate(&f).unwrap();
+        let run = |h: &_| check(tcx, &file, def, &f, h, &chain);
+        run(&h).unwrap();
+        let z = h
+            .single_mut()
+            .shared
+            .references
+            .values_mut()
+            .next()
+            .unwrap();
+        assert!(matches!(z.lost, Some(Loss::Move(_))));
+        assert!(matches!(z.conflicts.remove(0), (2, Loss::Replace(_))));
+        assert!(matches!(run(&h), Err(Error::Different { .. })));
     });
 }
 

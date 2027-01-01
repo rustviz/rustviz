@@ -1,6 +1,8 @@
 //! The common vocabulary of the lesson. No compiler objects or layout
-//! decisions. Slots index the function's accepted bindings. Event IDs
-//! index only this path's list. Both indices start at zero.
+//! decisions. The first slots name the function's bindings. A direct
+//! borrow may also name a temporary column, numbered after all
+//! bindings in order of destruction. Event IDs index only this
+//! path's list. Both indices start at zero.
 use super::{
     written::{Place, Slot},
     Kind, Site,
@@ -94,6 +96,10 @@ impl History {
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
         match &self.events.get(id)?.action {
+            Action::Read {
+                mode: Mode::Field(_),
+                ..
+            } => Some(&f.result),
             Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
             Action::Call { result, .. }
             | Action::Build { result, .. }
@@ -217,6 +223,24 @@ pub(super) struct Contribution {
     pub element: Element,
 }
 
+/// Each range becomes one aggregate operand of Index::index. A lone
+/// usize can be either endpoint, or a position in a vector instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) enum SliceRange {
+    Full,
+    To,
+    From,
+    Between,
+}
+
+/// A numbered input required by the output lifetime. Two positions
+/// can constrain one result even when both operands copy the same value.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub(super) struct RequiredInput {
+    pub position: usize,
+    pub site: Site,
+}
+
 impl Contribution {
     // The complete expression is the literal, even when grouped.
     // Keep its operand, cut and bits in the history. An assignment
@@ -232,7 +256,10 @@ impl Contribution {
 pub(super) use super::words::{BorrowKind, Borrowing as Access};
 
 /// Each read is its own occurrence, even in pair(x, x). A receipt
-/// names an Enter or Write event. An operand names a Read, Call, Save, Build or Compute.
+/// of a named owner is its Enter or Write event. For a borrowed
+/// temporary it is the Call that produced the owner. That owner has a
+/// column after the bindings and cannot occur in an editable gap.
+/// Operands can also name a saved input, a build or a calculation.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "op")]
 pub(super) enum Action {
@@ -332,6 +359,15 @@ pub(super) enum Action {
         definition: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         format: Option<super::formatting::Format>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        requires: Vec<RequiredInput>,
+        /// Independent evidence of origin, unavailable from the
+        /// lifetime relation alone. The input binding of String::as_str
+        /// can own a String or hold a shared reference to one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slice_of: Option<Slot>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        range: Option<SliceRange>,
         args: Vec<Input>,
         result: Kind,
     },
@@ -349,6 +385,8 @@ pub(super) enum Action {
         input: Input,
         result: Kind,
     },
+    /// For an Index call followed by a scalar initialization, the
+    /// input is the reference and the write copies its pointee.
     Write {
         target: Place,
         input: Input,
@@ -382,6 +420,15 @@ pub(super) enum Mode {
     /// One address copy, with no new borrow in the BorrowSet.
     Share,
     Move,
+    /// Read the shared parameter to borrow this one field.
+    Field(ProjectedField),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct ProjectedField {
+    pub index: usize,
+    pub token: Site,
+    pub name: String,
 }
 
 /// Only the provenance of a scalar matters. A constant has no
@@ -422,19 +469,34 @@ fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
 
-/// Receipts, loans and ends have independent identities. Each
-/// installation begins a new receipt. Each issue has exactly one
-/// end on each ordinary walk that visits its generation.
+/// Each installation begins a new receipt.
+/// Each loan either reaches the caller through the return value
+/// or has exactly one local end on the walk that issues it.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
     /// Mutable pointers whose lifetime must reach the caller.
     /// A fresh local is insufficient for a replacement here.
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub caller_bound: std::collections::BTreeSet<Slot>,
+    /// Supplier events whose &String operand is used as a slice.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub slices: std::collections::BTreeSet<Id>,
     /// Keyed by the Enter or Write supplying the reference.
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
+    /// The final reborrow of a mutable parameter. No local release
+    /// is owed or permitted for a loan still live at Return.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returned: Option<Id>,
+    /// Deduplicate by issue only here. Each call keeps the immediate
+    /// edges, so following one route never requires unfolding a tree.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub results: Results,
+    /// For each result, the read and borrow occurrences obtained by
+    /// following required argument positions through unnamed results.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub contributing: std::collections::BTreeMap<Id, BTreeSet<Id>>,
     /// Reborrows through private temporaries in derivation order.
     /// Keyed by the public operand they forward.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -466,8 +528,13 @@ pub(super) struct Shared {
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
 }
 
-/// A local object or the referent of an incoming pointer. Its
-/// latest description can be an Enter, Write, Store or opaque Call.
+/// A local object, an incoming pointer's referent, or an unknown
+/// place reached through a result. Its first receiving slot names
+/// this last history across copies and moves. Two such results can
+/// point to the same value. Their slots do not imply disjointness.
+/// The last known description is an Enter, Write, Store or opaque
+/// Call. Stores through a returned pointer need not change the
+/// caller's original argument.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Contents {
     pub root: Slot,
@@ -496,6 +563,15 @@ impl Shared {
             let r = self.references.get(&receipt)?;
             match r.origin {
                 Origin::Parameter(s) => return Some(s),
+                // The first name receiving this call's result
+                // supplies its history of contents across copies.
+                Origin::Result(call) => {
+                    return self
+                        .references
+                        .range(..=receipt)
+                        .find(|(_, p)| p.origin == Origin::Result(call))
+                        .map(|(_, p)| p.slot);
+                }
                 Origin::Literal => return None,
                 Origin::Issue(k) => {
                     let loan = self.loans.get(&k)?;
@@ -514,29 +590,39 @@ impl Shared {
     /// Issues needed by this particular incoming value. This is a
     /// set, independent of the number of operands which require it.
     pub fn obligations(&self, origin: Origin) -> BTreeSet<Id> {
-        match origin {
-            Origin::Issue(head) => self.lineage(head).collect(),
-            Origin::Literal | Origin::Parameter(_) => BTreeSet::new(),
-        }
+        self.required(&origin).collect()
     }
 
-    /// Reference operands contributing to the delivered address.
-    /// Keep even transfers of an address with no local obligation.
-    /// On a direct delivery the operand is its own contributor.
+    /// A read of a parameter contributes even with no local issue.
+    /// A call with no contributing position has an explicit empty set.
     pub fn contributors(&self, operand: Id) -> BTreeSet<Id> {
-        BTreeSet::from([operand])
+        self.contributing
+            .get(&operand)
+            .cloned()
+            .unwrap_or_else(|| BTreeSet::from([operand]))
     }
 
-    pub fn kept(&self, operand: Waiting) -> impl Iterator<Item = Id> + '_ {
-        std::iter::once(operand.issue)
-            .chain(operand.through)
-            .flat_map(|i| self.lineage(i))
+    // A call can require several heads. Each of them can in turn
+    // depend on loans of earlier places. Neither link chooses a referent.
+    pub fn kept<'a>(&'a self, operand: &'a Waiting) -> impl Iterator<Item = Id> + 'a {
+        operand.issues.iter().flat_map(|&i| self.lineage(i))
+    }
+
+    pub fn required<'a>(&'a self, origin: &'a Origin) -> impl Iterator<Item = Id> + 'a {
+        origin
+            .issues(&self.results)
+            .iter()
+            .flat_map(|&i| self.lineage(i))
     }
 
     fn empty(&self) -> bool {
         self.caller_bound.is_empty()
+            && self.slices.is_empty()
             && self.references.is_empty()
             && self.loans.is_empty()
+            && self.returned.is_none()
+            && self.results.is_empty()
+            && self.contributing.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.carried.is_empty()
@@ -552,12 +638,30 @@ pub(super) enum Origin {
     Parameter(Slot),
     Literal,
     Issue(Id),
+    Result(Id),
+}
+
+pub(super) type Results = std::collections::BTreeMap<Id, Vec<Id>>;
+
+impl Origin {
+    pub fn issues<'a>(&'a self, results: &'a Results) -> &'a [Id] {
+        match self {
+            Self::Issue(k) => std::slice::from_ref(k),
+            Self::Result(call) => &results[call],
+            Self::Parameter(_) | Self::Literal => &[],
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Reference {
     pub slot: Slot,
     pub origin: Origin,
+    /// The first conflicting operation per issue before this slot
+    /// closes, in issue order. A single later read may cross several.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<(Id, Loss)>,
+    /// Earliest in execution order. This is where the stroke changes.
     pub lost: Option<Loss>,
     /// The obstructed issue if the conflict is on an ancestor.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -569,6 +673,7 @@ impl Reference {
         Self {
             slot,
             origin,
+            conflicts: vec![],
             lost: None,
             ancestor: None,
         }
@@ -576,16 +681,22 @@ impl Reference {
 
     pub fn obstruct(&mut self, issue: Id, cause: Loss) {
         self.lost = Some(cause);
-        if self.origin != Origin::Issue(issue) {
+        if matches!(self.origin, Origin::Issue(head) if head != issue) {
             self.ancestor = Some(issue)
         }
     }
 
     pub fn obstacle(&self) -> Option<Id> {
-        let Origin::Issue(k) = self.origin else {
-            return None;
-        };
-        self.lost.map(|_| self.ancestor.unwrap_or(k))
+        let loss = self.lost?;
+        match self.origin {
+            Origin::Issue(k) => Some(self.ancestor.unwrap_or(k)),
+            Origin::Result(_) => self
+                .conflicts
+                .iter()
+                .find(|(_, c)| *c == loss)
+                .map(|&(k, _)| k),
+            Origin::Literal | Origin::Parameter(_) => None,
+        }
     }
 }
 
@@ -707,12 +818,10 @@ impl LoanEnd {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Waiting {
-    pub issue: Id,
     pub call: Id,
-    /// Taking the address of r for formatting can also require
-    /// the existing loan behind the reference in r.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub through: Option<Id>,
+    /// Includes both the borrow of r by a formatting record and
+    /// any loans required by the value in r.
+    pub issues: Vec<Id>,
 }

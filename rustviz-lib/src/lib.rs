@@ -513,7 +513,6 @@ pub enum Notice {
     EarlyReturn,
     Loop,
     Generic,
-    NamedLifetime,
     Destructure,
     LetChain,
     // Also accept notices from older installed plugins.
@@ -546,7 +545,16 @@ pub enum Notice {
     PatternFields,
     BlockAssignment,
     MutableBlock,
+    /// The method or associated function belongs to a trait implementation.
     Impl,
+    /// The first argument is a mutable reference to the implementing type.
+    MutableReceiver,
+    /// The method uses another unsupported form of self.
+    Receiver,
+    /// Older pages omitted a copy through a returned reference.
+    ResultPlace,
+    /// A result could extend a reborrow through a mutable pointer.
+    MutableSupplier,
     DropCall,
     VectorElements,
     Repeated,

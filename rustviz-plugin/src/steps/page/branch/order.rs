@@ -18,13 +18,26 @@ pub(super) fn ranks(paths: &Paths<History>) -> BTreeMap<usize, usize> {
         let h = &path.value;
         for (n, (&issue, loan)) in h.shared.loans.iter().enumerate() {
             let at = token(h, issue);
-            let parent = loan
+            // A formatter may read a result kept by several inputs.
+            // Put that one leaf in every required family. The first
+            // traversal to reach it fixes the display order.
+            let mut parents = loan
                 .parent
-                .or_else(|| h.shared.arguments.get(&issue).and_then(|a| a.through));
-            children
-                .entry(parent.map(|k| token(h, k)))
-                .or_default()
-                .insert(at);
+                .into_iter()
+                .chain(
+                    h.shared
+                        .arguments
+                        .get(&issue)
+                        .into_iter()
+                        .flat_map(|w| w.issues.iter().copied().skip(1)),
+                )
+                .peekable();
+            if parents.peek().is_none() {
+                children.entry(None).or_default().insert(at);
+            }
+            for k in parents {
+                children.entry(Some(token(h, k))).or_default().insert(at);
+            }
             let d = depth.entry(at).or_default();
             *d = (*d).max(n);
         }

@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct Conflict {
     after: (Id, usize),
     pub lost: Loss,
+    pub issue: Id,
     pub slot: Slot,
     pub owner: Slot,
     pub through: bool,
@@ -25,13 +26,21 @@ impl Loans<'_> {
         let mut results = BTreeMap::new();
         for (&receipt, r) in &h.shared.references {
             let Some(lost) = r.lost else { continue };
-            let Origin::Issue(head) = r.origin else {
-                bail!("expired external reference")
+            let issue = match r.origin {
+                Origin::Issue(head) => {
+                    let issue = r.ancestor.unwrap_or(head);
+                    ensure!(self.keeps(head, issue), "wrong cause of expiry");
+                    issue
+                }
+                Origin::Result(_) => {
+                    ensure!(r.ancestor.is_none(), "result with mutable ancestor");
+                    Contract::conflict(h, r.origin, lost)?
+                }
+                Origin::Parameter(_) | Origin::Literal => bail!("expired external reference"),
             };
-            let issue = r.ancestor.unwrap_or(head);
             ensure!(
-                issue < receipt && self.keeps(head, issue),
-                "wrong cause of expiry"
+                issue < receipt && r.conflicts.contains(&(issue, lost)),
+                "missing cause of expiry"
             );
             results.insert(receipt, obstacle(file, f, h, c, r.slot, issue, lost)?);
         }
@@ -188,7 +197,9 @@ fn obstacle(
                 Why::Checked(name.clone())
             } else {
                 Why::Activation(
-                    (path.first < date || source.token.first < date).then(|| name.clone()),
+                    (path.first < date
+                        || (access.through || !h.turns.is_empty()) && source.token.first < date)
+                        .then(|| name.clone()),
                 )
             };
             (call, why, access.through, date, path)
@@ -219,6 +230,7 @@ fn obstacle(
     Ok(Conflict {
         after: (cut, at),
         lost,
+        issue,
         slot,
         owner: x,
         through,

@@ -20,9 +20,9 @@ pub(super) struct Held {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Proof {
-    call: Id,
-    sink: [usize; 2],
+pub(in crate::steps) struct Proof {
+    pub(in crate::steps) call: Id,
+    pub(in crate::steps) sink: [usize; 2],
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) array: Option<Witness>,
@@ -379,7 +379,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     });
                     self.last_operand.record(call, k, &[index]);
                     let mut from = vec![outer];
-                    let mut through = None;
+                    let mut needed = vec![k];
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
                             .carriers
@@ -389,6 +389,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(start, "format receipt"));
                         }
                         from.push(c.region);
+                        let origin = c.origin.ok_or(bad(start, "unnamed format input"))?;
+                        needed.extend(origin.issues(&h.shared.results));
                         if let Some(all) = self.origins.get(&input.source) {
                             self.packed.extend(all.iter().map(|&index| Held {
                                 start,
@@ -397,9 +399,6 @@ impl<'tcx> Walk<'_, 'tcx> {
                             }));
                             self.last_operand.record(call, k, all);
                         }
-                        if let Some(Origin::Issue(inner)) = c.origin {
-                            through = Some(inner);
-                        }
                     }
                     slots.copy(&mut proof, input.local, &from)?;
                     if h.shared
@@ -407,9 +406,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .insert(
                             k,
                             Waiting {
-                                issue: k,
                                 call,
-                                through,
+                                issues: needed,
                             },
                         )
                         .is_some()
@@ -436,6 +434,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 proof.array = Some(Witness {
                     index,
                     reserve: position(p.borrow),
+                    owner: None,
                 });
                 slots.combine(b, &mut proof, p, op.arguments, life, array_issue)?;
             }

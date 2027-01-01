@@ -184,9 +184,15 @@ impl Scan<'_> {
             ensure!(
                 body.site.start <= leaf.start
                     && leaf.end <= body.site.end
-                    && matches!(event.action, Action::Write { target, ref input }
-                    if reference(&self.basis.f.bindings[target.slot].ty)
-                    && *input == supplied.map_or(Input::Constant,Input::From)),
+                    && match &event.action {
+                        Action::Write { target, input } =>
+                            reference(&self.basis.f.bindings[target.slot].ty)
+                                && *input == supplied.map_or(Input::Constant, Input::From),
+                        Action::Return { input } =>
+                            reference(&self.basis.f.result)
+                                && *input == supplied.map_or(Input::Constant, Input::From),
+                        _ => false,
+                    },
                 "wrong receiver of chosen reference"
             );
             if let Some(wait) = delay {
@@ -214,11 +220,11 @@ impl Scan<'_> {
 
     // An immediate value argument or assignment can require
     // a visible temporary. A reference has its own private chain.
-    pub(super) fn operand(&mut self, value: &Expr) -> Result<()> {
-        self.expression(value)?;
+    pub(super) fn operand(&mut self, value: &Expr) -> Result<Option<Id>> {
+        let producer = self.expression(value)?;
         if value.arm_result() && !reference(&value.ty) {
-            self.need(At::Save(value.site))?;
+            return Ok(Some(self.need(At::Save(value.site))?));
         }
-        Ok(())
+        Ok(producer)
     }
 }

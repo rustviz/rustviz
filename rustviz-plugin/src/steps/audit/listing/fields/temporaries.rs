@@ -29,6 +29,12 @@ fn lent<'tcx>(
     {
         return Ok(None);
     }
+    // A written address followed by a conversion to &str has
+    // a separate slice and discard. The reference check requires
+    // the original clone, issue and converted operand together.
+    if explicit.is_some() && target.is_str() && !ty.is_str() {
+        return Ok(None);
+    }
     ensure!(target == ty && !mutability.is_mut(), "wrong temporary type");
     let mode = match explicit {
         Some(m) => !m.is_mut() && types.expr_adjustments(owner).is_empty(),

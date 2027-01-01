@@ -50,6 +50,9 @@ use words::Kind;
 pub(super) enum Reason {
     FunctionItem,
     ImplItem,
+    MutableReceiver,
+    Receiver,
+    MutableSupplier,
     DropCall,
     VectorElements,
     Header,
@@ -97,6 +100,28 @@ pub(super) enum Reason {
 }
 
 type Check<T> = Result<T, (Reason, Span)>;
+
+// The vertices here have names from lifetime declarations (including
+// elided ones), not names from any particular instantiation. Compare
+// the two descriptions before using either selection of arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+enum Lifetime {
+    Static,
+    Parameter(u32),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Signature {
+    parameters: std::collections::BTreeSet<Lifetime>,
+    inputs: Vec<Option<Lifetime>>,
+    output: Option<Lifetime>,
+    bounds: std::collections::BTreeSet<[Lifetime; 2]>,
+    selected: Vec<usize>,
+}
+
+// One declaration per local item, including the function itself.
+// Replay checks every application of each declaration separately.
+type Interfaces = std::collections::BTreeMap<u32, Signature>;
 
 #[derive(Serialize)]
 struct Exclusion {
@@ -171,6 +196,9 @@ impl Record {
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
+            Some(Reason::MutableReceiver) => Notice::MutableReceiver,
+            Some(Reason::Receiver) => Notice::Receiver,
+            Some(Reason::MutableSupplier) => Notice::MutableSupplier,
             Some(Reason::DropCall) => Notice::DropCall,
             Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,
@@ -182,6 +210,7 @@ impl Record {
 // exactly the same declaration tokens in increasing source order.
 fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
     chain.normal.len() == f.ways
+        && chain.interfaces == f.interfaces
         && chain.result == f.result
         && chain.parameters == f.parameters
         && chain.roots.len() == f.bindings.len()
@@ -427,6 +456,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normalizing_the_receiver_must_not_change_the_output_lifetime() {
+        use super::compiler_test::with_compiler;
+        with_compiler("39/elided_receiver", |tcx, file| {
+            let locate = |name: &str| {
+                tcx.hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap()
+            };
+            let method = locate("S::aliased");
+            for def in [method, locate("alias")] {
+                let mut source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                assert!(agree(&code, &source));
+                let s = source
+                    .interfaces
+                    .get_mut(&method.local_def_index.as_u32())
+                    .unwrap();
+                assert_eq!(s.selected, [1]);
+                assert_eq!(s.output, s.inputs[1]);
+                // A rule that always selects &self would agree with the
+                // normalized type of the receiver and the two signatures
+                // would differ only at the output.
+                s.output = s.inputs[0];
+                s.selected = vec![0];
+                assert!(!agree(&code, &source));
+            }
+        });
+    }
+
+    #[test]
+    fn a_shortcut_changes_the_interface_even_with_the_same_selected_inputs() {
+        use super::compiler_test::with_compiler;
+        with_compiler("31/through", |tcx, file| {
+            let item = |name: &str| {
+                tcx.hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap()
+            };
+            let through = item("through");
+            for def in [through, item("again")] {
+                let mut source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                assert!(agree(&code, &source));
+                let s = source
+                    .interfaces
+                    .get_mut(&through.local_def_index.as_u32())
+                    .unwrap();
+                let from = s.inputs[0].unwrap();
+                let to = s.output.unwrap();
+                assert_eq!(s.bounds.len(), 2);
+                assert_eq!(s.selected, [0, 1]);
+                // Keep the declarations and replace a -> b -> c by
+                // a -> c. Neither input is at b. Reachability from
+                // both inputs to the result remains unchanged.
+                assert!(!s.bounds.contains(&[from, to]));
+                s.bounds = std::collections::BTreeSet::from([[from, to]]);
+                assert!(!agree(&code, &source));
+                assert!(matches!(
+                    decide(&Ok(source), &Ok(code)),
+                    Decision::Unchecked
+                ));
+            }
+        });
+    }
+
+    #[test]
     fn disagreement_is_never_a_syntax_or_capacity_refusal() {
         let site = Site {
             first: 1,
@@ -436,6 +531,7 @@ mod tests {
         };
         let f = Ok(written::Function {
             ways: 1,
+            interfaces: Interfaces::new(),
             body: written::Scope {
                 block: site,
                 statements: vec![],
@@ -461,6 +557,7 @@ mod tests {
         });
         let compare = |local, ty, mutable| {
             let chain = lowered::Program {
+                interfaces: Interfaces::new(),
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),

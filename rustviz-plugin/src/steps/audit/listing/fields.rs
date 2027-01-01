@@ -3,7 +3,9 @@
 //! including the fields for which no separate mark is needed.
 mod temporaries;
 use super::*;
-use crate::steps::history::{Action, Constructor, Field, Label, Logical, Operator};
+use crate::steps::history::{
+    Action, Constructor, Field, Input, Label, Logical, Mode, Operator, SliceRange,
+};
 use rustc_hir::{
     self as hir,
     intravisit::{self, Visitor},
@@ -17,6 +19,15 @@ struct Expressions<'tcx>(Vec<&'tcx hir::Expr<'tcx>>);
 impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
         if e.span.from_expansion() {
+            // Rust supplies the aggregate, but its field expressions
+            // are written. A bound may itself be a call or calculation.
+            if matches!(
+                e.span.ctxt().outer_expn_data().kind,
+                rustc_span::ExpnKind::Desugaring(rustc_span::DesugaringKind::RangeExpr)
+            ) {
+                intravisit::walk_expr(self, e);
+                return;
+            }
             // The invocation can end a loan. Its generated calls
             // have separate compiler witnesses.
             self.0.push(e);
@@ -29,6 +40,9 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
                 | E::Struct(..)
                 | E::Call(..)
                 | E::MethodCall(..)
+                | E::Index(..)
+                | E::Field(..)
+                | E::AddrOf(..)
                 | E::Tup(..)
                 | E::Path(..)
                 | E::Binary(..)
@@ -39,6 +53,15 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
         }
         intravisit::walk_expr(self, e);
     }
+}
+
+pub(in crate::steps::audit) fn expressions<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    def: hir::def_id::LocalDefId,
+) -> Vec<&'tcx hir::Expr<'tcx>> {
+    let mut syntax = Expressions::default();
+    syntax.visit_body(tcx.hir_body_owned_by(def));
+    syntax.0
 }
 
 pub(super) fn inspect(
@@ -52,7 +75,20 @@ pub(super) fn inspect(
     };
     let types = tcx.typeck(record.def);
     let mut syntax = Expressions::default();
-    syntax.visit_body(tcx.hir_body_owned_by(record.def));
+    let body = tcx.hir_body_owned_by(record.def);
+    syntax.visit_body(body);
+    let result = tcx
+        .fn_sig(record.def)
+        .instantiate_identity()
+        .skip_norm_wip()
+        .skip_binder()
+        .output()
+        .is_ref()
+        .then_some(ReferenceReturn {
+            tcx,
+            args: body.params,
+            function: record.written.as_ref().ok().context("missing function")?,
+        });
     for path in proof.iter() {
         let h = &path.value.observed;
         ensure!(
@@ -65,7 +101,7 @@ pub(super) fn inspect(
                 }),
             "different control word"
         );
-        let calls = visit(file, types, &syntax, h.events.as_slice(), &h.turns, &locate)?;
+        let calls = visit(file, types, &syntax, &path.value, result.as_ref(), &locate)?;
         temporaries::inspect(tcx, file, types, &calls, h, &path.value.positions, &locate)?;
     }
     Ok(())
@@ -75,11 +111,11 @@ pub(super) fn inspect(
 // its closing brace. Check the complete occurrence before checking
 // any dates within it. An implicit else has no body at all.
 fn choice<'tcx>(
-    e: &hir::Expr<'tcx>,
+    e: &'tcx hir::Expr<'tcx>,
     types: &ty::TypeckResults<'tcx>,
     t: &history::Turn,
     locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<Option<Site>> {
+) -> Result<Option<&'tcx hir::Expr<'tcx>>> {
     let fork = &t.fork;
     ensure!(t.arm < fork.arms.len(), "unknown alternative");
     let body = |index: usize, written: &hir::Expr<'_>| -> Result<()> {
@@ -162,21 +198,261 @@ fn choice<'tcx>(
     if matches!(source.kind, E::If(..) | E::Match(..)) {
         Ok(None)
     } else {
-        Ok(Some(
-            locate(source.span.source_callsite()).context("missing result expression")?,
-        ))
+        Ok(Some(source))
     }
+}
+
+struct ReferenceReturn<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    args: &'tcx [hir::Param<'tcx>],
+    function: &'a Function,
+}
+
+// Check the occurrence at the end of the selected arm against
+// rustc, independently of both histories. The same name can
+// occur twice on one row, even in the test and both answers.
+fn returned(
+    result: &ReferenceReturn<'_, '_>,
+    e: &hir::Expr<'_>,
+    site: Site,
+    proof: &crate::steps::replay::Proof,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let events = &proof.observed.events;
+    let mut returns = events
+        .iter()
+        .filter(|e| matches!(e.action, Action::Return { .. }));
+    let event = returns.next().context("missing return from a choice")?;
+    ensure!(
+        returns.next().is_none() && event.arm_value == Some(site),
+        "wrong arm at return"
+    );
+    let Action::Return { ref input } = event.action else {
+        unreachable!()
+    };
+    if matches!(e.kind, E::Lit(_)) {
+        ensure!(*input == Input::Constant, "wrong literal at return");
+        return Ok(());
+    }
+    let Input::From(k) = input else {
+        bail!("missing operand of return")
+    };
+    let read = events.get(*k).context("missing returned operand")?;
+    // Resolve the chosen call by its own name or brackets. Calls
+    // inside the receiver and arguments can have the same signature.
+    let span = match e.kind {
+        E::Call(f, _) => Some(f.span),
+        E::MethodCall(s, ..) => Some(s.ident.span),
+        E::AddrOf(_, _, place) => match place.kind {
+            E::Index(_, _, brackets) => Some(brackets),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(span) = span {
+        let name = locate(span).context("missing returned call")?;
+        let Action::Call {
+            ref result, path, ..
+        } = read.action
+        else {
+            bail!("expected a call at return")
+        };
+        ensure!(
+            result.is_reference() && name.start <= path.start && path.end <= name.end,
+            "wrong call at return"
+        );
+        return Ok(());
+    }
+
+    let E::Path(hir::QPath::Resolved(None, path)) = e.kind else {
+        bail!("missing reference path")
+    };
+    let hir::def::Res::Local(id) = path.res else {
+        bail!("expected a local")
+    };
+    let hir::Node::Pat(hir::Pat {
+        kind: hir::PatKind::Binding(_, _, ident, _),
+        ..
+    }) = result.tcx.hir_node(id)
+    else {
+        bail!("missing binding at return")
+    };
+    let definition = locate(ident.span).context("missing binding name")?;
+    let slot = result
+        .function
+        .bindings
+        .iter()
+        .position(|b| b.token == definition)
+        .context("missing binding at return")?;
+    let [name] = path.segments else {
+        bail!("expected a name")
+    };
+    let token = locate(name.ident.span).context("missing name")?;
+    let Action::Read {
+        source,
+        receipt,
+        mode: history::Mode::Copy,
+    } = read.action
+    else {
+        bail!("expected a copy to the caller")
+    };
+    ensure!(
+        source.slot == slot
+            && source.token == token
+            && read.row == token.first
+            && event.row == read.row,
+        "wrong parameter at return"
+    );
+    let delivery = events.get(receipt).context("missing reference receipt")?;
+    if let Action::Write { target, .. } = delivery.action {
+        ensure!(target.slot == slot, "wrong binding at return");
+        return Ok(());
+    }
+    ensure!(
+        matches!(delivery.action, Action::Enter { slot: p } if p == slot)
+            && result.args.get(slot).is_some_and(
+                |p| matches!(p.pat.kind,hir::PatKind::Binding(_, binding, _, _) if binding == id)
+            ),
+        "wrong parameter at return"
+    );
+    let (from, to) = proof
+        .loans
+        .copied_regions(slot)
+        .context("wrong region at return")?;
+    let bounds = &proof.loans.assumptions;
+    ensure!(
+        witnesses::sources(bounds, to).contains(&from)
+            || witnesses::sources(bounds, 0).contains(&from),
+        "input does not outlive result"
+    );
+    Ok(())
+}
+
+// A subscript has one receiver and either an index or a range.
+// Identify even two occurrences of the same bound by their source spans.
+fn subscript<'tcx>(
+    types: &ty::TypeckResults<'tcx>,
+    syntax: &Expressions<'tcx>,
+    proof: &crate::steps::replay::Proof,
+    e: &hir::Expr<'tcx>,
+    call: usize,
+    locate: &dyn Fn(Span) -> Option<Site>,
+) -> Result<()> {
+    let E::Index(base, key, _) = e.kind else {
+        bail!("missing subscript")
+    };
+    let h = &proof.observed;
+    let Action::Call {
+        args,
+        path,
+        requires,
+        range,
+        ..
+    } = &h.events[call].action
+    else {
+        bail!("index without call")
+    };
+    let [Input::From(receiver), inputs @ ..] = args.as_slice() else {
+        bail!("missing indexed value")
+    };
+    let source = match h.events.get(*receiver).map(|e| &e.action) {
+        Some(Action::Read {
+            source,
+            mode: Mode::Share,
+            ..
+        }) if types.expr_ty(base).is_ref() => source,
+        Some(Action::Borrow { source, access, .. })
+            if access.direct_shared() && !types.expr_ty(base).is_ref() =>
+        {
+            source
+        }
+        _ => bail!("wrong index receiver"),
+    };
+    let object = locate(base.span).context("indexed expression")?;
+    ensure!(
+        matches!(requires.as_slice(), [r] if r.position == 0 && r.site == object)
+            && object.start <= source.token.start
+            && source.token.end <= object.end,
+        "wrong index operand"
+    );
+    let check = |expr: &hir::Expr<'_>, input: &Input| -> Result<()> {
+        let scope = locate(expr.span).context("missing key")?;
+        let origin = match *input {
+            Input::Constant => {
+                ensure!(matches!(expr.kind, E::Lit(_)), "expected literal index");
+                return Ok(());
+            }
+            Input::Computed(i) | Input::From(i) if i > *receiver && i < call => {
+                match &h.events[i].action {
+                    Action::Read {
+                        source,
+                        mode: Mode::Copy,
+                        ..
+                    }
+                    | Action::Load { source, .. } => source.token,
+                    Action::Compute { site, .. } => *site,
+                    Action::Call { path, .. } => *path,
+                    _ => bail!("invalid index source"),
+                }
+            }
+            _ => bail!("unordered index input"),
+        };
+        ensure!(
+            scope.start <= origin.start && origin.end <= scope.end,
+            "wrong index source"
+        );
+        Ok(())
+    };
+    match (key.kind, inputs, range) {
+        (E::Struct(_, fields, hir::StructTailExpr::None), parts, Some(shape))
+            if key.span.from_expansion() =>
+        {
+            let names: &[&str] = match shape {
+                SliceRange::Full => &[],
+                SliceRange::From => &["start"],
+                SliceRange::To => &["end"],
+                SliceRange::Between => &["start", "end"],
+            };
+            ensure!(
+                fields.len() == parts.len()
+                    && fields
+                        .iter()
+                        .map(|f| f.ident.name.as_str())
+                        .eq(names.iter().copied()),
+                "wrong range endpoints"
+            );
+            for (field, input) in fields.iter().zip(parts) {
+                check(field.expr, input)?;
+            }
+        }
+        (_, [position], None) => check(key, position)?,
+        _ => bail!("wrong index arguments"),
+    }
+    let borrowed = syntax.0.iter().any(|p| {
+        matches!(p.kind,
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, x)
+            if x.hir_id == e.hir_id)
+    });
+    let raw = &proof.loans.instructions;
+    let copied = raw.elements.values().any(|(date, _, span)| {
+        raw.points.get(call + 1) == Some(date)
+            && locate(*span).is_some_and(|a| a.start <= object.start && a.end >= path.end)
+    });
+    ensure!(borrowed != copied, "wrong handling of index result");
+    Ok(())
 }
 
 fn visit<'tcx>(
     file: &File,
     types: &ty::TypeckResults<'tcx>,
     syntax: &Expressions<'tcx>,
-    events: &[history::Event],
-    turns: &[history::Turn],
+    proof: &crate::steps::replay::Proof,
+    result: Option<&ReferenceReturn<'_, 'tcx>>,
     locate: &dyn Fn(Span) -> Option<Site>,
 ) -> Result<Vec<(Site, &'tcx hir::Expr<'tcx>)>> {
     let mut calls = Vec::new();
+    let h = &proof.observed;
+    let (events, turns) = (h.events.as_slice(), h.turns.as_slice());
     // Visit the HIR in preorder, suppressing exactly the bodies
     // refused by earlier choices. The dispatch of an if with a
     // compound test comes after the choices in its condition.
@@ -226,12 +502,14 @@ fn visit<'tcx>(
                 continue;
             }
             Action::Complete { call } => {
-                let call = events.get(*call).context("missing call")?;
-                let Action::Call { path, .. } = call.action else {
+                let event_call = h.events.get(*call).context("missing call")?;
+                let Action::Call { path, .. } = event_call.action else {
                     bail!("completion without a call")
                 };
                 ensure!(
-                    returns.insert(path.start, (path, event.row)).is_none(),
+                    returns
+                        .insert(path.start, (path, event.row, *call))
+                        .is_none(),
                     "two returns from one call"
                 );
                 continue;
@@ -261,6 +539,21 @@ fn visit<'tcx>(
                 }
             }
         }
+        // Rust gives the subscript its own span, from the
+        // opening bracket through the closing bracket.
+        if let E::Index(_, _, brackets) = e.kind {
+            let site = locate(brackets).context("subscript without brackets")?;
+            if let Some((path, row, call)) = returns.remove(&site.start) {
+                ensure!(
+                    path == site
+                        && row == site.last
+                        && proof.index.is_some()
+                        && types.type_dependent_def_id(e.hir_id) == proof.index,
+                    "wrong subscript or completion"
+                );
+                subscript(types, syntax, proof, e, call, locate)?;
+            }
+        }
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
@@ -270,7 +563,7 @@ fn visit<'tcx>(
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row))) = returns.range(head.start..head.end).next() {
+            if let Some((_, &(path, row, _))) = returns.range(head.start..head.end).next() {
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"
@@ -320,7 +613,23 @@ fn visit<'tcx>(
                 .remove(&(at.start, at.end))
                 .context("missing written choice")?;
             ensure!(at == t.fork.extent, "incomplete choice");
-            if let Some(s) = choice(e, types, t, locate)? {
+            if let Some(value) = choice(e, types, t, locate)? {
+                let s =
+                    locate(value.span.source_callsite()).context("missing result expression")?;
+                // In a function returning a reference a choice can
+                // also feed a local. The final read then has its
+                // own occurrence, separate from the arm's Write.
+                if let Some(result) = result.filter(|_| types.expr_ty(e).is_ref()) {
+                    let delivery = events
+                        .iter()
+                        .find(|e| e.arm_value == Some(s))
+                        .context("missing delivery")?;
+                    match delivery.action {
+                        Action::Return { .. } => returned(result, value, s, proof, locate)?,
+                        Action::Write { .. } => (),
+                        _ => bail!("wrong reference destination"),
+                    }
+                }
                 ensure!(
                     suppliers.remove(&s.start) == Some(s),
                     "incomplete arm value"

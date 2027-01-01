@@ -78,7 +78,14 @@ impl Rows {
                 self.term(value, false);
                 self.add(value.site.last, 1);
             }
-            Form::Load(p) | Form::Share(p) => self.add(p.token.first, 1),
+            Form::FieldAddress { source: p, .. } | Form::Load(p) | Form::Share(p) => {
+                self.add(p.token.first, 1)
+            }
+            Form::Slice(inner) | Form::Element(inner) => self.term(inner, arithmetic),
+            Form::BorrowTemporary(inner) => {
+                self.add(e.site.first, 1);
+                self.term(inner, false);
+            }
             Form::Borrow {
                 source,
                 access,
@@ -206,6 +213,7 @@ fn machine(
     // Count extra mutable links by reading the assignments at
     // the actual issue sites. Named bases are counted above.
     let mut middle = 0usize;
+    let mut issues = 0usize;
     let temporary =
         |l: mir::Local| l.index() > body.arg_count && !body.local_decls[l].is_user_variable();
     for (at, _) in facts.borrow_set.location_map().iter() {
@@ -216,6 +224,11 @@ fn machine(
         let mir::StatementKind::Assign(pair) = &step.kind else {
             bail!("loan without assignment")
         };
+        ensure!(
+            matches!(pair.1, mir::Rvalue::Ref(..)),
+            "loan without a borrow"
+        );
+        issues = issues.saturating_add(1);
         if let mir::Rvalue::Ref(
             _,
             mir::BorrowKind::Mut {
@@ -232,6 +245,31 @@ fn machine(
             }
         }
     }
+    // Count every issuing assignment above, including generated
+    // borrows. A shared pointer transfer without an issue adds
+    // a carrier, but contributes no new loan to a result set.
+    let mut joins = false;
+    for block in body.basic_blocks.iter() {
+        if let mir::TerminatorKind::Call {
+            args, destination, ..
+        } = &block.terminator().kind
+        {
+            if body.local_decls[destination.local].ty.is_ref() {
+                let inputs = args
+                    .iter()
+                    .filter(|a| a.node.ty(&body.local_decls, tcx).is_ref());
+                joins |= inputs.count() >= 2;
+            }
+        }
+    }
+    let witnesses = if joins {
+        locations
+            .max(rows)
+            .saturating_mul(carriers)
+            .saturating_mul(issues)
+    } else {
+        0
+    };
     // Count the definitions of each carrier, including entry.
     // The grid already pays for the first of these. This charge
     // is independent of which definitions any one path visits.
@@ -243,6 +281,14 @@ fn machine(
         if pair.0.projection.is_empty() {
             let count = &mut writes[pair.0.local.index()];
             *count = count.saturating_add(1);
+        }
+    }
+    for block in body.basic_blocks.iter() {
+        if let mir::TerminatorKind::Call { destination, .. } = &block.terminator().kind {
+            if destination.projection.is_empty() {
+                let count = &mut writes[destination.local.index()];
+                *count = count.saturating_add(1);
+            }
         }
     }
     let mut width = bases.saturating_add(middle);
@@ -268,6 +314,7 @@ fn machine(
                     path_cells,
                     loan_cells,
                     ancestry_cells,
+                    witnesses,
                 },
             "MIR cost differs"
         );
@@ -281,6 +328,7 @@ fn machine(
     let path_cells = path_cells.saturating_mul(ways);
     let loan_cells = loan_cells.saturating_mul(ways);
     let ancestry_cells = ancestry_cells.saturating_mul(ways);
+    let witnesses = witnesses.saturating_mul(ways);
     Ok(if a > 1_200_000 {
         Decision::TooLarge {
             dimension: "grid",
@@ -303,6 +351,12 @@ fn machine(
         Decision::TooLarge {
             dimension: "loans",
             measured: loan_cells,
+            limit: 1_200_000,
+        }
+    } else if witnesses > 1_200_000 {
+        Decision::TooLarge {
+            dimension: "witnesses",
+            measured: witnesses,
             limit: 1_200_000,
         }
     } else if ancestry_cells > 1_200_000 {
@@ -340,26 +394,59 @@ impl<'tcx> Witness<'_, 'tcx> {
     }
 
     fn signature(&mut self, id: rustc_hir::def_id::DefId, call: Option<Span>) {
-        if !id.is_local()
-            || self.tcx.def_kind(id) != DefKind::Fn
-            || self.tcx.generics_of(id).count() != 0
-        {
+        use rustc_hir::{ImplItemKind, Node};
+        if !id.is_local() || !matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn) {
             return;
         }
-        let rustc_hir::Node::Item(item) = self.tcx.hir_node_by_def_id(id.expect_local()) else {
-            return;
+        let local = id.expect_local();
+        let sig = match self.tcx.hir_node_by_def_id(local) {
+            Node::Item(item) => {
+                let ItemKind::Fn { sig, .. } = item.kind else {
+                    return;
+                };
+                sig
+            }
+            Node::ImplItem(item) => {
+                let ImplItemKind::Fn(sig, _) = item.kind else {
+                    return;
+                };
+                let parent = self.tcx.local_parent(local);
+                let Node::Item(owner) = self.tcx.hir_node_by_def_id(parent) else {
+                    return;
+                };
+                let ItemKind::Impl(imp) = owner.kind else {
+                    return;
+                };
+                if imp.of_trait.is_some() {
+                    return;
+                }
+                let ty = self
+                    .tcx
+                    .type_of(parent)
+                    .instantiate_identity()
+                    .skip_norm_wip();
+                self.examine(ty, call.unwrap_or(imp.self_ty.span));
+                sig
+            }
+            _ => return,
         };
-        let ItemKind::Fn { sig, .. } = item.kind else {
+        let g = self.tcx.generics_of(id);
+        if (0..g.count()).any(|i| {
+            !matches!(
+                g.param_at(i, self.tcx).kind,
+                ty::GenericParamDefKind::Lifetime
+            )
+        }) {
             return;
-        };
+        }
         let bound = self
             .tcx
             .fn_sig(id)
             .instantiate_identity()
             .skip_norm_wip()
             .skip_binder();
-        for &t in bound.inputs() {
-            self.examine(t, call.unwrap_or(sig.span));
+        for (&t, syntax) in bound.inputs().iter().zip(sig.decl.inputs) {
+            self.examine(t, call.unwrap_or(syntax.span));
         }
         self.examine(bound.output(), call.unwrap_or(sig.decl.output.span()));
     }
@@ -371,6 +458,10 @@ impl<'tcx> HirVisitor<'tcx> for Witness<'_, 'tcx> {
             self.examine(t, e.span);
             if let ty::FnDef(id, _) = *t.kind() {
                 self.signature(id, Some(e.span));
+            } else if matches!(e.kind, rustc_hir::ExprKind::MethodCall(..)) {
+                if let Some(id) = self.types.type_dependent_def_id(e.hir_id) {
+                    self.signature(id, Some(e.span));
+                }
             }
         }
         if !self.found {
@@ -491,6 +582,7 @@ pub(super) fn inspect(
             );
             let same = extent.ways == chain.normal.len()
                 && f.parameters == chain.parameters
+                && f.interfaces == chain.interfaces
                 && f.result == chain.result
                 && f.bindings.len() == chain.roots.len()
                 && chain

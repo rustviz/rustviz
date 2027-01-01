@@ -56,6 +56,9 @@ impl Program {
                 if p.as_local().is_some_and(private)
                     && !forms.steps.contains_key(&loc)
                     && !b.local_decls[p.local].ty.is_ref()
+                    // A tracked clone passed as a slice has a public
+                    // installation, issue and discard in the 42 rule.
+                    && !super::borrowing::pushed_clone(tcx, b, block, p.local)
                 {
                     let at = b.source_info(loc).span;
                     let pointer = pair.0.as_local().ok_or((Projection, at))?;

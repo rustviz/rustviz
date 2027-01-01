@@ -253,3 +253,74 @@ fn arm_names_can_be_checked_without_the_writer() {
     }
     assert!(speech::check(&Claim::Arm(0), "Arm 0.").is_err());
 }
+
+#[test]
+fn a_literal_and_a_copied_reference_cannot_be_described_as_mutable_or_moved() {
+    use crate::steps::words::To;
+    let claims = [
+        Claim::Return(Kind::STR),
+        Claim::Copy("x".into(), To::Caller),
+        Claim::Move("x".into(), To::Caller),
+        Claim::Copy("x".into(), To::Named("y".into())),
+        Claim::Move("x".into(), To::Named("y".into())),
+    ];
+    for (i, line) in [
+        "An immutable reference to a string slice is returned to the caller.",
+        "x is copied to the caller.",
+        "x moves to the caller.",
+        "x is copied into y.",
+        "x moves into y.",
+        "A mutable reference to a string slice is returned to the caller.",
+        "x is copied into x.",
+        "y moves into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(
+                speech::check(claim, line).is_ok(),
+                i == j,
+                "{claim:?} / {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn read_parameter_and_referent_without_using_the_writer() {
+    use crate::steps::words::{examples::readable, Ground, Line, Referent};
+    let x = "x".to_string();
+    let claims = [
+        Claim::Parameter(x.clone(), Kind::Shared(Ground::String)),
+        readable(Line::Reference(
+            x.clone(),
+            Referent::External(Ground::String, x.clone()),
+        )),
+        readable(Line::Reference(
+            x.clone(),
+            Referent::External(Ground::Str, x.clone()),
+        )),
+        readable(Line::Reference(x, Referent::Literal)),
+    ];
+    for (i, line) in [
+        "The caller copies an immutable reference to a String into x.",
+        "x is an immutable reference to a String.",
+        "x is an immutable reference to a string slice.",
+        "x is an immutable reference to a string literal.",
+        "The caller moves an immutable reference to a String into x.",
+        "The caller copies an immutable reference to a String into y.",
+        "The caller copies an immutable reference to a string literal into x.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for (j, claim) in claims.iter().enumerate() {
+            assert_eq!(
+                speech::check(claim, line).is_ok(),
+                i == j,
+                "{claim:?} / {line}"
+            );
+        }
+    }
+}

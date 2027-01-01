@@ -8,6 +8,76 @@ fn covers(span: &serde_json::Value, at: &Bytes) -> bool {
     n("byte_start") <= at.start && n("byte_end") >= at.end
 }
 
+// Rustc can report just one of several immutable borrows of the
+// same owner at one conflicting operation. Keep the original test
+// and isolate each further issue by changing only the competing
+// receivers. The helper supplies a fresh place of the same type.
+fn isolated(
+    source: &Source<'_>,
+    offset: usize,
+    stmt: &str,
+    inserted: &Bytes,
+    issue: &Bytes,
+    obstruction: &Bytes,
+    code: &str,
+    mut other: Vec<&Bytes>,
+) {
+    assert!(!other.is_empty());
+    other.sort_by_key(|at| at.start);
+    let mut supply = String::from("__rv_place");
+    while source.text.contains(&supply) {
+        supply.push('_');
+    }
+    let mut base = source.text.to_owned();
+    let mut changes = Vec::new();
+    let mut previous = obstruction.start;
+    for at in other.into_iter().rev() {
+        assert!(at.end <= previous && (at.end <= issue.start || issue.end <= at.start));
+        let owner = &source.text[at.clone()];
+        assert_eq!(owner, &source.text[issue.clone()]);
+        let place = format!(
+            "(*{{ fn {supply}<T: ?Sized>(_: &T) -> &'static T {{ loop {{}} }} {supply}(&{owner}) }})"
+        );
+        base.replace_range(at.clone(), &place);
+        changes.push((at.end, place.len() - at.len()));
+        previous = at.start;
+    }
+    let shifted = |site: &Bytes| {
+        let delta: usize = changes
+            .iter()
+            .filter(|(end, _)| *end <= site.start)
+            .map(|(_, n)| n)
+            .sum();
+        site.start + delta..site.end + delta
+    };
+    assert!(issue.end <= obstruction.start && obstruction.end <= offset);
+    assert!(diagnostics(&base).unwrap().is_empty());
+    base.insert_str(offset + base.len() - source.text.len(), stmt);
+    let errors = diagnostics(&base).unwrap();
+    assert!(
+        errors.iter().any(|error| {
+            if error["code"]["code"] != code {
+                return false;
+            }
+            let spans = error["spans"].as_array().unwrap();
+            spans
+                .iter()
+                .any(|s| s["is_primary"] == true && covers(s, &shifted(obstruction)))
+                && spans
+                    .iter()
+                    .any(|s| s["is_primary"] == false && covers(s, &shifted(issue)))
+                && spans.iter().any(|s| {
+                    s["is_primary"] == false
+                        && covers(s, &shifted(inserted))
+                        && s["label"]
+                            .as_str()
+                            .is_some_and(|l| l.contains("later used"))
+                })
+        }),
+        "missing separate conflict for {issue:?} and {obstruction:?}: {errors:?}"
+    );
+}
+
 impl Question<'_> {
     fn without_moves(&self, source: &Source<'_>, offset: usize, stmt: &str, added: &Bytes) {
         // Keep the name lookup and the type required at each moved
@@ -122,6 +192,7 @@ impl Question<'_> {
         assert_eq!(errors.is_empty(), allowed, "{}", context());
         let mut expired = BTreeSet::new();
         let mut reasons = BTreeSet::new();
+        let mut competing = BTreeMap::new();
         let mut spent = false;
         let mut empty = false;
         let mut loan = false;
@@ -173,6 +244,12 @@ impl Question<'_> {
                             expired.insert((anchor, i));
                             reasons.insert((anchor, code));
                             linked = true;
+                        } else if matches!(code, "E0502" | "E0506")
+                            && primary(site)
+                            && c.shared.contains(issue)
+                            && c.shared.iter().any(secondary)
+                        {
+                            competing.insert((anchor, i), code);
                         }
                     }
                 }
@@ -277,6 +354,29 @@ impl Question<'_> {
             assert_eq!(empty, self.may_be_empty, "{}", context());
         }
         assert_eq!(collision, self.self_conflict.is_some(), "{}", context());
+        let mut separate = BTreeSet::new();
+        for (owner, conflict) in self.invalid.iter().enumerate() {
+            for (i, (issue, site)) in conflict.pairs.iter().enumerate() {
+                if expired.contains(&(owner, i)) {
+                    continue;
+                }
+                // Before isolating the issue require the same error
+                // at this operation on this owner's other shared loan.
+                assert!(annotation.is_none(), "{}", context());
+                let code = *competing
+                    .get(&(owner, i))
+                    .unwrap_or_else(|| panic!("{}", context()));
+                let others = conflict
+                    .shared
+                    .iter()
+                    .filter(|second| *second != issue && second.end <= site.start)
+                    .collect();
+                isolated(source, offset, &stmt, &inserted, issue, site, code, others);
+                reasons.insert((owner, code));
+                assert!(separate.insert((owner, i)));
+            }
+        }
+        expired.extend(separate);
         assert_eq!(
             expired.len(),
             self.invalid.iter().map(|c| c.pairs.len()).sum::<usize>(),

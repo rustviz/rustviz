@@ -420,6 +420,10 @@ fn expression(e: &Expr, position: Position) -> Result<Cost, (crate::steps::Reaso
             }
             Ok(cost)
         }
+        Form::Slice(inner) => expression(inner, position.operand()),
+        Form::FieldAddress { .. } | Form::Element(_) | Form::BorrowTemporary(_) => {
+            Err((Branch, e.site))
+        }
         Form::Assign { value, target }
             if position == Position::Unit
                 && !target.through

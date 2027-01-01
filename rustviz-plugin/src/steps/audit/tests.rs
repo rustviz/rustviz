@@ -6,10 +6,225 @@ use history::History;
 
 mod answers;
 mod claims;
+mod fields;
 
 fn first(s: &mut String, old: &str, new: &str) {
     assert!(s.contains(old), "absent mutation target {old}");
     *s = s.replacen(old, new, 1);
+}
+
+fn reject_word_change(case: &str, original: &str, changed: &str) {
+    with_compiler(case, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut page = page::render(&file, &records);
+        assert!(
+            page.timeline_panel.matches(original).count() >= 2,
+            "{original}"
+        );
+        page.timeline_panel = page.timeline_panel.replace(original, changed);
+        Document::parse(&page.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, page).is_err(), "{changed}");
+    });
+}
+
+#[test]
+fn the_return_arrow_identifies_the_field_and_the_conversion() {
+    for (from, to) in [
+        (
+            "a slice of the String in self.name.",
+            "an immutable reference to self.name.",
+        ),
+        (
+            "a slice of the String in self.name.",
+            "a slice of the String in self.author.",
+        ),
+        (
+            "an immutable reference to self.author.",
+            "a slice of the String in self.author.",
+        ),
+    ] {
+        reject_word_change("50/book_name", from, to);
+    }
+
+    alter_both(
+        "50/book_name",
+        "Book::name",
+        "wrong implicit conversions",
+        |h| {
+            assert_eq!(h.shared.slices.len(), 1);
+            h.shared.slices.clear();
+        },
+    );
+    alter_both(
+        "50/book_name",
+        "Book::author",
+        "wrong implicit conversions",
+        |h| {
+            let id = h
+                .events
+                .iter()
+                .position(|e| {
+                    matches!(
+                        e.action,
+                        history::Action::Read {
+                            mode: history::Mode::Field(_),
+                            ..
+                        }
+                    )
+                })
+                .unwrap();
+            assert!(h.shared.slices.insert(id));
+        },
+    );
+}
+
+#[test]
+fn the_pointer_in_the_return_place_must_come_through_the_conversion() {
+    use crate::steps::replay::Source;
+    with_compiler("50/title_slice", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let proof = records[0]
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut();
+        // Keep both histories and every dated region constraint.
+        // Replace the implicit call with an ordinary reborrow.
+        let ptr = proof
+            .loans
+            .instructions
+            .pointers
+            .iter_mut()
+            .find(|p| matches!(p.from, Source::Conversion(_)))
+            .unwrap();
+        let Source::Conversion(input) = ptr.from else {
+            unreachable!()
+        };
+        ptr.from = Source::Local(input);
+        let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong field reference in the return place"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn the_keyword_and_operand_do_not_leave_a_place_for_an_insertion() {
+    alter_both("49/last_reference", "text", "extra insertion point", |h| {
+        let [gap] = &mut h.gaps[..] else {
+            panic!("expected one gap")
+        };
+        assert_eq!((gap.first, gap.last), (4, 4));
+        gap.last = 5;
+    });
+    alter_both(
+        "49/last_field",
+        "Book::value",
+        "extra insertion point",
+        |h| {
+            let [gap] = &mut h.gaps[..] else {
+                panic!("expected one gap")
+            };
+            assert_eq!((gap.first, gap.last), (14, 14));
+            gap.last = 15;
+        },
+    );
+}
+
+#[test]
+fn the_method_and_the_activation_date_must_agree_with_the_call() {
+    for (case, from, to) in [
+        (
+            "ready",
+            "push_str borrowed y mutably once its arguments were ready, on L10",
+            "push_str borrowed y mutably once its arguments were ready, on L7",
+        ),
+        (
+            "ready",
+            "push_str borrowed y mutably once its arguments were ready, on L10",
+            "y was borrowed mutably on L10",
+        ),
+        (
+            "ready",
+            "push_str borrows y mutably for the call.",
+            "push_str borrows x mutably for the call.",
+        ),
+        (
+            "ready",
+            "That borrow ends when push_str returns.",
+            "That borrow ends when pair returns.",
+        ),
+        (
+            "same_row",
+            "s was borrowed mutably on L11",
+            "s was borrowed mutably on L10",
+        ),
+        (
+            "same_row",
+            "s was borrowed mutably on L11",
+            "push_str borrowed s mutably once its arguments were ready, on L11",
+        ),
+        (
+            "ready_values",
+            "push_str() borrowed s mutably",
+            "push_str borrowed s mutably",
+        ),
+        (
+            "ready_values",
+            "push borrowed values mutably",
+            "len borrowed values mutably",
+        ),
+    ] {
+        reject_word_change(&format!("48/{case}"), from, to);
+    }
+}
+
+#[test]
+fn matching_names_need_parentheses_even_when_all_wording_agrees() {
+    for (case, original, changed) in [
+        ("same_owner", "make()", "make"),
+        ("same_number", "number()", "number"),
+        ("same_getter", "name()", "name"),
+        ("same_getter", "that name() returns", "that name returns"),
+        (
+            "same_getter",
+            "By name()’s signature",
+            "By name’s signature",
+        ),
+        ("same_slice", "as_str()", "as_str"),
+        ("same_number", "crate::take", "crate::take()"),
+        ("same_number", "println!", "println!()"),
+    ] {
+        reject_word_change(&format!("47/{case}"), original, changed);
+    }
+}
+
+#[test]
+fn a_reassignment_names_the_underlined_line_and_the_old_value() {
+    with_compiler("46/split_assignment", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (text, altered) in [
+            ("s was reassigned on L5", "s was reassigned on L6"),
+            ("n was reassigned on L11", "n was reassigned on L12"),
+            ("use r’s old value.", "use r."),
+            ("using that value would keep", "using r would keep"),
+        ] {
+            let mut page = draft();
+            assert!(page.timeline_panel.matches(text).count() >= 2, "{text}");
+            page.timeline_panel = page.timeline_panel.replace(text, altered);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err(), "{altered}");
+        }
+    });
 }
 
 #[test]
@@ -343,7 +558,7 @@ fn an_omission_requires_a_distinct_operand() {
             args.as_slice(),
             &[history::Input::From(2), history::Input::From(3)]
         );
-        // Independently alter both histories. Both inputs name the
+        // Alter both histories independently. Both inputs name the
         // first read and leave the second one unaccounted for.
         args[1] = history::Input::From(2);
         let checked = &mut records
@@ -630,7 +845,7 @@ fn a_capture_cannot_lose_its_underline_or_its_inner_loan() {
             .as_mut()
             .unwrap()
             .single_mut();
-        h.shared.arguments.get_mut(&7).unwrap().through = None;
+        h.shared.arguments.get_mut(&7).unwrap().issues.truncate(1);
         assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
     });
 }
@@ -811,6 +1026,300 @@ fn a_shared_caption_does_not_make_two_replacements_interchangeable() {
 }
 
 #[test]
+fn taking_a_slice_and_copying_a_reference_have_different_claims() {
+    with_compiler("34/after_call", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for (before, after) in [
+            (r#"data-rv-event="slice""#, r#"data-rv-event="copy""#),
+            (
+                "z is assigned a slice of that String.",
+                "z is assigned the immutable reference that id returns.",
+            ),
+            (
+                "z holds a slice of the String that id’s result refers to.",
+                "z holds the immutable reference returned by id.",
+            ),
+            (
+                "A slice of the String that p refers to goes into z.",
+                "p is copied into z.",
+            ),
+            (
+                "Rust takes a slice through the returned reference. That slice goes to z",
+                "Its result goes to z",
+            ),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(before));
+            p.timeline_panel = p.timeline_panel.replace(before, after);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{before}");
+        }
+
+        // Move the conversion in the drawing input. Both calls have
+        // the same signature and keep the same owner borrowed.
+        for (index, expected, wrong) in [(1, 3, 6), (2, 6, 3)] {
+            let replace = |row: &mut Record, old, new| {
+                let h = row.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+                assert!(h.shared.slices.remove(&old));
+                assert!(h.shared.slices.insert(new));
+            };
+            replace(&mut records[index], expected, wrong);
+            assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+            replace(&mut records[index], wrong, expected);
+        }
+    });
+}
+
+#[test]
+fn the_heading_cannot_promise_a_write_through_a_lent_pointer() {
+    with_compiler("43/waiting_method", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let fixed = "p isn’t mut, so you can’t reassign it.";
+        assert!(p.timeline_panel.matches(fixed).count() >= 2);
+        p.timeline_panel = p.timeline_panel.replace(
+            fixed,
+            &format!("{fixed} You can still change what it points to."),
+        );
+        Document::parse(&p.timeline_panel).unwrap();
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("wrong sentence for Fixed(1)")
+                && format!("{err:#}").contains("The mut in &mut is for writing through"),
+            "{err:#}"
+        );
+    });
+}
+
+#[test]
+fn the_whole_temporary_argument_and_its_drop_are_checked_again() {
+    use history::Action;
+    alter_both(
+        "42/duplicate",
+        "duplicate",
+        "wrong end at clone or push_str",
+        |h| {
+            let shared = h.shared.ends.iter_mut().find(|e| e.issue == 2).unwrap();
+            let shared = shared.last_mut();
+            assert_eq!(shared.after, 3);
+            shared.after = 6;
+        },
+    );
+    alter_both("42/duplicate", "duplicate", "wrong temporary", |h| {
+        let Action::Borrow { source, .. } = &mut h.events[5].action else {
+            panic!()
+        };
+        source.token.start += 1;
+    });
+    alter_both("42/duplicate", "duplicate", "wrong temporary source", |h| {
+        let Action::Borrow { receipt, .. } = &mut h.events[5].action else {
+            panic!()
+        };
+        *receipt = 0;
+        h.shared.loans.get_mut(&5).unwrap().receipt = 0;
+    });
+    alter_both(
+        "42/scoped_clone",
+        "inside",
+        "wrong temporary disposal",
+        |h| {
+            assert!(matches!(h.events[10].action, Action::Drop { .. }));
+            assert_eq!(h.events[10].row, 7);
+            h.events[10].row = 8;
+        },
+    );
+}
+
+#[test]
+fn a_returned_field_needs_the_right_projection_and_the_right_token() {
+    use history::{Action, Mode};
+    alter_both(
+        "41/named_fields",
+        "Pair::left",
+        "wrong projected field",
+        |h| {
+            let field = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Read {
+                        mode: Mode::Field(f),
+                        ..
+                    } => Some(f),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(field.index, 0);
+            assert_eq!(field.name, "left");
+            field.index = 1;
+        },
+    );
+    alter_both(
+        "41/spelled_field",
+        "Flag::kind",
+        "wrong field tokens",
+        |h| {
+            let field = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Action::Read {
+                        mode: Mode::Field(f),
+                        ..
+                    } => Some(f),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(field.name, "r#type");
+            field.token.start += 2;
+            field.name = "type".into();
+        },
+    );
+}
+
+#[test]
+fn the_page_checks_the_required_inputs_of_each_method_result() {
+    for (source, old, new) in [
+        (
+            "41/named_fields",
+            "immutable reference to self.left.",
+            "immutable reference to self.right.",
+        ),
+        ("41/spelled_field", "[[11,13,19]]", "[[10,28,33]]"),
+        (
+            "39/elided_receiver",
+            "using z keeps y borrowed.",
+            "using z keeps s borrowed.",
+        ),
+        ("39/elided_receiver", "[[19,22,24]]", "[[19,12,13]]"),
+        (
+            "39/impl_lifetime",
+            "using r keeps s and y borrowed.",
+            "using r keeps y borrowed.",
+        ),
+        (
+            "39/receiver_bounds",
+            "using direct keeps b and s borrowed.",
+            "using direct keeps s borrowed.",
+        ),
+        (
+            "39/receiver_paths",
+            "other is assigned the immutable reference that as_str returns.",
+            "other is assigned an immutable reference into d.",
+        ),
+    ] {
+        with_compiler(source, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(old), "{old}");
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{old}");
+        });
+    }
+}
+
+#[test]
+fn the_saved_reference_and_the_owners_cannot_replace_each_other() {
+    with_compiler("38/slice_origins", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for (claim, changed) in [
+            (
+                "a is assigned a slice of the String that p refers to.",
+                "a is assigned an immutable reference into x.",
+            ),
+            (
+                "using a keeps x and y borrowed.",
+                "using a keeps x borrowed.",
+            ),
+            (
+                "b is assigned the immutable reference that as_str returns.",
+                "b is assigned a slice of the String that p refers to.",
+            ),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(claim));
+            p.timeline_panel = p.timeline_panel.replace(claim, changed);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{claim}");
+        }
+
+        // Both calls consume p and both owe x and y. Move the claim
+        // together with its rendered text, or name either owner.
+        for (position, changed) in [(0, None), (0, Some(0)), (0, Some(1)), (1, Some(2))] {
+            let replace = |rec: &mut Record, next| {
+                let h = rec.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+                let at = h
+                    .events
+                    .iter_mut()
+                    .filter_map(|e| match &mut e.action {
+                        history::Action::Call {
+                            definition,
+                            slice_of,
+                            ..
+                        } if definition.ends_with("as_str") => Some(slice_of),
+                        _ => None,
+                    })
+                    .nth(position)
+                    .unwrap();
+                std::mem::replace(at, next)
+            };
+            let saved = replace(&mut records[2], changed);
+            assert_ne!(changed, saved);
+            assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+            replace(&mut records[2], saved);
+        }
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+    });
+}
+
+#[test]
+fn the_method_and_its_namesake_cannot_exchange_evidence() {
+    with_compiler("32/namesake", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut p = page::render(&file, &records);
+        let claim="b is assigned the immutable reference that as_str returns. By as_str’s signature, using b keeps s borrowed.";
+        assert!(p.timeline_panel.contains(claim));
+        p.timeline_panel = p
+            .timeline_panel
+            .replace(claim, "b is assigned an immutable reference into s.");
+        Document::parse(&p.timeline_panel).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+
+        // Change the proposed origin together with the rendered claim.
+        // The independent replay must reject either direction of change.
+        for (i, wrong) in [(3, None), (8, Some(0))] {
+            let change = |records: &mut [super::super::Record], source| {
+                let h = records[1]
+                    .values
+                    .as_mut()
+                    .unwrap()
+                    .as_mut()
+                    .unwrap()
+                    .single_mut();
+                let history::Action::Call { slice_of, .. } = &mut h.events[i].action else {
+                    unreachable!()
+                };
+                std::mem::replace(slice_of, source)
+            };
+            let saved = change(&mut records, wrong);
+            assert_ne!(wrong, saved);
+            assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+            change(&mut records, saved);
+        }
+    });
+}
+
+#[test]
 fn a_unit_literal_cannot_take_the_place_of_an_assignments_result() {
     with_compiler("14/ingredients", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -881,8 +1390,8 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
         for (find, replace) in [
             ("format! borrows view immutably", "format! moves view"),
             (
-                "words was borrowed mutably once push’s arguments were ready, on L49",
-                "words was borrowed mutably once push’s arguments were ready, on L47",
+                "push borrowed words mutably once its arguments were ready, on L49",
+                "push borrowed words mutably once its arguments were ready, on L47",
             ),
             (
                 r#"stroke-width="4" stroke-dasharray="5 3""#,
@@ -893,6 +1402,10 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
                 r#"stroke-width="4" stroke-dasharray="5 3""#,
             ),
             ("reserves a mutable borrow", "takes an immutable borrow"),
+            (
+                "mutably for the call. That borrow ends",
+                "mutably from the start. That borrow ends",
+            ),
             (
                 "borrows values mutably for the call",
                 "borrows values mutably from the start",
@@ -906,10 +1419,10 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
                 "Until push returns, you can only read words",
             ),
             (
-                "s was borrowed mutably once push_str’s arguments were ready, on L21",
-                "s was borrowed mutably once push_str’s arguments were ready, on L18",
+                "push_str borrowed s mutably once its arguments were ready, on L21",
+                "push_str borrowed s mutably once its arguments were ready, on L18",
             ),
-            ("once push_str’s arguments were ready, ", ""),
+            ("once its arguments were ready, ", ""),
             (
                 "You can read through r, but",
                 "You can reassign r or read through it, but",
@@ -923,6 +1436,336 @@ fn read_the_dashes_the_reservation_the_loss_and_the_pointee() {
             Document::parse(&p.timeline_panel).unwrap();
             assert!(publish(tcx, &file, &records, p).is_err(), "{replace}");
         }
+    });
+}
+
+// The artist and the reader start with the very same planted mistake.
+// The application and the loan evidence still come from rustc.
+fn alter_both(source: &str, name: &str, reason: &str, alter: impl Fn(&mut History) + Send) {
+    with_compiler(source, move |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records.iter_mut().find(|r| r.name == name).unwrap();
+        let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let observed = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        alter(proposed);
+        alter(observed);
+        assert_eq!(*proposed, *observed);
+        let p = page::render(&file, &records);
+        Document::parse(&p.timeline_panel).unwrap();
+        let err = publish(tcx, &file, &records, p).unwrap_err();
+        assert!(format!("{err:#}").contains(reason), "{name} {err:#}");
+    });
+}
+
+#[test]
+fn the_same_usize_can_supply_either_end_of_a_range() {
+    use crate::steps::history::{Action, SliceRange};
+    // Swapping the sides changes neither the number of operands
+    // nor their types, their order, or the required lifetime.
+    for (from, to) in [
+        (SliceRange::From, SliceRange::To),
+        (SliceRange::To, SliceRange::From),
+    ] {
+        alter_both("64/two_halves", "split", "wrong range", move |h| {
+            let mut found = false;
+            for event in &mut h.events {
+                if let Action::Call { range, .. } = &mut event.action {
+                    if *range == Some(from) {
+                        assert!(!found);
+                        *range = Some(to);
+                        found = true;
+                    }
+                }
+            }
+            assert!(found);
+        });
+    }
+}
+
+#[test]
+fn index_needs_a_link_on_each_bracket() {
+    with_compiler("55/text_range", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for bracket in ["[", "]"] {
+            let mut p = page::render(&file, &records);
+            let code = &mut p.code_panel;
+            let tree = Document::parse(code).unwrap();
+            let token = tree
+                .descendants()
+                .find(|n| n.attribute("class") == Some("fn") && n.text() == Some(bracket))
+                .unwrap();
+            let attr = token.attribute_node("hash").unwrap().range();
+            code.replace_range(attr, "");
+            Document::parse(code).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn index_range_endpoints_cannot_exchange_places() {
+    alter_both("55/text_range", "part", "wrong index source", |h| {
+        let history::Action::Call { args, .. } = &mut h.events[7].action else {
+            panic!()
+        };
+        args.swap(1, 2);
+    });
+}
+
+#[test]
+fn copying_through_a_result_tracks_the_pointer_without_guessing_an_owner() {
+    for slot in [0, 1] {
+        // Each argument has the right type. Neither is known to be
+        // the place that the copy reads.
+        alter_both("65/a_score", "play", "wrong current contents", move |h| {
+            let (_, c) = h.shared.contents.iter_mut().next().unwrap();
+            assert_eq!(c.root, 3);
+            c.root = slot;
+            c.since = slot;
+        });
+    }
+    // A new pointer is initialized at q. The thing it refers to
+    // was already available to p.
+    alter_both("65/saved_reader", "show", "wrong current contents", |h| {
+        let (&later, _) = h
+            .shared
+            .references
+            .iter()
+            .find(|(_, r)| r.slot == 2)
+            .unwrap();
+        let (_, c) = h.shared.contents.iter_mut().next().unwrap();
+        assert_eq!(c.root, 1);
+        assert!(later > c.since);
+        c.since = later;
+    });
+}
+
+#[test]
+fn copying_an_integer_need_not_identify_the_argument() {
+    reject_word_change(
+        "65/a_score",
+        "What m points to is copied into n.",
+        "a is copied through m into n.",
+    );
+    reject_word_change(
+        "65/saved_reader",
+        "What q points to is copied for this calculation.",
+        "card is copied through q for this calculation.",
+    );
+}
+
+#[test]
+fn index_result_keeps_its_loan_until_the_element_copy() {
+    with_compiler("55/copied_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "main").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(tcx, &file, &grid, r).unwrap();
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let raw = &mut proof.loans.instructions;
+        let (date, ..) = raw.elements.values_mut().next().unwrap();
+        *date = raw.points[9]; // the call itself
+        let e = Member::derive(tcx, &file, &grid, r)
+            .err()
+            .expect("accepted an earlier copy");
+        assert!(
+            format!("{e:#}").contains("element")
+                || format!("{e:#}").contains("reference operation"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
+fn index_explanations_identify_the_endpoint_and_the_borrowed_place() {
+    reject_word_change(
+        "55/text_range",
+        "as the start of the range",
+        "as the end of the range",
+    );
+    reject_word_change(
+        "55/copied_number",
+        "until Rust copies the element",
+        "until the method returns the element",
+    );
+}
+
+#[test]
+fn the_page_needs_every_operand_even_when_their_origins_agree() {
+    use history::Action::Call;
+    alter_both(
+        "40/operand_sites",
+        "same",
+        "missing required argument",
+        |h| {
+            let r = h
+                .events
+                .iter_mut()
+                .find_map(|e| match &mut e.action {
+                    Call { requires, .. } if requires.len() == 2 => Some(requires),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(r.pop().unwrap().position, 1);
+        },
+    );
+    alter_both(
+        "40/operand_sites",
+        "same",
+        "wrong required argument or extent",
+        |h| {
+            let r = h
+                .events
+                .iter_mut()
+                .filter_map(|e| match &mut e.action {
+                    Call { requires, .. } => Some(requires),
+                    _ => None,
+                })
+                .nth(1)
+                .unwrap();
+            // Underlining x alone still contains the whole identifier.
+            assert_eq!(r[0].site.end - r[0].site.start, 2);
+            r[0].site.start += 1;
+        },
+    );
+    alter_both(
+        "40/operand_sites",
+        "literals",
+        "wrong required argument or extent",
+        |h| {
+            let mut sites = h.events.iter_mut().filter_map(|e| match &mut e.action {
+                Call { requires, .. } => Some(&mut requires[0].site),
+                _ => None,
+            });
+            let first = *sites.next().unwrap();
+            let second = sites.next().unwrap();
+            assert!(first.end < second.start);
+            *second = first;
+        },
+    );
+}
+
+#[test]
+fn trimming_needs_its_operand_but_has_no_as_str_guarantee() {
+    use history::Action::Call;
+    alter_both("52/trimmed", "main", "missing required argument", |h| {
+        let Call { requires, .. } = &mut h.events[4].action else {
+            panic!()
+        };
+        assert_eq!(requires.len(), 1);
+        requires.clear();
+    });
+    alter_both("52/trimmed", "main", "wrong String guarantee", |h| {
+        let Call { slice_of, .. } = &mut h.events[4].action else {
+            panic!()
+        };
+        assert!(slice_of.replace(0).is_none());
+    });
+    alter_both("52/length", "main", "incomplete saved arguments", |h| {
+        assert!(h.shared.arguments.remove(&4).is_some());
+    });
+    reject_word_change(
+        "52/length",
+        "len has returned, so this immutable borrow of s ends here.",
+        "trim has returned, so this immutable borrow of s ends here.",
+    );
+}
+
+#[test]
+fn only_the_resolved_method_and_conversion_supply_slice_claims() {
+    use history::Action::Call;
+    alter_both("32/namesake", "separate", "wrong String guarantee", |h| {
+        let view = h
+            .events
+            .iter_mut()
+            .find_map(|e| match &mut e.action {
+                Call {
+                    definition,
+                    slice_of,
+                    ..
+                } if definition == "as_str" => Some(slice_of),
+                _ => None,
+            })
+            .unwrap();
+        assert!(view.replace(0).is_none());
+    });
+    alter_both("32/namesake", "separate", "wrong String guarantee", |h| {
+        let view = h.events.iter_mut().find_map(|e| match &mut e.action {
+            Call { slice_of, .. } => slice_of.take(),
+            _ => None,
+        });
+        assert_eq!(view, Some(0));
+    });
+    alter_both(
+        "34/after_call",
+        "later",
+        "wrong implicit conversions",
+        |h| {
+            assert_eq!(h.shared.slices.len(), 1);
+            h.shared.slices.clear();
+        },
+    );
+}
+
+#[test]
+fn the_second_issue_and_the_first_loss_have_their_own_evidence() {
+    alter_both(
+        "40/several_routes",
+        "routes",
+        "incomplete saved arguments",
+        |h| {
+            let a = h
+                .shared
+                .arguments
+                .values_mut()
+                .find(|a| a.issues.len() == 2)
+                .unwrap();
+            a.issues.pop();
+        },
+    );
+    alter_both("40/first_loss", "first", "wrong conflicts", |h| {
+        for v in h.shared.references.values_mut() {
+            if let Some((_, first)) = v.conflicts.pop() {
+                assert_eq!(v.lost, Some(first));
+                v.lost = Some(v.conflicts[0].1);
+            }
+        }
+        // Keep the later hovers consistent with the altered columns.
+        for answer in h.gaps.iter_mut().flat_map(|g| &mut g.slots) {
+            if answer.invalid == Some(history::Loss::Activation(13)) {
+                answer.invalid = Some(history::Loss::Activation(16));
+            }
+        }
+    });
+    alter_both("40/first_loss", "first", "wrong loss at gap", |h| {
+        let gap = h.gaps.iter_mut().find(|g| g.first == 9).unwrap();
+        let first = gap.slots[2].invalid.replace(history::Loss::Activation(16));
+        assert_eq!(first, Some(history::Loss::Activation(13)));
+    });
+    alter_both("40/first_loss", "first", "wrong first loss", |h| {
+        let mut n = 0;
+        for v in h.shared.references.values_mut() {
+            // x is the first argument, but y is activated first.
+            let [(_, other), (_, first)] = v.conflicts[..] else {
+                continue;
+            };
+            assert_eq!(v.lost, Some(first));
+            assert_ne!(other, first);
+            v.lost = Some(other);
+            n += 1;
+        }
+        assert_eq!(n, 2);
     });
 }
 
@@ -963,7 +1806,7 @@ fn recover_the_permissions_even_if_both_readings_change_the_same_answer() {
             // A false read answer can already stop layout at a dot.
             // Exercise the page reader independently of that check.
             let r = records.iter().find(|r| r.name == "through").unwrap();
-            let e = Member::derive(&file, &Grid::new(&file), r)
+            let e = Member::derive(tcx, &file, &Grid::new(&file), r)
                 .err()
                 .expect("accepted a changed permission");
             assert!(
@@ -991,14 +1834,108 @@ fn recover_the_permissions_even_if_both_readings_change_the_same_answer() {
 }
 
 #[test]
+fn a_mutable_result_keeps_its_loan_even_if_both_histories_omit_it() {
+    with_compiler("54/update_count", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "slot").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(tcx, &file, &grid, r).unwrap();
+        for value in [None, Some(0)] {
+            let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let observed = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed;
+            for h in [proposed, observed] {
+                h.shared.returned = value;
+            }
+            let e = Member::derive(tcx, &file, &grid, r)
+                .err()
+                .expect("accepted a different loan");
+            assert!(format!("{e:#}").contains("wrong mutable return"), "{e:#}");
+        }
+    });
+}
+
+#[test]
+fn a_mutable_result_sign_does_not_consume_the_result() {
+    use history::Action;
+    with_compiler("54/unused_id", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "main").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(tcx, &file, &grid, r).unwrap();
+        // Leave the call, all positions and the sign unchanged.
+        // Remove the statement and substitute a non-consuming event.
+        r.written.as_mut().ok().unwrap().discards.clear();
+        let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let observed = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        for h in [proposed, observed] {
+            let event = h
+                .events
+                .iter_mut()
+                .find(|e| matches!(e.action, Action::Unused { .. }))
+                .unwrap();
+            let Action::Unused { value } = event.action else {
+                unreachable!()
+            };
+            event.action = Action::Complete { call: value };
+        }
+        let e = Member::derive(tcx, &file, &grid, r)
+            .err()
+            .expect("accepted an unconsumed mutable result");
+        assert!(
+            format!("{e:#}").contains("result without a consumer"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
+fn a_mutable_result_does_not_identify_the_object_stored_into() {
+    reject_word_change("54/first_number", "what left points to.", "pair.");
+    reject_word_change(
+        "54/update_count",
+        "By slot’s signature, using c keeps count borrowed mutably",
+        "c points to count",
+    );
+    reject_word_change(
+        "54/update_count",
+        "q holds a mutable reborrow of the reference returned by slot.",
+        "q is a mutable reference to total.",
+    );
+    reject_word_change(
+        "54/unused_id",
+        "The mutable reference that id returns isn’t used.",
+        "id",
+    );
+}
+
+#[test]
 fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
     use crate::steps::{history::Action, words::Ground};
     with_compiler("16/change", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
-        // Model a result rule that admitted a reference-returning
-        // change(&mut s) but forgot its discard on *both* walks.
+        // Use a page without any result mark for change. Alter both
+        // walks independently of its rendering, so even an incomplete
+        // pair of histories reaches the reader.
+        let mut original = read(tcx, &mut file);
+        evidence(tcx, &file, &mut original, Trace::Page);
         for ty in [Kind::Mutable(Ground::String), Kind::Shared(Ground::String)] {
             let r = records.iter_mut().find(|r| r.name == "greeting").unwrap();
             let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
@@ -1023,11 +1960,15 @@ fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
                     .expect("change after completing its argument");
                 *result = ty.clone();
             }
-            let p = page::render(&file, &records);
+            let p = page::render(&file, &original);
             assert!(p.inventory.iter().any(|r| r.name == "greeting" && r.drawn));
             let error = publish(tcx, &file, &records, p).unwrap_err();
             assert!(
-                format!("{error:#}").contains("result without a consumer"),
+                format!("{error:#}").contains(if ty.is_mutable_reference() {
+                    "mutable result"
+                } else {
+                    "missing result"
+                }),
                 "{error:#}"
             );
         }
@@ -1153,6 +2094,153 @@ fn masks_shapes_and_words_are_checked_even_when_the_paths_rejoin() {
 }
 
 #[test]
+fn a_copy_and_its_sign_agree_on_the_call_and_the_unused_result() {
+    with_compiler("37/unused_copies", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(tcx, &file, &records, draft()).unwrap();
+        for (old, new) in [
+            (
+                "p is copied into id. The reference it returns isn’t used.",
+                "p is copied into id.",
+            ),
+            ("p is copied into id.", "p moves into id."),
+            ("The immutable reference that id returns isn’t used.", "id"),
+        ] {
+            let mut p = draft();
+            assert!(p.timeline_panel.contains(old));
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{old}");
+        }
+
+        // The two calls have identical text. Keep the function and
+        // operand tokens paired, but give the first sign the second
+        // sign's ranges. Also try putting the separate sign back.
+        for extra in [false, true] {
+            let mut p = draft();
+            let xml = &mut p.timeline_panel;
+            let (target, replacement) = {
+                let doc = Document::parse(xml).unwrap();
+                let mut signs = doc.descendants().filter(|n| {
+                    n.attribute("data-rv-kind") == Some("fn")
+                        && n.attribute("data-rv-line") == Some("15")
+                });
+                let sign = signs.next().unwrap();
+                let other = signs.next().unwrap();
+                assert!(signs.next().is_none());
+                assert_eq!(
+                    sign.attribute("data-tooltip-text"),
+                    other.attribute("data-tooltip-text")
+                );
+                if extra {
+                    let at = sign.range().end;
+                    (at..at, xml[sign.range()].to_owned())
+                } else {
+                    let attr = sign.attribute_node("data-rv-details").unwrap();
+                    let mut data: serde_json::Value = serde_json::from_str(attr.value()).unwrap();
+                    let second: serde_json::Value =
+                        serde_json::from_str(other.attribute("data-rv-details").unwrap()).unwrap();
+                    assert_ne!(data["pieces"], second["pieces"]);
+                    data["pieces"] = second["pieces"].clone();
+                    (attr.range_value(), data.to_string().replace('"', "&quot;"))
+                }
+            };
+            xml.replace_range(target, &replacement);
+            Document::parse(xml).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+    });
+}
+
+#[test]
+fn the_sign_on_the_second_argument_cannot_move_to_the_first() {
+    with_compiler("37/unused_ends", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut p = page::render(&file, &records);
+        let xml = &mut p.timeline_panel;
+        // Both signs name the same call, have the same Function
+        // fact, and share a height. Exchange only their captions.
+        let mut edits = vec![];
+        {
+            let doc = Document::parse(xml).unwrap();
+            let mut signs = doc.descendants().filter(|n| {
+                n.attribute("data-rv-kind") == Some("fn")
+                    && n.attribute("data-rv-line") == Some("7")
+            });
+            let left = signs.next().unwrap();
+            let right = signs.next().unwrap();
+            assert!(signs.next().is_none());
+            assert_eq!(
+                left.attribute("data-rv-var"),
+                right.attribute("data-rv-var")
+            );
+            for key in ["data-rv-details", "data-tooltip-text"] {
+                let a = left.attribute_node(key).unwrap().range_value();
+                let b = right.attribute_node(key).unwrap().range_value();
+                assert_ne!(xml[a.clone()], xml[b.clone()]);
+                let swap = (xml[b.clone()].to_owned(), xml[a.clone()].to_owned());
+                edits.extend([(a, swap.0), (b, swap.1)]);
+            }
+        }
+        edits.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        for (r, s) in edits {
+            xml.replace_range(r, &s);
+        }
+        Document::parse(xml).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+    });
+}
+
+#[test]
+fn both_attached_and_separate_function_signs_are_required() {
+    for (name, phrase) in [
+        (
+            "30/last_use",
+            "The immutable reference that id returns isn’t used.",
+        ),
+        (
+            "37/unused_signs",
+            "The immutable reference that keep returns isn’t used.",
+        ),
+        (
+            "37/unused_signs",
+            "The immutable reference that pass returns isn’t used.",
+        ),
+        (
+            "30/forward",
+            "The immutable reference that keep returns is passed to see.",
+        ),
+    ] {
+        with_compiler(name, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            let mut p = page::render(&file, &records);
+            let range = {
+                let doc = Document::parse(&p.timeline_panel).unwrap();
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("fn")
+                            && n.attribute("data-tooltip-text")
+                                .is_some_and(|s| s.contains(phrase))
+                    })
+                    .unwrap()
+                    .range()
+            };
+            p.timeline_panel.replace_range(range, "");
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(
+                publish(tcx, &file, &records, p).is_err(),
+                "missing sign for {name}"
+            );
+        });
+    }
+}
+
+#[test]
 fn the_same_three_arms_must_be_read_in_order_in_both_columns() {
     with_compiler("22/order_of_arms", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -1237,6 +2325,385 @@ fn the_unwritten_way_points_at_the_whole_keyword() {
         p.timeline_panel = p.timeline_panel.replace("[[[5,4,6]]]", "[[[5,4,5]]]");
         assert!(publish(tcx, &file, &records, p).is_err());
     });
+}
+
+#[test]
+fn one_exclusive_use_cannot_stand_in_for_another_on_a_result() {
+    with_compiler("36/two_changes", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        for (from, to) in [
+            (
+                "b was borrowed mutably on L13",
+                "a was borrowed mutably on L14",
+            ),
+            (
+                "using q would keep a and b borrowed.",
+                "using q would keep b borrowed.",
+            ),
+            (
+                "by r (from either). The last of these borrows",
+                "by r and r. The last of these borrows",
+            ),
+        ] {
+            let mut page = draw();
+            assert!(page.timeline_panel.contains(from));
+            page.timeline_panel = page.timeline_panel.replace(from, to);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err(), "{to}");
+        }
+    });
+}
+
+#[test]
+fn the_star_belongs_to_the_test_and_the_copy_to_one_arm() {
+    with_compiler("53/larger_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for omit in [true, false] {
+            let mut draft = page::render(&file, &records);
+            let s = &mut draft.timeline_panel;
+            let doc = Document::parse(s).unwrap();
+            let dot = |ways| {
+                doc.descendants()
+                    .find(|n| {
+                        n.attribute("data-rv-kind") == Some("dot")
+                            && n.attribute("data-rv-label") == Some("a")
+                            && n.attribute("data-rv-line") == Some("4")
+                            && n.attribute("data-rv-ways") == Some(ways)
+                    })
+                    .unwrap()
+            };
+            let star = dot("3")
+                .children()
+                .find(|n| n.has_tag_name("path"))
+                .unwrap()
+                .range();
+            let after = dot("1")
+                .children()
+                .find(|n| n.has_tag_name("circle"))
+                .unwrap()
+                .range()
+                .end;
+            if omit {
+                s.replace_range(star, "");
+            } else {
+                let extra = s[star].to_owned();
+                s.insert_str(after, &extra);
+            }
+            Document::parse(s).unwrap();
+            let err = publish(tcx, &file, &records, draft).unwrap_err();
+            let reason = if omit {
+                "missing star"
+            } else {
+                "extra shape on dot"
+            };
+            assert!(format!("{err:#}").contains(reason), "{err:#}");
+        }
+    });
+}
+
+#[test]
+fn the_copy_to_the_caller_belongs_to_the_selected_arm() {
+    with_compiler("53/larger_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        // Substitute b for a in both accounts, including the
+        // receipt and token. The row and the lifetimes agree.
+        let r = &mut records[0];
+        let histories = r.values.as_mut().unwrap().as_mut().unwrap();
+        let proofs = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let source = histories
+            .iter()
+            .find_map(|p| {
+                if p.via[0].arm != 1 {
+                    return None;
+                }
+                p.value.events.iter().find_map(|e| match e.action {
+                    history::Action::Read {
+                        source,
+                        receipt,
+                        mode: history::Mode::Copy,
+                    } => Some((source, receipt)),
+                    _ => None,
+                })
+            })
+            .unwrap();
+        let change = |h: &mut History| {
+            for e in &mut h.events {
+                if let history::Action::Read {
+                    source: s,
+                    receipt,
+                    mode: history::Mode::Copy,
+                } = &mut e.action
+                {
+                    assert_eq!((s.slot, source.0.slot), (0, 1));
+                    assert_eq!(s.token.first, source.0.token.first);
+                    (*s, *receipt) = source;
+                    return;
+                }
+            }
+            panic!("missing returned copy")
+        };
+        for (h, proof) in histories.values_mut().zip(proofs.values_mut()) {
+            if h.turns[0].arm == 0 {
+                change(h);
+                change(&mut proof.observed);
+                assert_eq!(*h, proof.observed);
+            }
+        }
+        let error = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("wrong parameter at return"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
+fn a_result_cannot_lose_one_input_or_certify_a_target() {
+    with_compiler("30/longest", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        for (old, new) in [
+            ("[8,24,26]", "[8,20,22]"),
+            (
+                "using r keeps x and y borrowed.",
+                "using r keeps x borrowed.",
+            ),
+            (
+                "By longest’s signature, using r keeps x and y borrowed.",
+                "It points to x.",
+            ),
+            ("so this borrow ends on L10.", "so this borrow ends on L9."),
+            (
+                "using z would keep x and y borrowed.",
+                "using z would keep y borrowed.",
+            ),
+        ] {
+            let mut p = page::render(&file, &records);
+            assert!(p.timeline_panel.contains(old));
+            // Alter the details and their visible projection together.
+            p.timeline_panel = p.timeline_panel.replace(old, new);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "accepted {new}");
+        }
+        let h = records[1]
+            .values
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut();
+        let history::Action::Call { requires, .. } = &mut h.events[5].action else {
+            unreachable!()
+        };
+        requires.pop();
+        assert!(publish(tcx, &file, &records, page::render(&file, &records)).is_err());
+    });
+}
+
+#[test]
+fn a_copy_keeps_its_supplier_even_when_no_local_loan_is_needed() {
+    use history::Origin;
+    alter_both(
+        "38/saved_string",
+        "read_again",
+        "wrong reference origin",
+        |h| {
+            let kept = h
+                .shared
+                .references
+                .values_mut()
+                .find(|r| r.slot == 1)
+                .unwrap();
+            assert!(matches!(kept.origin, Origin::Result(_)));
+            kept.origin = Origin::Literal;
+        },
+    );
+    alter_both("44/two_views", "views", "wrong reference origin", |h| {
+        let second = h
+            .shared
+            .references
+            .values()
+            .find(|r| r.slot == 3)
+            .unwrap()
+            .origin;
+        let copy = h
+            .shared
+            .references
+            .values_mut()
+            .find(|r| r.slot == 4)
+            .unwrap();
+        assert!(matches!((copy.origin,second),(Origin::Result(a),Origin::Result(b)) if a!=b));
+        copy.origin = second;
+    });
+    alter_both("44/two_views", "incoming", "wrong reference origin", |h| {
+        let copy = h
+            .shared
+            .references
+            .values_mut()
+            .find(|r| r.slot == 2)
+            .unwrap();
+        assert_eq!(copy.origin, Origin::Parameter(0));
+        copy.origin = Origin::Parameter(1);
+    });
+}
+
+#[test]
+fn every_holder_counts_even_with_one_issue_and_one_name() {
+    use history::Holder;
+    for (source, name, n) in [
+        ("44/two_holders", "copies", 2),
+        ("44/waiting_pair", "wait", 2),
+        ("44/waiting_pair", "later", 3),
+    ] {
+        alter_both(source, name, "wrong holders at gap", move |h| {
+            let a = h
+                .gaps
+                .iter_mut()
+                .map(|g| &mut g.slots[0])
+                .find(|a| a.demands.len() == n)
+                .unwrap();
+            let removed = a.demands.pop().unwrap();
+            assert_eq!(a.demands[0].issue, removed.issue);
+            assert_ne!(a.demands[0].by, removed.by);
+        });
+    }
+    alter_both("44/two_holders", "copies", "wrong insertion point", |h| {
+        let g = h
+            .gaps
+            .iter_mut()
+            .find(|g| g.slots[0].demands.len() == 2)
+            .unwrap();
+        assert!(matches!(
+            h.events[g.cut - 1].action,
+            history::Action::Inspect { .. }
+        ));
+        g.cut -= 1;
+    });
+    alter_both("44/waiting_pair", "wait", "wrong holders at gap", |h| {
+        let a = h
+            .gaps
+            .iter_mut()
+            .map(|g| &mut g.slots[0])
+            .find(|a| a.demands.len() == 2)
+            .unwrap();
+        a.demands[1] = a.demands[0];
+    });
+    alter_both("44/waiting_pair", "wait", "wrong last use of a loan", |h| {
+        let (&operand, first) = h.shared.arguments.first_key_value().unwrap();
+        let end = h.shared.ends[0].last_mut();
+        let by = Holder::Argument {
+            operand,
+            call: first.call,
+        };
+        assert_ne!(end.by, by);
+        end.by = by;
+    });
+}
+
+#[test]
+fn last_use_needs_the_receipt_at_the_compiler_edge() {
+    use history::{Action, Holder};
+    for name in ["saved", "together"] {
+        alter_both("44/two_holders", name, "wrong last use of a loan", |h| {
+            let (after, receipt) = h
+                .events
+                .iter()
+                .enumerate()
+                .find_map(|(i, e)| match e.action {
+                    Action::Inspect { slot: 1, receipt } => Some((i, receipt)),
+                    _ => None,
+                })
+                .unwrap();
+            let end = h.shared.ends[0].last_mut();
+            assert!(end.after > after);
+            end.after = after;
+            end.by = Holder::Named { slot: 1, receipt };
+            // Also offer the owner for another borrow on the next
+            // line. A placement test alone would accept that story.
+            for g in &mut h.gaps {
+                if g.cut > after && !g.slots[0].demands.is_empty() {
+                    let a = &mut g.slots[0];
+                    a.demands.clear();
+                    a.exclusive = true;
+                    a.assign = true;
+                    a.take = Some(true);
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn the_dated_edge_also_has_a_source_line() {
+    for (source, name, expected, replacement) in [
+        ("44/waiting_pair", "wait", 13, 11),
+        ("44/two_holders", "saved", 18, 17),
+    ] {
+        with_compiler(source, move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
+            for h in [&mut *proposed, &mut proof.observed] {
+                let last = h.shared.ends[0].last().unwrap().after;
+                assert_eq!(h.events[last].row, expected);
+                h.events[last].row = replacement;
+            }
+            // An earlier date would split a stroke inside a waiting
+            // argument. Test the publication rule before laying it out.
+            assert_eq!(*proposed, proof.observed);
+            let Ok(f) = &r.written else {
+                panic!("expected a written function")
+            };
+            let limits = witnesses::Continuations::collect(std::iter::once(&*proof)).unwrap();
+            let err = witnesses::verify(&file, f, proof, &limits).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong line of last use"),
+                "{err:#}"
+            );
+        });
+    }
+}
+
+#[test]
+fn a_loan_end_needs_both_sides_of_the_compiler_transition() {
+    for before in [false, true] {
+        with_compiler("44/two_holders", move |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+            let r = records.iter_mut().find(|r| r.name == "saved").unwrap();
+            let end = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .loans
+                .ends[0];
+            let point = if before {
+                &mut end.before
+            } else {
+                &mut end.after
+            };
+            point[1] += 1;
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong compiler edge at loan end"),
+                "{err:#}"
+            );
+        });
+    }
 }
 
 #[test]
@@ -2270,6 +3737,47 @@ fn a_refusal_needs_the_source_interval_and_the_original_cost() {
 }
 
 #[test]
+fn a_shared_reborrow_without_a_loan_adds_no_issue_to_the_price() {
+    with_compiler("75/common_input", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let r = records
+            .iter_mut()
+            .find(|r| r.name == "print_title")
+            .unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, r.def);
+        let issued = facts.input_facts.as_ref().unwrap().loan_issued_at.len();
+        let expressions = facts
+            .body
+            .basic_blocks
+            .iter()
+            .flat_map(|b| &b.statements)
+            .filter(|s| {
+                matches!(&s.kind, rustc_middle::mir::StatementKind::Assign(a) if
+                matches!(a.1, rustc_middle::mir::Rvalue::Ref(..)))
+            })
+            .count();
+        assert!(issued > 0 && issued < expressions);
+        let refs = facts
+            .body
+            .local_decls
+            .iter()
+            .filter(|d| d.ty.is_ref())
+            .count();
+        let size = &mut r.lowered.as_mut().ok().unwrap().size;
+        let cells = refs * size.rows.max(size.locations);
+        assert_eq!(size.witnesses, cells * issued);
+        size.witnesses = cells * expressions;
+        let error = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("MIR cost differs"),
+            "{error:#}"
+        );
+    });
+}
+
+#[test]
 fn a_common_change_to_both_projection_and_page_is_still_wrong() {
     with_compiler("15/excerpts", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -3158,7 +4666,7 @@ fn the_answer_is_for_every_visit_to_this_break() {
             let grid = Grid::new(&file);
             for (name, row, slot, bit, expected) in cases {
                 let r = records.iter_mut().find(|r| r.name == name).unwrap();
-                Member::derive(&file, &grid, r).unwrap();
+                Member::derive(tcx, &file, &grid, r).unwrap();
                 for value in [!expected, expected] {
                     let proposed = r.values.as_mut().unwrap().as_mut().unwrap();
                     let observed = r.proof.as_mut().unwrap().as_mut().unwrap();
@@ -3172,7 +4680,7 @@ fn the_answer_is_for_every_visit_to_this_break() {
                             *v = value;
                         }
                     }
-                    let error = Member::derive(&file, &grid, r).err();
+                    let error = Member::derive(tcx, &file, &grid, r).err();
                     if value == expected {
                         assert!(error.is_none(), "{name}: {error:?}");
                     } else {
@@ -3406,6 +4914,54 @@ fn ink_on_both_legs_has_to_follow_the_visits() {
 }
 
 #[test]
+fn a_group_does_not_redate_a_result_or_its_last_holder() {
+    for (file, name, range, row, why) in [
+        (
+            "51/grouped_calls",
+            "together",
+            13..17,
+            14,
+            "wrong call completion",
+        ),
+        (
+            "51/grouped_title",
+            "Book::title",
+            1..3,
+            8,
+            "wrong field date",
+        ),
+        (
+            "51/grouped_title",
+            "Book::title",
+            2..3,
+            8,
+            "wrong return date",
+        ),
+        (
+            "51/grouped_inputs",
+            "title",
+            5..6,
+            9,
+            "wrong line of last use",
+        ),
+        (
+            "51/grouped_inputs",
+            "saved",
+            6..9,
+            17,
+            "wrong line of last use",
+        ),
+    ] {
+        alter_both(file, name, why, move |h| {
+            for e in &mut h.events[range.clone()] {
+                assert_eq!(e.row, row);
+                e.row += 1;
+            }
+        });
+    }
+}
+
+#[test]
 fn two_bare_forks_cannot_cross_or_exchange_places_on_one_row() {
     with_compiler("41/two_forks", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -3479,7 +5035,15 @@ fn measured_tracks_have_to_realize_the_required_order_of_ends() {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
         let p = page::render(&file, &records);
-        let mut bodies = members(&file, &Grid::new(&file), &records, &p, &BTreeMap::new()).unwrap();
+        let mut bodies = members(
+            tcx,
+            &file,
+            &Grid::new(&file),
+            &records,
+            &p,
+            &BTreeMap::new(),
+        )
+        .unwrap();
         let doc = Document::parse(&p.timeline_panel).unwrap();
         let check = |bodies: &mut [Member<'_>]| {
             let mut grid = Grid::new(&file);
@@ -3704,6 +5268,46 @@ fn a_direct_argument_can_preserve_or_lose_result_position() {
             format!("{err:#}").contains("no source witness for IfArgument"),
             "{err:#}"
         );
+    });
+}
+
+#[test]
+fn an_identical_choice_before_the_brackets_is_no_witness() {
+    use crate::steps::Reason;
+    with_compiler("65/two_limits", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+
+        let why = records[1].written.as_ref().err().unwrap();
+        let good = why.site.unwrap();
+        let heading = records[1].heading.end;
+        let text = file.snippet(good);
+        let start = file.text[heading..good.start].find(text).unwrap() + heading;
+        let earlier = file.range(start, start + text.len()).unwrap();
+        assert_eq!(file.snippet(earlier), text);
+        assert_eq!(why.reason, Reason::IfWithReference);
+
+        for (at, reason) in [
+            (earlier, Reason::IfWithReference),
+            (good, Reason::MatchWithReference),
+            (good, Reason::IfArgument),
+        ] {
+            let why = records[1].written.as_mut().err().unwrap();
+            why.site = Some(at);
+            why.reason = reason;
+            let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+            assert!(format!("{err:#}").contains("no source witness"), "{err:#}");
+        }
+        let why = records[1].written.as_mut().err().unwrap();
+        why.site = Some(good);
+        why.reason = Reason::IfWithReference;
+
+        let obstacle = records[1].obstacle.as_mut().unwrap();
+        assert_eq!(obstacle.site, good);
+        obstacle.site = earlier;
+        let err = publish(tcx, &file, &records, page::render(&file, &records)).unwrap_err();
+        assert!(format!("{err:#}").contains("wrong obstacle"), "{err:#}");
     });
 }
 

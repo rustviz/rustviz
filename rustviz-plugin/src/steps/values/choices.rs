@@ -153,7 +153,7 @@ fn uses(f: &Function, h: &History, tests: &mut Tests) -> Check<Names> {
             Inspect { slot, .. } => (slot, f.bindings[slot].token),
             _ => continue,
         };
-        if f.bindings[slot].ty.is_reference() {
+        if f.bindings.get(slot).is_some_and(|b| b.ty.is_reference()) {
             let birth = current.get(&slot).ok_or(Error::Carrier)?;
             names
                 .get_mut(birth)
@@ -268,6 +268,20 @@ impl Schedule {
         }
     }
 
+    // A reference result is available as the operation completes.
+    // The saved inputs have to meet that exact boundary. Starting
+    // the next interval at Call would leave a gap after Complete.
+    fn from(h: &History, input: Id) -> Id {
+        if matches!(h.events[input].action, Call { .. })
+            && input > 0
+            && matches!(h.events[input-1].action, Complete { call } if call == input)
+        {
+            input - 1
+        } else {
+            input
+        }
+    }
+
     // A saved input keeps all its requirements until the call. This
     // remains true when a pointer was copied from a different source
     // here and the inclusion comes from another arm.
@@ -278,26 +292,33 @@ impl Schedule {
                     input: Input::From(k),
                     ..
                 } => {
-                    let Some(r) = h.shared.references.get(&id) else {
+                    let place = h.shared.references.get(&id);
+                    let mut required = if let Some(r) = place {
+                        h.shared.obligations(r.origin)
+                    } else if h.shared.results.contains_key(&k) {
+                        // A scalar access through the Index result.
+                        h.shared.obligations(Origin::Result(k))
+                    } else {
                         continue;
                     };
-                    let actual = h.shared.obligations(r.origin);
-                    for start in h.shared.contributors(k) {
-                        let mut required = actual.clone();
-                        if let Read { source, .. } | Borrow { source, .. } = h.events[start].action
+                    for input in h.shared.contributors(k) {
+                        if let Read { source, .. } | Borrow { source, .. } = h.events[input].action
                         {
                             if let Some(others) = supply.get(&source.slot) {
                                 required.extend(others);
                             }
                         }
-                        for i in required {
-                            let by = keeper(h, r.slot, Some(id), i);
-                            self.intervals.entry(i).or_default().push(Stretch {
-                                start,
-                                until: Requirement::Use(id),
-                                by,
-                            });
-                        }
+                    }
+                    for i in required {
+                        let by = match place {
+                            Some(r) => keeper(h, r.slot, Some(id), i),
+                            None => Holder::Element { call: k },
+                        };
+                        self.intervals.entry(i).or_default().push(Stretch {
+                            start: Self::from(h, k),
+                            until: Requirement::Use(id),
+                            by,
+                        });
                     }
                 }
                 Complete { call } => {
@@ -311,30 +332,32 @@ impl Schedule {
                             .arguments
                             .get(&operand)
                             .into_iter()
-                            .flat_map(|&w| h.shared.kept(w))
+                            .flat_map(|w| h.shared.kept(w))
                             .collect::<BTreeSet<_>>();
                         let mut inputs = BTreeMap::new();
                         for i in actual {
                             inputs.insert(i, Holder::Argument { operand, call });
                         }
-                        if let Read {
-                            source, receipt, ..
-                        }
-                        | Borrow {
-                            source, receipt, ..
-                        } = h.events[operand].action
-                        {
-                            for &i in supply.get(&source.slot).into_iter().flatten() {
-                                inputs.entry(i).or_insert(Holder::Lifetime {
-                                    slot: source.slot,
-                                    receipt: Some(receipt),
-                                    argument: Some((operand, call)),
-                                });
+                        for input in h.shared.contributors(operand) {
+                            if let Read {
+                                source, receipt, ..
+                            }
+                            | Borrow {
+                                source, receipt, ..
+                            } = h.events[input].action
+                            {
+                                for &i in supply.get(&source.slot).into_iter().flatten() {
+                                    inputs.entry(i).or_insert(Holder::Lifetime {
+                                        slot: source.slot,
+                                        receipt: Some(receipt),
+                                        argument: Some((operand, call)),
+                                    });
+                                }
                             }
                         }
                         for (i, by) in inputs {
                             self.intervals.entry(i).or_default().push(Stretch {
-                                start: operand,
+                                start: Self::from(h, operand),
                                 until: Requirement::Use(id),
                                 by,
                             });
@@ -396,6 +419,9 @@ impl Schedule {
         }
         let mut ends = vec![];
         for (&issue, loan) in &h.shared.loans {
+            if h.shared.returned == Some(issue) {
+                continue;
+            }
             let mut through = event(issue);
             let mut last = None;
             for s in self.intervals.get(&issue).ok_or(Error::Carrier)? {

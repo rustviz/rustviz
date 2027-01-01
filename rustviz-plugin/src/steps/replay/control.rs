@@ -335,6 +335,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // library span alone cannot witness an arm.
                 let at = match self.program.invocation(loc) {
                     Some(invocation) => invocation,
+                    // The only remaining generated assignment
+                    // admitted by lowered::statement builds a range.
+                    // Machine::trace requires the Index call to move
+                    // that key at the end of this very block. Let
+                    // its written brackets witness the arm.
+                    None if lowered::indexing::generated(span) => continue,
                     None => site(self.file, span)?,
                 };
                 if let Some(region) = arm.body {
@@ -410,6 +416,82 @@ impl<'tcx> Machine<'_, 'tcx> {
             if self.outline.named(dst).is_some() {
                 return Err(Error::Destination);
             }
+        }
+        Ok(())
+    }
+
+    // A selected parameter can reach _0 through a reborrow of
+    // the whole match. The arm supplies the read and the join supplies the reborrow.
+    // Keep the physical join and the location of every assignment.
+    pub(super) fn return_from_arm(&mut self, id: Id, leaf: Site) -> Check<()> {
+        let Return {
+            input: Input::From(read),
+        } = self.events[id].action
+        else {
+            return Ok(());
+        };
+        let Read {
+            source,
+            mode: Mode::Copy,
+            ..
+        } = self.events[read].action
+        else {
+            return Ok(());
+        };
+        for (turn, visit) in self.turns.iter_mut().zip(&self.visits) {
+            if turn.end != id
+                || turn.start > read
+                || !turn.fork.arms[turn.arm]
+                    .body
+                    .is_some_and(|s| s.start <= leaf.start && leaf.end <= s.end)
+            {
+                continue;
+            }
+            if read + 1 != id
+                || self.points[read] <= visit.first
+                || self.points[read] > visit.after
+                || visit.after >= self.points[id]
+                || source.slot >= self.body.arg_count
+            {
+                return Err(Error::Order);
+            }
+            let mut from = Local::from_usize(source.slot + 1);
+            for &loc in &self.path[self.points[read] - 1..self.points[id]] {
+                let block = &self.body[loc.block];
+                let Some(stmt) = block.statements.get(loc.statement_index) else {
+                    if matches!(block.terminator().kind, T::Goto { .. }) {
+                        continue;
+                    }
+                    return Err(Error::Order);
+                };
+                let S::Assign(a) = &stmt.kind else {
+                    return Err(Error::Destination);
+                };
+                match a.1 {
+                    Rvalue::Ref(_, mir::BorrowKind::Shared, p)
+                        if p.local == from
+                            && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                    {
+                        ()
+                    }
+                    Rvalue::Use(Operand::Copy(p))
+                        if from.index() == source.slot + 1 && p.as_local() == Some(from) =>
+                    {
+                        ()
+                    }
+                    _ => return Err(Error::Destination),
+                }
+                from = a.0.as_local().ok_or(Error::Destination)?;
+                if self.outline.named(from).is_some() {
+                    return Err(Error::Destination);
+                }
+            }
+            if from != mir::RETURN_PLACE {
+                return Err(Error::Destination);
+            }
+            // Keep the physical join in the visit. Only the public
+            // attribution of this copy extends the displayed arm.
+            turn.end = id + 1;
         }
         Ok(())
     }
@@ -604,8 +686,37 @@ struct Held {
 enum Keeping {
     Named(Slot),
     Parameter(Slot),
-    Waiting { argument: Site, call: Site },
-    Lifetime(Slot, Option<Id>, Option<(Id, Id)>),
+    Waiting(Saved),
+    Lifetime(Slot, Option<Id>, Option<Saved>),
+}
+
+// At one prefix the consumer is still in the future. How many
+// events intervene depends on the later operands. Verify the ids
+// on this walk, compare the two written occurrences across walks.
+#[derive(PartialEq, Eq, Clone)]
+struct Saved {
+    argument: Site,
+    call: Site,
+}
+
+impl Saved {
+    fn read(h: &History, operand: Id, call: Id) -> Check<Self> {
+        let Call { path, ref args, .. } = h.events[call].action else {
+            return Err(Error::Operand);
+        };
+        if operand >= call || !args.contains(&Input::From(operand)) {
+            return Err(Error::Operand);
+        }
+        let argument = match h.events[operand].action {
+            Borrow { source, .. } | Read { source, .. } => source.token,
+            Call { path, .. } => path,
+            _ => return Err(Error::Operand),
+        };
+        Ok(Self {
+            argument,
+            call: path,
+        })
+    }
 }
 
 impl Witnesses {
@@ -622,7 +733,9 @@ impl Witnesses {
                 return Err(Error::Operand);
             };
             let by = match d.by {
-                Holder::Storage { .. } | Holder::Replaced { .. } => return Err(Error::Ownership),
+                Holder::Storage { .. } | Holder::Element { .. } | Holder::Replaced { .. } => {
+                    return Err(Error::Ownership)
+                }
                 Holder::Parameter { slot } => {
                     if !h
                         .events
@@ -639,7 +752,7 @@ impl Witnesses {
                 }
                 Holder::Named { slot, receipt } => {
                     if !matches!(h.shared.references.get(&receipt),
-                        Some(r) if r.slot == slot && matches!(r.origin,Origin::Issue(head) if h.shared.lineage(head).any(|k| k == d.issue)))
+                        Some(r) if r.slot == slot && h.shared.obligations(r.origin).contains(&d.issue))
                     {
                         return Err(Error::Ownership);
                     }
@@ -657,32 +770,24 @@ impl Witnesses {
                             return Err(Error::Ownership);
                         }
                     }
-                    if let Some((operand, call)) = argument {
-                        if !matches!(&h.events[call].action,Call{args,..} if args.contains(&Input::From(operand)))
-                            || !matches!(h.events[operand].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
+                    let saved = if let Some((operand, call)) = argument {
+                        if !matches!(h.events[operand].action,Read{source,receipt:r,..}|Borrow{source,receipt:r,..}
                             if source.slot==slot && Some(r)==receipt)
                         {
                             return Err(Error::Operand);
                         }
-                    }
-                    Keeping::Lifetime(slot, receipt, argument)
+                        Some(Saved::read(h, operand, call)?)
+                    } else {
+                        None
+                    };
+                    Keeping::Lifetime(slot, receipt, saved)
                 }
                 Holder::Argument { operand, call } => {
-                    let Call { path, .. } = h.events[call].action else {
-                        return Err(Error::Operand);
-                    };
-                    let waiting = *h.shared.arguments.get(&operand).ok_or(Error::Operand)?;
+                    let waiting = h.shared.arguments.get(&operand).ok_or(Error::Operand)?;
                     if waiting.call != call || !h.shared.kept(waiting).any(|k| k == d.issue) {
                         return Err(Error::Ownership);
                     }
-                    let argument = match h.events[operand].action {
-                        Borrow { source, .. } | Read { source, .. } => source.token,
-                        _ => return Err(Error::Operand),
-                    };
-                    Keeping::Waiting {
-                        argument,
-                        call: path,
-                    }
+                    Keeping::Waiting(Saved::read(h, operand, call)?)
                 }
             };
             if a.state != State::Full(receipt)

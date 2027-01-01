@@ -30,6 +30,8 @@ fn short_circuit_expressions_reach_the_library() {
         lesson!("82/later_reader", 6),
         lesson!("82/page_numbers", 8),
         lesson!("82/record_score", 8),
+        lesson!("84/score_sheet", 6),
+        lesson!("84/chosen_title", 5),
     ];
     common::run("short circuit", &files, "RV_JOBS", |path, &count, rv, r| {
         assert_eq!(r.drawn, count, "{path}");

@@ -15,6 +15,7 @@ use roxmltree::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod application;
 mod barriers;
 mod capacity;
 pub(super) use capacity::{deliver, DoesNotFit};
@@ -29,6 +30,7 @@ mod speech;
 #[cfg(test)]
 mod tests;
 mod tracks;
+mod witnesses;
 mod xml;
 
 use code::Grid;
@@ -118,7 +120,12 @@ struct Member<'a> {
 }
 
 impl<'a> Member<'a> {
-    fn derive(file: &File, grid: &Grid, r: &'a Record) -> Result<Self> {
+    fn derive(
+        tcx: rustc_middle::ty::TyCtxt<'_>,
+        file: &File,
+        grid: &Grid,
+        r: &'a Record,
+    ) -> Result<Self> {
         let f = r.written.as_ref().ok().context("missing function")?;
         // The artist reads the source proposal. Derive this
         // contract from the independently reconstructed walk.
@@ -128,7 +135,15 @@ impl<'a> Member<'a> {
             .and_then(|v| v.as_ref().ok())
             .context("missing replay")?;
         ensure!(histories.len() == f.ways, "wrong number of visits");
-        let visits = Facts::check(file, f, histories)?;
+        // Compare the witnesses with the recorded walk first, so
+        // that a missing edge or conversion gets its own diagnosis.
+        let future = witnesses::Continuations::collect(histories.iter().map(|p| &p.value))?;
+        for p in histories.iter() {
+            witnesses::verify(file, f, &p.value, &future)
+                .with_context(|| format!("reference evidence of {}", r.name))?;
+        }
+        // Nothing computed there is an input to the page reader.
+        let visits = Facts::check(tcx, r.def, file, f, histories)?;
         let mut reads_through = vec![0; f.bindings.len()];
         let mut required_reads = BTreeMap::new();
         for h in &visits {
@@ -162,7 +177,14 @@ impl<'a> Member<'a> {
                 | history::Action::Store { target: source, .. }
                 | history::Action::DropThrough { target: source, .. } = event.action
                 {
-                    let through = &mut reads_through[source.slot];
+                    // A borrowed statement temporary has no named column.
+                    let Some(through) = reads_through.get_mut(source.slot) else {
+                        ensure!(
+                            matches!(event.action, history::Action::Borrow { .. }),
+                            "unnamed pointer read"
+                        );
+                        continue;
+                    };
                     *through = (*through).max(source.token.first);
                 }
             }
@@ -196,6 +218,7 @@ impl<'a> Member<'a> {
 }
 
 fn members<'a>(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
     file: &File,
     grid: &Grid,
     records: &'a [Record],
@@ -239,7 +262,7 @@ fn members<'a>(
         );
         let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let member = Member::derive(file, grid, r)?;
+                let member = Member::derive(tcx, file, grid, r)?;
                 bodies.push(member);
                 (true, None)
             }
@@ -284,7 +307,7 @@ pub(super) fn publish(
     page: Page<'_>,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
-    Ok(inspect(file, records, page, &BTreeMap::new())?.text)
+    Ok(inspect(tcx, file, records, page, &BTreeMap::new())?.text)
 }
 
 struct Checked {
@@ -296,13 +319,14 @@ struct Checked {
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
 fn inspect(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
     file: &File,
     records: &[Record],
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
     let mut grid = Grid::new(file);
-    let mut bodies = members(file, &grid, records, &page, limits)?;
+    let mut bodies = members(tcx, file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {

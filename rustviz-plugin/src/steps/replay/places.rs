@@ -172,6 +172,42 @@ impl<'tcx> Census<'tcx> {
                             return Err(bad(slot));
                         }
                     }
+                    Borrow {
+                        source,
+                        receipt,
+                        access,
+                    } if source.slot >= roots.len() => {
+                        // This root has no binding. The call must be
+                        // its one installation. Even an otherwise
+                        // unobserved move would separate its address
+                        // from the value dropped after the call.
+                        let failed = || bad(source.slot);
+                        let start = m.points.get(receipt).copied().ok_or_else(failed)?;
+                        if !access.direct_shared() || start == 0 || start >= step {
+                            return Err(failed());
+                        }
+                        let made = m.path[start - 1];
+                        let super::T::Call { destination, .. } = &b[made.block].terminator().kind
+                        else {
+                            return Err(failed());
+                        };
+                        let local = destination.as_local().ok_or_else(failed)?;
+                        let path = data.rev_lookup.find_local(local).ok_or_else(failed)?;
+                        let mut installed = data.init_path_map[path]
+                            .iter()
+                            .map(|&k| data.inits[k].location);
+                        if m.outline.named(local).is_some()
+                            || !matches!(installed.next(), Some(InitLocation::Statement(at)) if at == made)
+                            || installed.next().is_some()
+                            || data.path_map[path].iter().any(|&k| {
+                                let loc = data.moves[k].source;
+                                !matches!(b[loc.block].statements.get(loc.statement_index),
+                                    Some(s) if matches!(s.kind, StatementKind::StorageDead(l) if l==local))
+                            })
+                        {
+                            return Err(failed());
+                        }
+                    }
                     Read {
                         source,
                         receipt,

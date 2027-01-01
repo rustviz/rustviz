@@ -76,7 +76,7 @@ fn sharing_a_reader_keeps_the_existing_loan() {
     let input = unique(copies, "Read", 28);
     assert_eq!(
         copies["shared"]["arguments"][input.to_string()],
-        json!({"issue":1,"call":show})
+        json!({"issues":[1],"call":show})
     );
 }
 
@@ -100,7 +100,10 @@ fn a_method_gets_a_shared_address_or_a_new_loan() {
     let say = &rows[2]["values"]["Ok"];
     let view = unique(say, "Borrow", 14);
     let read = unique(say, "Read", 15);
-    assert_eq!(say["shared"]["arguments"][read.to_string()]["issue"], view);
+    assert_eq!(
+        say["shared"]["arguments"][read.to_string()]["issues"],
+        json!([view])
+    );
     assert_eq!(gap(say, 15)[1]["through"]["write"], false);
     assert_eq!(gap(say, 16)[1]["through"]["write"], true);
     let copy = &rows[3]["values"]["Ok"];
@@ -142,7 +145,10 @@ fn printing_a_writer_borrows_the_slot_and_keeps_its_ancestors() {
     let done = unique(h, "Complete", 6);
     assert_eq!(h["events"][addr]["source"]["slot"], 1);
     assert!(h["events"][addr].get("access").is_none());
-    assert_eq!(h["shared"]["arguments"][addr.to_string()]["through"], 1);
+    assert_eq!(
+        h["shared"]["arguments"][addr.to_string()]["issues"],
+        json!([addr, 1])
+    );
     assert_eq!(h["shared"]["ends"].as_array().unwrap().len(), 2);
     assert!(h["shared"]["ends"]
         .as_array()
@@ -168,8 +174,8 @@ fn printing_a_writer_borrows_the_slot_and_keeps_its_ancestors() {
         let child = unique(chain, "Borrow", line - 1);
         let end = unique(chain, "Complete", line);
         assert_eq!(
-            chain["shared"]["arguments"][print.to_string()]["through"],
-            child
+            chain["shared"]["arguments"][print.to_string()]["issues"],
+            json!([print, child])
         );
         let all = chain["shared"]["ends"].as_array().unwrap();
         assert_eq!(all.len(), 3);

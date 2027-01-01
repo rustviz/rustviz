@@ -4,7 +4,7 @@
 use super::*;
 use crate::steps::{
     answer::Permissions,
-    words::{Across, Borrowing, Extension, Join, Line},
+    words::{Across, Borrowing, Extension, Join, Line, WouldKeep},
     written::Binding,
 };
 
@@ -28,6 +28,7 @@ fn readable(line: &Line) -> bool {
 #[derive(Default)]
 pub(in crate::steps::audit) struct JointEvidence {
     pub targets: Vec<Referent>,
+    pub via: Option<WouldKeep>,
     pub extension: Option<Extension>,
     pub certain: BTreeSet<usize>,
 }
@@ -237,8 +238,11 @@ fn joined(
 impl JointEvidence {
     fn exact(&self, b: &Binding, a: &Across, arrivals: &[&Line]) -> Result<()> {
         ensure!(
-            b.label == a.name && a.extension == self.extension && a.targets == self.targets,
-            "wrong subject, extension or set of objects"
+            b.label == a.name
+                && a.via == self.via
+                && a.extension == self.extension
+                && a.targets == self.targets,
+            "wrong subject, return, extension or set of objects"
         );
         let mut empty = false;
         let mut moved = BTreeSet::new();
@@ -246,6 +250,7 @@ impl JointEvidence {
         let mut several = false;
         let mut causes = Vec::new();
         let mut uses = Vec::new();
+        let mut needed = false;
         let mut restricted = 0;
         for (i, l) in arrivals.iter().enumerate() {
             match l {
@@ -267,12 +272,23 @@ impl JointEvidence {
                     through,
                     cause,
                     line,
+                    via,
                     ..
                 } => {
                     ensure!(
                         reference(&b.ty) && name == &a.name,
                         "wrong invalid reference"
                     );
+                    if let Some(call) = via {
+                        ensure!(
+                            !through && call.owners.contains(owner),
+                            "unrelated owner of a result"
+                        );
+                        if let Some(common) = &a.via {
+                            ensure!(call == common, "different signatures at join");
+                            needed = true;
+                        }
+                    }
                     causes.push((
                         owner,
                         *through,
@@ -323,6 +339,7 @@ impl JointEvidence {
                 Line::Joined(..) => bail!("unexpected conclusion as premise"),
             }
         }
+        ensure!(a.via.is_none() || needed, "unrelated result at join");
         ensure!(
             empty == a.empty
                 && moved.into_iter().eq(a.moves.iter().copied())

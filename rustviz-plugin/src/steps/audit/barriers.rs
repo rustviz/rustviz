@@ -128,12 +128,7 @@ pub(super) fn find(
         return None;
     }
     for param in generics.params {
-        if let Lifetime {
-            kind: hir::LifetimeParamKind::Explicit,
-        } = param.kind
-        {
-            index.add(NamedLifetime, param.span)
-        } else if matches!(
+        if matches!(
             param.kind,
             Const { .. }
                 | Type {

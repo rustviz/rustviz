@@ -11,7 +11,7 @@ fn token(row: &mut String, text: &str, kind: K, links: &[(u32, Port)]) {
     let class = match kind {
         K::LineComment { .. } | K::BlockComment { .. } => "comment",
         K::Literal { .. } => "string",
-        K::Ident | K::RawIdent if !links.is_empty() => {
+        K::Ident | K::RawIdent | K::OpenBracket | K::CloseBracket if !links.is_empty() => {
             let p = links[0].1;
             let code = links
                 .iter()

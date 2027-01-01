@@ -190,7 +190,8 @@ fn shown() {}
     assert_eq!(rows[0]["decision"], "Author");
     assert_eq!(rows[0]["line"], 2);
     assert_eq!(rows[0]["hidden"], false);
-    assert_eq!(rows[1]["decision"], "Outside");
+    assert_eq!(rows[1]["decision"], "Inside");
+    assert_eq!(rows[1]["drawn"], true);
     assert!(page["code_panel"].as_str().unwrap().contains("hidden"));
     let warnings = page["author_warnings"].as_array().unwrap();
     assert_eq!(warnings.len(), 1);
@@ -735,6 +736,15 @@ fn actual_drop(e: &Value) -> bool {
         || (e["op"] == "EndTemporary" && e["dropped"] == true)
 }
 
+// Evidence is a sequence per local, even in the lessons with
+// only one installation. Require that exact multiplicity there.
+fn one_definition(entries: &Value) -> &Value {
+    let [entry] = entries.as_array().unwrap().as_slice() else {
+        panic!("expected one definition, got {entries}");
+    };
+    entry
+}
+
 fn checked(file: &str) -> Vec<Value> {
     let rows = trace("checked", file);
     let mut errors = Vec::new();
@@ -899,6 +909,46 @@ fn compiler_spans_recover_raw_names_and_qualified_calls() {
     assert_eq!(e[2]["path"]["first"], 8);
     assert_eq!(e[2]["row"], 10);
     assert_eq!(e[4]["row"], 12);
+}
+
+#[test]
+fn a_final_return_without_a_semicolon_has_no_cut_before_the_brace() {
+    let p = checked("49/last_owner");
+    let send = &p[0]["values"]["Ok"];
+    assert_eq!(
+        ops(send),
+        [
+            ("Enter", 3),
+            ("Enter", 3),
+            ("Read", 6),
+            ("Return", 6),
+            ("Drop", 9)
+        ]
+    );
+    let done = &p[1]["values"]["Ok"];
+    assert_eq!(ops(done), [("Enter", 11), ("Read", 12), ("Return", 12)]);
+    let finish = &p[2]["values"]["Ok"];
+    assert_eq!(ops(finish), [("Call", 17), ("Return", 17)]);
+    for (h, line) in [(send, 4), (done, 12), (finish, 17)] {
+        let gaps = h["gaps"].as_array().unwrap();
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0]["first"], line);
+        assert_eq!(gaps[0]["last"], line);
+    }
+    let rows = checked("49/earlier_return");
+    assert_eq!(
+        ledger(&rows),
+        [
+            ("early", "Outside"),
+            ("nested", "Outside"),
+            ("bare", "Outside"),
+            ("last", "Inside")
+        ]
+    );
+    assert_eq!(
+        ops(&rows[3]["values"]["Ok"]),
+        [("Enter", 16), ("Read", 17), ("Return", 17)]
+    );
 }
 
 #[test]
@@ -1421,7 +1471,7 @@ fn shared_inputs_and_literals_have_no_local_loan() {
 }
 
 #[test]
-fn only_one_layer_without_a_written_lifetime() {
+fn named_signature_lifetimes_but_one_reference_layer_and_inferred_locals() {
     let p = membership(
         "reference_boundary",
         r#"
@@ -1447,15 +1497,15 @@ fn unused(x:i32){&x;}
         [
             ("ground", "Inside"),
             ("hidden", "Outside"),
-            ("explicit", "Outside"),
+            ("explicit", "Inside"),
             ("local", "Outside"),
             ("nested", "Outside"),
             ("change", "Inside"),
             ("read", "Inside"),
             ("reborrow", "Inside"),
-            ("converted", "Outside"),
+            ("converted", "Inside"),
             ("temporary", "Outside"),
-            ("result", "Outside"),
+            ("result", "Inside"),
             ("unused", "Outside"),
         ]
     );
@@ -1559,6 +1609,10 @@ fn check_edit(
         .fold(&gap(h, row)[slot], |field, k| &field[k])
         .as_bool()
         .unwrap();
+    check_insertion(src, row, edit, permitted, denials)
+}
+
+fn check_insertion(src: &str, row: u64, edit: &str, permitted: bool, denials: &[(&str, u64, u64)]) {
     assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
     let mut lines: Vec<_> = src.lines().collect();
     lines.insert(row as usize - 1, edit);
@@ -1919,8 +1973,8 @@ fn printing_a_reference_can_keep_two_loans_until_one_return() {
     assert_eq!(
         h["shared"]["arguments"],
         json!({
-            "7":{"issue":7,"call":10,"through":1},
-            "8":{"issue":8,"call":10,"through":1}
+            "7":{"call":10,"issues":[7,1]},
+            "8":{"call":10,"issues":[8,1]}
         })
     );
     let proof = &rows[0]["proof"]["Ok"]["loans"];
@@ -1944,7 +1998,7 @@ fn printing_a_reference_can_keep_two_loans_until_one_return() {
         .as_object()
         .unwrap()
         .values()
-        .all(|a| a.get("through").is_none()));
+        .all(|a| a["issues"].as_array().unwrap().len() == 1));
 }
 
 #[test]
@@ -2130,13 +2184,28 @@ fn after(x:i32) -> i32 { x }
     }
 }
 
+mod associated;
+mod bounds;
+mod chosen;
+mod coercions;
+mod constraints;
 mod construction;
 mod dereference;
 mod exclusive;
+mod fields;
+mod indexing;
+mod joined;
+mod mutable_results;
 mod pointers;
 mod reborrows;
+mod receivers;
+mod shared_results;
+mod slices;
+mod temporary;
+mod trim;
 mod vectors;
 mod wholes;
+mod witnesses;
 
 #[test]
 fn can_infer_a_type_but_cannot_hide_a_constant_or_bound() {

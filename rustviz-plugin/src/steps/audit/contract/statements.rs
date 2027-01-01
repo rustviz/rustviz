@@ -7,8 +7,16 @@ use crate::steps::{
     words::Line,
 };
 
+mod suppliers;
+use suppliers::Wording;
+
 impl Contract {
-    pub(in crate::steps::audit) fn statements(&self, f: &Function, h: &Facts<'_>) -> Result<()> {
+    pub(in crate::steps::audit) fn statements(
+        &self,
+        file: &File,
+        f: &Function,
+        h: &Facts<'_>,
+    ) -> Result<()> {
         let mut columns: Vec<_> = self.columns.iter().map(|c| c.intervals.iter()).collect();
         for (i, gap) in h.gaps.iter().enumerate() {
             for (&s, a) in gap.active.iter().zip(&gap.slots) {
@@ -20,7 +28,7 @@ impl Contract {
                 );
                 let b = &f.bindings[s];
                 interval
-                    .assertions(f, h, s, gap.cut, a)
+                    .assertions(&Wording { file, f, h }, s, gap.cut, a)
                     .with_context(|| format!("words for {} on L{}", b.label, gap.first))?;
                 // Additional demands, even on a single visit, owe
                 // the joint conclusion in marks::branch::family::gaps.
@@ -38,39 +46,9 @@ impl Contract {
     }
 }
 
-// Exactly the object table used for stores, calls and starred dots.
-// A literal has no slot. A borrow from an incoming reference can
-// reach a parameter via intermediate names already out of scope.
-fn points_to(f: &Function, h: &Facts<'_>, a: &Answer, target: &Referent) -> bool {
-    let State::Full(receipt) = a.state else {
-        return false;
-    };
-    let root = h.targets.get(&receipt).map(|&s| (s, &f.bindings[s]));
-    match (target, root) {
-        (Referent::Literal, None) => h
-            .shared
-            .references
-            .get(&receipt)
-            .is_some_and(|r| r.origin == Origin::Literal),
-        (Referent::Local(name), Some((_, b))) => !reference(&b.ty) && &b.label == name,
-        (Referent::External(t, p), Some((s, b))) => {
-            s < f.parameters
-                && p == &b.label
-                && matches!(&b.ty, Kind::Mutable(u) | Kind::Shared(u) if t == u)
-        }
-        _ => false,
-    }
-}
-
 impl Interval {
-    fn assertions(
-        &self,
-        f: &Function,
-        h: &Facts<'_>,
-        s: Slot,
-        cut: usize,
-        a: &Answer,
-    ) -> Result<()> {
+    fn assertions(&self, words: &Wording<'_>, s: Slot, cut: usize, a: &Answer) -> Result<()> {
+        let (f, h) = (words.f, words.h);
         let Claim::AtBreak(line, rights) = &self.word.claim else {
             bail!("missing line explanation");
         };
@@ -96,8 +74,8 @@ impl Interval {
         let present = full && a.hidden_by.is_none() && a.invalid.is_none();
         let available = a.read && present;
         let valid = match self.state {
-            Access::ReadWrite => available && a.exclusive && a.assign,
-            Access::Read => available && !a.exclusive,
+            Access::ReadWrite => available && a.read && a.exclusive && a.assign,
+            Access::Read => available && a.read && !a.exclusive,
             Access::Hidden => full && a.hidden_by.is_some() && !a.read && !a.exclusive,
             Access::None => !a.read && !a.exclusive,
             Access::Control | Access::Waiting => false,
@@ -124,11 +102,11 @@ impl Interval {
                     && free
                     && present
                     && matches!(b.ty, Kind::Shared(_))
-                    && points_to(f, h, a, target)
+                    && words.points_to(a, target)?
             }
             Line::MutableReference(x, target) => {
                 x == label
-                    && points_to(f, h, a, target)
+                    && words.points_to(a, target)?
                     && free
                     && present
                     && a.through
@@ -159,27 +137,11 @@ impl Interval {
                 hidden,
                 cause,
                 owner,
-                // The witness in Loans::gaps checks the date and
-                // target of the conflicting operation (including
-                // storage deaths, updates and call activations).
-                line: _,
-                through: _,
+                line,
+                through,
+                via,
             } => {
-                let lost = matches!(
-                    (cause, a.invalid),
-                    (Why::Move, Some(Loss::Move(_)))
-                        | (Why::Assignment, Some(Loss::Replace(_)))
-                        | (Why::End, Some(Loss::Close(_)))
-                        | (Why::Update, Some(Loss::Update(_)))
-                        | (Why::Read, Some(Loss::Read(_)))
-                        | (Why::SharedBorrow, Some(Loss::SharedBorrow(_)))
-                        | (Why::Reservation, Some(Loss::Reservation(_)))
-                        | (Why::Borrow, Some(Loss::Borrow(_)))
-                        | (
-                            Why::Activation(_) | Why::Checked(_),
-                            Some(Loss::Activation(_))
-                        )
-                );
+                let loss = a.invalid.context("no reason for invalidity")?;
                 let State::Full(receipt) = a.state else {
                     bail!("missing pointer")
                 };
@@ -189,11 +151,16 @@ impl Interval {
                     .get(&receipt)
                     .context("missing invalid reference")?;
                 let issue = reference.obstacle().context("missing cause of loss")?;
-                let subject = &f.bindings[h.shared.loans[&issue].owner];
+                let slot = h.shared.loans[&issue].owner;
+                let subject = &f.bindings[slot];
+                let (reason, indirect, date) = words.loss(loss, slot)?;
                 name == label
                     && owner == &subject.label
                     && selected(hidden)
-                    && lost
+                    && *cause == reason
+                    && *through == indirect
+                    && *line == date
+                    && *via == words.owners(receipt, issue)?
                     && no_use
                     && a.demands.is_empty()
             }
@@ -214,50 +181,13 @@ impl Interval {
                     .max()
                     .context("no holder for borrow date")?;
                 let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
-                // One name per declaration or waiting call. Equal
-                // spellings of different calls still count separately.
-                let mut waiting = BTreeSet::new();
-                let mut count = 0;
-                let mut lifetime = false;
-                let mut names = BTreeSet::new();
-                for d in &a.demands {
-                    let Action::Borrow { access, .. } = h.events[d.issue].action else {
-                        bail!("missing borrow")
-                    };
-                    ensure!(
-                        restriction.through == access.through,
-                        "wrong borrowed place"
-                    );
-                    count += match d.by {
-                        Holder::Named { slot, receipt } => {
-                            ensure!(names.insert(slot), "repeated actual name");
-                            lifetime |= h.events[receipt+1..cut].iter().any(|e|
-                                matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt));
-                            1
-                        }
-                        Holder::Argument { call, .. } => usize::from(waiting.insert(call)),
-                        Holder::Lifetime { slot, argument, .. } => {
-                            lifetime = true;
-                            if let Some((_, call)) = argument {
-                                usize::from(waiting.insert(call))
-                            } else {
-                                usize::from(names.insert(slot))
-                            }
-                        }
-                        Holder::Parameter { slot } => {
-                            lifetime = true;
-                            ensure!(slot < f.parameters, "not an input lifetime");
-                            usize::from(names.insert(slot))
-                        }
-                        Holder::Storage { .. } | Holder::Replaced { .. } => bail!("end as holder"),
-                    };
-                }
-                let named = holders.len()
-                    + restriction
-                        .mutable
-                        .as_ref()
-                        .map_or(0, |(names, _)| names.len());
-                ensure!(count == named, "missing or extra holder");
+                words.holders(a, restriction, holders)?;
+                let lifetime = a.demands.iter().any(|d| {
+                    if matches!(d.by, Holder::Lifetime { .. } | Holder::Parameter { .. }) { return true; }
+                    let Holder::Named { receipt, .. } = d.by else { return false };
+                    h.events[receipt+1..cut].iter().any(|e|
+                        matches!(e.action, Action::Read {receipt:r,mode:Mode::Move,..} if r==receipt))
+                });
                 ensure!(
                     lifetime == restriction.lifetime,
                     "claim about a moved holder"

@@ -12,18 +12,23 @@ pub(super) struct Objects {
 }
 
 impl Sources {
-    // A root issue can itself be through an incoming pointer.
-    // Follow any moves of that pointer back to the parameter.
-    fn address(&self, receipt: Id) -> Result<Slot> {
-        let origin = self
+    // The lifetime relation identifies obligations, never the
+    // actual place behind a returned pointer. Give the result its
+    // own contents starting at the first installation, and follow
+    // that identity across copies, moves and later reborrows.
+    fn address(&self, receipt: Id, places: &BTreeMap<Id, Slot>) -> Result<Slot> {
+        let r = self
             .references
             .get(&receipt)
-            .context("untraceable pointer")?
-            .origin;
-        match origin {
+            .context("untraceable pointer")?;
+        match r.origin {
             Origin::Parameter(slot) => Ok(slot),
             Origin::Literal => bail!("no object for a literal"),
+            Origin::Result(call) => places.get(&call).copied().context("no result place"),
             Origin::Issue(head) => {
+                if let Some(call) = self.returned_by.get(&head) {
+                    return places.get(call).copied().context("no reborrowed place");
+                }
                 let root = &self.loans[&self.paths[&head][0]];
                 match self.references.get(&root.receipt).map(|r| r.origin) {
                     None => Ok(root.owner),
@@ -49,9 +54,13 @@ impl Basis<'_> {
         // The object named beside a reference and the one reached
         // through it in a later operation must be the same.
         let mut targets = BTreeMap::new();
+        let mut places = BTreeMap::new();
         for (&receipt, r) in &sources.references {
+            if let Origin::Result(call) = r.origin {
+                places.entry(call).or_insert(r.slot);
+            }
             if r.origin != Origin::Literal {
-                targets.insert(receipt, sources.address(receipt)?);
+                targets.insert(receipt, sources.address(receipt, &places)?);
             }
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
@@ -63,7 +72,7 @@ impl Basis<'_> {
             let mut need = None;
             match &e.action {
                 Enter { slot } => latest[*slot] = Some(id),
-                Write { target, .. } if !reference(&f.bindings[target.slot].ty) => {
+                Write { target, .. } => {
                     latest[target.slot] = Some(id);
                 }
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
@@ -92,7 +101,10 @@ impl Basis<'_> {
                     if !reference(&owner.ty) {
                         ensure!(ty == owner.ty, "different referent types");
                     } else {
-                        ensure!(root < f.parameters, "unidentified external input");
+                        ensure!(
+                            root < f.parameters || places.values().any(|&s| s == root),
+                            "unidentified external input"
+                        );
                     }
                     match &e.action {
                         Load { result, direct, .. } => {
@@ -308,7 +320,7 @@ pub(super) fn joint(f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
                         Kind::Shared(t) | Kind::Mutable(t) if s < f.parameters => {
                             Referent::External(t.clone(), b.label.clone())
                         }
-                        _ => bail!("unidentified incoming object"),
+                        _ => Referent::Received(b.label.clone()),
                     });
                 } else if !reference(&b.ty) {
                     links.push(b.token);

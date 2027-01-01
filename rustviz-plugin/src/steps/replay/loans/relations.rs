@@ -1,6 +1,7 @@
 //! Compare the input relations with the MIR and with the actual
 //! outlives graph used by the default borrow checker.
-use super::{bad, Check, Origin, PoloniusInput, Regions, Walk};
+use super::{bad, Check, PoloniusInput, Regions, Walk};
+use crate::steps::history::{Origin, Results};
 use rustc_borrowck::consumers::PoloniusLocationTable;
 use rustc_middle::{
     mir::{
@@ -311,7 +312,7 @@ impl Live {
 // its base's edges as well as its own BorrowIndex, if present.
 // This graph has compiler *locals* as vertices. It cannot use the
 // region graph to decide which ancestors we ought to find in it.
-fn transfers(w: &Walk<'_, '_>) -> BTreeMap<Local, BTreeSet<usize>> {
+pub(super) fn transfers(w: &Walk<'_, '_>) -> Check<BTreeMap<Local, BTreeSet<usize>>> {
     use mir::{Operand as O, Rvalue as R, StatementKind as S};
     let b = &w.facts.body;
     let mut users = BTreeMap::<Local, BTreeSet<Local>>::new();
@@ -333,6 +334,48 @@ fn transfers(w: &Walk<'_, '_>) -> BTreeMap<Local, BTreeSet<usize>> {
             };
             users.entry(source).or_default().insert(dst);
         }
+        // Include instructions on other normal paths. A call sends
+        // lifetime constraints from each selected *operand local* to
+        // its own result, including temporaries without a local loan.
+        let mir::TerminatorKind::Call {
+            func: O::Constant(func),
+            args,
+            destination,
+            ..
+        } = &block.terminator().kind
+        else {
+            continue;
+        };
+        let Some(dst) = destination.as_local() else {
+            continue;
+        };
+        if !b.local_decls[dst].ty.is_ref() || w.formats.private.contains_key(&dst) {
+            continue;
+        }
+        let ty::FnDef(def, _) = *func.const_.ty().kind() else {
+            return Err(bad(0, "indirect reference call"));
+        };
+        let selected: &[usize] = if let Some(local) = def.as_local() {
+            &w.interfaces
+                .get(&local.local_def_index.as_u32())
+                .ok_or(bad(0, "no call interface"))?
+                .selected
+        } else {
+            // The admitted library calls returning references are
+            // String views, trim, Deref and Index. All use input zero.
+            &[0]
+        };
+        for &n in selected {
+            match &args.get(n).ok_or(bad(0, "missing contributor"))?.node {
+                O::Constant(_) => (),
+                O::Move(p) | O::Copy(p)
+                    if p.projection.is_empty() && b.local_decls[p.local].ty.is_ref() =>
+                {
+                    users.entry(p.local).or_default().insert(dst);
+                }
+                _ => return Err(bad(0, "expected contributing pointer")),
+            }
+        }
     }
     let mut result = BTreeMap::<Local, BTreeSet<usize>>::new();
     for (index, data) in w.facts.borrow_set.location_map().values().enumerate() {
@@ -345,13 +388,15 @@ fn transfers(w: &Walk<'_, '_>) -> BTreeMap<Local, BTreeSet<usize>> {
             }
         }
     }
-    result
+    Ok(result)
 }
 
 pub(super) fn origins(
     w: &mut Walk<'_, '_>,
     raw: &PoloniusInput,
     regions: &Regions,
+    results: &Results,
+    returned: Option<usize>,
 ) -> Check<BTreeSet<super::Slot>> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
@@ -388,17 +433,78 @@ pub(super) fn origins(
             reach[b.as_usize()].extend(roots.iter().copied());
         }
     }
-    let all = transfers(w);
+    let all = &w.origins;
     let none = BTreeSet::new();
+    // At a mutable return, all the reborrows on the path
+    // from the parameter to _0 have its one promised lifetime.
+    // Their common component also reaches the earlier carriers.
+    // The instruction walk checks generation, kills and the full
+    // set at every point. Older carriers have a prefix of the path.
+    let outgoing = if let Some(k) = returned {
+        let output = w
+            .carriers
+            .first(mir::RETURN_PLACE)
+            .ok_or(bad(0, "missing return local"))?;
+        let [r, promise] = w
+            .evidence
+            .promise
+            .ok_or(bad(0, "missing mutable promise"))?;
+        if promise == 0
+            || output.region != r
+            || output.origin != Some(Origin::Issue(k))
+            || output.trail.iter().copied().collect::<BTreeSet<_>>() != w.reserved
+        {
+            return Err(bad(0, "wrong loans at the return place"));
+        }
+        Some((promise, component(promise)?, &output.trail))
+    } else {
+        None
+    };
     for (l, c) in w.carriers.all() {
         let actual = &reach[component(c.region)?.as_usize()];
-        let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
-        let expected = match &c.origin {
-            Some(Origin::Issue(k)) => Some(k),
-            Some(Origin::Parameter(_) | Origin::Literal) | None => None,
+        // Compare the public obligations. A mutable result also
+        // carries each compiler reborrow of its one argument.
+        let mut public = c.trail.iter().filter_map(|k| w.issued.get(k));
+        let supplied = match &c.origin {
+            Some(Origin::Issue(k)) => public.next_back() == Some(k),
+            Some(Origin::Parameter(_) | Origin::Literal) | None => public.next().is_none(),
+            Some(origin @ Origin::Result(_)) => {
+                let required = origin.issues(results);
+                public.eq(required)
+                    && c.trail
+                        .iter()
+                        .copied()
+                        .eq(required.iter().flat_map(|issue| {
+                            let forwarded = w
+                                .evidence
+                                .forwarded
+                                .get(issue)
+                                .into_iter()
+                                .flatten()
+                                .map(|v| v.index);
+                            w.evidence
+                                .issues
+                                .get(issue)
+                                .into_iter()
+                                .map(|v| v.index)
+                                .chain(forwarded)
+                        }))
+            }
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
-        if supplier != expected
+        if let Some((_, group, path)) = outgoing {
+            if !supplied
+                || selected.len() != c.trail.len()
+                || selected != *all.get(&l).unwrap_or(&none)
+                || !path.starts_with(&c.trail)
+                || component(c.region)? != group
+                || actual != &w.reserved
+            {
+                return Err(bad(c.first, "unrelated issue on return path"));
+            }
+            continue;
+        }
+        if !supplied
             || selected.len() != c.trail.len()
             || !selected.is_subset(actual)
             || actual != all.get(&l).unwrap_or(&none)
@@ -419,8 +525,8 @@ pub(super) fn origins(
             }
         }
     }
-    // Only a transfer into an input can require an issue
-    // everywhere. Demand exact equality with the loan indices
+    // A transfer into an input or the promised result can require
+    // an issue everywhere. Demand exact equality with the loan indices
     // reaching the compiler's universal regions, including private
     // links. Distinct input lifetimes have no outlives edge here.
     let mut inputs = BTreeSet::new();
@@ -449,12 +555,22 @@ pub(super) fn origins(
     }
     let mut universal = BTreeSet::new();
     for &r in &raw.universal_region {
-        universal.extend(reach[component(r.as_usize())?.as_usize()].iter().copied());
+        let arrived = &reach[component(r.as_usize())?.as_usize()];
+        if let Some((promise, _, _)) = outgoing {
+            if promise == r.as_usize() {
+                if arrived != &w.reserved {
+                    return Err(bad(0, "missing returned loans"));
+                }
+                inputs.extend(arrived.iter().copied());
+            } else if !arrived.is_empty() {
+                return Err(bad(0, "loan reaches an unrelated universal region"));
+            }
+        }
+        universal.extend(arrived.iter().copied());
     }
     if universal != inputs {
         return Err(bad(0, "unexplained universal lifetime"));
     }
-    w.origins = all;
 
     // The offer of a replacement concerns the whole declaration.
     // Look even where there is no current value or no local loan.

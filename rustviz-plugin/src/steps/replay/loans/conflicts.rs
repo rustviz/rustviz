@@ -32,7 +32,7 @@ impl Walk<'_, '_> {
             .collect::<BTreeSet<_>>();
         for (&id, value) in &mut h.shared.references {
             let slot = value.slot;
-            if !matches!(value.origin, Origin::Issue(_)) || moved.contains(&id) {
+            if value.origin.issues(&h.shared.results).is_empty() || moved.contains(&id) {
                 continue;
             }
             let var = &vars[slot];
@@ -69,7 +69,11 @@ impl Walk<'_, '_> {
                         .get(&vars[s].local)
                         .copied()
                         .ok_or(bad(id, "missing storage end"))?;
-                    if point > stop || stop >= end {
+                    if s != h.shared.loans[&issue].owner
+                        || stop <= self.points[issue]
+                        || point > stop
+                        || stop >= end
+                    {
                         return Err(bad(id, "reversed storage ends"));
                     }
                     if next.is_some_and(|n| n <= stop) {
@@ -82,10 +86,14 @@ impl Walk<'_, '_> {
                 } else if point >= end || next.is_some_and(|n| n <= point) {
                     continue;
                 }
+                // On a common instruction the operand order decides.
+                // Different storage ends are already ordered by MIR.
+                value.conflicts.push((issue, hit.cause));
                 if earliest.is_none_or(|(old, _)| hit.at < old.at) {
                     earliest = Some((hit, issue))
                 }
             }
+            value.conflicts.sort_by_key(|&(issue, _)| issue);
             if let Some((hit, issue)) = earliest {
                 value.obstruct(issue, hit.cause)
             }

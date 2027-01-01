@@ -19,6 +19,7 @@ mod chains;
 mod conflicts;
 mod contents;
 mod coverage;
+mod declarations;
 mod edits;
 mod family;
 mod permissions;
@@ -57,14 +58,38 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub barriers: BTreeSet<Id>,
     pub saved: BTreeSet<Id>,
     pub targets: BTreeMap<Id, Slot>,
+    /// Which returned reference supplies this reborrow?
+    pub returned_by: BTreeMap<Id, Id>,
+    /// Consumer of each reference result in the written expression.
+    /// None records a discarded result, even when there is no drop.
+    pub recipients: BTreeMap<Id, Option<Id>>,
     pub(super) last: BTreeMap<Id, Id>,
     pub(super) value_last: BTreeMap<Id, Id>,
 }
 
 impl<'a> Facts<'a> {
-    pub fn check(file: &File, f: &'a Function, proof: &'a Paths<Proof>) -> Result<Vec<Self>> {
+    pub(super) fn issues<'b>(&'b self, origin: &'b Origin) -> Result<&'b [Id]> {
+        Ok(match origin {
+            Origin::Issue(id) => std::slice::from_ref(id),
+            Origin::Literal | Origin::Parameter(_) => &[],
+            Origin::Result(call) => self
+                .shared
+                .results
+                .get(call)
+                .context("missing result issues")?,
+        })
+    }
+
+    pub fn check(
+        tcx: rustc_middle::ty::TyCtxt<'_>,
+        def: rustc_hir::def_id::LocalDefId,
+        file: &File,
+        f: &'a Function,
+        proof: &'a Paths<Proof>,
+    ) -> Result<Vec<Self>> {
         // Exhaustive on purpose. A candidate word is a premise,
         // subject to a complete check by projection in blocks.
+        let program = declarations::Program::read(tcx, file, def, f)?;
         let mut claims = Vec::new();
         let mut walks = Vec::new();
         for path in proof.iter() {
@@ -87,7 +112,7 @@ impl<'a> Facts<'a> {
         }
         let (mut visits, extra): (Vec<_>, Vec<_>) = walks
             .iter()
-            .map(|w| w.derive(file, &walks))
+            .map(|w| w.derive(file, &walks, &program))
             .collect::<Result<Vec<_>>>()?
             .into_iter()
             .unzip();
@@ -114,7 +139,15 @@ impl<'a> Facts<'a> {
             ensure!(facts.exit == *exit, "wrong exit state");
             if facts.shared != *shared {
                 let got = &facts.shared;
-                let reason = if got.references != shared.references {
+                let reason = if got.results != shared.results {
+                    "wrong issues required by a result"
+                } else if got.contributing != shared.contributing {
+                    "wrong operands contributing to result"
+                } else if got.slices != shared.slices {
+                    "wrong slice adjustments"
+                } else if got.returned != shared.returned {
+                    "wrong mutable return"
+                } else if got.references != shared.references {
                     "wrong reference or first obstacle"
                 } else if got.loans != shared.loans {
                     "wrong loan ancestry"
@@ -200,15 +233,26 @@ impl<'a> Facts<'a> {
 }
 
 impl<'a> Basis<'a> {
-    fn derive(&self, file: &File, peers: &[Basis<'_>]) -> Result<(Facts<'a>, edits::Extra)> {
+    fn derive(
+        &self,
+        file: &File,
+        peers: &[Basis<'_>],
+        program: &declarations::Program,
+    ) -> Result<(Facts<'a>, edits::Extra)> {
         let blocks::Syntax {
             turns,
             closes,
             breaks,
             forwarded,
             discards,
-        } = self.syntax(file)?;
+            recipients,
+            slices,
+        } = self.syntax(file, program)?;
         let mut sources = self.sources()?;
+        ensure!(
+            recipients.keys().eq(sources.results.keys()),
+            "reference result without a written destination"
+        );
         let destruction = self.departures(&closes, &sources.exit)?;
         let contents::Objects {
             contents,
@@ -239,6 +283,10 @@ impl<'a> Basis<'a> {
             references,
             loans,
             paths,
+            returned,
+            results,
+            contributing,
+            returned_by,
             last,
             value_last,
             exit,
@@ -264,8 +312,14 @@ impl<'a> Basis<'a> {
                 barriers: BTreeSet::new(),
                 saved: BTreeSet::new(),
                 targets,
+                returned_by,
+                recipients,
                 shared: Shared {
                     caller_bound,
+                    slices,
+                    returned,
+                    results,
+                    contributing,
                     references,
                     loans,
                     forwarded,

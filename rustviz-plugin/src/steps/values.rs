@@ -95,11 +95,25 @@ struct Frame<'a> {
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
     temporaries: Vec<(Id, bool)>,
+    // Temporary columns follow all declarations, in destruction
+    // order. A statement can borrow just one such value.
+    next_temporary: Slot,
+    borrowed: Option<Id>,
+    slices: std::collections::BTreeSet<Id>,
 }
 
 impl Frame<'_> {
     fn emit(&mut self, row: usize, action: Action) -> Id {
         let id = self.events.len();
+        if matches!(
+            action,
+            Drop {
+                cause: Cause::Discard,
+                ..
+            }
+        ) {
+            self.next_temporary += 1;
+        }
         self.events.push(Event {
             row,
             action,
@@ -475,6 +489,8 @@ impl Frame<'_> {
                 self.read(*place, mode)
             }
             Form::Share(place) => self.read(*place, Mode::Share),
+            // The following Write is the copy through this result.
+            Form::Element(call) => self.expression(call, due),
             Form::Load(place) => {
                 // In *(r) the base is still being supplied until ')'.
                 // A surrounding pair in (*r) encloses a finished copy.
@@ -499,6 +515,42 @@ impl Frame<'_> {
                     self.forward(id, *step);
                 }
                 Ok(pending)
+            }
+            Form::FieldAddress { source, field } => self.read(*source, Mode::Field(field.clone())),
+            Form::BorrowTemporary(value) => {
+                let Input::From(receipt) = self.eval(value)?.input else {
+                    return Err(Error::MissingResult);
+                };
+                if self.borrowed.replace(receipt).is_some() {
+                    return Err(Error::Carrier);
+                }
+                let row = self.events[receipt].row;
+                let id = self.emit(
+                    row,
+                    Borrow {
+                        source: Place {
+                            slot: self.next_temporary,
+                            token: e.site,
+                        },
+                        receipt,
+                        access: Access::SHARED,
+                    },
+                );
+                Ok(Pending {
+                    arm_value: None,
+                    input: Input::From(id),
+                    row: Some(row),
+                })
+            }
+            Form::Slice(value) => {
+                let p = self.expression(value, due)?;
+                let Input::From(operand) = p.input else {
+                    return Err(Error::Carrier);
+                };
+                if !self.slices.insert(operand) {
+                    return Err(Error::Carrier);
+                }
+                Ok(p)
             }
             Form::Borrow {
                 source: place,
@@ -576,6 +628,9 @@ impl Frame<'_> {
                         args: inputs,
                         result: e.ty.clone(),
                         format: Some(format.clone()),
+                        slice_of: None,
+                        range: None,
+                        requires: vec![],
                     },
                 );
                 Ok(Pending {
@@ -588,6 +643,9 @@ impl Frame<'_> {
                 path,
                 definition,
                 args,
+                selected,
+                slice_of,
+                range,
                 text,
             } => {
                 let mut row = due.unwrap_or(path.first);
@@ -613,6 +671,15 @@ impl Frame<'_> {
                         path: *path,
                         definition: definition.clone(),
                         format: None,
+                        slice_of: *slice_of,
+                        range: *range,
+                        requires: selected
+                            .iter()
+                            .map(|&position| RequiredInput {
+                                position,
+                                site: args[position].site,
+                            })
+                            .collect(),
                         args: inputs,
                         result: e.ty.clone(),
                     },
@@ -962,7 +1029,18 @@ impl Frame<'_> {
             }
             Statement::Evaluate(e) => {
                 let result = self.eval(e)?;
-                if e.ty.marked_result() {
+                if let Some(value) = self.borrowed.take() {
+                    if e.ty != Kind::UNIT {
+                        return Err(Error::Carrier);
+                    }
+                    self.emit(
+                        completed.last,
+                        Drop {
+                            value,
+                            cause: Cause::Discard,
+                        },
+                    );
+                } else if e.ty.marked_result() {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
@@ -1013,7 +1091,11 @@ impl Frame<'_> {
         }
         // An adjusted block fills a private place. Only the
         // reborrow reaches its destination.
-        let (inner, after_close) = dest.deferred(body.outgoing);
+        let (inner, after_close) = if outer {
+            (dest, None)
+        } else {
+            dest.deferred(body.outgoing)
+        };
         let owners = self.temporaries.len();
         let mut pending = if let Some(
             e @ Expr {
@@ -1048,6 +1130,12 @@ impl Frame<'_> {
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
+            }
+            if let (true, Some(Outgoing::Reborrow(step))) = (outer, body.outgoing) {
+                let Input::From(operand) = result.input else {
+                    return Err(Error::Carrier);
+                };
+                self.forward(operand, step);
             }
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };
@@ -1102,7 +1190,10 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
         events: vec![],
         cuts: vec![],
         temporaries: vec![],
+        next_temporary: f.bindings.len(),
+        borrowed: None,
         forwarded: Default::default(),
+        slices: Default::default(),
         closes: vec![],
     };
     for slot in 0..f.parameters {
@@ -1117,6 +1208,7 @@ fn walk(f: &Function, prefix: &[usize]) -> Check<(History, carriers::Hits)> {
     )?;
     let (mut shared, hits) = carriers::predict(f, &frame.events, &frame.closes)?;
     shared.forwarded = frame.forwarded;
+    shared.slices = frame.slices;
     carriers::contents(f, &frame.events, &mut shared)?;
     Ok((
         History {
@@ -1234,6 +1326,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &Shared) -> Ve
     for cut in cuts.into_iter().rev() {
         for event in events[cut.at..end].iter().rev() {
             match &event.action {
+                // No edit can name an intermediate String.
+                Borrow { source, .. } if source.slot >= next.len() => {}
                 Read { source, .. }
                 | Borrow { source, .. }
                 | Load { source, .. }

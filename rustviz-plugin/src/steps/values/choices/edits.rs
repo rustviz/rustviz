@@ -60,6 +60,10 @@ pub(super) fn required(
     for end in &h.shared.ends {
         let i = end.issue;
         let owner = h.shared.loans[&i].owner;
+        // Temporary arguments have no name to use at a gap.
+        if owner >= f.bindings.len() {
+            continue;
+        }
         let (right, cause) = if let Some(&(k, loss)) = hits.get(&i) {
             let dot = if let Loss::Update(d) = loss { d } else { k };
             (event(k), (loss, h.events[dot].row))

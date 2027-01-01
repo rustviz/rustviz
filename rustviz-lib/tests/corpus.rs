@@ -77,6 +77,9 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
                 .drawn
         };
         match name {
+            // This series of calls and prints makes more reference
+            // expressions than new loans. It fits with all six calls.
+            "fn_ret_ref_arg_lists" => assert!(drawn("main")),
             "testMove" => {
                 assert!(drawn("main") && drawn("takes_and_drops"));
                 let timeline = page.timeline_panel_string();
@@ -97,10 +100,19 @@ fn corpus_all_fixtures_produce_well_formed_svg() {
                 );
             }
             "return_shared_ref" => {
-                assert!(drawn("make") && !drawn("first_word") && !drawn("pick") && !drawn("main"));
-                assert!(page
-                    .timeline_panel_string()
-                    .contains("t moves to the caller."));
+                assert!(drawn("make") && drawn("first_word") && drawn("pick") && drawn("main"));
+                let timeline = page.timeline_panel_string();
+                assert!(timeline.contains("Rust borrows through s immutably to call Index::index."));
+                assert!(timeline.contains(
+                    "The immutable reference that Index::index returns goes to the caller."
+                ));
+                assert!(timeline.contains("t moves to the caller."));
+                assert!(timeline.contains("r is copied to the caller."));
+                for (name, call) in [("w", "first_word"), ("p", "pick")] {
+                    assert!(timeline.contains(&format!(
+                        "{name} is assigned the immutable reference that {call} returns. By {call}’s signature, using {name} keeps owned borrowed."
+                    )));
+                }
             }
             "triple_colon_source" => assert!(page.code_panel_string().contains("a:::b")),
             _ => {}

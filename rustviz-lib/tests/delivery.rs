@@ -202,7 +202,7 @@ fn accounting(
                 .timeline_panel_string()
                 .contains("The mut in &amp;mut is for writing through r."));
         }
-        "through" => {
+        "pointer_through" => {
             assert!(!gap(r, "x", 5) && gap(r, "r", 5));
             assert!(gap(r, "x", 6) && gap(r, "r", 6));
             assert!(rv.timeline_panel_string().contains(
@@ -216,7 +216,7 @@ fn accounting(
             assert!(!gap(r, "r", 8));
             assert!(rv
                 .timeline_panel_string()
-                .contains("so you can’t use old until you assign it a new value."));
+                .contains("s was borrowed mutably on L34, so you can’t use old until you assign it a new value."));
         }
         "copy_out" => {
             assert!(!gap(r, "x", 8) && gap(r, "x", 9));
@@ -292,12 +292,9 @@ fn accounting(
                 .iter()
                 .filter_map(|row| row.notice.as_ref())
                 .collect::<Vec<_>>();
-            use rustviz_lib::Notice::{BlockAssignment, Impl, Outside};
-            assert_eq!(
-                rows,
-                [&Impl, &Outside, &Outside, &Outside, &BlockAssignment]
-            );
-            assert_eq!(rv.notes().len(), 3);
+            use rustviz_lib::Notice::{BlockAssignment, Outside};
+            assert_eq!(rows, [&Outside, &Outside, &BlockAssignment]);
+            assert_eq!(rv.notes().len(), 2);
         }
         "notices" => {
             use rustviz_lib::Notice::{BlockAssignment, Destructure, Outside, PatternBinding};
@@ -396,7 +393,7 @@ fn accounting(
             assert!(gap(r, "r", 7) && !gap(r, "r", 8));
             assert!(!gap(r, "r", 15) && gap(r, "x", 15));
         }
-        "same_owner" => {
+        "branch_same_owner" => {
             for row in [7, 14, 21] {
                 assert!(!gap(r, "r", row));
                 assert!(
@@ -757,7 +754,7 @@ fn accounting(
             );
             assert!(!gap(r, "s", 12) && !gap(r, "s", 26));
         }
-        "two_temporaries" => {
+        "branch_temporaries" => {
             assert!(!gap(r, "s", 11) && !gap(r, "t", 11));
         }
         "first_pointer" => {
@@ -793,6 +790,10 @@ fn accounting(
         "spelling_the_owner" => {
             assert!(gap(r, "r", 8) && !gap(r, "r", 13) && gap(r, "r", 18));
             assert!(r.gaps.iter().all(|g| g.name != "r" || g.row >= 8));
+        }
+        "optional_print" => {
+            assert!(rv.inventory()[2].notice.is_none());
+            assert!(gap(r, "t", 11) && !gap(r, "t", 12));
         }
         "previous_address" => {
             assert!(!gap(r, "r", 10) && gap(r, "r", 11));
@@ -1084,12 +1085,123 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
+        "two_positions" => {
+            assert!(gap(r, "card", 10) && gap(r, "text", 13));
+            assert!(!gap(r, "name", 14) && !gap(r, "text", 14));
+        }
+        "two_sources" => {
+            for who in ["heading", "line"] {
+                assert!(gap(r, who, 12) && !gap(r, who, 13));
+            }
+            assert!(gap(r, "month", 13) && !gap(r, "month", 14));
+        }
+        "next_count" => {
+            assert!(!gap(r, "total", 10) && gap(r, "total", 11));
+            assert!(!gap(r, "current", 9) && gap(r, "current", 10));
+            assert!(gap(r, "next", 10) && !gap(r, "next", 11));
+        }
+        "old_label" => {
+            assert!(gap(r, "label", 8) && !gap(r, "label", 9));
+        }
+        "first_item" => {
+            assert!(gap(r, "name", 11) && !gap(r, "name", 12));
+            assert!(gap(r, "words", 12));
+        }
+        "copied_number" => {
+            assert!(gap(r, "number", 8) && gap(r, "values", 8) && gap(r, "i", 8));
+        }
+        "text_range" => {
+            assert!(gap(r, "word", 12) && !gap(r, "word", 13));
+            assert!(gap(r, "start", 13) && gap(r, "end", 13));
+        }
+        "all_the_text" => {
+            assert!(gap(r, "word", 10) && !gap(r, "word", 11));
+        }
+        "update_count" => {
+            assert!(!gap(r, "count", 9) && gap(r, "count", 10));
+            assert!(gap(r, "c", 10) && !gap(r, "c", 11));
+            assert!(!gap(r, "total", 16) && gap(r, "total", 17));
+            assert!(gap(r, "q", 17) && !gap(r, "q", 18));
+            assert!(!gap(r, "size", 23) && gap(r, "size", 24));
+            assert!(gap(r, "view", 24) && !gap(r, "view", 25));
+        }
+        "first_number" => {
+            assert!(!gap(r, "pair", 13) && gap(r, "pair", 14));
+            assert!(gap(r, "left", 14) && !gap(r, "left", 15));
+        }
+        "replace_label" => {
+            assert!(gap(r, "r", 9) && !gap(r, "r", 10));
+            assert!(!gap(r, "text", 10) && gap(r, "text", 11));
+            assert!(gap(r, "next", 11) && !gap(r, "next", 12));
+        }
+        "unused_id" => {
+            assert!(gap(r, "s", 9) && gap(r, "s", 14));
+            assert!(gap(r, "p", 14) && !gap(r, "p", 15));
+        }
+        "choose_reference" => {
+            assert!(gap(r, "result", 14) && gap(r, "result", 15));
+            assert!(!gap(r, "result", 16));
+            assert!(gap(r, "b", 15) && !gap(r, "b", 16));
+        }
+        "returned_bound" => {
+            assert!(gap(r, "text", 8) && gap(r, "text", 9));
+            assert!(!gap(r, "text", 10));
+            assert!(gap(r, "a", 9) && !gap(r, "a", 10));
+        }
+        "trimmed" => {
+            assert!(gap(r, "word", 6) && !gap(r, "word", 7));
+            assert!(gap(r, "line", 6) && !gap(r, "line", 7));
+        }
+        "length" => {
+            assert!(gap(r, "s", 9) && !gap(r, "s", 10));
+            assert!(gap(r, "n", 10));
+        }
+        "trim_receivers" => {
+            assert!(gap(r, "view", 13) && !gap(r, "view", 14));
+        }
+        "other_trim" => {
+            assert!(!gap(r, "book", 13) && gap(r, "title", 13));
+        }
+        "grouped_inputs" => {
+            assert!(gap(r, "page", 10) && !gap(r, "page", 11));
+            assert!(gap(r, "copy", 18) && !gap(r, "copy", 19));
+        }
+        "grouped_title" => {
+            assert!(gap(r, "title", 17) && !gap(r, "title", 18));
+        }
+        "grouped_calls" => {
+            assert!(gap(r, "view", 15));
+            assert!(!gap(r, "view", 16) && !gap(r, "view", 17));
+            assert!(!gap(r, "r", 22) && gap(r, "r", 26));
+            assert!(!r
+                .gaps
+                .iter()
+                .any(|g| g.name == "r" && matches!(g.row, 21 | 27)));
+        }
+        "grouped_clone" => {
+            assert!(gap(r, "text", 7) && !gap(r, "text", 8));
+        }
+        "two_changes" => {
+            for name in ["r", "q"] {
+                assert!(gap(r, name, 12));
+                assert!(!gap(r, name, 13));
+            }
+            assert!(gap(r, "copy", 19) && !gap(r, "copy", 20));
+        }
+        "during_push" => {
+            assert!(gap(r, "first", 10) && !gap(r, "first", 12));
+            assert!(gap(r, "left", 20) && !gap(r, "left", 22));
+            assert!(gap(r, "right", 24));
+        }
+        "choose_then_borrow" => {
+            assert!(gap(r, "line", 20) && !gap(r, "line", 21));
+        }
         "braces" => {
             assert!(gap(r, "right", 7) && !gap(r, "x", 10));
             assert!(gap(r, "c", 36));
             assert!(!r.gaps.iter().any(|g| g.row == 35));
         }
-        "positions" => {
+        "branch_positions" => {
             assert!(gap(r, "u", 5) && gap(r, "x", 11));
             assert!(gap(r, "s", 18) && !gap(r, "s", 21) && gap(r, "a", 21));
             for row in [26, 27, 35, 36] {
@@ -1389,7 +1501,7 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
-            "positions",
+            "branch_positions",
             include_str!("../../rustviz-plugin/steps/21/positions.rs"),
             (6, 0, 0),
         ),
@@ -1439,7 +1551,7 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
-            "same_owner",
+            "branch_same_owner",
             include_str!("../../rustviz-plugin/steps/27/same_owner.rs"),
             (4, 0, 0),
         ),
@@ -2219,7 +2331,7 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 2),
         ),
         (
-            "two_temporaries",
+            "branch_temporaries",
             include_str!("../../rustviz-plugin/steps/32/two_temporaries.rs"),
             (2, 0, 0),
         ),
@@ -2821,7 +2933,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "contents",
             include_str!("../../rustviz-plugin/steps/16/contents.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "permissions",
@@ -2831,7 +2943,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "reasons",
             include_str!("../../rustviz-plugin/steps/16/reasons.rs"),
-            (2, 0, 5),
+            (4, 0, 3),
         ),
         (
             "handoff",
@@ -2869,7 +2981,7 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
-            "through",
+            "pointer_through",
             include_str!("../../rustviz-plugin/steps/18/through.rs"),
             (5, 0, 0),
         ),
@@ -2979,7 +3091,7 @@ fn moves_and_omissions_reach_the_library() {
             (8, 0, 0),
         ),
         (
-            "last_use",
+            "past_storage",
             include_str!("../../rustviz-plugin/steps/19/last_use.rs"),
             (5, 0, 0),
         ),
@@ -2987,6 +3099,691 @@ fn moves_and_omissions_reach_the_library() {
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),
+        ),
+        (
+            "longest",
+            include_str!("../../rustviz-plugin/steps/30/longest.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "positions",
+            include_str!("../../rustviz-plugin/steps/30/positions.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "forward",
+            include_str!("../../rustviz-plugin/steps/30/forward.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "last_use",
+            include_str!("../../rustviz-plugin/steps/30/last_use.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "direction",
+            include_str!("../../rustviz-plugin/steps/31/direction.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "through",
+            include_str!("../../rustviz-plugin/steps/31/through.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "permanent",
+            include_str!("../../rustviz-plugin/steps/31/permanent.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "promises",
+            include_str!("../../rustviz-plugin/steps/31/promises.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "two_inputs",
+            include_str!("../../rustviz-plugin/steps/32/two_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "slice",
+            include_str!("../../rustviz-plugin/steps/32/slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "slice_argument",
+            include_str!("../../rustviz-plugin/steps/32/slice_argument.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "namesake",
+            include_str!("../../rustviz-plugin/steps/32/namesake.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "factory",
+            include_str!("../../rustviz-plugin/steps/33/factory.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "spellings",
+            include_str!("../../rustviz-plugin/steps/33/spellings.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "picker",
+            include_str!("../../rustviz-plugin/steps/33/picker.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "own_box",
+            include_str!("../../rustviz-plugin/steps/33/own_box.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "coerced_inputs",
+            include_str!("../../rustviz-plugin/steps/34/coerced_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "first",
+            include_str!("../../rustviz-plugin/steps/34/first.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "after_call",
+            include_str!("../../rustviz-plugin/steps/34/after_call.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "str_return",
+            include_str!("../../rustviz-plugin/steps/34/str_return.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "literals",
+            include_str!("../../rustviz-plugin/steps/35/literals.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "first_or_second",
+            include_str!("../../rustviz-plugin/steps/35/first_or_second.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "static_bounds",
+            include_str!("../../rustviz-plugin/steps/35/static_bounds.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "ground_bounds",
+            include_str!("../../rustviz-plugin/steps/35/ground_bounds.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "two_changes",
+            include_str!("../../rustviz-plugin/steps/36/two_changes.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "during_push",
+            include_str!("../../rustviz-plugin/steps/36/during_push.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "choose_then_borrow",
+            include_str!("../../rustviz-plugin/steps/36/choose_then_borrow.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "separate",
+            include_str!("../../rustviz-plugin/steps/36/separate.rs"),
+            (4, 0, 3),
+        ),
+        (
+            "unused_copies",
+            include_str!("../../rustviz-plugin/steps/37/unused_copies.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "unused_ends",
+            include_str!("../../rustviz-plugin/steps/37/unused_ends.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "unused_signs",
+            include_str!("../../rustviz-plugin/steps/37/unused_signs.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "unused_inputs",
+            include_str!("../../rustviz-plugin/steps/37/unused_inputs.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "saved_string",
+            include_str!("../../rustviz-plugin/steps/38/saved_string.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "written_slice",
+            include_str!("../../rustviz-plugin/steps/38/written_slice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "slice_origins",
+            include_str!("../../rustviz-plugin/steps/38/slice_origins.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "slice_forward",
+            include_str!("../../rustviz-plugin/steps/38/slice_forward.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "elided_receiver",
+            include_str!("../../rustviz-plugin/steps/39/elided_receiver.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "impl_lifetime",
+            include_str!("../../rustviz-plugin/steps/39/impl_lifetime.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "receiver_paths",
+            include_str!("../../rustviz-plugin/steps/39/receiver_paths.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "receiver_bounds",
+            include_str!("../../rustviz-plugin/steps/39/receiver_bounds.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "operand_sites",
+            include_str!("../../rustviz-plugin/steps/40/operand_sites.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "several_routes",
+            include_str!("../../rustviz-plugin/steps/40/several_routes.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "first_loss",
+            include_str!("../../rustviz-plugin/steps/40/first_loss.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "tied_inputs",
+            include_str!("../../rustviz-plugin/steps/40/tied_inputs.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "named_fields",
+            include_str!("../../rustviz-plugin/steps/41/named_fields.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "saved_field",
+            include_str!("../../rustviz-plugin/steps/41/saved_field.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "spelled_field",
+            include_str!("../../rustviz-plugin/steps/41/spelled_field.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "field_bound",
+            include_str!("../../rustviz-plugin/steps/41/field_bound.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "duplicate",
+            include_str!("../../rustviz-plugin/steps/42/duplicate.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "fresh_source",
+            include_str!("../../rustviz-plugin/steps/42/fresh_source.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "two_temporaries",
+            include_str!("../../rustviz-plugin/steps/42/two_temporaries.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "scoped_clone",
+            include_str!("../../rustviz-plugin/steps/42/scoped_clone.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "waiting_method",
+            include_str!("../../rustviz-plugin/steps/43/waiting_method.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "book_methods",
+            include_str!("../../rustviz-plugin/steps/43/book_methods.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "typed_methods",
+            include_str!("../../rustviz-plugin/steps/43/typed_methods.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "two_holders",
+            include_str!("../../rustviz-plugin/steps/44/two_holders.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "waiting_pair",
+            include_str!("../../rustviz-plugin/steps/44/waiting_pair.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "two_views",
+            include_str!("../../rustviz-plugin/steps/44/two_views.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "holder_result",
+            include_str!("../../rustviz-plugin/steps/44/holder_result.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "change_order",
+            include_str!("../../rustviz-plugin/steps/45/change_order.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "kept_slice",
+            include_str!("../../rustviz-plugin/steps/45/kept_slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "second_view",
+            include_str!("../../rustviz-plugin/steps/45/second_view.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "closed_pair",
+            include_str!("../../rustviz-plugin/steps/45/closed_pair.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "split_assignment",
+            include_str!("../../rustviz-plugin/steps/46/split_assignment.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "split_inputs",
+            include_str!("../../rustviz-plugin/steps/46/split_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "old_reference",
+            include_str!("../../rustviz-plugin/steps/46/old_reference.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_number",
+            include_str!("../../rustviz-plugin/steps/47/same_number.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_owner",
+            include_str!("../../rustviz-plugin/steps/47/same_owner.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "same_getter",
+            include_str!("../../rustviz-plugin/steps/47/same_getter.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "same_slice",
+            include_str!("../../rustviz-plugin/steps/47/same_slice.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "ready",
+            include_str!("../../rustviz-plugin/steps/48/ready.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "same_row",
+            include_str!("../../rustviz-plugin/steps/48/same_row.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "ready_values",
+            include_str!("../../rustviz-plugin/steps/48/ready_values.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "last_reference",
+            include_str!("../../rustviz-plugin/steps/49/last_reference.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "last_field",
+            include_str!("../../rustviz-plugin/steps/49/last_field.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "last_owner",
+            include_str!("../../rustviz-plugin/steps/49/last_owner.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "earlier_return",
+            include_str!("../../rustviz-plugin/steps/49/earlier_return.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "book_name",
+            include_str!("../../rustviz-plugin/steps/50/book_name.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "title_slice",
+            include_str!("../../rustviz-plugin/steps/50/title_slice.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "saved_name",
+            include_str!("../../rustviz-plugin/steps/50/saved_name.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "choice_name",
+            include_str!("../../rustviz-plugin/steps/50/choice_name.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "choose_reference",
+            include_str!("../../rustviz-plugin/steps/53/choose_reference.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "larger_number",
+            include_str!("../../rustviz-plugin/steps/53/larger_number.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "three_inputs",
+            include_str!("../../rustviz-plugin/steps/53/three_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "returned_bound",
+            include_str!("../../rustviz-plugin/steps/53/returned_bound.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "second_title",
+            include_str!("../../rustviz-plugin/steps/57/second_title.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "other_title",
+            include_str!("../../rustviz-plugin/steps/57/other_title.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "pair_number",
+            include_str!("../../rustviz-plugin/steps/57/pair_number.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "last_flag",
+            include_str!("../../rustviz-plugin/steps/57/last_flag.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_readers",
+            include_str!("../../rustviz-plugin/steps/62/two_readers.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "write_through",
+            include_str!("../../rustviz-plugin/steps/62/write_through.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "keep_first",
+            include_str!("../../rustviz-plugin/steps/62/keep_first.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "choose_title",
+            include_str!("../../rustviz-plugin/steps/62/choose_title.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "first_bytes",
+            include_str!("../../rustviz-plugin/steps/64/first_bytes.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "from_byte",
+            include_str!("../../rustviz-plugin/steps/64/from_byte.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "arm_prefix",
+            include_str!("../../rustviz-plugin/steps/64/arm_prefix.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "arm_argument",
+            include_str!("../../rustviz-plugin/steps/64/arm_argument.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "print_pointer",
+            include_str!("../../rustviz-plugin/steps/64/print_pointer.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "which_borrow",
+            include_str!("../../rustviz-plugin/steps/64/which_borrow.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_halves",
+            include_str!("../../rustviz-plugin/steps/64/two_halves.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "slice_again",
+            include_str!("../../rustviz-plugin/steps/64/slice_again.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "common_input",
+            include_str!("../../rustviz-plugin/steps/75/common_input.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "pass_on",
+            include_str!("../../rustviz-plugin/steps/75/pass_on.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "saved_title",
+            include_str!("../../rustviz-plugin/steps/75/saved_title.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "which_result",
+            include_str!("../../rustviz-plugin/steps/75/which_result.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "chosen_index",
+            include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "choosing_start",
+            include_str!("../../rustviz-plugin/steps/65/choosing_start.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "choosing_end",
+            include_str!("../../rustviz-plugin/steps/65/choosing_end.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "two_limits",
+            include_str!("../../rustviz-plugin/steps/65/two_limits.rs"),
+            (1, 0, 2),
+        ),
+        (
+            "a_score",
+            include_str!("../../rustviz-plugin/steps/65/a_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "saved_reader",
+            include_str!("../../rustviz-plugin/steps/65/saved_reader.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "first_copy",
+            include_str!("../../rustviz-plugin/steps/65/first_copy.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "maybe_read",
+            include_str!("../../rustviz-plugin/steps/65/maybe_read.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "optional_print",
+            include_str!("../../rustviz-plugin/steps/63/optional_print.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "one_heading",
+            include_str!("../../rustviz-plugin/steps/63/one_heading.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "after_change",
+            include_str!("../../rustviz-plugin/steps/63/after_change.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "fixed_caption",
+            include_str!("../../rustviz-plugin/steps/63/fixed_caption.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_positions",
+            include_str!("../../rustviz-plugin/steps/56/two_positions.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "two_sources",
+            include_str!("../../rustviz-plugin/steps/56/two_sources.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "next_count",
+            include_str!("../../rustviz-plugin/steps/56/next_count.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "old_label",
+            include_str!("../../rustviz-plugin/steps/56/old_label.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "first_item",
+            include_str!("../../rustviz-plugin/steps/55/first_item.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "text_range",
+            include_str!("../../rustviz-plugin/steps/55/text_range.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "copied_number",
+            include_str!("../../rustviz-plugin/steps/55/copied_number.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "all_the_text",
+            include_str!("../../rustviz-plugin/steps/55/all_the_text.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "update_count",
+            include_str!("../../rustviz-plugin/steps/54/update_count.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "first_number",
+            include_str!("../../rustviz-plugin/steps/54/first_number.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "replace_label",
+            include_str!("../../rustviz-plugin/steps/54/replace_label.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "unused_id",
+            include_str!("../../rustviz-plugin/steps/54/unused_id.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "trimmed",
+            include_str!("../../rustviz-plugin/steps/52/trimmed.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "length",
+            include_str!("../../rustviz-plugin/steps/52/length.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "trim_receivers",
+            include_str!("../../rustviz-plugin/steps/52/trim_receivers.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "other_trim",
+            include_str!("../../rustviz-plugin/steps/52/other_trim.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "grouped_inputs",
+            include_str!("../../rustviz-plugin/steps/51/grouped_inputs.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "grouped_title",
+            include_str!("../../rustviz-plugin/steps/51/grouped_title.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "grouped_calls",
+            include_str!("../../rustviz-plugin/steps/51/grouped_calls.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "grouped_clone",
+            include_str!("../../rustviz-plugin/steps/51/grouped_clone.rs"),
+            (1, 0, 0),
         ),
     ]
     .map(|(name, src, counts)| (name.to_owned(), src.to_owned(), counts));

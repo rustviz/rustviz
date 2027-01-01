@@ -25,6 +25,11 @@ pub(super) fn radius(port: Port) -> usize {
 }
 
 fn arm(port: Port, arrow: &Arrow) -> usize {
+    if let Some(name) = arrow.field() {
+        // At 12 px allow a 14 px cell. Keep the lettering
+        // clear of both the dot and the bend in a return.
+        return 34 + 14 * name.width();
+    }
     match port {
         Port::Build(..) => 26 + radius(port),
         // After the dot (6), sign (10) and arrowhead (9), leave
@@ -83,6 +88,8 @@ impl Row {
         for a in &t.arrows {
             if a.start == a.end {
                 include(16, 16);
+            } else if a.arrow.field().is_some() {
+                include(20, 6);
             } else if a.arrow.to == Port::Caller || a.arrow.from == Port::Caller {
                 include(14, 6);
             }
@@ -451,15 +458,25 @@ impl Track {
 #[derive(Clone, Copy)]
 struct Room {
     side: usize,
+    // Only an outgoing field address needs its full label
+    // to the left. Other arrows retain the ordinary margins.
+    before: usize,
     extra: usize,
 }
 
 impl Room {
-    const MIN: Self = Self { side: 52, extra: 0 };
+    const MIN: Self = Self {
+        side: 52,
+        before: 0,
+        extra: 0,
+    };
 
     fn include(all: &mut [Self], m: &Moment) {
         use Port::*;
         let Some(a) = &m.arrow else { return };
+        if let (Column(s), Some(_)) = (a.from, a.field()) {
+            all[s].before = all[s].before.max(arm(a.to, a) + radius(a.to) + 4);
+        }
         if let (Column(s), p @ (Build(..) | Function(_)))
         | (p @ (Build(..) | Function(_)), Column(s)) = (a.from, a.to)
         {
@@ -493,8 +510,9 @@ impl Plan {
                 continue;
             }
             let half = room.half(col);
-            x.push(right + half);
-            right += 2 * half + room.extra;
+            let before = half.max(room.before);
+            x.push(right + before);
+            right += before + half + room.extra;
         }
         let end = right;
         rows[body.top].header |= right > left;

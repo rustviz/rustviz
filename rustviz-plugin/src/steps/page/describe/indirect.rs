@@ -24,19 +24,31 @@ impl Book<'_> {
         same || self.plan.end_after(h, read)
     }
 
-    fn objects(&self, id: Id) -> impl Iterator<Item = &crate::steps::written::Binding> {
+    fn objects(&self, id: Id) -> impl Iterator<Item = (Slot, &crate::steps::written::Binding)> {
         let (Load { source, .. } | Store { target: source, .. }) = self.h.events[id].action else {
             unreachable!()
         };
         self.plan.objects[&source.token.start]
             .iter()
-            .map(|&s| &self.f.bindings[s])
+            .map(|&s| (s, &self.f.bindings[s]))
     }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
         let objects: Vec<_> = self.objects(id).collect();
         let (owner, alternatives) = match objects.as_slice() {
-            [b] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
-            _ => (None, objects.into_iter().map(referent).collect()),
+            [(_, b)] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
+            _ => (
+                None,
+                objects
+                    .into_iter()
+                    .map(|(s, b)| {
+                        if s >= self.f.parameters && b.ty.is_reference() {
+                            Referent::Received(b.label.clone())
+                        } else {
+                            referent(b)
+                        }
+                    })
+                    .collect(),
+            ),
         };
         Pointee {
             pointer: self.f.bindings[slot].label.clone(),
@@ -48,8 +60,8 @@ impl Book<'_> {
     pub(super) fn link_owner(&self, id: Id, word: Word) -> Word {
         let several = self.objects(id).nth(1).is_some();
         self.objects(id)
-            .filter(|b| several || !b.ty.is_reference())
-            .fold(word, |w, b| w.also(b.token))
+            .filter(|(_, b)| several || !b.ty.is_reference())
+            .fold(word, |w, (_, b)| w.also(b.token))
     }
 
     pub(super) fn starred(&self, id: Id, slot: Slot, word: Word) -> Dot {

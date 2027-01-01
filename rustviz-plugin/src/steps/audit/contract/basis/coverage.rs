@@ -74,30 +74,16 @@ impl Reasons {
                     ..
                 } = b.events[id].action
                 {
-                    let mut owed = BTreeSet::new();
-                    match b.events[source].action {
-                        Borrow {
-                            source: place,
-                            access,
-                            ..
-                        } => {
-                            owed.insert(source);
-                            if access.through {
-                                owed.extend(&all[place.slot])
-                            }
-                        }
-                        Read { source: place, .. } => owed.extend(&all[place.slot]),
-                        _ => bail!("wrong pending address"),
-                    }
+                    let (start, owed) = Self::pending(b, s, all, source)?;
                     ensure!(
-                        owed.is_subset(&all[slot]),
+                        owed.keys().all(|k| all[slot].contains(k)),
                         "missing inclusion for an installation"
                     );
-                    for issue in owed {
+                    for issue in owed.into_keys() {
                         self.charge(
                             issue,
                             Self::holder(s, id, slot, issue),
-                            source,
+                            start,
                             operation(id),
                         );
                     }
@@ -119,6 +105,52 @@ impl Reasons {
         Ok(())
     }
 
+    // A definition by a reference call follows its completion
+    // marker. Its input lifetimes pass through that same marker.
+    // Independently index possible sources by the issue they owe.
+    fn pending(
+        b: &Basis<'_>,
+        s: &Sources,
+        all: &family::Ancestors,
+        value: Id,
+    ) -> Result<(Id, BTreeMap<Id, (Slot, Id)>)> {
+        let mut due = BTreeMap::new();
+        let mut add = |k: Id| -> Result<()> {
+            let (p, r) = match b.events[k].action {
+                Borrow {
+                    source, receipt, ..
+                } => {
+                    due.insert(k, (source.slot, receipt));
+                    (source, receipt)
+                }
+                Read {
+                    source, receipt, ..
+                } => (source, receipt),
+                _ => bail!("unknown contributor"),
+            };
+            for &i in all.get(p.slot).into_iter().flatten() {
+                due.entry(i).or_insert((p.slot, r));
+            }
+            Ok(())
+        };
+        let mut start = value;
+        if let Some(operands) = s.contributing.get(&value) {
+            for &k in operands {
+                add(k)?;
+            }
+            if !due.is_empty() {
+                start = value.checked_sub(1).context("missing return boundary")?;
+                ensure!(
+                    matches!(b.events[start].action, Complete {call} if call == value),
+                    "missing return boundary"
+                );
+            }
+        } else {
+            add(value)?;
+        }
+        Ok((start, due))
+    }
+
     fn inputs(
         &mut self,
         b: &Basis<'_>,
@@ -127,33 +159,62 @@ impl Reasons {
         all: &family::Ancestors,
     ) -> Result<()> {
         for (call, e) in b.events.iter().enumerate() {
+            if let Write {
+                target,
+                input: Input::From(k),
+            } = e.action
+            {
+                let binding = &b.f.bindings[target.slot];
+                if !reference(&binding.ty) && s.results.contains_key(&k) {
+                    ensure!(
+                        k + 1 == call
+                            && target.token == binding.token
+                            && matches!((&b.events[k].action, &binding.ty),
+                            (Call{result:Kind::Shared(t),..},Kind::Value(value)) if t == value),
+                        "wrong element delivery"
+                    );
+                    let (start, required) = Self::pending(b, s, all, k)?;
+                    for issue in required.into_keys() {
+                        self.charge(issue, Holder::Element { call: k }, start, operation(call));
+                    }
+                }
+            }
             let Call { args, format, .. } = &e.action else {
                 continue;
             };
             for arg in args {
                 let Input::From(operand) = *arg else { continue };
                 ensure!(operand < call, "argument position");
-                let (source, receipt, address) = match b.events[operand].action {
+                let (token, issues) = match b.events[operand].action {
                     Borrow {
                         source, receipt, ..
-                    } => (source, receipt, true),
+                    } => {
+                        let mut issues = vec![operand];
+                        if format.is_some() {
+                            if let Some(r) = s.references.get(&receipt) {
+                                issues.extend_from_slice(chains::heads(&s.results, &r.origin)?);
+                            }
+                        }
+                        (source.token, issues)
+                    }
                     Read {
                         source,
                         receipt,
                         mode: Mode::Move | Mode::Copy | Mode::Share,
-                    } => (source, receipt, false),
+                    } => {
+                        let Some(r) = s.references.get(&receipt) else {
+                            continue;
+                        };
+                        (source.token, chains::heads(&s.results, &r.origin)?.to_vec())
+                    }
+                    Call { path, .. } if s.results.contains_key(&operand) => {
+                        (path, s.results[&operand].clone())
+                    }
                     _ => continue,
                 };
-                let inner = match s.references.get(&receipt).map(|r| r.origin) {
-                    Some(Origin::Issue(i)) => Some(i),
-                    _ => None,
-                };
-                let mut required = all[source.slot].clone();
-                if address {
-                    required.insert(operand);
-                }
+                let (start, required) = Self::pending(b, s, all, operand)?;
                 if required.is_empty() {
-                    ensure!(!address && inner.is_none(), "untracked reference argument");
+                    ensure!(issues.is_empty(), "untracked reference argument");
                     continue;
                 }
                 let after = call - 1;
@@ -171,48 +232,37 @@ impl Reasons {
                         .all(|t| t.end <= after),
                     "call in only one arm after saving an address"
                 );
-                let first = if address { Some(operand) } else { inner };
-                let through = if address && format.is_some() {
-                    inner
-                } else {
-                    None
-                };
-                if let Some(issue) = first {
+                let actual = issues
+                    .iter()
+                    .flat_map(|head| s.paths[head].iter().copied())
+                    .collect::<BTreeSet<_>>();
+                ensure!(
+                    actual.iter().all(|k| required.contains_key(k)),
+                    "unrelated argument supplier"
+                );
+                if !issues.is_empty() {
                     ensure!(
                         self.arguments
-                            .insert(
-                                operand,
-                                Waiting {
-                                    issue,
-                                    call,
-                                    through
-                                }
-                            )
+                            .insert(operand, Waiting { issues, call })
                             .is_none(),
                         "repeated argument"
                     );
                 }
-                let actual = first
-                    .into_iter()
-                    .chain(through)
-                    .flat_map(|head| s.paths[&head].iter().copied())
-                    .collect::<BTreeSet<_>>();
-                ensure!(actual.is_subset(&required), "unrelated argument supplier");
-                for issue in required {
+                for (issue, (slot, receipt)) in required {
                     let by = if actual.contains(&issue) {
                         self.held
                             .entry((call, issue))
                             .or_default()
-                            .push((operand, source.token));
+                            .push((operand, token));
                         Holder::Argument { operand, call }
                     } else {
                         Holder::Lifetime {
-                            slot: source.slot,
+                            slot,
                             receipt: Some(receipt),
                             argument: Some((operand, call)),
                         }
                     };
-                    self.charge(issue, by, operand, operation(after));
+                    self.charge(issue, by, start, operation(after));
                 }
             }
         }
@@ -285,7 +335,12 @@ impl Basis<'_> {
             arguments,
             held,
         } = reasons;
-        ensure!(per_issue.keys().eq(s.loans.keys()), "missing final demand");
+        ensure!(
+            per_issue
+                .keys()
+                .eq(s.loans.keys().filter(|&&k| Some(k) != s.returned)),
+            "missing final demand"
+        );
         let spans = edits::spans(&per_issue);
         let actual = self.through_use(s, &arguments, later)?;
         let mut checked = Checked {
@@ -307,13 +362,19 @@ impl Basis<'_> {
             };
             // Find the next definition on this word, even when
             // the old value was moved through another name.
-            let next = s.changes[slot].iter().find_map(|&(id, state)| {
-                (s.references.contains_key(&id)
-                    && matches!(state, State::Full(_))
-                    && issue < id
-                    && operation(id) <= when)
-                    .then_some(id)
-            });
+            // Discarded temporary owners have no editable binding.
+            let next = s
+                .changes
+                .get(slot)
+                .into_iter()
+                .flatten()
+                .find_map(|&(id, state)| {
+                    (s.references.contains_key(&id)
+                        && matches!(state, State::Full(_))
+                        && issue < id
+                        && operation(id) <= when)
+                        .then_some(id)
+                });
             let end = if let Some(at) = next {
                 LoanEnd::used(issue, at, Holder::Replaced { slot, last })
             } else if let Some(&at) = s.retired.get(&slot).filter(|&&at| operation(at) < when) {

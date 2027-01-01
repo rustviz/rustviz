@@ -95,6 +95,10 @@ pub enum Holder {
         operand: Id,
         call: Id,
     },
+    /// A subscript result used only by the following scalar copy.
+    Element {
+        call: Id,
+    },
     /// The slot's lifetime requires this issue through an inclusion
     /// elsewhere in the function. There need not be a current value.
     /// A saved operand can outlast its source.

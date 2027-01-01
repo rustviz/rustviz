@@ -83,6 +83,7 @@ pub(super) struct Stage {
 }
 
 pub(super) struct Call {
+    pub sites: Vec<Site>,
     pub finish: usize,
     pub point: usize,
     pub wait: usize,
@@ -115,6 +116,8 @@ pub(super) struct Outline {
     pub stores: VecDeque<Store>,
     pub stages: BTreeMap<Local, Stage>,
     pub borrows: VecDeque<Place>,
+    /// Only the two source tokens. MIR supplies the field index.
+    pub projection: Option<(Place, Site)>,
     // Base token to its place and the end of the operand of '*'.
     pub loads: BTreeMap<usize, (Place, usize)>,
     pub calculations: VecDeque<Calculation>,
@@ -213,6 +216,18 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.stars.push(e);
             }
             E::Assign(..) => self.assignments.push(e),
+            E::AddrOf(_, _, p) if matches!(p.kind, E::Index(..)) => {}
+            E::Index(base, key, _) => {
+                self.addresses.push(base);
+                self.calls.push(e);
+                if let E::Struct(_, fields, _) = key.kind {
+                    self.visit_expr(base);
+                    for field in fields {
+                        self.visit_expr(field.expr);
+                    }
+                    return;
+                }
+            }
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
                 self.assignments.push(e);
@@ -227,15 +242,8 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             E::Unary(hir::UnOp::Neg, arg) if !matches!(arg.kind, E::Lit(_)) => {
                 self.calculations.push((e, arg))
             }
-            E::MethodCall(_, receiver, _, _) => {
-                // A written address contributes its own place.
-                if !matches!(receiver.kind, E::AddrOf(..)) {
-                    self.addresses.push(receiver);
-                }
-                self.calls.push(e);
-            }
             E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
-            E::Call(..) => self.calls.push(e),
+            E::Call(..) | E::MethodCall(..) => self.calls.push(e),
             _ => {}
         }
         intravisit::walk_expr(self, e);
@@ -706,12 +714,18 @@ impl Outline {
 
         let mut intervals = vec![];
         let mut discards = vec![];
+        let mut temporary = HashSet::new();
         let mut match_statements = BTreeMap::new();
         let mut detached = BTreeMap::new();
         let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
-            let name = token(file, param.pat.span, false)?;
+            let hir::PatKind::Binding(_, _, ident, None) = param.pat.kind else {
+                return Err(Error::Binding);
+            };
+            let name = file
+                .binding(param.pat.span, ident.name)
+                .map_err(|_| Error::Binding)?;
             declarations.insert(
                 name.start,
                 (param.pat, site(file, param.span)?, outer, None),
@@ -783,6 +797,23 @@ impl Outline {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
+                    S::Semi(e) if entered && types.expr_ty(e).is_unit() => {
+                        // Date the disposal from the enclosing statement.
+                        // Only a direct implicit slice of a fresh String
+                        // can use this path. Replay needs the actual Drop.
+                        if let E::MethodCall(_, _, [arg], _) = e.kind {
+                            if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, inner) =
+                                arg.kind
+                            {
+                                if matches!(inner.kind, E::MethodCall(..))
+                                    && super::tracked_result(types.expr_ty(inner))
+                                {
+                                    discards.push(next);
+                                    temporary.insert(inner.hir_id);
+                                }
+                            }
+                        }
+                    }
                     S::Semi(e) | S::Expr(e)
                         if entered && super::tracked_result(types.expr_ty(e)) =>
                     {
@@ -829,7 +860,9 @@ impl Outline {
             if formats.bindings.contains(&p.local) {
                 continue;
             }
-            let name = token(file, debug.source_info.span, false)?;
+            let name = file
+                .binding(debug.source_info.span, debug.name)
+                .map_err(|_| Error::Binding)?;
             roots.push((name, debug.name, p.local));
         }
         roots.sort_by_key(|(s, _, _)| s.start);
@@ -894,6 +927,35 @@ impl Outline {
         if !declarations.is_empty() {
             return Err(Error::Binding);
         }
+        // An ordinary method loan borrows the receiver. An existing
+        // &T sent to a local shared receiver, String::as_str or
+        // str::trim or len supplies the argument by copy. A written
+        // & contributes its own place.
+        for &e in &syntax.calls {
+            let E::MethodCall(_, receiver, _, _) = e.kind else {
+                continue;
+            };
+            if e.span.from_expansion() || matches!(receiver.kind, E::AddrOf(..)) {
+                continue;
+            }
+            let method = types
+                .type_dependent_def_id(e.hir_id)
+                .ok_or(Error::Binding)?;
+            let copy = matches!(
+                types.expr_ty(receiver).kind(),
+                rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
+            ) && (method.is_local()
+                || tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), method)
+                || tcx.inherent_impl_of_assoc(method).is_some_and(|imp| {
+                    tcx.type_of(imp)
+                        .instantiate_identity()
+                        .skip_norm_wip()
+                        .is_str()
+                }));
+            if !copy {
+                syntax.addresses.push(receiver);
+            }
+        }
         // A reference path passed by name may be reborrowed without
         // an ampersand. Locate the token here. Only an actual MIR Ref
         // and its projection can establish the mode and the place.
@@ -933,9 +995,19 @@ impl Outline {
             })
         };
         let mut places = HashSet::new();
+        let mut projection = None;
         for address in syntax.addresses {
+            if temporary.remove(&address.hir_id) {
+                continue;
+            }
             places.insert(address.hir_id);
-            if matches!(address.kind, E::Path(..) | E::Unary(hir::UnOp::Deref, _))
+            if let E::Field(base, name) = address.kind {
+                let target = place(base)?;
+                let field = site(file, name.span)?;
+                if target.through || projection.replace((target.place, field)).is_some() {
+                    return Err(Error::Binding);
+                }
+            } else if matches!(address.kind, E::Path(..) | E::Unary(hir::UnOp::Deref, _))
                 && !address.span.from_expansion()
             {
                 borrows.push_back(place(address)?.place);
@@ -1102,6 +1174,7 @@ impl Outline {
                     .insert(
                         op.path.start,
                         Call {
+                            sites: vec![],
                             point: outer.end,
                             finish: outer.last,
                             wait,
@@ -1113,7 +1186,20 @@ impl Outline {
                 }
                 continue;
             }
-            let (callee, args, finish) = match e.kind {
+            if let E::Index(receiver, _, brackets) = e.kind {
+                let path = site(file, brackets)?;
+                let call = Call {
+                    sites: vec![site(file, receiver.span)?],
+                    point: path.end,
+                    finish: path.last,
+                    wait: 0,
+                };
+                if calls.insert(path.start, call).is_some() {
+                    return Err(Error::Operand);
+                }
+                continue;
+            }
+            let (callee, receiver, args, finish) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -1121,10 +1207,12 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, args) => (f.span, args, free_call_end(file, e.span, f.span)?),
+                E::Call(f, args) => (f.span, None, args, free_call_end(file, e.span, f.span)?),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
-                E::MethodCall(s, _, args, inputs) => (s.ident.span, args, site(file, inputs)?.last),
+                E::MethodCall(s, recv, args, inputs) => {
+                    (s.ident.span, Some(recv), args, site(file, inputs)?.last)
+                }
                 _ => return Err(Error::Operand),
             };
             let mut wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
@@ -1161,6 +1249,15 @@ impl Outline {
                 .insert(
                     path.start,
                     Call {
+                        sites: if types.expr_ty(e).is_ref() {
+                            receiver
+                                .into_iter()
+                                .chain(args)
+                                .map(|arg| site(file, arg.span.source_callsite()))
+                                .collect::<Check<Vec<_>>>()?
+                        } else {
+                            vec![]
+                        },
                         point,
                         wait,
                         finish,
@@ -1177,10 +1274,15 @@ impl Outline {
         let mut builds = vec![];
         for e in syntax.potential {
             if let E::Path(ref q) = e.kind {
-                if !matches!(
-                    types.qpath_res(q, e.hir_id),
-                    Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
-                ) {
+                // The head Self of Self(n) is itself a path, with
+                // a function type. Only the enclosing call builds.
+                if !types.expr_ty(e).is_adt()
+                    || !matches!(
+                        types.qpath_res(q, e.hir_id),
+                        Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                            | Res::SelfCtor(_)
+                    )
+                {
                     continue;
                 }
             }
@@ -1221,6 +1323,7 @@ impl Outline {
             unit_at_brace: b.return_ty().is_unit() && tail.is_some_and(|t| t.brace.is_some()),
             vars,
             borrows,
+            projection,
             loads,
             stores: stores.into(),
             stages: stages(file, b, program, &slot, choices, arguments)?,
