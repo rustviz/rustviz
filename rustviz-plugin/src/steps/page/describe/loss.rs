@@ -2,6 +2,7 @@
 //! can occur on another column. The later access supplies the place,
 //! the change of shape and its date, even for questions after a join.
 use super::*;
+use history::Loss;
 
 #[derive(Clone)]
 pub(super) struct Obstruction {

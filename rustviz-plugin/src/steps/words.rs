@@ -944,18 +944,13 @@ impl Join {
                         text.push_str(&cause.phrase(*possible, lines));
                     }
                 }
-                let here = if hidden || allowed.offers_assignment() {
-                    ""
-                } else {
-                    " here"
-                };
                 if let Some(why) = via {
                     let old = allowed.offers_assignment();
-                    let suffix = if old { "’s old value" } else { here };
+                    let suffix = if old { "’s old value" } else { "" };
                     let detail = why.sentence(name, old);
                     format!("{text}, so you can’t use {name}{suffix}.{detail}")
                 } else {
-                    format!("{text}, {}{here}.", unavailable(name, allowed))
+                    format!("{text}, {}.", unavailable(name, allowed))
                 }
             }
             MaybeEmpty(x) if hidden => format!("{x} may have no value yet."),

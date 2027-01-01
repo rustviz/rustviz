@@ -601,13 +601,17 @@ pub(super) struct ResultColumn {
 #[derive(Default)]
 pub(super) struct Plan {
     pub last_read: BTreeMap<Slot, usize>,
+    // A read in arithmetic gets a dot when it is the first
+    // conflict on any visit. Use its token, never a row or
+    // a visit's local event number.
+    pub marked_reads: BTreeSet<(Slot, usize)>,
     pub columns: Vec<ResultColumn>,
     pub places: BTreeMap<usize, ResultSlot>,
     pub tested: BTreeMap<usize, TestSlot>,
 }
 
 impl Plan {
-    fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
+    pub(super) fn new(file: &File, f: &Function, paths: &Paths<History>) -> Self {
         let mut result = Self::default();
         let mut sites = BTreeMap::new();
         let mut tests = BTreeMap::new();
@@ -617,6 +621,18 @@ impl Plan {
         let mut supplied = BTreeMap::<usize, BTreeMap<usize, Site>>::new();
         for path in paths.iter() {
             let h = &path.value;
+            for r in h.shared.references.values() {
+                if let Some(history::Loss::Read(id)) = r.lost {
+                    if let Action::Read { source, .. } = h.events[id].action {
+                        result
+                            .marked_reads
+                            .insert((source.slot, source.token.start));
+                    }
+                }
+            }
+            if h.turns.is_empty() {
+                continue;
+            }
             for t in &h.turns {
                 let history::Input::From(value) = t.input else {
                     continue;

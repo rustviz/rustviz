@@ -823,12 +823,9 @@ impl Reader<'_> {
                 self.take(format!(", so you can’t use {name}"))?;
                 if let Some(why) = via {
                     let old = self.offer("’s old value", allowed)?;
-                    if !hidden && !old {
-                        self.take(" here")?;
-                    }
                     self.would_keep(why, name, old)?;
-                } else if !hidden && !self.offer(" until you assign it a new value", allowed)? {
-                    self.take(" here")?;
+                } else if !hidden {
+                    self.offer(" until you assign it a new value", allowed)?;
                 }
             }
             Join::MaybeEmpty(name) if hidden => {

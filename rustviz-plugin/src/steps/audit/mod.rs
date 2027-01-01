@@ -109,6 +109,9 @@ struct Member<'a> {
     // The latest source token for a read of each name, including
     // uses on visits other than the one being described.
     reads_through: Vec<usize>,
+    // Exact written operand and binding required by at least
+    // one independently reconstructed first conflict.
+    required_reads: BTreeMap<(usize, usize), Slot>,
     contracts: Vec<Contract>,
     forks: BTreeMap<usize, marks::Fork>,
 }
@@ -139,7 +142,27 @@ impl<'a> Member<'a> {
         // Nothing computed there is an input to the page reader.
         let visits = Facts::check(tcx, r.def, file, f, histories)?;
         let mut reads_through = vec![0; f.bindings.len()];
+        let mut required_reads = BTreeMap::new();
         for h in &visits {
+            for r in h.shared.references.values() {
+                let Some(history::Loss::Read(k)) = r.lost else {
+                    continue;
+                };
+                if let history::Action::Read {
+                    source,
+                    mode: history::Mode::Copy,
+                    ..
+                } = h.events[k].action
+                {
+                    let token = (source.token.start, source.token.end);
+                    ensure!(
+                        required_reads
+                            .insert(token, source.slot)
+                            .is_none_or(|old| old == source.slot),
+                        "different bindings for one calculated read"
+                    );
+                }
+            }
             for event in h.events {
                 if let history::Action::Read { source, .. }
                 | history::Action::Borrow { source, .. }
@@ -166,6 +189,7 @@ impl<'a> Member<'a> {
             f,
             visits,
             reads_through,
+            required_reads,
             contracts: vec![],
             forks: BTreeMap::new(),
         };

@@ -1257,11 +1257,14 @@ impl Contract {
                                         mode: Mode::Copy,
                                         ..
                                     } => {
-                                        if h.shared
-                                            .references
-                                            .values()
-                                            .any(|r| r.lost == Some(Loss::Read(k)))
+                                        if let Some(slot) = member
+                                            .required_reads
+                                            .get(&(source.token.start, source.token.end))
                                         {
+                                            ensure!(
+                                                *slot == source.slot,
+                                                "read of another binding"
+                                            );
                                             let col = &mut c.columns[source.slot];
                                             let word = Sentence::event(
                                                 k,
