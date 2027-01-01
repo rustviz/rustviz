@@ -730,7 +730,11 @@ fn checked(file: &str) -> Vec<Value> {
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|e| e["op"] == "Drop" || e["op"] == "DropThrough")
+                .filter(|e| {
+                    e["op"] == "Drop"
+                        || e["op"] == "DropThrough"
+                        || (e["op"] == "EndTemporary" && e["dropped"] == true)
+                })
                 .count();
             assert_eq!(proof["drops"].as_array().unwrap().len(), drops);
         } else {

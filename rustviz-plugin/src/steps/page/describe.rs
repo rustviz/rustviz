@@ -111,6 +111,7 @@ fn invalidated(h: &History, issue: Id, loss: Loss) -> Fact {
 fn argument(h: &History, operand: Id) -> Site {
     match h.events[operand].action {
         Read { source, .. } | Borrow { source, .. } | Load { source, .. } => source.token,
+        Lend { site, .. } => site,
         Call { path, .. } => path,
         Build { ref shape, .. } => shape.head,
         _ => unreachable!("saved reference operand"),
@@ -627,7 +628,8 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             Drop {
                 value,
                 cause: Cause::Discard,
-            } => {
+            }
+            | Lend { value, .. } => {
                 let slot = b.columns.len();
                 let label = temporary(
                     h.supplied(f, *value).expect("discarded operand"),
@@ -706,6 +708,7 @@ impl Book<'_> {
         Dot {
             slot,
             installs: false,
+            separate: false,
             through: false,
             words: vec![word],
             drop: None,
@@ -1459,6 +1462,7 @@ impl Book<'_> {
                     dots.push(Dot {
                         slot,
                         installs: false,
+                        separate: false,
                         through: false,
                         words: std::iter::once(Word::new(
                             Fact::End(slot),
@@ -1512,6 +1516,37 @@ impl Book<'_> {
                     self.named(*slot, word, Brush::Missing)
                 }
                 Inspect { .. } | Retire { .. } | Complete { .. } => continue,
+                Lend { value, site } => {
+                    let Destination::Temporary(slot) = self.to[*value] else {
+                        unreachable!()
+                    };
+                    let Destination::Argument(call) = self.to[id] else {
+                        unreachable!()
+                    };
+                    let (name, path) = &self.body.calls[&call];
+                    let claim = Claim::CallBorrow {
+                        access: history::Access::SHARED,
+                        owner: self.body.columns[slot].label.clone(),
+                        call: name.clone(),
+                        readers: None,
+                        separate_end: false,
+                        weakened: false,
+                        joined: false,
+                        still: None,
+                    };
+                    let word = Word::new(fact, claim, *site).also(*path);
+                    let mut dot = self.named(slot, word.clone(), Brush::Double);
+                    dot.separate = true;
+                    self.transfer(
+                        row,
+                        Port::Column(slot),
+                        Port::Function(call),
+                        false,
+                        word,
+                        vec![dot],
+                    );
+                    continue;
+                }
                 Borrow { source, access, .. } => {
                     if let Destination::Argument(call) = self.to[id] {
                         let (name, path) = &self.body.calls[&call];
@@ -1553,7 +1588,7 @@ impl Book<'_> {
                                 .shared
                                 .ends
                                 .iter()
-                                .any(|e| e.issue == id && e.after + 1 != call),
+                                .any(|e| e.issue == id && !matches!(h.events[e.after].action,Complete{call:c} if c==call)),
                             weakened: h.shared.weakens(id),
                             joined: false,
                             still: None,
@@ -1662,7 +1697,8 @@ impl Book<'_> {
                 Drop {
                     value,
                     cause: Cause::Discard,
-                } => {
+                }
+                | EndTemporary { value, .. } => {
                     let Destination::Temporary(slot) = self.to[*value] else {
                         unreachable!("discard has a column")
                     };
@@ -1670,15 +1706,24 @@ impl Book<'_> {
                         h.supplied(f, *value).unwrap().clone(),
                         slot - f.bindings.len() + 1,
                     );
-                    let token = discarded
-                        .next()
-                        .expect("each discarded value ends at a statement");
+                    let (token, drop) = match e.action {
+                        EndTemporary { scope, dropped, .. } => {
+                            (last_byte(scope), dropped.then_some(id))
+                        }
+                        _ => (
+                            discarded
+                                .next()
+                                .expect("each discarded value ends at a statement"),
+                            Some(id),
+                        ),
+                    };
                     Dot {
                         slot,
                         installs: false,
+                        separate: matches!(e.action, EndTemporary { .. }),
                         through: false,
                         words: vec![Word::new(fact, end, token)],
-                        drop: Some(id),
+                        drop,
                         after: None,
                     }
                 }

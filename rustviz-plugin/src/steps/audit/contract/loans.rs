@@ -39,6 +39,7 @@ impl Loans<'_> {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
             Action::Borrow { source, .. } => source.token,
             Action::Build { ref shape, .. } => shape.head,
+            Action::Lend { site, .. } => site,
             Action::Call { path, .. } => path,
             Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
             Action::Read { source, .. } | Action::Load { source, .. } => source.token,

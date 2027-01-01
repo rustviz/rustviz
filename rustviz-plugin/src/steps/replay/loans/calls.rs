@@ -146,9 +146,6 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Complete { call } = h.events[end].action else {
                 unreachable!()
             };
-            if call <= end || !self.events(i).contains(&call) {
-                return Err(bad(i, "return edge"));
-            }
             if matches!(
                 h.events[call].action,
                 Call {
@@ -157,6 +154,9 @@ impl<'tcx> Walk<'_, 'tcx> {
                 }
             ) {
                 continue;
+            }
+            if call <= end || !self.events(i).contains(&call) {
+                return Err(bad(i, "return edge"));
             }
             let Call { args: inputs, .. } = &h.events[call].action else {
                 return Err(bad(i, "missing delivery"));

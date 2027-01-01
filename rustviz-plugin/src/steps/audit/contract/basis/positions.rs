@@ -234,7 +234,7 @@ impl Basis<'_> {
                                     operand: k,
                                     call: i,
                                 },
-                                i - 1,
+                                self.completion(i).unwrap_or(i),
                             ),
                         );
                         let Some(row) = parameters.get(index) else {
@@ -283,7 +283,14 @@ impl Basis<'_> {
             } else {
                 shapes[k].outer
             };
-            let issues = graph.collect(s, (first..shapes[k].width()).map(|p| Operand(k, p)));
+            let supplied = match self.events[k].action {
+                Lend { value, .. } => value,
+                _ => k,
+            };
+            let issues = graph.collect(
+                s,
+                (first..shapes[supplied].width()).map(|p| Operand(supplied, p)),
+            );
             if !issues.is_empty() {
                 ensure!(k < last, "consumption before production");
                 ensure!(

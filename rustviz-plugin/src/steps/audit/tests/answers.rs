@@ -378,3 +378,33 @@ fn the_sum_and_the_difference_need_their_own_format_positions() {
         None,
     );
 }
+
+#[test]
+fn a_borrowed_copy_cannot_acquire_a_destructor() {
+    reject(
+        "20/print_books",
+        "last_score",
+        |h| {
+            let history::Action::EndTemporary { dropped, .. } = &mut h.events[6].action else {
+                panic!()
+            };
+            assert!(!*dropped);
+            *dropped = true;
+        },
+        "wrong temporary end",
+        Some("The temporary Option&lt;i32&gt; goes out of scope."),
+    );
+}
+
+#[test]
+fn printing_closes_the_second_temporary_first() {
+    reject(
+        "20/print_books",
+        "message",
+        |h| {
+            h.events.swap(11, 12);
+        },
+        "wrong temporary end",
+        Some("The temporary String₂ goes out of scope."),
+    );
+}

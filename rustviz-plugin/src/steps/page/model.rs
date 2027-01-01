@@ -69,6 +69,8 @@ pub(super) struct Dot {
     pub slot: Slot,
     // A new value must not merge into the previous dot.
     pub installs: bool,
+    // Lending a temporary and ending its storage have separate heights.
+    pub separate: bool,
     // This dot is an access to the contents, not a transfer of
     // the pointer kept in this column.
     pub through: bool,

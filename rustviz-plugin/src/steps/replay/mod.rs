@@ -127,6 +127,8 @@ struct Machine<'a, 'tcx> {
     /// Each generated address supplies one tuple position. Save
     /// the event here even when later arguments make more events.
     format_inputs: BTreeMap<mir::Local, Input>,
+    /// A format result is delivered after argument storage ends.
+    format_result: Option<(usize, usize, Action)>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
@@ -735,7 +737,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     let temp = self
                         .program
                         .formats
-                        .scalars
+                        .temporaries
                         .get(&input.source)
                         .ok_or(Error::Binding)?;
                     let value = self.scratch[input.source.index()]
@@ -755,7 +757,19 @@ impl<'tcx> Machine<'_, 'tcx> {
                     {
                         return Err(Error::Operand);
                     }
-                    value.input
+                    if temp.whole {
+                        self.scratch[input.source.index()] = Some(value);
+                        Input::From(self.record(
+                            input.token.end,
+                            input.token.last,
+                            Lend {
+                                value: k,
+                                site: input.token,
+                            },
+                        ))
+                    } else {
+                        value.input
+                    }
                 };
                 if self.format_inputs.insert(input.local, event).is_some() {
                     return Err(Error::Order);
@@ -771,29 +785,68 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .ok_or(Error::Operand)?;
                     args.push(k);
                 }
+                let pending = op
+                    .addresses
+                    .iter()
+                    .filter(|a| {
+                        self.program
+                            .formats
+                            .temporaries
+                            .get(&a.source)
+                            .is_some_and(|t| t.whole)
+                    })
+                    .count();
                 if !args.is_empty() {
                     self.record(
                         call.point,
                         call.finish,
                         Complete {
-                            call: self.events.len() + 1,
+                            call: self.events.len() + pending + 1,
                         },
                     );
                 }
+                let action = Call {
+                    path: op.path,
+                    definition: op.definition.clone(),
+                    parameters: vec![],
+                    format: Some(op.format.clone()),
+                    args,
+                    result: op.result.clone(),
+                };
+                let row = call.wait.max(call.finish);
+                if pending == 0 {
+                    self.record(call.point, row, action);
+                } else if self
+                    .format_result
+                    .replace((call.point, row, action))
+                    .is_some()
+                {
+                    return Err(Error::Order);
+                }
+            }
+            Role::EndTemporary(l) => {
+                let temp = self.scratch[l.index()].take().ok_or(Error::Ownership)?;
+                let Input::From(value) = temp.input else {
+                    return Err(Error::Operand);
+                };
+                let dropped = self.body.terminator_loc(loc.block) == loc;
+                if dropped && self.retained.pop_front() != Some(loc.block) {
+                    return Err(Error::RuntimeDrop);
+                }
                 self.record(
-                    call.point,
-                    call.wait.max(call.finish),
-                    Call {
-                        path: op.path,
-                        definition: op.definition.clone(),
-                        parameters: vec![],
-                        format: Some(op.format.clone()),
-                        args,
-                        result: op.result.clone(),
+                    op.site.end,
+                    op.site.last,
+                    EndTemporary {
+                        value,
+                        dropped,
+                        scope: op.site,
                     },
                 );
             }
             Role::Deliver => {
+                if let Some((part, row, action)) = self.format_result.take() {
+                    self.record(part, row, action);
+                }
                 // must_use forwards the owned String. A printing block
                 // supplies unit after the inner sink returns.
                 let id = self.events.len().checked_sub(1).ok_or(Error::Order)?;
@@ -886,11 +939,16 @@ impl<'tcx> Machine<'_, 'tcx> {
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
             if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
-                let T::Call {
-                    target: Some(next), ..
-                } = t.kind
-                else {
-                    return Err(Error::Order);
+                let next = match (role, &t.kind) {
+                    (Role::EndTemporary(_), T::Drop { target, .. }) => *target,
+                    (
+                        _,
+                        T::Call {
+                            target: Some(target),
+                            ..
+                        },
+                    ) => *target,
+                    _ => return Err(Error::Order),
                 };
                 self.formatting(loc, index, role)?;
                 bb = next;
@@ -1027,6 +1085,7 @@ impl<'tcx> Machine<'_, 'tcx> {
             return Err(Error::RuntimeDrop);
         }
         if pending_array.is_some()
+            || self.format_result.is_some()
             || !self.format_inputs.is_empty()
             || !self.outline.borrows.is_empty()
             || !self.outline.loads.is_empty()
@@ -1157,6 +1216,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),
             format_inputs: BTreeMap::new(),
+            format_result: None,
             outline,
             program,
             retained,

@@ -20,6 +20,7 @@ pub(crate) enum Role {
     Private,
     Address(usize),
     Consume,
+    EndTemporary(Local),
     Deliver,
 }
 
@@ -32,11 +33,13 @@ pub(crate) struct Address {
     pub before_call: bool,
 }
 
-/// The scalar producer remains an ordinary instruction.
+/// The producer remains an ordinary instruction.
 /// Its unnamed destination is lent once to this format operation.
 pub(crate) struct Temporary {
     pub producer: Location,
     borrow: Location,
+    pub whole: bool,
+    pub dropped: bool,
 }
 
 pub(crate) struct Pack {
@@ -68,7 +71,7 @@ pub(crate) struct Program {
     pub steps: BTreeMap<Location, (usize, Role)>,
     pub calls: Vec<Expansion>,
     pub private: BTreeMap<Local, usize>,
-    pub scalars: BTreeMap<Local, Temporary>,
+    pub temporaries: BTreeMap<Local, Temporary>,
     pub bindings: BTreeSet<Local>,
     pub results: BTreeSet<Local>,
     pub support: BTreeSet<Location>,
@@ -141,7 +144,7 @@ struct Reader<'a, 'tcx> {
     tokens: Tokens,
     ctx: SyntaxContext,
     private: BTreeSet<Local>,
-    scalars: BTreeMap<Local, Temporary>,
+    temporaries: BTreeMap<Local, Temporary>,
     bindings: BTreeSet<Local>,
 }
 
@@ -338,7 +341,8 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let loc = *self.before.last()?;
             let source = self.address(local)?.as_local()?;
             let position = self.before.len();
-            lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
+            let kind =
+                lowered::classify(self.tcx, self.file, self.ty(source), self.inv.span).ok()?;
             if !self.same(ty, self.ty(local))
                 || !self.same(pointee(self.ty(local))?, self.ty(source))
             {
@@ -387,17 +391,19 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             };
             let span = self.body.source_info(producer).span;
             if source == mir::RETURN_PLACE
-                || lowered::scalar(self.tcx, self.ty(source)).is_none()
+                || kind.is_reference()
                 || dest != source
                 || span.from_expansion()
                 || self.file.original_site(span)? != token
                 || self
-                    .scalars
+                    .temporaries
                     .insert(
                         source,
                         Temporary {
                             producer,
                             borrow: loc,
+                            whole: kind.marked_result(),
+                            dropped: kind.needs_drop(),
                         },
                     )
                     .is_some()
@@ -536,7 +542,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         if !self.tokens.accepts(
             inputs
                 .iter()
-                .map(|(_, a)| (a.token, self.scalars.contains_key(&a.source))),
+                .map(|(_, a)| (a.token, self.temporaries.contains_key(&a.source))),
         ) {
             return None;
         }
@@ -615,10 +621,19 @@ impl Program {
                 tokens,
                 ctx: at.ctxt(),
                 private: BTreeSet::new(),
-                scalars: BTreeMap::new(),
+                temporaries: BTreeMap::new(),
                 bindings: BTreeSet::new(),
             };
-            let &finish = ops.get(i + 1).ok_or((Call, at))?;
+            // A block can destroy arguments in between. Claim each
+            // such terminator below, in storage order, or reject it.
+            let mut end = i + 1;
+            while ops.get(end).is_some_and(|&loc| {
+                loc == b.terminator_loc(loc.block)
+                    && matches!(b[loc.block].terminator().kind, T::Drop { .. })
+            }) {
+                end += 1;
+            }
+            let &finish = ops.get(end).ok_or((Call, at))?;
             let (expansion, issues) = reader
                 .read(&f, sink, finish)
                 .ok_or((UnsupportedValue, at))?;
@@ -628,8 +643,8 @@ impl Program {
                     return Err((Name, at));
                 }
             }
-            for (l, value) in reader.scalars {
-                if program.scalars.insert(l, value).is_some() {
+            for (l, value) in reader.temporaries {
+                if program.temporaries.insert(l, value).is_some() {
                     return Err((Name, at));
                 }
             }
@@ -651,7 +666,7 @@ impl Program {
                 }
                 start = pos + 1;
             }
-            for &loc in &ops[start..=i + 1] {
+            for &loc in &ops[start..=end] {
                 let role = if loc == sink {
                     Role::Consume
                 } else if loc == finish {
@@ -697,7 +712,7 @@ impl Program {
         }) {
             return Err((Name, b.span));
         }
-        let owned = |l: &Local| self.private.contains_key(l) || self.scalars.contains_key(l);
+        let owned = |l: &Local| self.private.contains_key(l) || self.temporaries.contains_key(l);
         let mut uses = BTreeSet::new();
         let mut seen = BTreeSet::new();
         let mut live = BTreeSet::new();
@@ -707,10 +722,17 @@ impl Program {
         // written calls whose results it has actually consumed.
         let mut consumed = BTreeMap::<_, (Span, SyntaxContext)>::new();
         let mut visits = Touches::default();
+        // Every anonymous whole needs a unique end after this sink.
+        // Numbers leave no public storage, even when interspersed.
+        let mut pending = vec![];
         for &loc in path {
             let at = b.source_info(loc).span;
             visits.0.clear();
             let bb = &b[loc.block];
+            let role = self.steps.get(&loc).copied();
+            if matches!(role, Some((_, Role::Deliver))) && !pending.is_empty() {
+                return Err((UnsupportedValue, at));
+            }
             if let Some(s) = bb.statements.get(loc.statement_index) {
                 match s.kind {
                     S::StorageLive(l) | S::StorageDead(l)
@@ -723,6 +745,22 @@ impl Program {
                                 live.remove(&l)
                             };
                             if !valid {
+                                return Err((UnsupportedStatement, at));
+                            }
+                        }
+                        if matches!(s.kind, S::StorageDead(_))
+                            && self
+                                .temporaries
+                                .get(&l)
+                                .is_some_and(|t| t.whole && !t.dropped)
+                        {
+                            let Some((expected, i, ctx)) = pending.pop() else {
+                                return Err((UnsupportedStatement, at));
+                            };
+                            if expected != l
+                                || at.ctxt() != ctx
+                                || self.steps.insert(loc, (i, Role::EndTemporary(l))).is_some()
+                            {
                                 return Err((UnsupportedStatement, at));
                             }
                         }
@@ -747,6 +785,25 @@ impl Program {
                     _ => visits.visit_statement(s, loc),
                 }
             } else {
+                if let (
+                    Some((i, Role::Private)),
+                    T::Drop {
+                        place,
+                        replace: false,
+                        ..
+                    },
+                ) = (role, &bb.terminator().kind)
+                {
+                    let l = place.as_local().ok_or((Projection, at))?;
+                    if !live.contains(&l)
+                        || !self.temporaries.get(&l).is_some_and(|t| t.dropped)
+                        || pending.pop() != Some((l, i, at.ctxt()))
+                    {
+                        return Err((UnsupportedValue, at));
+                    }
+                    self.steps.insert(loc, (i, Role::EndTemporary(l)));
+                    continue;
+                }
                 visits.visit_terminator(bb.terminator(), loc);
                 if matches!(bb.terminator().kind,T::Drop{place,..} if self.results.contains(&place.local))
                 {
@@ -755,7 +812,10 @@ impl Program {
             }
             if let Some(&(i, Role::Consume)) = self.steps.get(&loc) {
                 for a in &self.calls[i].addresses {
-                    if let Some(value) = self.scalars.get(&a.source) {
+                    if let Some(value) = self.temporaries.get(&a.source) {
+                        if value.whole {
+                            pending.push((a.source, i, at.ctxt()));
+                        }
                         let site = b.source_info(value.producer).span;
                         if !live.contains(&a.source)
                             || consumed.insert(site.lo(), (site, at.ctxt())).is_some()
@@ -766,7 +826,7 @@ impl Program {
                 }
             }
             for l in &visits.0 {
-                if let Some(value) = self.scalars.get(l) {
+                if let Some(value) = self.temporaries.get(l) {
                     if !live.contains(l)
                         || !(loc == value.producer || loc == value.borrow)
                         || !uses.insert((*l, loc))
@@ -782,8 +842,8 @@ impl Program {
             }
         }
         if !live.is_empty()
-            || seen.len() != self.private.len() + self.scalars.len()
-            || uses.len() != 2 * self.scalars.len()
+            || seen.len() != self.private.len() + self.temporaries.len()
+            || uses.len() != 2 * self.temporaries.len()
         {
             return Err((UnsupportedStatement, b.span));
         }
@@ -808,7 +868,10 @@ impl Program {
             let loc = b.terminator_loc(block);
             visits.0.clear();
             visits.visit_terminator(bb.terminator(), loc);
-            if visits.0.iter().any(|l| self.scalars.contains_key(l)) {
+            if visits.0.iter().any(|l| self.temporaries.contains_key(l))
+                && !matches!(bb.terminator().kind,T::Drop{place,replace:false,..}
+                    if place.as_local().is_some_and(|l| self.temporaries.get(&l).is_some_and(|t|t.dropped)))
+            {
                 return Err((Cleanup, bb.terminator().source_info.span));
             }
             if let T::Drop { place, .. } = bb.terminator().kind {
@@ -822,7 +885,9 @@ impl Program {
                     }
                     self.support.insert(loc);
                 }
-                if self.results.contains(&place.local) {
+                if self.results.contains(&place.local)
+                    || self.temporaries.contains_key(&place.local)
+                {
                     self.support.insert(loc);
                 }
             }

@@ -259,7 +259,7 @@ impl Walk<'_, '_> {
         // lifetime through the tuple and the formatting machinery.
         for op in &self.formats.calls {
             let until = steps[&op.sink];
-            let call=self.events(until).find(|&id|matches!(h.events[id].action,Call{path,format:Some(_),..} if path==op.path)).ok_or(bad(until,"format call"))?;
+            let (boundary, call) = self.format_boundary(h, op, until)?;
             for (n, arg) in op.addresses.iter().enumerate() {
                 let Some(indices) = self.interior.get(&arg.source) else {
                     continue;
@@ -288,7 +288,7 @@ impl Walk<'_, '_> {
                     &mut h.shared,
                     operand,
                     by,
-                    call - 1,
+                    boundary,
                     indices.iter().copied(),
                 )?;
             }

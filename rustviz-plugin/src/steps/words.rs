@@ -1145,6 +1145,8 @@ impl Claim {
                 "The temporary String{} goes out of scope. The String it owns is dropped here.",
                 suffix(*n)
             ),
+            TemporaryEnd(ty, n) if !ty.needs_drop() =>
+                format!("The temporary {}{} goes out of scope.", ty.spelling(), suffix(*n)),
             TemporaryEnd(ty, n) => format!(
                 "The temporary {}{} goes out of scope. Its value is dropped here.",
                 ty.spelling(),

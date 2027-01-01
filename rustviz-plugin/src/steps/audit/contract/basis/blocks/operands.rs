@@ -15,6 +15,8 @@ pub(super) fn produces(action: &Action) -> bool {
             implicit: false,
             ..
         } | Borrow { .. }
+            | Lend { .. }
+            | EndTemporary { .. }
             | Build { .. }
             | Compute { .. }
             | Call { .. }
@@ -180,18 +182,36 @@ impl Scan<'_> {
                 format,
             } => {
                 let mut fields = Vec::with_capacity(args.len());
+                let mut owners = Vec::new();
                 for (arg, at) in format_sites(args, e.ungrouped) {
                     let input = match arg {
                         FormatInput::Variable(p) => {
                             Input::From(self.address(*p, history::Access::SHARED, at.last)?)
                         }
-                        FormatInput::Scalar(x) => {
+                        FormatInput::Produced(x) => {
                             ensure!(
-                                scalar(&x.ty)
+                                (scalar(&x.ty) || whole(&x.ty))
                                     && matches!(x.form, Form::Call { .. } | Form::Calculate { .. }),
                                 "wrong format result"
                             );
-                            self.expression(x)?
+                            let supplied = self.expression(x)?;
+                            if whole(&x.ty) {
+                                let Input::From(k) = supplied else {
+                                    bail!("missing temporary")
+                                };
+                                let loan = self.next()?;
+                                let event = &self.basis.events[loan];
+                                ensure!(
+                                    loan == k + 1
+                                        && event.row == at.last
+                                        && matches!(event.action,Lend{value,site} if value==k && site==at),
+                                    "temporary loan"
+                                );
+                                owners.push((k, drops(&x.ty)));
+                                Input::From(loan)
+                            } else {
+                                supplied
+                            }
                         }
                     };
                     let (Input::From(id) | Input::Computed(id)) = input else {
@@ -203,7 +223,22 @@ impl Scan<'_> {
                     );
                     fields.push(input);
                 }
+                let mut after = None;
+                for (k, glue) in owners.into_iter().rev() {
+                    let end = self.next()?;
+                    let event = &self.basis.events[end];
+                    ensure!(
+                        after.is_none_or(|j| j == end)
+                            && event.row == e.ungrouped.last
+                            && self.basis.positions[end] == e.ungrouped.end
+                            && matches!(event.action,EndTemporary{value,dropped,scope}
+                            if value==k && dropped==glue && scope==e.ungrouped),
+                        "wrong temporary end"
+                    );
+                    after = Some(end + 1);
+                }
                 let id = self.call(e, *path, definition, !args.is_empty())?;
+                ensure!(after.is_none_or(|j| j == id), "event after temporary end");
                 // All operands were taken from the producer queue
                 // strictly in order, including the enclosing call.
                 let Action::Call {
@@ -237,13 +272,12 @@ impl Scan<'_> {
                 && self.basis.positions[id] == e.site.end,
             "wrong call at written expression"
         );
-        let completed =
-            id > 0 && matches!(events[id - 1].action, Action::Complete { call } if call == id);
-        ensure!(completed == complete, "wrong call completion");
-        if completed {
+        let boundary = self.basis.completion(id);
+        ensure!(boundary.is_some() == complete, "wrong call completion");
+        if let Some(end) = boundary {
             ensure!(
-                events[id - 1].row == e.ungrouped.last
-                    && self.basis.positions[id - 1] == self.basis.positions[id],
+                events[end].row == e.ungrouped.last
+                    && self.basis.positions[end] == self.basis.positions[id],
                 "wrong call completion"
             );
         }

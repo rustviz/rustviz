@@ -39,6 +39,8 @@ pub(super) struct Proof {
     /// One private address per producing call, even for repeated placeholders.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     scalars: BTreeMap<Id, Witness>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    temporaries: BTreeMap<Id, Witness>,
     transfers: Vec<Transfer>,
 }
 
@@ -291,6 +293,29 @@ impl Storage {
 }
 
 impl<'tcx> Walk<'_, 'tcx> {
+    // The sink consumes the arguments. Its delivered result may
+    // follow deaths of temporary inputs in the macro's block.
+    pub(super) fn format_boundary(
+        &self,
+        h: &History,
+        op: &Expansion,
+        step: usize,
+    ) -> Check<(Id, Id)> {
+        let boundary = self
+            .events(step)
+            .next()
+            .ok_or(bad(step, "missing format boundary"))?;
+        let id = match h.events[boundary].action {
+            Complete { call } => call,
+            Call { .. } if op.addresses.is_empty() => boundary,
+            _ => return Err(bad(step, "missing sink")),
+        };
+        if !matches!(h.events[id].action,Call{path,format:Some(_),..} if path==op.path) {
+            return Err(bad(step, "wrong format result"));
+        }
+        Ok((boundary, id))
+    }
+
     pub(super) fn formatting(
         &mut self,
         tcx: TyCtxt<'tcx>,
@@ -314,12 +339,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         let mut hidden = BTreeSet::new();
         for (id, op) in program.calls.iter().enumerate() {
             let &until = slots.steps.get(&op.sink).ok_or(bad(0, "missing sink"))?;
-            let call = self
-                .events(until)
-                .find(
-                    |&k| matches!(h.events[k].action,Call{path,format:Some(_),..} if path==op.path),
-                )
-                .ok_or(bad(until, "format sink"))?;
+            let (_, call) = self.format_boundary(h, op, until)?;
             let Call { args, .. } = &h.events[call].action else {
                 unreachable!()
             };
@@ -351,6 +371,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 formal,
                 array: None,
                 scalars: BTreeMap::new(),
+                temporaries: BTreeMap::new(),
                 transfers: vec![],
             };
             let life = slots.package(b, &mut proof, op.arguments, op.pack.is_none())?;
@@ -370,16 +391,31 @@ impl<'tcx> Walk<'_, 'tcx> {
                         by,
                     });
                     let events = self.events(start);
-                    if program.scalars.contains_key(&input.source) {
-                        // The public event supplies the result. The
-                        // following private loan is of that scalar
-                        // only, with no path to a caller's slot.
+                    let mut from = vec![outer];
+                    let mut regions = vec![];
+                    tcx.for_each_free_region(&b.local_decls[input.source].ty, |r| {
+                        regions.push(vid(r))
+                    });
+                    from.extend(regions.into_iter().collect::<Check<Vec<_>>>()?);
+                    if let Some(t) = program.temporaries.get(&input.source) {
+                        // The private address of a whole has a public
+                        // loan arrow. Its inner positions still have
+                        // to reach this field of the tuple.
+                        let expected = if t.whole {
+                            events == (k..k + 1)
+                                && matches!(h.events[k].action, Lend{value,..} if value+1==k)
+                        } else {
+                            events.is_empty() && events.start == k + 1
+                        };
+                        let witnesses = if t.whole {
+                            &mut proof.temporaries
+                        } else {
+                            &mut proof.scalars
+                        };
                         if event.is_some()
-                            || !events.is_empty()
-                            || events.start != k + 1
+                            || !expected
                             || !hidden.insert(index)
-                            || proof
-                                .scalars
+                            || witnesses
                                 .insert(
                                     k,
                                     Witness {
@@ -389,16 +425,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 )
                                 .is_some()
                         {
-                            return Err(bad(start, "format scalar issue"));
+                            return Err(bad(start, "format temporary issue"));
                         }
-                        slots.copy(&mut proof, input.local, &[outer])?;
+                        slots.copy(&mut proof, input.local, &from)?;
                         continue;
                     }
                     if event != Some(k) || !events.contains(&k) {
                         return Err(bad(start, "format issue"));
                     }
                     self.last_operand.record(call, k, &[index]);
-                    let mut from = vec![outer];
                     let mut through = None;
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
@@ -420,11 +455,6 @@ impl<'tcx> Walk<'_, 'tcx> {
                             through = Some(inner);
                         }
                     }
-                    let mut regions = vec![];
-                    tcx.for_each_free_region(&b.local_decls[input.source].ty, |r| {
-                        regions.push(vid(r))
-                    });
-                    from.extend(regions.into_iter().collect::<Check<Vec<_>>>()?);
                     slots.copy(&mut proof, input.local, &from)?;
                     if h.shared
                         .arguments

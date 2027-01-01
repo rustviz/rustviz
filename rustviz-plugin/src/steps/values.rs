@@ -417,6 +417,7 @@ impl Frame<'_> {
             } => {
                 let finish = e.ungrouped.last;
                 let mut inputs = vec![];
+                let mut temporary = vec![];
                 for (arg, row) in FormatInput::scheduled(args, finish) {
                     let input = match arg {
                         FormatInput::Variable(source) => {
@@ -430,7 +431,24 @@ impl Frame<'_> {
                                 },
                             ))
                         }
-                        FormatInput::Scalar(expr) => self.eval(expr)?.input,
+                        FormatInput::Produced(expr) => {
+                            let input = self.eval(expr)?.input;
+                            if expr.ty.marked_result() {
+                                let Input::From(value) = input else {
+                                    return Err(Error::MissingResult);
+                                };
+                                temporary.push((value, expr.ty.needs_drop()));
+                                Input::From(self.emit(
+                                    row,
+                                    Lend {
+                                        value,
+                                        site: expr.site,
+                                    },
+                                ))
+                            } else {
+                                input
+                            }
+                        }
                     };
                     inputs.push(input);
                 }
@@ -438,7 +456,17 @@ impl Frame<'_> {
                     self.emit(
                         finish,
                         Complete {
-                            call: self.events.len() + 1,
+                            call: self.events.len() + 1 + temporary.len(),
+                        },
+                    );
+                }
+                for (value, dropped) in temporary.into_iter().rev() {
+                    self.emit(
+                        finish,
+                        EndTemporary {
+                            value,
+                            scope: e.ungrouped,
+                            dropped,
                         },
                     );
                 }
@@ -740,6 +768,8 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                 | Compute { .. }
                 | Build { .. }
                 | Complete { .. }
+                | Lend { .. }
+                | EndTemporary { .. }
                 | Call { .. }
                 | Return { .. }
                 | Unused { .. }

@@ -217,6 +217,7 @@ impl Links {
                         history::Input::Constant => bail!("missing formatting address"),
                     };
                     let source = match &m.h.events[id].action {
+                        history::Action::Lend { site, .. } if site.start >= lit.end => continue,
                         history::Action::Borrow { source, .. } => source,
                         history::Action::Call {
                             path,

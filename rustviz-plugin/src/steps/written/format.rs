@@ -32,13 +32,13 @@ impl FormatInput {
     ) -> impl Iterator<Item = (&Self, usize)> {
         let last = args
             .iter()
-            .rposition(|a| matches!(a, Self::Scalar(_)))
+            .rposition(|a| matches!(a, Self::Produced(_)))
             .unwrap_or(0);
         args.iter().enumerate().map(move |(i, arg)| {
             let row = match arg {
                 Self::Variable(p) if i < last => p.token.first,
                 Self::Variable(_) => finish,
-                Self::Scalar(x) => x.site.last,
+                Self::Produced(x) => x.site.last,
             };
             (arg, row)
         })
@@ -160,12 +160,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                     }
                     let value = self.expr(arg, Use::Argument)?;
                     if value.ty.is_reference()
-                        || value.ty.marked_result()
                         || !matches!(value.form, Form::Call { .. } | Form::Calculate { .. })
                     {
                         return Err((Type, arg.span));
                     }
-                    FormatInput::Scalar(Box::new(value))
+                    FormatInput::Produced(Box::new(value))
                 }
                 _ => return Err((Expansion, inv.span)),
             });
@@ -192,7 +191,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             // Its outer address need not live until the consumer.
             let ty = match &inputs[ix] {
                 FormatInput::Variable(p) => &self.bindings[p.slot].ty,
-                FormatInput::Scalar(e) => &e.ty,
+                FormatInput::Produced(e) => &e.ty,
             };
             if op == rustc_span::sym::from_usize && *ty != Kind::Value(Ground::Usize) {
                 return Err((Adjustment, field.span));
@@ -271,7 +270,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (args, format) = self.package(pack, inv, &tokens)?;
         if !tokens.accepts(args.iter().map(|arg| match arg {
             FormatInput::Variable(p) => (p.token, false),
-            FormatInput::Scalar(e) => (e.site, true),
+            FormatInput::Produced(e) => (e.site, true),
         })) {
             return Err((Expansion, inv.span));
         }

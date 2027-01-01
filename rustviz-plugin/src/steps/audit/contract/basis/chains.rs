@@ -30,6 +30,17 @@ pub(super) struct Coverage {
 }
 
 impl Basis<'_> {
+    // Every intervening end has a separate obligation at the
+    // format expression. No other event can separate the two.
+    pub(super) fn completion(&self, id: Id) -> Option<Id> {
+        let at = self
+            .events
+            .get(..id)?
+            .iter()
+            .rposition(|e| !matches!(e.action, EndTemporary { .. }))?;
+        matches!(self.events[at].action,Complete{call} if call==id).then_some(at)
+    }
+
     pub(super) fn sources(&self) -> Result<Sources> {
         let f = self.f;
         let mut changes = vec![Vec::<(Id, State)>::new(); f.bindings.len()];
@@ -149,7 +160,7 @@ impl Basis<'_> {
                 }
                 Complete { call } => {
                     ensure!(
-                        id + 1 == call
+                        self.completion(call) == Some(id)
                             && matches!(
                                 self.events.get(call).map(|e| &e.action),
                                 Some(Call { .. })
@@ -179,6 +190,8 @@ impl Basis<'_> {
                     fields: _,
                     result: _,
                 }
+                | Lend { .. }
+                | EndTemporary { .. }
                 | Unused { value: _ }
                 | Return { input: _ }
                 | Drop {
@@ -261,7 +274,7 @@ impl Basis<'_> {
             Ok(())
         };
         for (&operand, &Waiting { call, .. }) in arguments {
-            let end = call - 1; // Complete, checked by coverage
+            let end = self.completion(call).context("missing completion")?;
             dates.insert(Holder::Argument { operand, call }, end);
             extend(&mut last, operand, end)?;
         }
@@ -352,7 +365,7 @@ impl Basis<'_> {
                 } else {
                     continue;
                 };
-                let after = call - 1;
+                let after = self.completion(call).context("missing completion")?;
                 ensure!(
                     operand < after
                         && matches!(self.events[after].action, Complete{call:k} if k==call),

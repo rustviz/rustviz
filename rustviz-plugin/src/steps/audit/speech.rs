@@ -901,7 +901,14 @@ impl Reader<'_> {
             }
             TemporaryEnd(t, n) => {
                 self.take(format!("The temporary {}{}", spelled(t), suffix(*n)))?;
-                self.leaves(t, &Exit::Dropped)?;
+                self.leaves(
+                    t,
+                    if super::contract::drops(t) {
+                        &Exit::Dropped
+                    } else {
+                        &Exit::Plain
+                    },
+                )?;
             }
             Borrow {
                 name,

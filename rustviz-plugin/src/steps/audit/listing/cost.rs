@@ -82,7 +82,7 @@ impl Rows {
             Form::Format { path, args, .. } => {
                 self.add(path.first, 1);
                 for (arg, at) in format_sites(args, e.ungrouped) {
-                    if let FormatInput::Scalar(x) = arg {
+                    if let FormatInput::Produced(x) = arg {
                         self.term(x, false);
                     }
                     self.add(at.last, 1);

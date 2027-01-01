@@ -173,9 +173,9 @@ fn the_boundary_is_the_producer_and_the_result_type() {
         ledger(&rows),
         [
             ("direct", "Inside"),
-            ("owned", "Outside"),
+            ("owned", "Inside"),
             ("reference", "Outside"),
-            ("whole", "Outside"),
+            ("whole", "Inside"),
             ("calculation", "Inside"),
             ("indirect", "Outside"),
             ("forward", "Inside"),

@@ -176,7 +176,7 @@ pub(super) struct Forwarding {
 #[serde(untagged)]
 pub(super) enum FormatInput {
     Variable(Place),
-    Scalar(Box<Expr>),
+    Produced(Box<Expr>),
 }
 
 #[derive(Serialize)]

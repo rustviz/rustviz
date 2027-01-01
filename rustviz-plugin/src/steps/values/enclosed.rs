@@ -126,6 +126,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
     let mut consumers = BTreeMap::new();
     let mut receipts = BTreeMap::new();
     let mut last = BTreeMap::new();
+    let mut completions = BTreeMap::new();
     for (id, e) in events.iter().enumerate() {
         let mut value = Value::default();
         match &e.action {
@@ -251,6 +252,14 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                     }
                 }
             }
+            Lend { value: k, .. } => {
+                // The anonymous slot keeps the same contents until
+                // the call has finished with them.
+                value = std::mem::take(&mut values[*k]);
+            }
+            Complete { call } => {
+                completions.insert(*call, id);
+            }
             Call {
                 parameters,
                 args,
@@ -268,7 +277,7 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                                     operand: k,
                                     call: id,
                                 },
-                                id - 1,
+                                completions.get(&id).copied().unwrap_or(id),
                             ),
                         );
                     }
@@ -319,6 +328,10 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
 // An output of a call is delivered on the very edge where the
 // inputs are consumed. Complete and Call share that boundary.
 fn start(events: &[Event], id: Id) -> Id {
+    let id = match events[id].action {
+        Lend { value, .. } => value,
+        _ => id,
+    };
     if id > 0 && matches!(events[id-1].action,Complete{call} if call==id) {
         id - 1
     } else {

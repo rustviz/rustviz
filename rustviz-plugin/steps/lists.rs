@@ -418,3 +418,59 @@ fn printing_a_calculation_borrows_the_result_and_leaves_the_vector_free() {
     assert!(xml.contains("pop borrows v mutably until it returns."));
     assert!(!xml.contains("println! borrows v"));
 }
+
+#[test]
+fn printing_borrows_the_result_and_drops_only_what_needs_it() {
+    let rows = inside("20/print_books");
+    for (name, dropped) in [("last_score", false), ("last_title", true)] {
+        let h = history(&rows, name);
+        let e = &h["events"];
+        assert_eq!(e[4]["op"], "Lend");
+        assert_eq!(e[4]["value"], 3);
+        assert_eq!(e[5]["call"], 7);
+        assert_eq!(e[6]["op"], "EndTemporary");
+        assert_eq!(e[6]["value"], 3);
+        assert_eq!(e[6]["dropped"], dropped);
+        assert_eq!(e[7]["args"], json!([{"From":4}]));
+    }
+    for name in ["show_both", "message"] {
+        let e = &history(&rows, name)["events"];
+        assert_eq!(e[10]["call"], 13);
+        assert_eq!(e[11]["value"], 8);
+        assert_eq!(e[12]["value"], 4);
+        assert_eq!(e[13]["args"], json!([{"From":5},{"From":9}]));
+    }
+    let waiting = history(&rows, "waiting");
+    let editing = gap(waiting, 42);
+    for i in 0..2 {
+        assert_eq!(
+            editing[i]["demands"],
+            json!([{"issue":i+2,"by":{"Argument":{"operand":10,"call":19}}}])
+        );
+    }
+    assert_eq!(editing[2]["exclusive"], true);
+    assert_eq!(waiting["shared"]["enclosed"]["10"]["last"], 17);
+    assert_eq!(waiting["events"][17]["call"], 19);
+    assert_eq!(
+        rows[2]["proof"]["Ok"]["loans"]["formatting"][0]["temporaries"]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+    let xml = panel("20/print_books");
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    for line in [
+        "The temporary Option<i32> goes out of scope.",
+        "The temporary Option<String> goes out of scope. Its value is dropped here.",
+        "println! borrows the temporary String₂ immutably until it returns.",
+        "println! has returned, so this immutable borrow of a ends here.",
+    ] {
+        assert!(
+            doc.descendants()
+                .flat_map(|n| n.attributes())
+                .any(|a| a.value().contains(line)),
+            "{line}"
+        );
+    }
+}

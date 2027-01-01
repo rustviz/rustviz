@@ -37,14 +37,11 @@ impl Basis<'_> {
         let mut result = Products::default();
         let mut stretches = BTreeMap::<Id, Vec<Stretch>>::new();
         for (&id, held) in &positions {
-            let start = match self.events[id].action {
-                Call { .. }
-                    if id > 0 && matches!(self.events[id-1].action,Complete{call} if call==id) =>
-                {
-                    id - 1
-                }
+            let first = match self.events[id].action {
+                Lend { value, .. } => value,
                 _ => id,
             };
+            let start = self.completion(first).unwrap_or(first);
             for &issue in &held.issues {
                 ensure!(s.loans.contains_key(&issue), "foreign lifetime source");
                 if issue <= held.last {
@@ -160,6 +157,7 @@ impl Basis<'_> {
                         Borrow { source, .. } | Read { source, .. } | Load { source, .. } => {
                             source.token
                         }
+                        Lend { site, .. } => site,
                         Call { path, .. } => path,
                         Build { ref shape, .. } => shape.head,
                         _ => bail!("argument without a source"),

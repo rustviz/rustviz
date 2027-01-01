@@ -386,7 +386,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .filter(|&k| matches!(h.events[k].action, Borrow { .. }));
         let Some(k) = public.next() else {
             if self.formats.private.contains_key(&place.local)
-                || self.formats.scalars.contains_key(&place.local)
+                || self.formats.temporaries.contains_key(&place.local)
             {
                 if !access.direct_shared() {
                     return Err(bad(i, "private format borrow"));
