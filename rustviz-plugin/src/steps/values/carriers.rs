@@ -77,6 +77,14 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                     match supplier.origin {
                         Origin::Issue(k) => Some(k),
                         Origin::Parameter(_) => None,
+                        Origin::Result(call)
+                            if f.bindings[source.slot].ty.is_mutable_reference() =>
+                        {
+                            let [parent] = shared.results[&call][..] else {
+                                return Err(Error::Carrier);
+                            };
+                            Some(parent)
+                        }
                         Origin::Literal | Origin::Result(_) => return Err(Error::Carrier),
                     }
                 } else {
@@ -256,6 +264,17 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 (target.slot, *receipt)
             }
             Inspect { slot, receipt } => (*slot, *receipt),
+            Return {
+                input: Input::From(k),
+            } if f.result.is_mutable_reference() => {
+                if !matches!(events[*k].action, Borrow { source, access, .. }
+                    if source.slot < f.parameters && access.through && access.kind == BorrowKind::Mutable)
+                    || shared.returned.replace(*k).is_some()
+                {
+                    return Err(Error::Carrier);
+                }
+                continue;
+            }
             Retire { slot } => {
                 retired.insert(*slot, id);
                 continue;
@@ -270,7 +289,10 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
             final_use.insert(issue, (id, Holder::Named { slot, receipt }));
         }
     }
-    if final_use.keys().ne(shared.loans.keys()) {
+    if final_use
+        .keys()
+        .ne(shared.loans.keys().filter(|&&k| Some(k) != shared.returned))
+    {
         return Err(Error::Carrier);
     }
     // Cap each issue independently. Leaving the parent pointer's
@@ -339,7 +361,17 @@ fn referent(shared: &Shared, mut receipt: Id) -> Check<usize> {
         let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
         match r.origin {
             Origin::Parameter(s) => return Ok(s),
-            Origin::Literal | Origin::Result(_) => return Err(Error::Carrier),
+            // The first name receiving this address gives the place a
+            // distinct history. A move changes its name, not its contents.
+            Origin::Result(call) => {
+                return shared
+                    .references
+                    .range(..=receipt)
+                    .find(|(_, p)| p.origin == Origin::Result(call))
+                    .map(|(_, p)| p.slot)
+                    .ok_or(Error::Carrier)
+            }
+            Origin::Literal => return Err(Error::Carrier),
             Origin::Issue(k) => {
                 let loan = &shared.loans[&k];
                 if !shared.references.contains_key(&loan.receipt) {

@@ -68,6 +68,14 @@ impl Contract {
                         if let Input::From(k) = *input {
                             if let Some(&place) = addresses.get(&k) {
                                 addresses.insert(id, place);
+                            } else if matches!(ty, Kind::Mutable(_)) {
+                                ensure!(
+                                    matches!(&h.events[k].action, Call { result, .. } if result == ty),
+                                    "mutable address without a supplier"
+                                );
+                                // A signature gives a lifetime but no address.
+                                addresses.insert(id, target.slot);
+                                latest[target.slot] = Some(id);
                             }
                         }
                     } else {
@@ -109,8 +117,8 @@ impl Contract {
                         _ => bail!("access without permission"),
                     };
                     let label = if reference(&owner.ty) {
-                        // A path can reach a pointer slot as its
-                        // root only at an external input above.
+                        // The pointer is either an input or the first
+                        // recipient of a mutable result.
                         None
                     } else {
                         ensure!(ty == owner.ty, "different referent types");

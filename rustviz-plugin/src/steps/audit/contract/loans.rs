@@ -14,6 +14,9 @@ struct Loans<'a> {
     reads_through: &'a [usize],
     // Root first, strictly increasing in issue order.
     paths: BTreeMap<Id, Vec<Id>>,
+    // If a reborrow descends from a mutable result, the root
+    // of the path gives an obligation but not an address.
+    returned_by: BTreeMap<Id, Id>,
 }
 
 impl Contract {
@@ -26,6 +29,7 @@ impl Contract {
     ) -> Result<BTreeMap<Slot, Sentence>> {
         let f = member.f;
         let mut paths = BTreeMap::<Id, Vec<Id>>::new();
+        let mut returned_by = BTreeMap::new();
         for (&k, loan) in &h.shared.loans {
             let Action::Borrow {
                 source,
@@ -50,9 +54,26 @@ impl Contract {
                     "wrong pointer"
                 );
                 match r.origin {
-                    Origin::Issue(id) => Some(id),
+                    Origin::Issue(id) => {
+                        if let Some(&call) = returned_by.get(&id) {
+                            returned_by.insert(k, call);
+                        }
+                        Some(id)
+                    }
                     Origin::Parameter(_) => None,
-                    Origin::Literal | Origin::Result(_) => bail!("not a mutable supplier"),
+                    Origin::Result(call) => {
+                        returned_by.insert(k, call);
+                        let [k] = h
+                            .shared
+                            .results
+                            .get(&call)
+                            .context("missing mutable result")?[..]
+                        else {
+                            bail!("expected a single mutable supplier");
+                        };
+                        Some(k)
+                    }
+                    Origin::Literal => bail!("not a mutable supplier"),
                 }
             } else {
                 None
@@ -70,6 +91,7 @@ impl Contract {
             f,
             file,
             paths,
+            returned_by,
             grid,
             reads_through: &member.reads_through,
         };
@@ -83,6 +105,15 @@ impl Contract {
 }
 
 impl Loans<'_> {
+    fn supplier(&self, origin: Origin) -> Origin {
+        match origin {
+            Origin::Issue(id) if self.returned_by.contains_key(&id) => {
+                Origin::Result(self.returned_by[&id])
+            }
+            _ => origin,
+        }
+    }
+
     fn keeps(&self, head: Id, issue: Id) -> bool {
         self.paths
             .get(&head)
@@ -150,22 +181,7 @@ impl Loans<'_> {
     }
 
     fn last_token(&self, k: Id) -> Result<Site> {
-        let (file, f, h) = (self.file, self.f, self.h);
-        Ok(match h.events[k].action {
-            Action::Inspect { slot, .. } => f.bindings[slot].token,
-            Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
-            Action::Read { source, .. }
-            | Action::Load { source, .. }
-            | Action::Mention { source, .. } => source.token,
-            Action::Write { target, .. }
-            | Action::Store { target, .. }
-            | Action::DropThrough { target, .. } => target.token,
-            Action::Complete { call } => match h.events[call].action {
-                Action::Call { path, .. } if call > k => path,
-                _ => bail!("missing call"),
-            },
-            _ => bail!("no visible witness for the loan end"),
-        })
+        Contract::last_token(self.file, self.f, self.h, k)
     }
 
     fn reference(
@@ -179,7 +195,8 @@ impl Loans<'_> {
         let b = &f.bindings[slot];
         let r = h.shared.references.get(&receipt).context("no supplier")?;
         ensure!(r.slot == slot, "wrong reference receipt");
-        let target = match r.origin {
+        let origin = self.supplier(r.origin);
+        let target = match origin {
             Origin::Parameter(s) => {
                 let (Kind::Shared(base) | Kind::Mutable(base)) = &f.bindings[s].ty else {
                     bail!("not a reference input")
@@ -193,11 +210,17 @@ impl Loans<'_> {
                 }
             }
             Origin::Result(k) => {
-                let call = c.via(r.origin, links)?.context("no result call")?;
+                let call = c.via(origin, links)?.context("no result call")?;
                 let Action::Call { result, .. } = &h.events[k].action else {
                     bail!("missing result")
                 };
-                if *result == b.ty {
+                if matches!(r.origin, Origin::Issue(_)) {
+                    ensure!(
+                        result.is_mutable_reference(),
+                        "reborrow without mutable result"
+                    );
+                    Referent::Reborrow(call)
+                } else if *result == b.ty {
                     Referent::Result(call)
                 } else {
                     ensure!(
@@ -543,7 +566,11 @@ impl Loans<'_> {
             ensure!(until.insert(e.issue, id).is_none(), "two ends on a chain");
         }
         ensure!(
-            until.keys().eq(h.shared.loans.keys()),
+            until.keys().eq(h
+                .shared
+                .loans
+                .keys()
+                .filter(|&&k| Some(k) != h.shared.returned)),
             "wrong set of releases"
         );
         for (i, gap) in h.gaps.iter().enumerate() {
@@ -552,7 +579,7 @@ impl Loans<'_> {
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
             for (&issue, loan) in h.shared.loans.range(..gap.cut) {
-                let end = &h.shared.ends[until[&issue]];
+                let end = &h.shared.ends[*until.get(&issue).context("gap after return")?];
                 let active = match end.point {
                     history::End::Use(u) => gap.cut <= u.after,
                     history::End::Entry { turn, .. } => {
@@ -587,6 +614,11 @@ impl Loans<'_> {
                         bail!("empty reference")
                     };
                     let origin = h.shared.references[&receipt].origin;
+                    let origin = if o.through {
+                        origin
+                    } else {
+                        self.supplier(origin)
+                    };
                     let via = if let Origin::Result(id) = origin {
                         let call = c
                             .via(origin, &mut links)?
@@ -680,7 +712,17 @@ impl Loans<'_> {
                                     continue;
                                 }
                                 links.push(v.token);
-                                match c.via(r.origin, &mut links)? {
+                                let supplier = if access.through {
+                                    r.origin
+                                } else {
+                                    self.supplier(r.origin)
+                                };
+                                match c.via(supplier, &mut links)? {
+                                    Some(call) if blocked && answer.demands.len() == 1 => {
+                                        ensure!(!access.through, "indirect result obligation");
+                                        restriction.signature = Some(call);
+                                        v.label.clone()
+                                    }
                                     Some(call) => format!("{} (from {call})", v.label),
                                     None => v.label.clone(),
                                 }

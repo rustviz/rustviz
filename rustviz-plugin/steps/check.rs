@@ -2153,6 +2153,7 @@ mod dereference;
 mod exclusive;
 mod fields;
 mod joined;
+mod mutable_results;
 mod pointers;
 mod reborrows;
 mod receivers;

@@ -510,7 +510,11 @@ fn unused_signs<'a>(group: Node<'a, 'a>, source: &Source<'_>) -> BTreeSet<&'a st
         *counts.entry(id).or_insert(0usize) += 1;
         let name = sign.attribute("data-rv-label").unwrap();
         let text = format!("The immutable reference that {name} returns isn’t used.");
-        if sign.attribute("data-tooltip-text") == Some(&text) {
+        let mutable = format!("The mutable reference that {name} returns isn’t used.");
+        if [text, mutable]
+            .iter()
+            .any(|t| sign.attribute("data-tooltip-text") == Some(t))
+        {
             assert!(signs.insert(id, sign).is_none());
         }
     }
@@ -760,6 +764,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             slices.insert(slot);
         }
     }
+    let mut mutable_results = BTreeMap::new();
     let mut results = BTreeMap::new();
     let mut via_string = BTreeSet::new();
     // A call has the same label at every endpoint. It cannot have
@@ -805,6 +810,47 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             assert!(!text.ends_with(suffix));
         }
         if mark.attribute("data-rv-event") == Some("move") {
+            let prefix = format!(
+                "{to} is assigned the mutable reference that {call} returns. By {call}’s signature, using {to} keeps "
+            );
+            if let Some(rest) = text.strip_prefix(&prefix) {
+                let owner = rest
+                    .strip_suffix(" borrowed.")
+                    .expect("owner of mutable loan");
+                assert!(pointers.contains(slot));
+                let [origin, _, operand] = d.pieces.as_slice() else {
+                    panic!("missing mutable argument")
+                };
+                // A later use of the moved pointer can trigger both
+                // E0382 and a conflict on the loan passed to the call.
+                // Carry its site even across the result arrow.
+                let function = mark.attribute("data-rv-var").unwrap();
+                let mut inputs = group.children().filter(|arrow| {
+                    arrow.attribute("data-rv-event") == Some("borrow")
+                        && arrow.attribute("data-rv-to") == Some(function)
+                });
+                let arrow = inputs.next().expect("missing mutable borrow");
+                assert!(inputs.next().is_none());
+                assert_eq!(arrow.attribute("data-rv-label"), Some(owner));
+                let base = arrow.attribute("data-rv-var").unwrap();
+                let input = caption(arrow, source);
+                let site = input.pieces[0][0];
+                let arg = source.bytes(operand[0]);
+                let used = source.bytes(site);
+                assert!(exclusive_issues.contains(&site));
+                assert_eq!(input.pieces.get(1), Some(origin));
+                assert!(arg.start <= used.start && used.end <= arg.end);
+                assert!(visits(mark).eq(visits(arrow)));
+                for visit in visits(mark) {
+                    assert!(suppliers
+                        .insert((function, visit), (base, Some(site)))
+                        .is_none());
+                }
+                assert!(mutable_results.insert(origin.clone(), site).is_none());
+                assert!(results
+                    .insert(origin.clone(), (call, Some(owner.to_owned())))
+                    .is_none());
+            }
             continue;
         }
         let sliced = mark.attribute("data-rv-event") == Some("slice");
@@ -1359,8 +1405,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     }
                 }
                 let mut spent = None;
+                let requires_result =
+                    sentence.contains(&format!(" keeps {label} borrowed mutably"));
                 let active_mut = sentence.contains(" is borrowed mutably by ")
-                    || sentence.contains(" is still borrowed mutably through ");
+                    || sentence.contains(" is still borrowed mutably through ")
+                    || requires_result;
                 if sentence.contains(" may be borrowed immutably by ")
                     || sentence.contains(". On the other way ")
                 {
@@ -1384,6 +1433,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     || sentence.contains(" has reserved a mutable borrow of ")
                     || active_mut
                 {
+                    if requires_result {
+                        let via = &details.pieces[2 + usize::from(other.is_some())];
+                        let (call, owner) = &results[via];
+                        assert_eq!(owner.as_deref(), Some(label));
+                        assert!(sentence.contains(&format!("By {call}’s signature, using ")));
+                    }
                     assert!(details.pieces.len() >= 2);
                     active = issues[slot].iter().map(|&p| source.bytes(p)).collect();
                     assert!(!active.is_empty());
@@ -1425,8 +1480,14 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                             };
                             assert!(issues.values().any(|arrows| arrows.contains(&at)));
                             let site = source.bytes(at);
-                            assert!(!path.contains(&site));
-                            path.push(site);
+                            if let Some(expected) = mutable_results.get(via) {
+                                assert!(others.is_empty());
+                                assert_eq!(expected, &at);
+                                assert_eq!(path.last(), Some(&site));
+                            } else {
+                                assert!(!path.contains(&site));
+                                path.push(site);
+                            }
                         }
                     } else {
                         assert!(!sentence.contains(" would keep "));
@@ -1517,15 +1578,34 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         issued,
                         lost: lost.iter().map(|piece| source.bytes(piece[0])).collect(),
                     });
+                } else if reference && sentence.contains(" reborrow of the reference returned by ")
+                {
+                    let [_, origin] = details.pieces.as_slice() else {
+                        panic!("reborrow without call")
+                    };
+                    assert!(path.len() >= 2);
+                    assert_eq!(path.last(), Some(&source.bytes(mutable_results[origin])));
+                    let call = results[origin].0;
+                    let expected = if pointer {
+                        format!("{name} holds a mutable reborrow of the reference returned by {call}. You can read or write through {name}.")
+                    } else {
+                        format!("{name} holds an immutable reborrow of the reference returned by {call}.")
+                    };
+                    assert_eq!(sentence, &expected);
                 } else if reference
                     && (sentence.contains(" holds the immutable reference returned by ")
+                        || sentence.contains(" holds the mutable reference returned by ")
                         || sentence.contains(" holds a slice of the String that "))
                 {
                     let [_, origin] = details.pieces.as_slice() else {
                         panic!("reference without call")
                     };
                     let call = results[origin].0;
-                    let expected = if slices.contains(slot) && via_string.contains(origin) {
+                    let expected = if let Some(&issue) = mutable_results.get(origin) {
+                        assert_eq!(path, [source.bytes(issue)]);
+                        assert!(pointer);
+                        format!("{name} holds the mutable reference returned by {call}. You can read or write through {name}.")
+                    } else if slices.contains(slot) && via_string.contains(origin) {
                         format!(
                             "{name} holds a slice of the String that {call}’s result refers to."
                         )

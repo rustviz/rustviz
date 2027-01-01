@@ -51,7 +51,7 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     // All accepted implicit borrows have one of two shapes:
     // borrow this named value, or dereference once and then borrow.
-    fn autoref(&self, e: &hir::Expr<'tcx>) -> Check<(Ty<'tcx>, BorrowKind)> {
+    pub(super) fn autoref(&self, e: &hir::Expr<'tcx>) -> Check<(Ty<'tcx>, BorrowKind)> {
         use BorrowKind::*;
         let ty = self.types.expr_ty(e);
         let (prefix, last) = self
@@ -249,9 +249,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         {
             return Err((Type, at));
         }
-        // A reborrow through a mutable pointer must end at this
-        // call. It cannot supply a reference result.
-        if result.is_reference()
+        // A shared result still cannot borrow through a mutable input.
+        if matches!(result, Kind::Shared(_))
             && rest.iter().any(|arg| {
                 matches!(
                     self.types.expr_ty(arg).kind(),

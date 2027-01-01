@@ -99,6 +99,23 @@ pub(super) fn chain(h: &History, heads: &[Id]) -> Result<Vec<Id>> {
                 match r.origin {
                     Origin::Parameter(_) => None,
                     Origin::Issue(i) if i < receipt => Some(i),
+                    Origin::Result(call) if call < receipt => {
+                        let [i] = issues(h, &r.origin)? else {
+                            bail!("wrong mutable supplier")
+                        };
+                        ensure!(
+                            *i < call
+                                && matches!(
+                                    &h.events[call].action,
+                                    Call {
+                                        result: Kind::Mutable(_),
+                                        ..
+                                    }
+                                ),
+                            "missing mutable result"
+                        );
+                        Some(*i)
+                    }
                     _ => bail!("not an earlier mutable pointer"),
                 }
             } else {
@@ -509,7 +526,11 @@ fn ends(file: &File, proof: &Proof, held: &[Holding], retired: &BTreeMap<Slot, I
         }
     }
     ensure!(
-        last.keys().eq(h.shared.loans.keys()),
+        last.keys().eq(h
+            .shared
+            .loans
+            .keys()
+            .filter(|&&k| Some(k) != h.shared.returned)),
         "loan without a holder"
     );
     let mut expected = Vec::with_capacity(last.len());
@@ -661,6 +682,38 @@ pub(super) fn verify(
     }
     let mut held = vec![];
     let locals = names(proof, future, &mut held)?;
+    // The return local supplies one more possible holder. A
+    // reborrow delivered to the caller must never get a local end.
+    if matches!(f.result, Kind::Mutable(_)) {
+        let output = locals.get(&0).context("missing return place")?;
+        let k = output.operand.context("missing returned borrow")?;
+        let Borrow {
+            source,
+            receipt,
+            access,
+        } = h.events[k].action
+        else {
+            bail!("mutable return without a reborrow");
+        };
+        ensure!(
+            output.origin == Origin::Issue(k)
+                && output.name.is_none()
+                && !output.slice
+                && h.shared.returned == Some(k)
+                && h.shared.loans.len() == 1
+                && access.through
+                && access.kind == BorrowKind::Mutable
+                && source.slot < f.parameters
+                && f.bindings[source.slot].ty == f.result
+                && matches!(h.events[receipt].action, Enter{slot} if slot==source.slot)
+                && matches!(h.events.last().map(|e| &e.action),Some(Return{input:Input::From(id)}) if *id==k)
+                && h.gaps.iter().all(|g| g.cut <= k)
+                && raw.returned_parameter(source.slot, k),
+            "wrong mutable return"
+        );
+    } else {
+        ensure!(h.shared.returned.is_none(), "unpromised mutable loan");
+    }
     // The private addresses may include a conversion. Follow them
     // through to _0 even though no loan of the slot self is issued.
     for (id, e) in h.events.iter().enumerate() {

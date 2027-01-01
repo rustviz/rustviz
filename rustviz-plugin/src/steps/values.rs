@@ -920,6 +920,7 @@ impl Frame<'_> {
         // reaches the destination. Other block tails and all choices
         // inherit the destination and deliver before closing the arm.
         let (inner, after_close) = match body.outgoing {
+            Some(_) if outer => (dest, None),
             Some(step) => (Delivery::direct(Destination::Operand), Some((dest, step))),
             None => (dest, None),
         };
@@ -951,6 +952,12 @@ impl Frame<'_> {
             }
             if unit_end.is_some() && result.input == Input::Constant {
                 result.row = unit_end;
+            }
+            if let (true, Some(step)) = (outer, body.outgoing) {
+                let Input::From(operand) = result.input else {
+                    return Err(Error::Carrier);
+                };
+                self.forward(operand, step);
             }
             self.deliver(result, inner, ty, body.tail.as_ref())?
         };

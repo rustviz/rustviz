@@ -1690,6 +1690,97 @@ fn recover_the_permissions_even_if_both_readings_change_the_same_answer() {
 }
 
 #[test]
+fn a_mutable_result_keeps_its_loan_even_if_both_histories_omit_it() {
+    with_compiler("54/update_count", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "slot").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(&file, &grid, r).unwrap();
+        for value in [None, Some(0)] {
+            let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+            let observed = &mut r
+                .proof
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .single_mut()
+                .observed;
+            for h in [proposed, observed] {
+                h.shared.returned = value;
+            }
+            let e = Member::derive(&file, &grid, r)
+                .err()
+                .expect("accepted a different loan");
+            assert!(format!("{e:#}").contains("wrong mutable return"), "{e:#}");
+        }
+    });
+}
+
+#[test]
+fn a_mutable_result_sign_does_not_consume_the_result() {
+    use history::Action;
+    with_compiler("54/unused_id", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "main").unwrap();
+        let grid = Grid::new(&file);
+        Member::derive(&file, &grid, r).unwrap();
+        // Leave the call, all positions and the sign unchanged.
+        // Remove the statement and substitute a non-consuming event.
+        r.written.as_mut().ok().unwrap().discards.clear();
+        let proposed = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
+        let observed = &mut r
+            .proof
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .single_mut()
+            .observed;
+        for h in [proposed, observed] {
+            let event = h
+                .events
+                .iter_mut()
+                .find(|e| matches!(e.action, Action::Unused { .. }))
+                .unwrap();
+            let Action::Unused { value } = event.action else {
+                unreachable!()
+            };
+            event.action = Action::Complete { call: value };
+        }
+        let e = Member::derive(&file, &grid, r)
+            .err()
+            .expect("accepted an unconsumed mutable result");
+        assert!(
+            format!("{e:#}").contains("result without a consumer"),
+            "{e:#}"
+        );
+    });
+}
+
+#[test]
+fn a_mutable_result_does_not_identify_the_object_stored_into() {
+    reject_word_change("54/first_number", "what left points to.", "pair.");
+    reject_word_change(
+        "54/update_count",
+        "By slot’s signature, using c keeps count borrowed mutably",
+        "c points to count",
+    );
+    reject_word_change(
+        "54/update_count",
+        "q holds a mutable reborrow of the reference returned by slot.",
+        "q is a mutable reference to total.",
+    );
+    reject_word_change(
+        "54/unused_id",
+        "The mutable reference that id returns isn’t used.",
+        "id",
+    );
+}
+
+#[test]
 fn a_reference_result_needs_a_consumer_even_if_both_histories_omit_it() {
     use crate::steps::{history::Action, words::Ground};
     with_compiler("16/change", |tcx, mut file| {

@@ -106,10 +106,19 @@ pub(in crate::steps) fn signature<'tcx>(
         .iter()
         .map(|&t| lifetime(t))
         .collect::<Check<Vec<_>>>()?;
+    let output = lifetime(sig.output())?;
     if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
-        return Err((Type, at));
-    }
-    if sig
+        // Match a single late-bound region on the direct mutable input.
+        let mut pointers = sig.inputs().iter().filter(|t| t.is_ref());
+        if !matches!(output, Some(Formal::Late(_)))
+            || !incoming.is_empty()
+            || !matches!(pointers.next().map(|t| *t.kind()),
+                 Some(ty::Ref(r, _, mir::Mutability::Mut)) if formal(r, at).ok()==output)
+            || pointers.next().is_some()
+        {
+            return Err((Type, at));
+        }
+    } else if sig
         .inputs()
         .iter()
         .any(|t| matches!(t.kind(), ty::Ref(_, _, mir::Mutability::Mut)))
@@ -126,7 +135,6 @@ pub(in crate::steps) fn signature<'tcx>(
             return Err((Generic, at));
         }
     }
-    let output = lifetime(sig.output())?;
     let mut selected = vec![];
     if let Some(output) = output {
         let permanent = suppliers(&incoming, Formal::Static);

@@ -835,6 +835,39 @@ fn omitted_drawings_keep_all_rows_and_all_original_dates() {
 }
 
 #[test]
+fn a_mutable_result_points_back_to_the_call_and_forward_to_its_last_use() {
+    let page = draw("54/update_count");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let returned = marks(&doc, "arrow").find(|&n| at(n, "4", "n")).unwrap();
+    assert_eq!(returned.attribute("data-rv-to"), Some("caller"));
+    assert_eq!(returned.attribute("data-rv-event"), Some("borrow"));
+    assert_eq!(details(returned)["pieces"], json!([[[4, 4, 5]]]));
+    let held = marks(&doc, "line").find(|&n| at(n, "9", "count")).unwrap();
+    assert_eq!(
+        details(held)["pieces"],
+        json!([[[8, 12, 17]], [[9, 8, 9]], [[9, 12, 16]], [[10, 5, 6]]])
+    );
+    let q = marks(&doc, "line").find(|&n| at(n, "16", "q")).unwrap();
+    assert_eq!(details(q)["pieces"], json!([[[16, 8, 9]], [[15, 14, 18]]]));
+    let view = marks(&doc, "line").find(|&n| at(n, "23", "view")).unwrap();
+    assert_eq!(
+        view.attribute("data-tooltip-text"),
+        Some("view holds an immutable reborrow of the reference returned by slot.")
+    );
+
+    let page = draw("54/unused_id");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let mut signs = marks(&doc, "fn").filter(|&n| at(n, "9", "id"));
+    let sign = signs.next().unwrap();
+    assert!(signs.next().is_none());
+    assert_eq!(details(sign)["pieces"], json!([[[9, 4, 6]], [[9, 7, 13]]]));
+    assert_eq!(
+        sign.attribute("data-tooltip-text"),
+        Some("The mutable reference that id returns isn’t used.")
+    );
+}
+
+#[test]
 fn the_test_uses_both_numbers_and_each_arm_returns_only_its_own_address() {
     let page = draw("53/larger_number");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

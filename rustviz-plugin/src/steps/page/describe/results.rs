@@ -63,6 +63,7 @@ impl Book<'_> {
 
     pub(super) fn result_word(&self, call: Id) -> Word {
         let Call {
+            result,
             requires,
             path,
             slice_of,
@@ -74,7 +75,9 @@ impl Book<'_> {
         let (to, target) = self.receipt_of(call);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
-            form: if self.h.shared.slices.contains(&call) {
+            form: if result.is_mutable_reference() {
+                ResultForm::Mutable
+            } else if self.h.shared.slices.contains(&call) {
                 ResultForm::Converted
             } else if let (Receipt::Binding(_), Some(slot)) = (&to, *slice_of) {
                 let binding = &self.f.bindings[slot];

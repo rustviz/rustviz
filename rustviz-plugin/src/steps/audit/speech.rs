@@ -283,13 +283,23 @@ impl Reader<'_> {
                     self.target(x, limit.through)?;
                 }
                 BorrowKind::Mutable => {
-                    self.subject(x, limit.through)?;
-                    self.take(if y.len() == 1 && !limit.indirect {
-                        " is borrowed mutably by "
+                    if let Some(call) = &limit.signature {
+                        ensure!(
+                            limit.indirect && !limit.through && y.len() == 1,
+                            "invalid result obligation"
+                        );
+                        self.take(format!("By {call}’s signature, using "))?;
+                        self.list(y)?;
+                        self.take(format!(" keeps {x} borrowed mutably"))?;
                     } else {
-                        " is still borrowed mutably through "
-                    })?;
-                    self.list(y)?;
+                        self.subject(x, limit.through)?;
+                        self.take(if y.len() == 1 && !limit.indirect {
+                            " is borrowed mutably by "
+                        } else {
+                            " is still borrowed mutably through "
+                        })?;
+                        self.list(y)?;
+                    }
                     if !limit.through && !hidden {
                         self.take(format!(", so you can’t use {x} here"))?;
                     }
@@ -618,6 +628,18 @@ impl Reader<'_> {
                     Receipt::Unused => bail!("unused conversion"),
                 }
             }
+            (Receipt::Binding(x), ResultForm::Mutable) => {
+                self.take(x)?;
+                self.take(" is assigned the mutable reference that ")?;
+                self.take(call)?;
+                self.take(" returns")?;
+            }
+            (Receipt::Unused, ResultForm::Mutable) => {
+                self.take("The mutable reference that ")?;
+                self.take(call)?;
+                self.take(" returns isn’t used")?;
+            }
+            (_, ResultForm::Mutable) => bail!("unexpected use of a mutable result"),
             (Receipt::Binding(x), ResultForm::Original) => {
                 self.take(x)?;
                 self.take(" is assigned the immutable reference that ")?;
@@ -655,6 +677,7 @@ impl Reader<'_> {
         &mut self,
         c: &Continuation,
         owner: &str,
+        access: Borrowing,
         call: &str,
         slice: bool,
         joined: bool,
@@ -664,6 +687,18 @@ impl Reader<'_> {
             Receipt::Binding(x) | Receipt::Argument(x) => {
                 ensure!(!joined && still.is_none(), "borrow still required");
                 self.take(owner)?;
+                if access.kind == BorrowKind::Mutable {
+                    ensure!(
+                        !slice && !c.slice_result && matches!(c.to, Receipt::Binding(_)),
+                        "unexpected mutable result use"
+                    );
+                    self.take(format!(
+                        " is borrowed mutably by {call}. Its result goes to "
+                    ))?;
+                    self.take(x)?;
+                    self.take(", so this borrow ends on L")?;
+                    return self.take(c.until.to_string());
+                }
                 self.take(" is borrowed immutably")?;
                 if slice {
                     self.take(" as a string slice")?;
@@ -689,13 +724,13 @@ impl Reader<'_> {
             Receipt::Unused => {
                 self.take(call)?;
                 self.take(" ")?;
-                self.borrowing(owner, Borrowing::SHARED)?;
+                self.borrowing(owner, access)?;
                 if slice {
                     self.take(" as a string slice")?;
                 }
                 if joined {
                     self.take(". Its result isn’t used, so ")?;
-                    self.end(owner, Borrowing::SHARED, still)
+                    self.end(owner, access, still)
                 } else {
                     ensure!(still.is_none(), "extra return on a reservation");
                     self.take(" until it returns")
@@ -962,6 +997,11 @@ impl Reader<'_> {
                 self.take(" refers to goes")?;
                 self.destination(to)?;
             }
+            ReturnBorrow(x) => {
+                self.take("Rust reborrows what ")?;
+                self.take(x)?;
+                self.take(" points to and gives the caller this mutable reference")?;
+            }
             FieldBorrow { field, as_slice } => {
                 self.take("The caller receives ")?;
                 self.take(if *as_slice {
@@ -1062,10 +1102,14 @@ impl Reader<'_> {
                 ensure!(!as_slice || access.direct_shared(), "invalid slice operand");
                 if let Some(c) = result {
                     ensure!(
-                        access.direct_shared() && !closes && !weakened && readers.is_none(),
+                        !access.through
+                            && access.kind != BorrowKind::Reserved
+                            && !closes
+                            && !weakened
+                            && readers.is_none(),
                         "unexpected result loan"
                     );
-                    self.continuing(c, owner, call, *as_slice, *joined, *still)?;
+                    self.continuing(c, owner, *access, call, *as_slice, *joined, *still)?;
                     return self.take(".");
                 }
                 if readers.is_some() {
@@ -1270,6 +1314,27 @@ impl Reader<'_> {
                 }
                 self.take(format!("{last} isn’t used after L{line}, so "))?;
                 self.end(owner, *access, *still)?;
+            }
+            MutableReference(x, Referent::Reborrow(f)) | Reference(x, Referent::Reborrow(f)) => {
+                let mutable = matches!(claim, MutableReference(..));
+                self.take(x)?;
+                self.take(if mutable {
+                    " holds a mutable "
+                } else {
+                    " holds an immutable "
+                })?;
+                self.take("reborrow of the reference returned by ")?;
+                self.take(f)?;
+                if mutable {
+                    self.take(format!(". You can read or write through {x}"))?;
+                }
+            }
+            MutableReference(x, Referent::Result(f)) => {
+                self.take(x)?;
+                self.take(" holds the mutable reference returned by ")?;
+                self.take(f)?;
+                self.take(". You can read or write through ")?;
+                self.take(x)?;
             }
             Reference(x, Referent::Result(f)) => {
                 self.take(x)?;
@@ -1548,6 +1613,7 @@ mod tests {
                         replace: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,
+                        signature: None,
                     },
                     owner: "pen".into(),
                     holders: vec![],

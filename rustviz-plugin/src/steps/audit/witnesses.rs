@@ -51,7 +51,15 @@ fn results(file: &File, proof: &Proof) -> Result<()> {
         else {
             bail!("application without a call")
         };
-        ensure!(!matches!(result, Kind::Mutable(_)), "mutable result");
+        if matches!(result, Kind::Mutable(_)) {
+            ensure!(
+                a.result.is_some()
+                    && a.definition.is_local()
+                    && requires.len() == 1
+                    && slice_of.is_none(),
+                "mutable result without its signature"
+            );
+        }
         ensure!(
             a.result.is_some() == result.is_reference(),
             "missing result or wrong signature"

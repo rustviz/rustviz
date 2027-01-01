@@ -245,6 +245,7 @@ pub enum Hidden {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Referent {
+    Reborrow(String),
     Result(String),
     ResultSlice(String),
     LocalSlice(String),
@@ -338,6 +339,10 @@ pub struct Restriction {
     /// At least one holder keeps an ancestor alive, or has only
     /// the shared reference produced by a weakening.
     pub indirect: bool,
+    /// One named result of a call. The owner need not be the
+    /// place reached by dereferencing this name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
     /// A loan through r can leave the binding itself replaceable.
     pub replace: bool,
 }
@@ -408,6 +413,7 @@ pub enum Receipt {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum ResultForm {
     Original,
+    Mutable,
     Into(String),
     Through(String),
     Converted,
@@ -662,6 +668,7 @@ pub enum Claim {
     Move(String, To),
     Copy(String, To),
     SliceRead(String, To),
+    ReturnBorrow(String),
     FieldBorrow {
         field: String,
         as_slice: bool,
@@ -925,14 +932,12 @@ impl Claim {
                         Receipt::Argument(outer) => format!("is passed to {outer}"),
                         Receipt::Unused if *joined => {
                             return format!(
-                                "{call} borrows {owner} immutably{how}. Its result isn’t used, so {}",
+                                "{call} {}{how}. Its result isn’t used, so {}", access.action(owner),
                                 end_of_borrow(owner, *access, *still)
                             );
                         }
                         Receipt::Unused => {
-                            return format!(
-                                "{call} borrows {owner} immutably{how} until it returns."
-                            )
+                            return format!("{call} {}{how} until it returns.", access.action(owner))
                         }
                         Receipt::Caller => unreachable!("a local loan cannot escape"),
                     };
@@ -941,6 +946,9 @@ impl Claim {
                     } else {
                         "Its result"
                     };
+                    if access.kind == BorrowKind::Mutable {
+                        return format!("{owner} is borrowed mutably by {call}. {what} {sent}, so this borrow ends on L{until}.");
+                    }
                     return format!("{owner} is borrowed immutably{how} by {call}. {what} {sent}, so this borrow ends on L{until}. While it’s borrowed, you can only read {owner} or borrow it immutably.");
                 }
                 let target = access.target(owner);
@@ -1020,6 +1028,12 @@ impl Claim {
                         Receipt::Unused => unreachable!("unused conversion"),
                     };
                     format!("{call} returns an immutable reference to a String. {destination}")
+                } else if matches!(form, ResultForm::Mutable) {
+                    match to {
+                        Receipt::Binding(name) => format!("{name} is assigned the mutable reference that {call} returns."),
+                        Receipt::Unused => format!("The mutable reference that {call} returns isn’t used."),
+                        _ => unreachable!("mutable result position"),
+                    }
                 } else {
                     match to {
                         Receipt::Binding(name) => {
@@ -1055,6 +1069,15 @@ impl Claim {
                     }
                 }
                 text
+            }
+            MutableReference(name, Referent::Reborrow(call)) => {
+                format!("{name} holds a mutable reborrow of the reference returned by {call}. You can read or write through {name}.")
+            }
+            Reference(name, Referent::Reborrow(call)) => {
+                format!("{name} holds an immutable reborrow of the reference returned by {call}.")
+            }
+            MutableReference(name, Referent::Result(call)) => {
+                format!("{name} holds the mutable reference returned by {call}. You can read or write through {name}.")
             }
             Reference(name, Referent::Result(call)) => {
                 format!("{name} holds the immutable reference returned by {call}.")
@@ -1100,7 +1123,7 @@ impl Claim {
                     Referent::Local(x) => x.clone(),
                     Referent::External(ty) => ty.noun(),
                     Referent::Literal => "a string literal".into(),
-                    Referent::Result(_) | Referent::ResultSlice(_) | Referent::LocalSlice(_) => {
+                    Referent::Reborrow(_) | Referent::Result(_) | Referent::ResultSlice(_) | Referent::LocalSlice(_) => {
                         unreachable!()
                     }
                 };
@@ -1131,12 +1154,16 @@ impl Claim {
                     active = *kind == BorrowKind::Mutable;
                     let by = conjunction(keep);
                     loan.push(if active {
+                        let mut sentence = if let Some(call) = &restriction.signature {
+                            format!("By {call}’s signature, using {by} keeps {what} borrowed mutably")
+                        } else {
                         let how = if restriction.indirect || keep.len() > 1 {
                             "is still borrowed mutably through"
                         } else {
                             "is borrowed mutably by"
                         };
-                        let mut sentence = format!("{what} {how} {by}");
+                            format!("{what} {how} {by}")
+                        };
                         if !through && hidden.is_none() {
                             sentence.push_str(&format!(", so you can’t use {owner} here"));
                         }
@@ -1376,6 +1403,7 @@ impl Claim {
             }
             Move(x, to) => format!("{x} moves {}.", to.phrase()),
             UnusedCopy(x) => format!("{x} is copied, but the copy isn’t used."),
+            ReturnBorrow(x) => format!("Rust reborrows what {x} points to and gives the caller this mutable reference."),
             FieldBorrow {
                 field,
                 as_slice: false,

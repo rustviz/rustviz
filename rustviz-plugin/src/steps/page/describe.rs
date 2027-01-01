@@ -185,6 +185,20 @@ impl Book<'_> {
         })
     }
 
+    // A loan can keep an earlier loan alive without pointing to
+    // the same place. Stop at the first call on the receipt chain.
+    fn supplier(&self, mut origin: Origin) -> Origin {
+        let shared = &self.h.shared;
+        while let Origin::Issue(k) = origin {
+            let loan = &shared.loans[&k];
+            if loan.parent.is_none() {
+                break;
+            }
+            origin = shared.references[&loan.receipt].origin;
+        }
+        origin
+    }
+
     fn explanation(&self, gap_id: usize, slot: Slot, answer: &history::Answer) -> Word {
         let (f, h, body) = (self.f, self.h, &self.body);
         let var = &f.bindings[slot];
@@ -202,7 +216,11 @@ impl Book<'_> {
                 unreachable!()
             };
             let reference = &h.shared.references[&receipt];
-            let origin = reference.origin;
+            let origin = if loss.through {
+                reference.origin
+            } else {
+                self.supplier(reference.origin)
+            };
             let via = if let Origin::Result(id) = origin {
                 let call = self.via(origin, &mut links).expect("result supplier");
                 let k = reference.obstacle().expect("lost public loan");
@@ -256,8 +274,17 @@ impl Book<'_> {
                         links.push(f.bindings[s].token);
                         let mut name = f.bindings[s].label.clone();
                         let origin = h.shared.references[&receipt].origin;
+                        let origin = if access.through {
+                            origin
+                        } else {
+                            self.supplier(origin)
+                        };
                         if let Some(call) = self.via(origin, &mut links) {
-                            name.push_str(&format!(" (from {call})"));
+                            if access.kind == BorrowKind::Mutable && answer.demands.len() == 1 {
+                                restriction.signature = Some(call);
+                            } else {
+                                name.push_str(&format!(" (from {call})"));
+                            }
                         }
                         name
                     }
@@ -320,9 +347,9 @@ impl Book<'_> {
         } else {
             match answer.state {
                 State::Full(receipt) if var.ty.is_reference() => {
-                    let target = match h.shared.references[&receipt].origin {
-                        Origin::Issue(id) => {
-                            let root = h.shared.lineage(id).last().unwrap();
+                    let direct = h.shared.references[&receipt].origin;
+                    let target = match self.supplier(direct) {
+                        Origin::Issue(root) => {
                             let owner = &f.bindings[h.shared.loans[&root].owner];
                             links.push(owner.token);
                             if let Kind::Mutable(ty) = &owner.ty {
@@ -347,7 +374,9 @@ impl Book<'_> {
                         Origin::Literal => Referent::Literal,
                         origin @ Origin::Result(k) => {
                             let call = self.via(origin, &mut links).unwrap();
-                            if var.ty == Kind::STR
+                            if matches!(direct, Origin::Issue(_)) {
+                                Referent::Reborrow(call)
+                            } else if var.ty == Kind::STR
                                 && matches!(h.events[k].action,Call{ref result,..} if *result!=Kind::STR)
                             {
                                 Referent::ResultSlice(call)
@@ -1654,6 +1683,20 @@ impl Book<'_> {
                 }
                 Inspect { .. } | Retire { .. } | Complete { .. } => continue,
                 Borrow { source, access, .. } => {
+                    if let Destination::Caller = self.to[id] {
+                        let name = f.bindings[source.slot].label.clone();
+                        let word = Word::new(fact, Claim::ReturnBorrow(name), source.token);
+                        let dot = self.named(source.slot, word.clone(), Brush::Missing);
+                        self.transfer(
+                            row,
+                            Port::Column(source.slot),
+                            Port::Caller,
+                            false,
+                            word,
+                            vec![dot],
+                        );
+                        continue;
+                    }
                     if let Destination::Argument(call) = self.to[id] {
                         let word = self.sent(id, *source, call);
                         let dot = self.named(

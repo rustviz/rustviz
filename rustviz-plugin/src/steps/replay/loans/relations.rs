@@ -210,6 +210,7 @@ pub(super) fn origins(
     raw: &PoloniusInput,
     regions: &Regions,
     results: &Results,
+    returned: Option<usize>,
 ) -> Check<()> {
     let graph = w.facts.region_inference_context.constraint_sccs();
     let component = |r| {
@@ -266,19 +267,58 @@ pub(super) fn origins(
     } else {
         None
     };
+    // At a mutable return, all the reborrows on the path
+    // from the parameter to _0 have its one promised lifetime.
+    // Their common component also reaches the earlier carriers.
+    // The instruction walk checks generation, kills and the full
+    // set at every point. Older carriers have a prefix of the path.
+    let outgoing = if let Some(k) = returned {
+        let output = &w.carriers[&mir::RETURN_PLACE];
+        let [r, promise] = w
+            .evidence
+            .promise
+            .ok_or(bad(0, "missing mutable promise"))?;
+        if promise == 0
+            || output.region != r
+            || output.origin != Origin::Issue(k)
+            || output.trail.iter().copied().collect::<BTreeSet<_>>() != w.reserved
+        {
+            return Err(bad(0, "wrong loans at the return place"));
+        }
+        Some((promise, component(promise)?, &output.trail))
+    } else {
+        None
+    };
     for (&l, c) in &w.carriers {
         let actual = &reach[component(c.region)?.as_usize()];
-        // A reborrow has one immediate public supplier and possibly
-        // older loans. A returned reference has exactly its required
-        // public inputs, in issue order, and no private base.
+        // Compare the public obligations. A mutable result also
+        // carries each compiler reborrow of its one argument.
         let mut public = c.trail.iter().filter_map(|k| w.issued.get(k));
         let supplied = match &c.origin {
             Origin::Issue(k) => public.next_back() == Some(k),
-            Origin::Result(_) => {
-                public.eq(c.origin.issues(results))
-                    && c.trail.len() == c.origin.issues(results).len()
-            }
             Origin::Parameter(_) | Origin::Literal => public.next().is_none(),
+            Origin::Result(_) => {
+                let required = c.origin.issues(results);
+                public.eq(required)
+                    && c.trail
+                        .iter()
+                        .copied()
+                        .eq(required.iter().flat_map(|issue| {
+                            let forwarded = w
+                                .evidence
+                                .forwarded
+                                .get(issue)
+                                .into_iter()
+                                .flatten()
+                                .map(|v| v.index);
+                            w.evidence
+                                .issues
+                                .get(issue)
+                                .into_iter()
+                                .map(|v| v.index)
+                                .chain(forwarded)
+                        }))
+            }
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
         let all = match &alternatives {
@@ -288,6 +328,17 @@ pub(super) fn origins(
             Some((pair, both)) if pair.joint.contains(&l) => both,
             _ => &selected,
         };
+        if let Some((_, group, path)) = outgoing {
+            if !supplied
+                || selected.len() != c.trail.len()
+                || !path.starts_with(&c.trail)
+                || component(c.region)? != group
+                || actual != &w.reserved
+            {
+                return Err(bad(c.first, "unrelated issue on return path"));
+            }
+            continue;
+        }
         if !supplied || selected.len() != c.trail.len() || actual != all {
             return Err(bad(c.first, "unrelated loan"));
         }
@@ -296,7 +347,12 @@ pub(super) fn origins(
         }
     }
     for &r in &raw.universal_region {
-        if !reach[component(r.as_usize())?.as_usize()].is_empty() {
+        let arrived = &reach[component(r.as_usize())?.as_usize()];
+        if outgoing.is_some_and(|(u, _, _)| u == r.as_usize()) {
+            if arrived != &w.reserved {
+                return Err(bad(0, "missing returned loans"));
+            }
+        } else if !arrived.is_empty() {
             return Err(bad(0, "loan reaches a universal region"));
         }
     }

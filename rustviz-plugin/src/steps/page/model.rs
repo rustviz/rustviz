@@ -163,6 +163,10 @@ impl Arrow {
             | Claim::Returned { access, .. }
             | Claim::Borrow { access, .. }
             | Claim::Release { access, .. } => Some(access),
+            Claim::ReturnBorrow(_) => Some(Borrowing {
+                kind: super::super::words::BorrowKind::Mutable,
+                through: true,
+            }),
             Claim::FieldBorrow { .. } | Claim::Away { .. } | Claim::SelectedEnd(_) => {
                 Some(Borrowing::SHARED)
             }

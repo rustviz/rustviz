@@ -52,13 +52,22 @@ impl Contract {
             else {
                 continue;
             };
-            ensure!(!matches!(result, Kind::Mutable(_)), "mutable result");
+            let mutable = matches!(result, Kind::Mutable(_));
             if !reference(result) {
                 ensure!(requires.is_empty(), "requirements on a ground result");
                 continue;
             }
             let call = &self.calls[&i].0;
             let (to, target) = uses.remove(&i).unwrap_or((Receipt::Unused, None));
+            if mutable {
+                ensure!(
+                    matches!(to, Receipt::Binding(_) | Receipt::Unused)
+                        && slice_of.is_none()
+                        && !shared.slices.contains(&i)
+                        && requires.len() == 1,
+                    "wrong mutable result destination or requirements"
+                );
+            }
             let mut previous = None;
             let mut issues = BTreeSet::new();
             for r in requires {
@@ -69,10 +78,18 @@ impl Contract {
                 previous = Some(r.position);
                 let operand = args.get(r.position).context("missing argument position")?;
                 let k = match *operand {
-                    Input::Constant => continue,
+                    Input::Constant if !mutable => continue,
                     Input::From(k) if k < i => k,
                     _ => bail!("not a reference operand"),
                 };
+                if mutable {
+                    ensure!(
+                        matches!(h.events[k].action, Action::Borrow { access, .. }
+                          if access.kind == BorrowKind::Mutable && !access.through)
+                            && !shared.weakens(k),
+                        "mutable result needs a direct mutable borrow"
+                    );
+                }
                 let (origin, token) = match h.events[k].action {
                     Action::Read {
                         source,
@@ -91,7 +108,7 @@ impl Contract {
                     } if reference(result) => (Origin::Result(k), path),
                     Action::Borrow { source, access, .. } => {
                         ensure!(
-                            access.direct_shared(),
+                            mutable || access.direct_shared(),
                             "result requires a direct shared loan"
                         );
                         let end = shared
@@ -126,7 +143,7 @@ impl Contract {
                         let word = Sentence::event(k, claim, source.token)
                             .to(Some(*path))
                             .to(target)
-                            .to(Some(Self::last_token(f, h, end)?));
+                            .to(Some(Self::last_token(file, f, h, end)?));
                         ensure!(
                             self.extended.insert(k, word).is_none(),
                             "shared argument site"
@@ -164,7 +181,13 @@ impl Contract {
             if matches!(to, Receipt::Unused) {
                 self.unused.insert(i);
             }
-            let form = if let Some(slot) = *slice_of {
+            let form = if mutable {
+                ensure!(
+                    owners.len() == 1,
+                    "mutable result without one borrowed place"
+                );
+                ResultForm::Mutable
+            } else if let Some(slot) = *slice_of {
                 let [Input::From(k)] = args[..] else {
                     bail!("not a direct receiver")
                 };
@@ -383,11 +406,16 @@ impl Contract {
         })
     }
 
-    fn last_token(f: &Function, h: &History, k: Id) -> Result<Site> {
+    pub(super) fn last_token(file: &File, f: &Function, h: &History, k: Id) -> Result<Site> {
         Ok(match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
-            Action::Read { source, .. } => source.token,
-            Action::Write { target, .. } => target.token,
+            Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
+            Action::Read { source, .. }
+            | Action::Load { source, .. }
+            | Action::Mention { source, .. } => source.token,
+            Action::Write { target, .. }
+            | Action::Store { target, .. }
+            | Action::DropThrough { target, .. } => target.token,
             Action::Complete { call } => match h.events[call].action {
                 Action::Call { path, .. } if call > k => path,
                 _ => bail!("missing call"),
@@ -399,7 +427,18 @@ impl Contract {
     // Determine the public head by the affected value, without
     // consulting the conflict list supplied by replay.
     pub(super) fn conflict(h: &History, origin: Origin, loss: Loss) -> Result<Id> {
-        for &issue in witnesses::issues(h, &origin)? {
+        let issues = witnesses::issues(h, &origin)?;
+        // A mutable result has just one possible cause. The caller
+        // checks the precise access and its date against this loan,
+        // including a later read, reservation or shared borrow.
+        if let [only] = issues {
+            if matches!(h.events[*only].action, Action::Borrow { access, .. }
+                if access.kind == BorrowKind::Mutable && !access.through)
+            {
+                return Ok(*only);
+            }
+        }
+        for &issue in issues {
             let loan = &h.shared.loans[&issue];
             match loss {
                 Loss::Close(slot) if slot == loan.owner => return Ok(issue),

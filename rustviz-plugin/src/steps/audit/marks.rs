@@ -506,7 +506,10 @@ fn arrows(
                 "end_borrow"
             } else if matches!(
                 t.word.claim,
-                Claim::Borrow { .. } | Claim::CallBorrow { .. } | Claim::FieldBorrow { .. }
+                Claim::Borrow { .. }
+                    | Claim::CallBorrow { .. }
+                    | Claim::FieldBorrow { .. }
+                    | Claim::ReturnBorrow(_)
             ) {
                 "borrow"
             } else if matches!(

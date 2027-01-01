@@ -108,6 +108,39 @@ impl Evidence {
         }
     }
 
+    // From _0, follow the actual assignments backwards. Each
+    // reborrow is dated by its own issue. Consecutive constraints
+    // must meet at that temporary's region, even when all these
+    // regions belong to one strongly connected component.
+    pub(in crate::steps) fn returned_parameter(&self, slot: Slot, issue: Id) -> bool {
+        let Some([mut next, lifetime]) = self.promise else {
+            return false;
+        };
+        let Some(public) = self.issues.get(&issue) else {
+            return false;
+        };
+        let mut local = 0;
+        let private = self.forwarded.get(&issue).into_iter().flatten().rev();
+        for loan in private.chain(std::iter::once(public)) {
+            let Some(r) = self.reborrows.get(&local) else {
+                return false;
+            };
+            let Some(&[base, _, result]) = self.flows.get(&local).map(Vec::as_slice) else {
+                return false;
+            };
+            if r.at != loan.reserve || result != next || r.field.is_some() {
+                return false;
+            }
+            next = base;
+            local = r.source;
+        }
+        local == slot + 1
+            && self
+                .flows
+                .get(&local)
+                .is_some_and(|v| v[..] == [lifetime, next])
+    }
+
     // A private call with checked operand types, destinations and
     // region edges for each implicit conversion.
     pub(in crate::steps) fn conversions(&self) -> impl Iterator<Item = Id> + '_ {
@@ -808,7 +841,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             .collect();
         // Only require a point-specific edge for a Ref with a pointer
         // base. Other constraints, including universal ties, can occur
-        // at every location. Keep only edges to such borrow regions.
+        // at every location. Keep edges into or out of the borrow region.
         let reborrow_points: BTreeSet<_> = self
             .path
             .iter()
@@ -831,7 +864,10 @@ impl<'tcx> Walk<'_, 'tcx> {
         let reborrow_edges: BTreeSet<_> = input
             .subset_base
             .iter()
-            .filter(|(_, to, at)| reborrow_points.contains(&(to.as_usize(), at.as_usize())))
+            .filter(|(from, to, at)| {
+                reborrow_points.contains(&(from.as_usize(), at.as_usize()))
+                    || reborrow_points.contains(&(to.as_usize(), at.as_usize()))
+            })
             .map(|&(from, to, at)| (from.as_usize(), to.as_usize(), at.as_usize()))
             .collect();
 
@@ -931,10 +967,31 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                     let region = self.region(dest, &regions)?;
                     let mut c = carrier(i, region, Origin::Result(call), Some(call));
-                    c.trail = h.shared.results[&call]
-                        .iter()
-                        .map(|k| self.evidence.issues[k].index)
-                        .collect();
+                    if matches!(
+                        *b.local_decls[dest].ty.kind(),
+                        ty::Ref(_, _, mir::Mutability::Mut)
+                    ) {
+                        // Borrowck keeps the private reborrow through the call.
+                        // Later uses require the public loan too, even after the
+                        // storage end of the private base.
+                        let [issue] = h.shared.results[&call][..] else {
+                            return Err(bad(i, "mutable result obligations"));
+                        };
+                        let argument = Local::from_usize(
+                            *self
+                                .evidence
+                                .arguments
+                                .get(&issue)
+                                .ok_or(bad(i, "missing mutable argument"))?,
+                        );
+                        c.trail.clone_from(&self.carriers[&argument].trail);
+                        c.root = self.outline.named(dest);
+                    } else {
+                        c.trail = h.shared.results[&call]
+                            .iter()
+                            .map(|k| self.evidence.issues[k].index)
+                            .collect();
+                    }
                     self.install(h, i, dest, c, vec![output, region])?;
                 }
                 continue;
@@ -974,7 +1031,10 @@ impl<'tcx> Walk<'_, 'tcx> {
                         return Err(bad(i, "reborrow region"));
                     };
                     let via = v.as_usize();
-                    if !reborrow_edges.contains(&(source.region, via, point)) {
+                    if !reborrow_edges.contains(&(source.region, via, point))
+                        || (matches!(*b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Mut))
+                            && !reborrow_edges.contains(&(via, region, point)))
+                    {
                         return Err(bad(i, "reborrow constraints"));
                     }
                     self.evidence.reborrows.insert(
@@ -1115,7 +1175,31 @@ impl<'tcx> Walk<'_, 'tcx> {
         {
             return Err(bad(0, "issue inventory"));
         }
-        relations::origins(self, input, &regions, &h.shared.results)?;
+        if matches!(*b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Mut)) {
+            // Follow the actual return local to the single incoming
+            // parameter. Its public loan is still live at Return.
+            let c = self
+                .carriers
+                .get(&mir::RETURN_PLACE)
+                .ok_or(bad(0, "missing return place"))?;
+            let Origin::Issue(k) = c.origin else {
+                return Err(bad(c.first, "no mutable return loan"));
+            };
+            if b.arg_count != 1
+                || c.root != Some(0)
+                || c.operand != Some(k)
+                || c.last != Some(self.path.len() - 1)
+                || self.issued.len() != 1
+                || !matches!(h.events[k].action,Borrow{access,..} if access.through && access.kind==BorrowKind::Mutable)
+                || !self
+                    .events(c.first - 1)
+                    .any(|j| matches!(h.events[j].action, Return { input: Input::From(i) } if i==k))
+            {
+                return Err(bad(c.first, "mutable return supplier"));
+            }
+            h.shared.returned = Some(k);
+        }
+        relations::origins(self, input, &regions, &h.shared.results, h.shared.returned)?;
         for c in self.carriers.values() {
             if let Origin::Issue(k) = c.origin {
                 let public = c
@@ -1390,8 +1474,13 @@ impl<'tcx> Walk<'_, 'tcx> {
             }
             previous = Some((i, after));
         }
-        if previous.is_some_and(|(_, live)| !live.is_empty())
-            || ended.iter().ne(h.shared.loans.keys())
+        let live = previous.map(|(_, live)| live).unwrap_or_default();
+        if live.iter().copied().ne(h.shared.returned)
+            || ended.iter().ne(h
+                .shared
+                .loans
+                .keys()
+                .filter(|&&k| Some(k) != h.shared.returned))
         {
             return Err(bad(0, "missing end"));
         }
@@ -1827,6 +1916,56 @@ fn a_borrowed_clone_needs_the_right_call_issue_and_retained_drop() {
             })
         ));
     })
+}
+
+#[test]
+fn each_mutable_result_edge_must_arrive_at_its_own_instruction() {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler("54/replace_label", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).rsplit("::").next() == Some("label"))
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = Runtime::new(tcx, &facts.body).unwrap();
+        let mut m = Machine::for_path(tcx, &file, def, &program, &[], &runtime).unwrap();
+        let mut h = m.trace().unwrap();
+        let original = m.facts.input_facts.as_deref().unwrap();
+        let mut proof = prove(&m, original, &mut h).unwrap();
+        let loan = h.shared.returned.unwrap();
+        assert!(proof.returned_parameter(0, loan));
+        assert_eq!(proof.reborrows.len(), 3);
+        for &local in proof.reborrows.keys() {
+            let [_, from, to] = proof.flows[&local][..] else {
+                panic!()
+            };
+            let mut raw = original.clone();
+            let edge = raw
+                .subset_base
+                .iter_mut()
+                .find(|(a, b, _)| (a.as_usize(), b.as_usize()) == (from, to))
+                .unwrap();
+            let wrong = m
+                .facts
+                .location_table
+                .as_ref()
+                .unwrap()
+                .mid_index(m.path[0]);
+            assert_ne!(edge.2, wrong);
+            edge.2 = wrong;
+            h.shared = Shared::default();
+            assert!(matches!(
+                prove(&m, &raw, &mut h),
+                Err(Error::Loan {
+                    reason: "reborrow constraints",
+                    ..
+                })
+            ));
+        }
+        proof.promise = None;
+        assert!(!proof.returned_parameter(0, loan));
+    });
 }
 
 #[test]

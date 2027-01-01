@@ -460,9 +460,8 @@ pub(super) struct Through {
     pub write: bool,
 }
 
-/// Receipts, loans and ends have independent identities. Require at
-/// most one receipt per reference binding and exactly one end on
-/// every ordinary walk that visits the corresponding issue.
+/// Each loan either reaches the caller through the return value
+/// or has exactly one local end on the walk that issues it.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
     /// Supplier events whose &String operand is used as a slice.
@@ -472,6 +471,10 @@ pub(super) struct Shared {
     pub references: std::collections::BTreeMap<Id, Reference>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
+    /// The final reborrow of a mutable parameter. No local release
+    /// is owed or permitted for a loan still live at Return.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub returned: Option<Id>,
     /// Deduplicate by issue only here. Each call keeps the immediate
     /// edges, so following one route never requires unfolding a tree.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
@@ -503,8 +506,12 @@ pub(super) struct Shared {
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
 }
 
-/// A local object or the referent of an incoming pointer. Its
-/// latest description can be an Enter, Write, Store or opaque Call.
+/// A local object, an incoming pointer's referent, or the unknown
+/// place reached through a mutable result. The first recipient of
+/// the result names that place even when the pointer later moves.
+/// The last known description is an Enter, Write, Store or opaque
+/// Call. The caller's argument stays unknown from that call on,
+/// even after stores through the result. It may be a different place.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Contents {
     pub root: Slot,
@@ -542,6 +549,7 @@ impl Shared {
         self.slices.is_empty()
             && self.references.is_empty()
             && self.loans.is_empty()
+            && self.returned.is_none()
             && self.results.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()

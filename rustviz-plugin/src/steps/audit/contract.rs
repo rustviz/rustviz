@@ -661,6 +661,10 @@ impl Contract {
                                 call: self.name(dest).into(),
                             }
                         }
+                        Caller => {
+                            ensure!(h.shared.returned == Some(id), "wrong loan to the caller");
+                            Claim::ReturnBorrow(who)
+                        }
                         _ => bail!("borrow without receiver"),
                     },
                     (Slot(_), false) if h.shared.slices.contains(&id) => {
@@ -769,7 +773,11 @@ impl Contract {
                     id,
                     row,
                     word.clone(),
-                    if moves { Access::None } else { col.full },
+                    if moves || h.shared.returned == Some(id) {
+                        Access::None
+                    } else {
+                        col.full
+                    },
                 );
             }
         }
@@ -1409,6 +1417,17 @@ impl Contract {
                             };
                             col.add(id, e.row, Sentence::event(id, claim, source.token), after);
                         }
+                        // The call already owes the reference sign. The
+                        // explicit discard consumes it at the semicolon.
+                        Call {
+                            result: Kind::Mutable(_),
+                            ..
+                        } => {
+                            ensure!(
+                                c.unused.contains(&id) && c.results.contains_key(&id),
+                                "unaccounted mutable result"
+                            );
+                        }
                         Call { path, .. } => {
                             let word = Sentence::event(
                                 id,
@@ -1690,7 +1709,10 @@ impl Contract {
                 Read { .. } => bail!("move without a consumer"),
                 Build { .. } => bail!("construction without a consumer"),
                 Save { .. } => bail!("result without a consumer"),
-                Call { result, .. } if result.is_reference() => {
+                Call {
+                    result: Kind::Shared(_),
+                    ..
+                } => {
                     ensure!(c.unused.contains(&id), "missing recipient");
                     // Determine the sign after checking the loan ends.
                 }

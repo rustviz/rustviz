@@ -200,11 +200,23 @@ pub(super) fn signature(
         inputs.push(lifetimes.outer(tcx, syntax, &kind(tcx, file, d, t, syntax.span)?)?);
     }
     let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
+    let output = match sig.decl.output {
+        hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
+        _ => None,
+    };
+    // An exclusive result can depend on one mutable argument.
+    // Resolve both lifetime names before inspecting any body.
     if result.is_mutable_reference() {
-        return Err((Type, sig.decl.output.span()));
-    }
-    // Mutable inputs retain their independent elided lifetimes.
-    if signature
+        if !matches!(output, Some(Name::Parameter(_)))
+            || !lifetimes.outlives.is_empty()
+            || inputs.iter().flatten().count() != 1
+            || !signature.inputs().iter().zip(&inputs).any(|(t, name)| {
+                matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)) && *name == output
+            })
+        {
+            return Err((Type, sig.decl.output.span()));
+        }
+    } else if signature
         .inputs()
         .iter()
         .any(|t| matches!(t.kind(), ty::Ref(_, _, hir::Mutability::Mut)))
@@ -229,10 +241,6 @@ pub(super) fn signature(
             return Err((Generic, sig.span));
         }
     }
-    let output = match sig.decl.output {
-        hir::FnRetTy::Return(syntax) => lifetimes.outer(tcx, syntax, &result)?,
-        _ => None,
-    };
     if lifetimes.used != lifetimes.declared {
         return Err((Generic, sig.span));
     }

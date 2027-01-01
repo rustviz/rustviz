@@ -53,7 +53,8 @@ pub(super) struct Scope {
     pub block: Site,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
-    /// Reborrow the block's result after its lexical close.
+    /// Reborrow the value of a block. A function's final adjustment
+    /// supplies the return place before its own outer scope closes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outgoing: Option<Forwarding>,
     #[serde(flatten)]
@@ -1268,7 +1269,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         let field = usage == Use::Return
             && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
                        if matches!(place.kind, E::Field(..)));
-        if ty.is_mutable_reference()
+        // A direct call may supply a binding or end at a semicolon.
+        // In either case check the call itself without an adjustment.
+        let result_here = usage == Use::Finish && matches!(e.kind, E::Call(..));
+        if (ty.is_mutable_reference() && !result_here)
             || (!slice && !field && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
         {
             return self.reference(e, ty, usage);
@@ -1377,7 +1381,19 @@ impl<'tcx> Reader<'_, 'tcx> {
         // An opaque mutable call can have changed an owner even
         // though rustc records no installation in the caller's slot.
         if let Form::Call { args, selected, .. } = &form {
-            if selected
+            if ty.is_mutable_reference() {
+                // Only a fresh mutable borrow of one local can
+                // supply this result. The adjustments on that operand
+                // may reborrow it, but never through a named pointer.
+                let [i] = selected[..] else {
+                    return Err((Call, e.span));
+                };
+                if !matches!(&args[i].form, Form::Borrow { access, .. }
+                    if access.kind == BorrowKind::Mutable && !access.through)
+                {
+                    return Err((MutableSupplier, e.span));
+                }
+            } else if selected
                 .iter()
                 .any(|&i| self.supplier(&args[i]) == Supplier::ThroughMutable)
             {
@@ -1467,9 +1483,35 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let scope = r.block(block, true, Use::Return)?;
+    let mut scope = r.block(block, true, Use::Return)?;
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
+    }
+    // The simplest outgoing mutable loan is a reborrow of
+    // the incoming reference. No local can supply the result.
+    if result.is_mutable_reference() {
+        let Some(Expr {
+            form: Form::Borrow { source, access, .. },
+            ..
+        }) = &scope.tail
+        else {
+            return Err((Type, block.span));
+        };
+        if body.params.len() != 1
+            || source.slot != 0
+            || r.bindings[0].ty != result
+            || !scope.statements.is_empty()
+            || scope.return_end().is_some()
+            || !access.through
+            || access.kind != BorrowKind::Mutable
+            || r.autoref(e)?.1 != BorrowKind::Mutable
+        {
+            return Err((Adjustment, block.span));
+        }
+        scope.outgoing = Some(Forwarding {
+            kind: BorrowKind::Mutable,
+            storage: Some(file.written(tcx.sess.source_map().end_point(block.span))?),
+        });
     }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
     // A final return can make the block diverge or can itself be
@@ -1487,7 +1529,9 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         }
         _ => Err((Adjustment, node.span)),
     };
-    boundary(e)?;
+    if scope.outgoing.is_none() {
+        boundary(e)?;
+    }
     if scope.return_end().is_some() {
         if let Some(node) = block.expr {
             if !r.types.expr_ty(node).is_never() {

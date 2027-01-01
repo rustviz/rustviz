@@ -960,6 +960,27 @@ fn accounting(
             assert_eq!(rv.notes().len(), 1);
             assert!(gap(r, "picked", 7) && !gap(r, "x", 7) && !gap(r, "y", 7));
         }
+        "update_count" => {
+            assert!(!gap(r, "count", 9) && gap(r, "count", 10));
+            assert!(gap(r, "c", 10) && !gap(r, "c", 11));
+            assert!(!gap(r, "total", 16) && gap(r, "total", 17));
+            assert!(gap(r, "q", 17) && !gap(r, "q", 18));
+            assert!(!gap(r, "size", 23) && gap(r, "size", 24));
+            assert!(gap(r, "view", 24) && !gap(r, "view", 25));
+        }
+        "first_number" => {
+            assert!(!gap(r, "pair", 13) && gap(r, "pair", 14));
+            assert!(gap(r, "left", 14) && !gap(r, "left", 15));
+        }
+        "replace_label" => {
+            assert!(gap(r, "r", 9) && !gap(r, "r", 10));
+            assert!(!gap(r, "text", 10) && gap(r, "text", 11));
+            assert!(gap(r, "next", 11) && !gap(r, "next", 12));
+        }
+        "unused_id" => {
+            assert!(gap(r, "s", 9) && gap(r, "s", 14));
+            assert!(gap(r, "p", 14) && !gap(r, "p", 15));
+        }
         "choose_reference" => {
             assert!(gap(r, "result", 14) && gap(r, "result", 15));
             assert!(!gap(r, "result", 16));
@@ -3046,6 +3067,26 @@ fn moves_and_omissions_reach_the_library() {
             "returned_bound",
             include_str!("../../rustviz-plugin/steps/53/returned_bound.rs"),
             (2, 0, 1),
+        ),
+        (
+            "update_count",
+            include_str!("../../rustviz-plugin/steps/54/update_count.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "first_number",
+            include_str!("../../rustviz-plugin/steps/54/first_number.rs"),
+            (1, 0, 1),
+        ),
+        (
+            "replace_label",
+            include_str!("../../rustviz-plugin/steps/54/replace_label.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "unused_id",
+            include_str!("../../rustviz-plugin/steps/54/unused_id.rs"),
+            (3, 0, 0),
         ),
         (
             "trimmed",

@@ -417,6 +417,7 @@ impl Geometry {
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
+            || matches!(t.word.claim, Claim::ReturnBorrow(_))
             || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
             if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
@@ -427,6 +428,7 @@ impl Geometry {
         if matches!(
             t.word.claim,
             Claim::Borrow { .. }
+                | Claim::ReturnBorrow(_)
                 | Claim::FieldBorrow { .. }
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }

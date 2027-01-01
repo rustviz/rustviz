@@ -600,15 +600,26 @@ impl<'tcx> Walk<'_, 'tcx> {
             for (position, region, origin) in actuals {
                 if longer.contains(&region) && !permanent.contains(&region) {
                     selected.push(position);
-                    // The result can join independent shared loans.
-                    // A loan through a mutable base would instead
-                    // require carrying its reborrows out of this call.
-                    for &issue in origin.issues(&h.shared.results) {
-                        if !matches!(h.events[issue].action, Borrow { access, .. } if access.direct_shared())
+                    if result.is_mutable_reference() {
+                        let Origin::Issue(issue) = origin else {
+                            return Err(bad(i, "missing mutable result input"));
+                        };
+                        if !matches!(h.events[issue].action,
+                            Borrow { access, .. } if !access.through && access.kind==BorrowKind::Mutable)
+                            || h.shared.weakens(issue)
+                            || !needs.is_empty()
                         {
-                            return Err(bad(i, "mutable result input"));
+                            return Err(bad(i, "expected one mutable argument"));
                         }
                         needs.insert(issue);
+                    } else {
+                        for &issue in origin.issues(&h.shared.results) {
+                            if !matches!(h.events[issue].action, Borrow { access, .. } if access.direct_shared())
+                            {
+                                return Err(bad(i, "expected shared result input"));
+                            }
+                            needs.insert(issue);
+                        }
                     }
                 }
             }
@@ -638,6 +649,8 @@ fn each_formal_needs_its_own_edge_at_the_call() {
         ("16/change", "distinct", 2),
         ("16/change", "together", 2),
         ("16/reservations", "through", 5),
+        ("54/first_number", "change", 1),
+        ("54/unused_id", "main", 1),
     ] {
         with_compiler(source, move |tcx, file| {
             let def = tcx
