@@ -248,6 +248,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
         source(self.cx, e.hir_id, e.span)?;
+        if base.is_str() && mode == BorrowKind::Shared && matches!(e.kind, E::Lit(_)) {
+            // Dereferencing and borrowing the literal again changes
+            // only its lifetime. No named place supplies this input.
+            return self.expr(e, Use::Argument);
+        }
         // A written address gets the same inner borrow and outer
         // adjustment as it would in an ordinary argument list.
         if matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
@@ -293,7 +298,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             return Err((Call, e.span));
         };
-        let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+        let bound = crate::steps::call_types::signature(tcx, id, params).ok_or((Call, e.span))?;
         if !bound.is_fn_trait_compatible() || !independent_inputs(bound) {
             return Err((Call, e.span));
         }

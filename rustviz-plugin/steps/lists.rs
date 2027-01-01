@@ -603,3 +603,23 @@ fn a_nested_owner_ends_in_order_of_storage_or_destruction() {
     assert_eq!(tail["events"][9]["row"], 72);
     assert_eq!(tail["gaps"][2]["cut"], 9);
 }
+
+#[test]
+fn a_literal_receiver_needs_no_named_owner() {
+    let rows = inside("20/literal_words");
+    let e = &history(&rows, "books")["events"];
+    for i in [0, 2] {
+        assert_eq!(e[i]["op"], "Complete");
+        assert_eq!(e[i]["call"], i + 1);
+        assert_eq!(e[i + 1]["args"], json!(["Constant"]));
+        assert_eq!(e[i + 1]["result"], "String");
+    }
+    assert_eq!(e[4]["shape"]["constructor"], "List");
+    let xml = panel("20/literal_words");
+    assert!(xml.contains("The String from to_owned moves to the caller."));
+    for i in 0..2 {
+        assert!(xml.contains(&format!(
+            "The result of to_string moves into ◇1, a new Vec&lt;String&gt; (element {i})."
+        )));
+    }
+}

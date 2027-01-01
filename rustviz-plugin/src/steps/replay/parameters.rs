@@ -12,7 +12,7 @@ pub(super) fn positions<'tcx>(
     if params.is_empty() {
         return Ok(vec![]);
     }
-    let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+    let bound = crate::steps::call_types::signature(tcx, id, params).ok_or(Error::Operand)?;
     let mut seen = BTreeMap::new();
     let mut count = 0;
     let mut groups = vec![];

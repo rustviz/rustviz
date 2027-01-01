@@ -11,6 +11,7 @@ mod answer;
 mod arithmetic;
 mod audit;
 mod author;
+mod call_types;
 #[cfg(test)]
 mod compiler_test;
 mod expansion;

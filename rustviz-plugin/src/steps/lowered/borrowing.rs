@@ -26,6 +26,19 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
 pub(super) struct Receiver {
     mode: BorrowKind,
     direct: bool,
+    literal: bool,
+}
+
+impl Receiver {
+    // A stored literal can supply a reborrow of str. The address
+    // proof still needs that constant and both region edges.
+    pub(super) fn literal() -> Self {
+        Self {
+            mode: BorrowKind::Shared,
+            direct: true,
+            literal: true,
+        }
+    }
 }
 
 // Check the two types at each Ref, including scratch reborrows.
@@ -69,6 +82,7 @@ pub(super) fn check<'tcx>(
             Receiver {
                 mode: mode.kind,
                 direct: named || temporary,
+                literal: false,
             },
         );
     }
@@ -125,7 +139,9 @@ pub(super) fn method<'tcx>(
                 && params[0].as_type().is_some_and(|t| same(tcx, t, base)) => {}
         _ => return false,
     }
-    let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();
+    let Some(bound) = crate::steps::call_types::signature(tcx, id, params) else {
+        return false;
+    };
     if interface(tcx, file, bound, first.span, true).is_err() {
         return false;
     }
@@ -156,5 +172,7 @@ pub(super) fn method<'tcx>(
     } else {
         BorrowKind::Shared
     };
-    receivers.remove(&local).is_some_and(|r| r.mode == expected)
+    receivers
+        .remove(&local)
+        .is_some_and(|r| !r.literal && r.mode == expected)
 }

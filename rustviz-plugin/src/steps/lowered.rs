@@ -688,6 +688,13 @@ fn instructions<'tcx>(
                 {
                     return Err((SecondReference, s.source_info.span));
                 }
+                if matches!(&pair.1, Rvalue::Use(Operand::Constant(c))
+                    if matches!(c.const_.ty().kind(),ty::Ref(_,inner,mir::Mutability::Not) if inner.is_str()))
+                    && !b.local_decls[dst].is_user_variable()
+                    && pair.0.projection.is_empty()
+                {
+                    receivers.insert(dst, borrowing::Receiver::literal());
+                }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
                     borrowing::check(
                         tcx,
