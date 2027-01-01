@@ -1,4 +1,9 @@
-# Reading an element
+# Reading an element · design for the join
+
+Step 7 already supplies the direct let cases in 55-index.md.
+This note records the preliminary analysis, including why a copy
+will need a consumer apart from the direct installation there.
+There is no second implementation on the lists branch.
 
 In [first_number](20/third_week.rs) the point of interest is
 `let first = &v[0];`. The first arrow is a loan of v. The place
