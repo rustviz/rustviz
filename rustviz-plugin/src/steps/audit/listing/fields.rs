@@ -32,7 +32,7 @@ impl<'tcx> Visitor<'tcx> for Expressions<'tcx> {
                 | E::Path(..)
                 | E::Binary(..)
                 | E::AssignOp(..)
-                | E::Unary(hir::UnOp::Neg, _)
+                | E::Unary(hir::UnOp::Neg | hir::UnOp::Deref, _)
         ) {
             self.0.push(e);
         }
@@ -144,6 +144,7 @@ fn visit<'tcx>(
     let mut suppliers = BTreeMap::new();
     let mut wanted = BTreeMap::new();
     let mut returns = BTreeMap::new();
+    let mut loads = BTreeMap::new();
     for event in &h.events {
         if let Some(s) = event.arm_value {
             ensure!(
@@ -156,6 +157,19 @@ fn visit<'tcx>(
                 *site
             }
             Action::Compute { site, .. } => *site,
+            Action::Load {
+                source,
+                implicit: false,
+                ..
+            } => {
+                ensure!(
+                    loads
+                        .insert(source.token.start, (source.token, event.row))
+                        .is_none(),
+                    "two reads through one star"
+                );
+                continue;
+            }
             Action::Complete { call } => {
                 let call = h.events.get(*call).context("missing call")?;
                 let Action::Call { path, .. } = call.action else {
@@ -176,13 +190,30 @@ fn visit<'tcx>(
             "two producers at one expression"
         );
     }
-    if wanted.is_empty() && returns.is_empty() && choices.is_empty() && suppliers.is_empty() {
+    if wanted.is_empty()
+        && returns.is_empty()
+        && choices.is_empty()
+        && suppliers.is_empty()
+        && loads.is_empty()
+    {
         return Ok(());
     }
     for &e in &syntax.0 {
         let Some(at) = locate(e.span.source_callsite()) else {
             continue;
         };
+        if let E::Unary(hir::UnOp::Deref, base) = e.kind {
+            if let Some(ptr) = locate(base.span) {
+                if let Some((_, &(name, row))) = loads.range(ptr.start..ptr.end).next() {
+                    let (head, op) = leading(file, at)?;
+                    ensure!(
+                        op == "*" && name.end <= ptr.end && end_row(file, at, head)? == row,
+                        "wrong date of copy through a pointer"
+                    );
+                    loads.remove(&name.start);
+                }
+            }
+        }
         // Find the name in the callee, independently of the grouping
         // recorded for this expression and its list of arguments.
         let callee = match e.kind {
@@ -280,6 +311,7 @@ fn visit<'tcx>(
     }
     ensure!(choices.is_empty(), "missing choice");
     ensure!(suppliers.is_empty(), "extra arm value");
+    ensure!(loads.is_empty(), "missing copy through a pointer");
     ensure!(returns.is_empty(), "missing returning call");
     ensure!(wanted.is_empty(), "missing full expression");
     Ok(())

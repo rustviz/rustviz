@@ -256,15 +256,21 @@ impl Links {
                 for (id, e) in h.events.iter().enumerate() {
                     use history::Action::*;
                     match e.action {
-                        Write { target, .. } if target.token != m.f.bindings[target.slot].token => {
+                        Write { target, .. } | Store { target, .. }
+                            if target.token != m.f.bindings[target.slot].token =>
+                        {
                             add(target.token.start, Subject::Slot(target.slot))
                         }
                         Read {
                             mode: history::Mode::Update,
                             ..
-                        } => {}
+                        }
+                        | Load { implicit: true, .. } => {}
                         Borrow { .. } if captures.contains(&id) => {}
-                        Read { source, .. } | Borrow { source, .. } | Mention { source, .. } => {
+                        Read { source, .. }
+                        | Borrow { source, .. }
+                        | Mention { source, .. }
+                        | Load { source, .. } => {
                             add(source.token.start, Subject::Slot(source.slot))
                         }
                         Call { path, .. } if c.calls.contains_key(&id) => {

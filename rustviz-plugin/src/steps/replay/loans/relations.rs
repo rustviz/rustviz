@@ -112,25 +112,42 @@ pub(super) fn locations(
             return Err(bad(i, "path exit"));
         }
     }
-    // Propagate use-live from the actual reads, through *all*
-    // predecessors, stopping before a definition or storage change.
-    let mut needed = Accesses::new();
-    let mut pending: Vec<_> = accesses
-        .uses
-        .iter()
-        .copied()
-        .filter(|&(l, _)| body.local_decls[l].ty.is_ref())
-        .collect();
-    while let Some((l, loc)) = pending.pop() {
-        if accesses.defs.contains(&(l, loc)) {
-            if accesses.uses.contains(&(l, loc)) {
-                return Err(bad(0, "simultaneous definition and use"));
-            }
-        } else if needed.insert((l, loc)) {
-            pending.extend(back.get(&loc).into_iter().flatten().map(|&p| (l, p)));
+    // Both questions stop at definitions. Whether the value can
+    // be taken uses only accesses needing the value. Region liveness
+    // additionally counts PlaceMention of the local. A projected
+    // place would still have to compute its base.
+    let mut reads = vec![];
+    let mut mentions = vec![];
+    for &(l, loc) in &accesses.uses {
+        if !body.local_decls[l].ty.is_ref() {
+            continue;
+        }
+        let here = body[loc.block].statements.get(loc.statement_index);
+        if matches!(here.map(|s| &s.kind), Some(mir::StatementKind::PlaceMention(p)) if p.as_local()==Some(l))
+        {
+            mentions.push((l, loc));
+        } else {
+            reads.push((l, loc));
         }
     }
+    let propagate = |mut pending: Vec<(Local, Location)>, needed: &mut Accesses| -> Check<()> {
+        while let Some((l, loc)) = pending.pop() {
+            if accesses.defs.contains(&(l, loc)) {
+                if accesses.uses.contains(&(l, loc)) {
+                    return Err(bad(0, "simultaneous definition and use"));
+                }
+            } else if needed.insert((l, loc)) {
+                pending.extend(back.get(&loc).into_iter().flatten().map(|&p| (l, p)));
+            }
+        }
+        Ok(())
+    };
+    let mut needed = Accesses::new();
+    propagate(reads, &mut needed)?;
+    let without_mentions = (!mentions.is_empty()).then(|| needed.clone());
+    propagate(mentions, &mut needed)?;
     Ok(Live {
+        without_mentions,
         needed,
         uses: accesses.uses,
         next,
@@ -139,12 +156,20 @@ pub(super) fn locations(
 
 #[derive(Default)]
 pub(super) struct Live {
+    without_mentions: Option<Accesses>,
     needed: Accesses,
     uses: Accesses,
     next: BTreeMap<Location, Vec<Location>>,
 }
 
 impl Live {
+    pub fn requires_value(&self, l: Local, at: Location) -> bool {
+        self.without_mentions
+            .as_ref()
+            .unwrap_or(&self.needed)
+            .contains(&(l, at))
+    }
+
     // A carrier with one definition has one contiguous interval on
     // any ordinary walk. It can include a switch, even when there
     // isn't a single actual use on the rest of *this* walk.

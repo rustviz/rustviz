@@ -73,7 +73,7 @@ fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
         tr.from == Subject::Call(call)
             && tr.to == Subject::Slot(owner)
             && !tr.moves
-            && matches!(&tr.word.claim,Claim::Returned{access,still:false,..} if access.direct_shared())
+            && matches!(&tr.word.claim,Claim::Returned{access,still:None,..} if access.direct_shared())
             && tr.word.sites == [*path, source.token, input.token],
         "wrong returning arrow"
     );

@@ -243,7 +243,10 @@ fn the_compiler_history_disagrees_with_an_altered_copy_tree() {
             let mut proposal = values::evaluate(&f).unwrap();
             alter(proposal.single_mut());
             let result = check(tcx, &file, def, &f, &proposal, &chain);
-            assert!(matches!(result, Err(Error::Different { .. })), "edit {i}");
+            assert!(
+                matches!(result, Err(Error::Different { .. })),
+                "alteration {i}"
+            );
         }
     });
 }
@@ -279,7 +282,10 @@ fn a_format_call_must_preserve_the_records_and_the_loan_behind_a_reference() {
                 }
             }
             let r = check(tcx, &file, def, &f, &paths, &chain);
-            assert!(matches!(r, Err(Error::Different { .. })), "edit {edit}");
+            assert!(
+                matches!(r, Err(Error::Different { .. })),
+                "alteration {edit}"
+            );
         }
     });
 }
@@ -1299,4 +1305,178 @@ fn the_instruction_supplies_the_actual_mention_even_without_a_value() {
             Err(Error::Choices)
         ));
     })
+}
+
+#[test]
+fn follow_the_entire_pointer_path_and_date_each_individual_kill() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("17/surviving", |tcx, file| {
+        for name in ["across", "bridge", "earlier", "later"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let run = |paths: &Paths<History>| check(tcx, &file, def, &f, paths, &chain);
+            run(&values::evaluate(&f).unwrap()).unwrap();
+            let reject = |edit: fn(&mut History)| {
+                let mut paths = values::evaluate(&f).unwrap();
+                edit(paths.single_mut());
+                assert!(
+                    matches!(run(&paths), Err(Error::Different { .. })),
+                    "{name}"
+                );
+            };
+            if matches!(name, "across" | "bridge") {
+                reject(|h| {
+                    let child = h
+                        .shared
+                        .loans
+                        .values_mut()
+                        .find(|loan| loan.parent.is_some())
+                        .unwrap();
+                    child.parent = None;
+                });
+                reject(|h| {
+                    let end = h
+                        .shared
+                        .ends
+                        .iter_mut()
+                        .find(|end| {
+                            end.last()
+                                .is_some_and(|u| matches!(u.by, Holder::Storage { .. }))
+                        })
+                        .unwrap();
+                    end.last_mut().after += 1;
+                });
+                reject(|h| {
+                    let child = h
+                        .shared
+                        .ends
+                        .iter()
+                        .find(|end| {
+                            end.last()
+                                .is_some_and(|u| matches!(u.by, Holder::Storage { .. }))
+                        })
+                        .unwrap();
+                    let k = h.shared.loans[&child.issue].parent.unwrap();
+                    let d = h
+                        .gaps
+                        .iter_mut()
+                        .filter(|g| g.cut > child.last().unwrap().after)
+                        .flat_map(|g| &mut g.slots)
+                        .find(|a| a.demands.iter().any(|d| d.issue == k))
+                        .unwrap();
+                    d.demands.retain(|d| d.issue != k);
+                });
+            } else {
+                reject(|h| {
+                    let end = h
+                        .shared
+                        .forwarded
+                        .values_mut()
+                        .flatten()
+                        .find_map(|f| f.storage.as_mut())
+                        .unwrap();
+                    end.first += 1;
+                    end.last += 1;
+                });
+            }
+        }
+    });
+}
+
+#[test]
+fn an_indirect_access_has_a_pointer_a_target_and_a_reaching_value() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("18/filling", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "reset")
+            .unwrap();
+        let source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let run = |h: &Paths<History>| check(tcx, &file, def, &source, h, &chain);
+        run(&values::evaluate(&source).unwrap()).unwrap();
+        let refuse = |edit: fn(&mut History), part| {
+            let mut fresh = values::evaluate(&source).unwrap();
+            edit(fresh.single_mut());
+            assert!(matches!(run(&fresh),Err(Error::Different{section,..}) if section==part));
+        };
+        refuse(
+            |h| {
+                let DropThrough { receipt, .. } = &mut h.events[7].action else {
+                    unreachable!()
+                };
+                *receipt = 0;
+            },
+            "events",
+        );
+        refuse(
+            |h| {
+                let Store { target, .. } = h.events[8].action else {
+                    unreachable!()
+                };
+                h.events[8].action = Write {
+                    target,
+                    input: Input::From(6),
+                };
+            },
+            "events",
+        );
+        refuse(
+            |h| {
+                h.shared.writable.clear();
+            },
+            "shared",
+        );
+        refuse(
+            |h| {
+                h.shared.contents.get_mut(&7).unwrap().since = 0;
+            },
+            "shared",
+        );
+        refuse(
+            |h| {
+                h.shared.contents.get_mut(&8).unwrap().root = 1;
+            },
+            "shared",
+        );
+        refuse(
+            |h| {
+                h.shared.contents.get_mut(&10).unwrap().since = 6;
+            },
+            "shared",
+        );
+    });
+}
+
+#[test]
+fn a_named_copy_can_finish_at_the_access_itself() {
+    use crate::steps::{compiler_test::with_compiler, values, written};
+    with_compiler("18/copy_out", |tcx, file| {
+        for name in ["first", "give", "out"] {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d) == name)
+                .unwrap();
+            let source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let chain = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let mut h = values::evaluate(&source).unwrap();
+            check(tcx, &file, def, &source, &h, &chain).unwrap();
+            let Load { direct, .. } = &mut h.single_mut().events[4].action else {
+                unreachable!()
+            };
+            *direct = if direct.is_none() { Some(0) } else { None };
+            assert!(matches!(
+                check(tcx, &file, def, &source, &h, &chain),
+                Err(Error::Different {
+                    section: "events",
+                    index: 4,
+                    ..
+                })
+            ));
+        }
+    });
 }

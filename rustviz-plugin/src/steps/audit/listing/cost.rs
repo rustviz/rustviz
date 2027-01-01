@@ -3,6 +3,7 @@
 //! bounds from the body and input relations at publication.
 use super::*;
 use crate::steps::{
+    history::BorrowKind,
     lowered::{self, Program},
     written::{Action, Expr, Form, Scope},
 };
@@ -16,11 +17,14 @@ use rustc_middle::{
 };
 
 #[derive(Default)]
-struct Rows(BTreeMap<usize, usize>);
+struct Rows {
+    by_row: BTreeMap<usize, usize>,
+    exposed: BTreeSet<usize>,
+}
 
 impl Rows {
     fn add(&mut self, row: usize, price: usize) {
-        let cost = self.0.entry(row).or_default();
+        let cost = self.by_row.entry(row).or_default();
         *cost = cost.saturating_add(price);
     }
 
@@ -52,12 +56,31 @@ impl Rows {
                 }
                 self.add(e.ungrouped.last, 1);
             }
-            Form::Read(p) if !arithmetic => self.add(p.token.first, 1),
-            Form::Borrow { source, .. } => self.add(source.token.first, 1),
+            Form::Read(p) if !arithmetic || self.exposed.contains(&p.slot) => {
+                self.add(p.token.first, 1)
+            }
+            Form::Load(p) | Form::Share(p) => self.add(p.token.first, 1),
+            Form::Borrow {
+                source,
+                access,
+                forward,
+            } => {
+                self.add(source.token.first, 1);
+                if !access.through
+                    && access.kind == BorrowKind::Mutable
+                    && !forward.is_some_and(|f| f.kind == BorrowKind::Reserved)
+                {
+                    self.exposed.insert(source.slot);
+                }
+            }
             Form::Read(_) | Form::Literal(_) => {}
-            Form::Assign { value, .. } => self.term(value, false),
             Form::Block(b) => self.block(b, arithmetic),
-            Form::Update { value, .. } => self.term(value, true),
+            Form::Assign { target, value } | Form::Update { target, value, .. } => {
+                if target.through {
+                    self.add(target.place.token.first, 1);
+                }
+                self.term(value, matches!(e.form, Form::Update { .. }));
+            }
             Form::Calculate { args, .. } => {
                 for arg in args {
                     self.term(arg, true);
@@ -89,8 +112,8 @@ impl Rows {
             sum.add(b.token.first, 1);
         }
         sum.block(&f.body, false);
-        let high = *sum.0.values().max()?;
-        sum.0.into_iter().find(|p| p.1 == high)
+        let high = *sum.by_row.values().max()?;
+        sum.by_row.into_iter().find(|p| p.1 == high)
     }
 }
 
@@ -146,6 +169,46 @@ fn machine(
         .map_err(|_| anyhow::anyhow!("body rows"))?;
     let rows = text.split_terminator('\n').count();
     let locals = body.local_decls.len() - 1;
+    let carriers = body.local_decls.iter().filter(|d| d.ty.is_ref()).count();
+    let bases = body
+        .local_decls
+        .iter()
+        .skip(body.arg_count + 1)
+        .filter(|d| d.is_user_variable() && matches!(d.ty.kind(),ty::Ref(_,_,m) if m.is_mut()))
+        .count();
+    // Count extra mutable links by reading the assignments at
+    // the actual issue sites. Named bases are counted above.
+    let mut middle = 0usize;
+    let temporary =
+        |l: mir::Local| l.index() > body.arg_count && !body.local_decls[l].is_user_variable();
+    for (at, _) in facts.borrow_set.location_map().iter() {
+        let step = body[at.block]
+            .statements
+            .get(at.statement_index)
+            .context("no issuing statement")?;
+        let mir::StatementKind::Assign(pair) = &step.kind else {
+            bail!("loan without assignment")
+        };
+        if let mir::Rvalue::Ref(
+            _,
+            mir::BorrowKind::Mut {
+                kind: mir::MutBorrowKind::Default,
+            },
+            p,
+        ) = pair.1
+        {
+            if matches!(&p.projection[..], [mir::PlaceElem::Deref])
+                && temporary(p.local)
+                && temporary(pair.0.local)
+            {
+                middle = middle.saturating_add(1);
+            }
+        }
+    }
+    let ancestry_cells = locations
+        .max(rows)
+        .saturating_mul(carriers)
+        .saturating_mul(bases.saturating_add(middle));
     if let Some(chain) = program {
         ensure!(
             chain.size
@@ -157,6 +220,7 @@ fn machine(
                     occurrences: uses,
                     path_cells,
                     loan_cells,
+                    ancestry_cells,
                 },
             "MIR cost differs"
         );
@@ -169,6 +233,7 @@ fn machine(
         .saturating_mul(ways);
     let path_cells = path_cells.saturating_mul(ways);
     let loan_cells = loan_cells.saturating_mul(ways);
+    let ancestry_cells = ancestry_cells.saturating_mul(ways);
     Ok(if a > 1_200_000 {
         Decision::TooLarge {
             dimension: "grid",
@@ -191,6 +256,12 @@ fn machine(
         Decision::TooLarge {
             dimension: "loans",
             measured: loan_cells,
+            limit: 1_200_000,
+        }
+    } else if ancestry_cells > 1_200_000 {
+        Decision::TooLarge {
+            dimension: "ancestry",
+            measured: ancestry_cells,
             limit: 1_200_000,
         }
     } else {

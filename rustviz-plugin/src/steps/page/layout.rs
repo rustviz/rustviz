@@ -252,10 +252,16 @@ impl Route {
 }
 
 impl Track {
-    fn releases(dots: &[Dot]) -> bool {
-        dots.iter()
-            .flat_map(|d| &d.words)
-            .any(|w| matches!(w.fact, Fact::Release(_) | Fact::ReleaseAt(..)))
+    // A pointed access must keep its own star and order, including
+    // a saved copy before a second access on the same source line.
+    fn separate(dots: &[Dot]) -> bool {
+        dots.iter().any(|d| d.through)
+            || dots.iter().flat_map(|d| &d.words).any(|w| {
+                matches!(
+                    w.fact,
+                    Fact::Release(_) | Fact::ReleaseAt(..) | Fact::Storage(..)
+                )
+            })
     }
     // Span interiors on this track are disjoint. It suffices to
     // check the last span starting strictly before the right end.
@@ -264,7 +270,7 @@ impl Track {
         // Even an unrelated drop inside the initializer must stand
         // above it. Do not coalesce the next effect into it either.
         // A direct call borrow ends with just a dot on the owner.
-        if Self::releases(dots) || self.closed {
+        if Self::separate(dots) || self.closed {
             return true;
         }
         let crosses = |lo, hi| {
@@ -307,7 +313,7 @@ impl Track {
         // Sibling arguments may share a track. A result or
         // replacement must stand below the last of them.
         self.closed = self.closed
-            || Self::releases(&dots)
+            || Self::separate(&dots)
             || route.as_ref().is_some_and(|r| !r.arrow.returns.is_empty());
         for mut d in dots {
             let at = x[d.slot];
@@ -528,7 +534,7 @@ impl Figure {
         let mut dates = BTreeMap::new();
         for dot in &self.dots {
             for fact in dot.item.dates() {
-                dates.insert(fact, dot.y);
+                dates.insert(fact, (dot.y, dot.row));
             }
         }
         // Repeated inputs can force the last argument lower than
@@ -548,10 +554,12 @@ impl Figure {
                     .range((Excluded(start), Excluded(dot.y)))
                     .next()
                     .copied();
-                let invalid = self.body.columns[slot]
+                // A loss changes this line at a dot in a different
+                // column. Its row bounds the two spans as well.
+                let (invalid, change) = self.body.columns[slot]
                     .invalid
                     .map(|fact| dates[&fact])
-                    .unwrap_or(usize::MAX);
+                    .unwrap_or((usize::MAX, dot.row));
                 let scope_end = self.body.columns[slot]
                     .scope
                     .as_ref()
@@ -581,8 +589,13 @@ impl Figure {
                             debug_assert_eq!((g.brush, end), (paint, bottom));
                             Purpose::Answer(g)
                         } else {
+                            let (from, to) = if invalid <= start {
+                                (above.max(change), dot.row)
+                            } else {
+                                (above, dot.row.min(change))
+                            };
                             let sample =
-                                (above != dot.row && waiting.is_none()).then_some(rows[above].last);
+                                (from < to && waiting.is_none()).then_some(rows[from].last);
                             let (to, purpose) = doubts[slot].next(start, bottom, scope_end, sample);
                             bottom = to;
                             purpose

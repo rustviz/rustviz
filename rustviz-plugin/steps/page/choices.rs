@@ -157,8 +157,7 @@ fn grouped_activation_has_its_own_date() {
     assert!(
         marks(&doc, "line").any(|m| m.attribute("data-rv-label") == Some("old")
             && m.attribute("data-tooltip-text")
-                .unwrap()
-                .contains("may have been borrowed mutably on L9"))
+                == Some("v may have been borrowed mutably once push’s arguments were ready, on L9, so you can’t use old here."))
     );
     change(&src, 8, "{ let _ = &old; count(old) }", &[]);
     change(&src, 10, ", { let _ = &old; }).0;", &[("E0502", 7, 10)]);

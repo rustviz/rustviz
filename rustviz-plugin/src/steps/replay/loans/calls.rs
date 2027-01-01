@@ -1,4 +1,4 @@
-//! Each ordinary shared argument has a dedicated temporary and
+//! Each ordinary reference argument has a dedicated temporary and
 //! one last constraint to its own instance of a bound input region.
 use super::{bad, position, Check, Origin, PoloniusInput, Walk};
 use crate::steps::history::{Action::*, *};
@@ -211,6 +211,13 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if point != table.mid_index(loc).as_usize() || !taken.insert(region) {
                     return Err(bad(i, "call constraint"));
                 }
+                if matches!(
+                    b.local_decls[p.local].ty.kind(),
+                    ty::Ref(_, _, mir::Mutability::Mut)
+                ) {
+                    let root = c.root.ok_or(bad(i, "unnamed mutable argument"))?;
+                    self.writes.entry(call).or_default().push(root);
+                }
                 self.evidence.formals.push(Formal {
                     call,
                     argument,
@@ -224,14 +231,14 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let Input::From(operand) = *input else {
                     return Err(bad(i, "lost argument"));
                 };
-                if operand >= end || self.points[operand] > c.first {
+                if c.operand != Some(operand) || operand >= end || self.points[operand] > c.first {
                     return Err(bad(i, "argument order"));
                 }
                 match h.events[operand].action {
                     Borrow { .. } if c.origin == Origin::Issue(operand) => {}
                     Read {
                         source,
-                        mode: Mode::Copy,
+                        mode: Mode::Copy | Mode::Share,
                         receipt,
                     } if h
                         .shared
@@ -261,6 +268,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 {
                     return Err(bad(i, "reused argument"));
                 }
+                self.last_operand.record(call, operand, &c.trail);
                 self.evidence.arguments.insert(operand, p.local.index());
             }
         }

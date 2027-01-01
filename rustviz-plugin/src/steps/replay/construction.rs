@@ -21,7 +21,7 @@ pub(super) struct SiteOfBuild {
     named: Option<(hir::HirId, bool)>,
     inputs: Vec<Argument>,
     // For an installing tuple the assignment may supply either span.
-    direct: Option<(Place, Site, Site)>,
+    direct: Option<(Target, Site, Site)>,
 }
 
 // Between the initial run of '(' and final run of ')', the least
@@ -77,7 +77,7 @@ fn without_groups(file: &File, e: &hir::Expr<'_>) -> Check<Span> {
 pub(super) fn locate(
     file: &File,
     e: &hir::Expr<'_>,
-    direct: Option<(Place, Site, Site)>,
+    direct: Option<(Target, Site, Site)>,
 ) -> Check<SiteOfBuild> {
     let outer = site(file, e.span)?;
     let own = without_groups(file, e)?;
@@ -180,10 +180,9 @@ impl<'tcx> Machine<'_, 'tcx> {
         &self,
         syntax: &SiteOfBuild,
         kind: &mir::AggregateKind<'tcx>,
-        dst: Local,
+        ty: ty::Ty<'tcx>,
     ) -> Check<(Shape, HashMap<Symbol, usize>)> {
         let mut labels = HashMap::new();
-        let ty = self.body.local_decls[dst].ty;
         let constructor = match (kind, *ty.kind(), syntax.named) {
             (&mir::AggregateKind::Tuple, ty::Tuple(_), None) => Constructor::Tuple,
             (
@@ -242,7 +241,7 @@ impl<'tcx> Machine<'_, 'tcx> {
 
     pub(super) fn assemble(
         &mut self,
-        dst: Local,
+        dst: mir::Place<'tcx>,
         kind: &mir::AggregateKind<'tcx>,
         args: &[Operand<'tcx>],
         span: Span,
@@ -259,10 +258,11 @@ impl<'tcx> Machine<'_, 'tcx> {
             });
         }
         let syntax = self.outline.builds.pop_front().ok_or(Error::Source)?;
-        let (shape, labels) = self.shape(&syntax, kind, dst)?;
+        let ty = lowered::place_type(self.body, dst, true).ok_or(Error::Destination)?;
+        let (shape, labels) = self.shape(&syntax, kind, ty)?;
         let site = syntax.site;
-        let result = lowered::classify(self.tcx, self.file, self.body.local_decls[dst].ty, span)
-            .map_err(|_| Error::Operand)?;
+        let result =
+            lowered::classify(self.tcx, self.file, ty, span).map_err(|_| Error::Operand)?;
         if syntax.inputs.len() != args.len() {
             return Err(Error::Operand);
         }
@@ -316,13 +316,14 @@ impl<'tcx> Machine<'_, 'tcx> {
         }
         let row = syntax.finish;
         if let Some((target, left, assign)) = syntax.direct {
-            if self.outline.named(dst) != Some(target.slot)
-                || self.outline.stores.front().map(|s| s.place) != Some(target)
+            if self.outline.named(dst.local) != Some(target.place.slot)
+                || target.through != !dst.projection.is_empty()
+                || self.outline.stores.front().map(|s| s.target) != Some(target)
                 || at != if result.needs_drop() { left } else { assign }
             {
                 return Err(Error::Destination);
             }
-            self.replace(target.slot, site.end, row)?;
+            self.replace(target, site.end, row)?;
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }

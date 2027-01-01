@@ -27,6 +27,8 @@ pub(super) enum Fact {
     Direct(Id, Id),
     /// Index in the observed sequence of loan ends.
     Release(Id),
+    /// Consecutive ends at the storage death on this same dot.
+    Storage(Id, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),

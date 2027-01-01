@@ -3,11 +3,38 @@
 use super::*;
 use crate::steps::{expansion::Tokens, history::Constructor, vectors};
 
+// The pinned standard macro has three arms. Once the body is
+// nonempty the repetition arm has exactly one top-level semicolon.
+// A block in a list can contain any number of semicolons.
+fn element_list(tokens: &Tokens) -> bool {
+    let mut depth = 0usize;
+    for (kind, _) in &tokens.body {
+        match kind {
+            K::OpenParen | K::OpenBrace | K::OpenBracket => depth += 1,
+            K::CloseParen | K::CloseBrace | K::CloseBracket if depth > 0 => depth -= 1,
+            K::Semi if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
 impl<'tcx> Reader<'_, 'tcx> {
     pub(super) fn vector(&mut self, e: &hir::Expr<'tcx>, inv: vectors::Invocation) -> Check<Expr> {
         let tokens = Tokens::read(self.file, inv.span)?;
-        if !tokens.body.is_empty() || !self.bangs.remove(&tokens.bang) {
+        if !self.bangs.remove(&tokens.bang) {
             return Err((Expansion, inv.span));
+        }
+        if !tokens.body.is_empty() {
+            // In particular vec![s; 0] has no elements. Reserve the
+            // specific notice for the comma-separated list form.
+            let spelled = matches!(self.file.snippet(tokens.name), "vec" | "r#vec");
+            let reason = if spelled && element_list(&tokens) {
+                VectorElements
+            } else {
+                Expansion
+            };
+            return Err((reason, inv.span));
         }
         let (id, f, args) = self.generated_call(e)?;
         if f.span.ctxt().outer_expn() != inv.id

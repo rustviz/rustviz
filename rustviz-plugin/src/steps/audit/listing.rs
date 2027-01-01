@@ -263,7 +263,10 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::PatternBinding => Notice::PatternBinding,
         Reason::PatternFields => Notice::PatternFields,
         Reason::BlockAssignment => Notice::BlockAssignment,
+        Reason::MutableBlock => Notice::MutableBlock,
         Reason::ImplItem => Notice::Impl,
+        Reason::DropCall => Notice::DropCall,
+        Reason::VectorElements => Notice::VectorElements,
         _ => Notice::Outside,
     })
 }

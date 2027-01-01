@@ -148,6 +148,114 @@ fn accounting(
             assert!(!gap(r, "x", 9));
             assert!(gap(r, "x", 11));
         }
+        "pointer_braces" => {
+            // The report numbers a break by the row above it.
+            assert!(gap(r, "r", 8) && !gap(r, "r", 14));
+            assert!(!gap(r, "x", 30) && gap(r, "x", 32));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("x stays borrowed. add still needs the reference."));
+        }
+        "handoffs" => {
+            assert!(!gap(r, "r", 6) && !gap(r, "r", 13) && gap(r, "r", 14));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("r moves out of the block."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("q gets the mutable reference from L21."));
+        }
+        "same_place" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("q and r point to the same value."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("q immutably reborrows what r points to."));
+            assert!(gap(r, "x", 5) && !gap(r, "x", 13) && gap(r, "r", 13));
+        }
+        "receivers" => {
+            assert!(rv.timeline_panel_string().contains("s is copied into len."));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("text is copied into clone."));
+            assert!(gap(r, "view", 15) && !gap(r, "view", 16));
+        }
+        "borrowed_place" => {
+            for (before, after) in [(4, 5), (9, 10)] {
+                assert!(gap(r, "old", before) && !gap(r, "old", after));
+                assert!(gap(r, "r", before) && gap(r, "r", after));
+            }
+            assert!(gap(r, "q", 40) && !gap(r, "q", 42));
+        }
+        "compare" => {
+            assert!(gap(r, "score", 9));
+            assert!(gap(r, "score", 18) && gap(r, "score", 23));
+            assert!(gap(r, "q", 18) && gap(r, "q", 23));
+        }
+        "speak" => {
+            assert!(!gap(r, "x", 5) && gap(r, "x", 6));
+            assert!(gap(r, "r", 24) && gap(r, "r", 25));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("The mut in &amp;mut is for writing through r."));
+        }
+        "through" => {
+            assert!(!gap(r, "x", 5) && gap(r, "r", 5));
+            assert!(gap(r, "x", 6) && gap(r, "r", 6));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("y moves into x through r. The old value of x is dropped first."));
+        }
+        "sequence" => {
+            assert!(!gap(r, "r", 5) && gap(r, "q", 5));
+            assert!(!gap(r, "x", 6) && gap(r, "r", 6) && gap(r, "q", 6));
+            assert!(gap(r, "x", 7) && gap(r, "r", 7) && !gap(r, "q", 7));
+            assert!(!gap(r, "r", 8));
+            assert!(rv
+                .timeline_panel_string()
+                .contains("so you can’t use old until you assign it a new value."));
+        }
+        "copy_out" => {
+            assert!(!gap(r, "x", 8) && gap(r, "x", 9));
+            assert!(gap(r, "q", 9) && !gap(r, "q", 10));
+        }
+        "handoff" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("push_str mutably reborrows what q points to until it returns."));
+            assert!(!gap(r, "r", 5) && !gap(r, "r", 6) && gap(r, "s", 6));
+            assert!(!gap(r, "r", 12) && gap(r, "r", 13));
+            assert!(gap(r, "q", 13) && !gap(r, "q", 14));
+        }
+        "keepers" => {
+            assert!(rv
+                .timeline_panel_string()
+                .contains("view immutably reborrows what pen points to."));
+            assert!(!gap(r, "s", 6) && gap(r, "pen", 6));
+            assert!(gap(r, "view", 7) && !gap(r, "view", 8));
+            assert!(gap(r, "s", 8) && !gap(r, "pen", 9));
+        }
+        "surviving" => {
+            assert!(!gap(r, "s", 8) && gap(r, "pen", 8) && gap(r, "s", 9));
+            assert!(!gap(r, "first", 19) && gap(r, "first", 20));
+        }
+        "breaks" => {
+            assert!(!gap(r, "words₁", 5) && gap(r, "words₂", 5));
+            assert!(!gap(r, "text₁", 13) && gap(r, "text₂", 13));
+            assert!(gap(r, "text", 31) && gap(r, "s", 39));
+        }
+        "updates" => {
+            for row in [4, 10, 16, 22] {
+                assert!(gap(r, "old", row));
+                assert!(!gap(r, "old", row + 1));
+            }
+        }
+        "obstacles" => {
+            assert!(gap(r, "r", 5) && gap(r, "q", 5));
+            assert!(!gap(r, "r", 6) && !gap(r, "q", 6));
+            assert!(gap(r, "pen", 18) && !gap(r, "pen", 19));
+        }
         "permissions" => {
             assert!(gap(r, "old", 11) && !gap(r, "old", 12));
             assert!(!gap(r, "x₁", 25) && !gap(r, "x₁", 26));
@@ -165,6 +273,16 @@ fn accounting(
             assert!(!gap(r, "r#type", 18));
             assert!(gap(r, "θ", 18));
             assert!(gap(r, "文字", 18));
+        }
+        "pointer_calls" => {
+            use rustviz_lib::Notice::{DropCall, VectorElements};
+            let reasons: Vec<_> = rv
+                .inventory()
+                .iter()
+                .filter_map(|row| row.notice.as_ref())
+                .collect();
+            assert_eq!(reasons, [&DropCall, &VectorElements]);
+            assert_eq!(rv.notes().len(), 2);
         }
         "reasons" => {
             let rows = rv
@@ -893,6 +1011,35 @@ fn accounting(
         "eight" => {
             assert!(!gap(r, "s", 14));
         }
+        "only_a_place" => {
+            assert!(gap(r, "p", 6) && gap(r, "p", 12) && gap(r, "p", 23));
+        }
+        "one_reservation" => {
+            assert!(gap(r, "first", 7) && !gap(r, "copy", 10));
+            assert!(gap(r, "first", 17) && !gap(r, "copy", 20));
+        }
+        "detached" => {
+            for after in [9, 10, 22] {
+                assert!(gap(r, "s", after) && !gap(r, "old", after));
+            }
+            assert!(!r.gaps.iter().any(|g| g.row == 21));
+        }
+        "which_write" => {
+            assert!(gap(r, "old", 6) && !gap(r, "old", 9));
+            assert!(gap(r, "old", 17) && !gap(r, "old", 20));
+            assert!(gap(r, "old", 25) && gap(r, "copy", 25));
+            assert!(!gap(r, "old", 28) && !gap(r, "copy", 28));
+        }
+        "passing_it_on" => {
+            // The extra braces put a reborrow in temporary storage.
+            assert!(gap(r, "r", 9) && gap(r, "r", 14));
+            assert!(!gap(r, "n", 20) && gap(r, "n", 22));
+            assert!(!gap(r, "u", 29) && gap(r, "u", 31));
+            assert!(!gap(r, "n", 40) && gap(r, "n", 41));
+        }
+        "separate_functions" => {
+            assert!(gap(r, "p", 5) && gap(r, "p", 32));
+        }
         "call_and_test" => {
             assert!(gap(r, "s", 7) && !gap(r, "s", 9));
             assert!(gap(r, "r", 16) && !gap(r, "r", 19));
@@ -1448,6 +1595,36 @@ fn moves_and_omissions_reach_the_library() {
             "in_an_argument",
             include_str!("../../rustviz-plugin/steps/29/in_an_argument.rs"),
             (3, 0, 3),
+        ),
+        (
+            "only_a_place",
+            include_str!("../../rustviz-plugin/steps/36/only_a_place.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "one_reservation",
+            include_str!("../../rustviz-plugin/steps/36/one_reservation.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "detached",
+            include_str!("../../rustviz-plugin/steps/36/detached.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "which_write",
+            include_str!("../../rustviz-plugin/steps/36/which_write.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "passing_it_on",
+            include_str!("../../rustviz-plugin/steps/36/passing_it_on.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "separate_functions",
+            include_str!("../../rustviz-plugin/steps/36/separate_functions.rs"),
+            (3, 0, 5),
         ),
         (
             "call_and_test",
@@ -2062,7 +2239,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "methods",
             include_str!("../../rustviz-plugin/steps/11/methods.rs"),
-            (5, 0, 2),
+            (6, 0, 1),
         ),
         (
             "returns",
@@ -2195,6 +2372,16 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 5),
         ),
         (
+            "last_pointer",
+            include_str!("../../rustviz-plugin/steps/19/last_pointer.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "pointer_calls",
+            include_str!("../../rustviz-plugin/steps/19/which_calls.rs"),
+            (5, 0, 2),
+        ),
+        (
             "which_vec",
             include_str!("../../rustviz-plugin/steps/15/which_vec.rs"),
             (3, 0, 3),
@@ -2203,6 +2390,11 @@ fn moves_and_omissions_reach_the_library() {
             "change",
             include_str!("../../rustviz-plugin/steps/16/change.rs"),
             (7, 0, 0),
+        ),
+        (
+            "loan_groups",
+            include_str!("../../rustviz-plugin/steps/17/loan_groups.rs"),
+            (4, 0, 0),
         ),
         (
             "last_input",
@@ -2235,12 +2427,132 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 5),
         ),
         (
+            "handoff",
+            include_str!("../../rustviz-plugin/steps/17/handoff.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "breaks",
+            include_str!("../../rustviz-plugin/steps/17/breaks.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "keepers",
+            include_str!("../../rustviz-plugin/steps/17/keepers.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "surviving",
+            include_str!("../../rustviz-plugin/steps/17/surviving.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "last_loan",
+            include_str!("../../rustviz-plugin/steps/17/last_loan.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "updates",
+            include_str!("../../rustviz-plugin/steps/17/updates.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "obstacles",
+            include_str!("../../rustviz-plugin/steps/17/obstacles.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "through",
+            include_str!("../../rustviz-plugin/steps/18/through.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "stars",
+            include_str!("../../rustviz-plugin/steps/18/stars.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "sequence",
+            include_str!("../../rustviz-plugin/steps/18/sequence.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "filling",
+            include_str!("../../rustviz-plugin/steps/18/filling.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "copy_out",
+            include_str!("../../rustviz-plugin/steps/18/copy_out.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "last_write",
+            include_str!("../../rustviz-plugin/steps/18/last_write.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "final_return",
+            include_str!("../../rustviz-plugin/steps/18/final_return.rs"),
+            (9, 0, 0),
+        ),
+        (
+            "same_place",
+            include_str!("../../rustviz-plugin/steps/19/same_place.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "receivers",
+            include_str!("../../rustviz-plugin/steps/19/receivers.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "compare",
+            include_str!("../../rustviz-plugin/steps/18/compare.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "borrowed_place",
+            include_str!("../../rustviz-plugin/steps/19/borrowed_place.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "speak",
+            include_str!("../../rustviz-plugin/steps/19/speak.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "handoffs",
+            include_str!("../../rustviz-plugin/steps/19/handoffs.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "activation",
+            include_str!("../../rustviz-plugin/steps/19/activation.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "earlier",
+            include_str!("../../rustviz-plugin/steps/19/earlier.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "pointer_braces",
+            include_str!("../../rustviz-plugin/steps/19/braces.rs"),
+            (6, 0, 0),
+        ),
+        (
             "tokens",
             include_str!("../../rustviz-plugin/steps/4/tokens.rs"),
             (3, 0, 0),
         ),
     ]
     .map(|(name, src, counts)| (name.to_owned(), src.to_owned(), counts));
+    // An accounting assertion selects its source by this label.
+    let mut labels = std::collections::BTreeSet::new();
+    for (label, ..) in &examples {
+        assert!(labels.insert(label), "ambiguous control {label}");
+    }
     common::run("controls", &examples, "RV_JOBS", accounting);
 }
 

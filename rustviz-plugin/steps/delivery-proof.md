@@ -93,14 +93,15 @@ never run. Waiting until the semicolon to fade would give an answer
 there. Use the end of the [return expression](2-values.md), keeping
 all grouping around its operand. Independently read the last statement.
 The only allowed explicit return begins with zero or more opening
-parentheses and the keyword. Remove the semicolon and take the
-keyword as the head of the expression.
+parentheses and the keyword. Remove the semicolon if present
+and take the keyword as the head of the expression.
 
 **Read the completion from the head.** The [page reader](../src/steps/audit/mod.rs)
 can now start at a known token. For an ordinary call use the path
 in the callee or the method identifier. For a macro use its invocation.
 For a construction use the constructor or the opening token of the
-tuple. Read up to the full extent, counting parenthesis depth from
+tuple. For a [copy through a pointer](18-dereference.md)
+use the leading `*`. Read up to the full extent, counting parenthesis depth from
 zero at this head. Ignore trivia and any `)` met at depth zero.
 Such a parenthesis closes an open **before** the head. For instance
 in `((read))(&book)` the two after `read` are ignored, and the one
@@ -110,24 +111,33 @@ of a surrounding pair can follow the operation. Thus the final
 token left gives the required date. This works on the keyword
 above too. Require agreement even if changing the date would
 change no visible line. The [test](../src/steps/audit/tests.rs)
-moves a return from a call, an assembly and the end of a function
-in turn, with both histories agreeing and the page redrawn.
+moves a return from a call, an assembly, the end of a function
+and a copy through a pointer in turn, with both histories
+agreeing and the page redrawn.
 
 Inside a statement you can still add an expression. So ask at every
 row, whatever is on it. A state is settled above a row if the changes
 drawn above that row are exactly those that have happened before its
 first token. A row that starts inside a comment or a string has the
-moment of the next token, since neither changes anything. The piece
-of a line below a dot belongs to the next row. No row starts between
-two dots of one column on one row, so that piece stays faded. So does
+moment of the next token, since neither changes anything. A stop
+is a dot or a change of access at a dot in another column. The
+piece below a stop belongs to the next row. No row starts between
+two stops on one row, so that piece stays faded. This includes
 the piece above the last input of a joint return when that input is
 in another column. In `repeated` on the [joins](15/joins.rs) page the
-borrow of `price` ends at the second dot of `day`.
+borrow of `price` ends at the second dot of `day`. The same rule
+applies **after** a change at a distance. In
+[through](36/which_write.rs) the loss on `old` is a stop at the
+first dot of `p` on line 19. Above that row `old` was still usable.
+That observation cannot justify the dashes below the stop. Apply
+the assignment exception below from that height, even across the
+second track on 19.
 
 Reads, borrows, moves, constructions and returns of loans have their
 dots on the row where they happen. An operand that takes several rows
-is read, borrowed or moved on the row of its name. A waiting argument
-therefore already shows in the line. A [call](11-calls.md) finishes
+that is just a name is read, borrowed or moved on the row of
+that name. A copy through a pointer must wait until the end of
+the base expression. A waiting argument already shows in the line. A [call](11-calls.md) finishes
 using its inputs at its own closing parenthesis, even if further
 parentheses enclose it or delivery of unit waits for a closing brace.
 In `waiting` the line of `book` is double from the row of `&book` to

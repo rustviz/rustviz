@@ -290,8 +290,64 @@ be reassigned and explain what `mut` in `&mut` means. Only the
 answer at a specific gap grants a read or write there. A first loss
 refers to the
 immediate address or the activating call, together with its original
-issue. A call that only borrows an owner has no installation or
-destruction mark on it.
+issue. For an activation, select the reservation by both call and
+place. If the path or argument that supplied the address is on an
+earlier row, name the call and say when its arguments were ready.
+The date remains that of the closing parenthesis. A call that only
+borrows an owner has no installation or destruction mark on it.
+
+“Until push begins” describes access to the variable v when the
+reservation is on v itself. A further immutable borrow must end
+before activation. This remains true after a fresh reader has
+been added, since two immutable loans are compatible and neither
+can survive activation.
+
+When the reservation is on `*r` the same restriction holds on
+that place, but listing just the uses of the referent would
+undercount the uses of r. In `through`, at either break in the
+block, try `let _ = &r;` as well as `let _ = &*r;`. The first
+takes the address of the pointer itself. It needs no dereference.
+Reassigning a mutable r still works. Give it a fresh String before
+line 38. Writing through the replacement is legal too. The original
+address remains saved. A hidden name gets the shadowing explanation
+in place of an offer to use it.
+
+### Checking an answer from the events
+
+The [reader of permissions](../src/steps/audit/contract/permissions.rs)
+needs the break, its in-scope slots in declaration order, the events
+and the loan history. It checks all six answers, including the two
+for access through a mutable reference. None supplies a premise for
+any of the others.
+
+Induct on the event prefix ending at the break. A declaration
+without a value starts empty. Only entry and installation give
+the slot a receipt, and only moving out consumes it. Destruction
+for replacement has no intervening break. The last in-scope
+declaration of each compiler name therefore selects a slot whose
+occupant we know. Test whether the first loss of that receipt
+is already past. For a close this amounts to absence of the
+lender from the active slots, since it was present at issue.
+For a conflict compare its event with the cut.
+
+Collect every loan already issued whose end still lies ahead.
+Each must name the current receipt of its lender. Apply the table
+in B to this set. In particular the shallow replacement test
+looks for **any** direct loan, even an immutable one. A visible
+mutable binding with only loans of `*r` passes this test even if
+none of the deep accesses works. A fixed binding admits a first
+installation exactly if it stays empty up to exit, since a move
+leaves the slot moved. For a move, index the last use of each
+receipt, omitting conditional destruction. No use of that receipt
+can follow a new installation. Thus this index tests the entire
+suffix without searching it at each break. A value already saved
+as a call operand has its own outstanding loans.
+
+Compare the state, visibility, loss and each edit answer. Derive
+the required stroke and the offer of reassignment from the same
+calculation. The extra index has at most one entry per event.
+The scan advances once along the events and visits only the
+columns and open issues already charged at each break.
 
 The [page reader](../src/steps/audit/contract.rs) reconstructs these
 obligations from the compiler history, including both incident
@@ -317,7 +373,10 @@ order of issues, activations and ends.
 [Tests](exclusive.rs) probe the edits with rustc on the unchanged
 suffix. Separate tests remove a private issue, shift the reborrow
 edge, alter both result inventories or change the delivered dashes
-and dates. These are finite challenges to the argument.
+and dates. Flipping any one of the six answers in both readings
+of line 38 of `through` must also stop publication, including
+answers which do not alter the line. These are finite challenges
+to the argument.
 
 ### Before a call has finished
 

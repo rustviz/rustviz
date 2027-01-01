@@ -277,6 +277,43 @@ impl Position {
     }
 }
 
+// A borrow supplied directly to a call has the forms of 16. For
+// a method the first input precedes the method name. Require that
+// receiver itself to be a name. The only admitted method with a
+// mutable String receiver takes a string slice.
+fn call_borrow(arg: &Expr, path: Site, args: &[Expr]) -> bool {
+    let Form::Borrow {
+        source,
+        access,
+        forward,
+    } = arg.form
+    else {
+        return false;
+    };
+    let named = arg.ungrouped.start == source.token.start;
+    if arg.site.start < path.start {
+        return named
+            && forward.is_none()
+            && (arg.ty != Kind::Mutable(Ground::String)
+                || matches!(args, [_, text] if text.ty == Kind::STR));
+    }
+    if access.through {
+        // An adjusted mutable parameter. An explicit dereference
+        // would put a star or an ampersand before the name.
+        named && forward.is_none()
+    } else if access.kind == BorrowKind::Mutable {
+        matches!(
+            forward,
+            Some(Forwarding {
+                kind: BorrowKind::Reserved,
+                ..
+            })
+        )
+    } else {
+        access.direct_shared() && forward.is_none()
+    }
+}
+
 fn expression(
     e: &Expr,
     position: Position,
@@ -331,17 +368,28 @@ fn expression(
                 Ok(cost)
             }
         }
-        Form::Borrow { .. } | Form::Read(_) | Form::Literal(_) if e.ty.is_reference() => {
-            Ok(Cost::ONE)
-        }
+        Form::Borrow {
+            access,
+            forward: None,
+            ..
+        } if access.direct_shared() => Ok(Cost::ONE),
+        Form::Read(_) | Form::Literal(_) if e.ty.is_mutable_reference() => Err((Branch, e.site)),
+        Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
         _ if e.ty.is_reference() => Err((Branch, e.site)),
         Form::Borrow { .. } | Form::Format { .. } | Form::Build { .. } => Err((Branch, e.site)),
-        Form::Call { args, .. } => {
+        Form::Call { path, args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.
             let borrowed = args.iter().any(|a| a.ty.is_reference());
             let mut cost = Cost::ONE;
             for arg in args {
+                if call_borrow(arg, *path, args) {
+                    continue;
+                }
+                // A receiver always needs the direct form checked above.
+                if arg.site.start < path.start {
+                    return Err((Branch, arg.site));
+                }
                 let at = match &arg.form {
                     Form::Choose { arms, .. } if borrowed => {
                         return Err((
@@ -370,6 +418,10 @@ fn expression(
             }
             Ok(Cost::ONE)
         }
+        Form::Load(_) | Form::Share(_) => Err((Branch, e.site)),
+        Form::Assign { target, .. } | Form::Update { target, .. } if target.through => {
+            Err((Branch, e.site))
+        }
         Form::Assign { value, .. }
             if position == Position::Unit
                 && matches!(value.form, Form::Choose { .. } | Form::Call { .. })
@@ -381,7 +433,6 @@ fn expression(
         Form::Update { value, .. } | Form::Assign { value, .. } => {
             expression(value, position.operand(), bindings)
         }
-        Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
     }
 }
 
@@ -401,6 +452,9 @@ fn scope(
     };
     for s in &b.statements {
         let n = match &s.action {
+            Action::Let { slot, .. } if bindings[*slot].ty.is_mutable_reference() => {
+                return Err((Branch, s.site))
+            }
             Action::Let { value: Some(e), .. } => {
                 expression(e, within(Position::Result), bindings)?
             }
@@ -429,9 +483,11 @@ pub(super) fn check(
     bindings: &[Binding],
     discards: &[Site],
     second: Option<Span>,
-    at: Span,
+    outer: &hir::Block<'_>,
 ) -> Check<usize> {
-    if !discards.is_empty() {
+    let at = outer.span;
+    // The choice rule requires a semicolon on an explicit return.
+    if !discards.is_empty() || (body.return_end().is_some() && outer.expr.is_some()) {
         return Err((Branch, at));
     }
     // A spelling can be reused in disjoint scopes. Keep a single

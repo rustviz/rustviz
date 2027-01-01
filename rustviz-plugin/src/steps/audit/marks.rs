@@ -105,7 +105,7 @@ fn heading(el: Element<'_>, y: Px, name: &str, title: Title) -> Result<Px> {
     Ok(x)
 }
 
-fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool) -> Result<Px> {
+fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool) -> Result<Px> {
     let mut marks = el.children();
     let circle = marks.next().context("missing dot")?;
     let y = number(circle.attribute("cy").context("dot center")?)?;
@@ -145,6 +145,28 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool) -> Result<Px> 
                 ],
             )?;
         }
+    }
+    if through {
+        let rays = format!(
+            "M {} {} v 8 M {} {} l 7 4 M {} {} l 7 -4",
+            x + 10,
+            y - 14,
+            x + 7,
+            y - 12,
+            x + 7,
+            y - 8
+        );
+        leaf(
+            marks.next().context("missing star")?,
+            "path",
+            &[
+                ("d", &rays),
+                ("fill", "none"),
+                ("stroke", "var(--ink)"),
+                ("stroke-width", "2"),
+                ("stroke-linecap", "round"),
+            ],
+        )?;
     }
     ensure!(marks.next().is_none(), "extra shape on dot");
     Ok(y)
@@ -199,7 +221,24 @@ fn dots(
             mark.tag.expect("data-rv-destruction", d.to_string())?;
         }
         mark.tag.finish()?;
-        let y = dot(mark.el, x, drop.map(|_| true), false)?;
+        // The consumer gives us the installation date and the
+        // source instruction gives us the access date. Require
+        // exactly one star on that column and no unrelated dot.
+        // A release is ordered immediately after its last use. The
+        // two can therefore have the same event index. Only the
+        // event's own change can pay for its access to the pointee.
+        let through = group.iter().any(|c| {
+            let Fact::Event(_) = c.words[0].fact else {
+                return false;
+            };
+            match &history.events[c.order].action {
+                history::Action::Load { source, .. } => source.slot == slot,
+                history::Action::Store { target, .. } => target.slot == slot,
+                _ => false,
+            }
+        });
+        ensure!(!through || group.len() == 1, "combined indirect accesses");
+        let y = dot(mark.el, x, drop.map(|_| true), false, through)?;
         grid.use_track(row, y)?;
         geo.dot(slot, x, y, group)?;
         ensure!(y > previous, "dots out of order");
@@ -223,7 +262,15 @@ fn strokes(
     // Partition vertically at the union of the observed dot centers
     // and the required gap boundaries. The last dot before a segment
     // determines its shape independently of any insertion answer.
-    let mut boundaries: BTreeSet<Px> = states.keys().copied().collect();
+    // A loss at another column divides the rows that may justify
+    // full ink just as a dot or a joint loan end does. A spelling
+    // change or an answer endpoint only divides the drawing.
+    let mut stops: BTreeSet<Px> = states.keys().copied().collect();
+    let (&first, &last) = (stops.first().unwrap(), stops.last().unwrap());
+    if let Some(y) = invalid.filter(|&y| first < y && y < last) {
+        stops.insert(y);
+    }
+    let mut boundaries = stops.clone();
     // Turn the union of the later lexical intervals into an
     // independent mask. A move or an empty declaration still has
     // short dashes while the spelling selects a different binding.
@@ -241,10 +288,6 @@ fn strokes(
     }
     let mut count = 0;
     let mut hidden = BTreeMap::new();
-    let (&first, &last) = (boundaries.first().unwrap(), boundaries.last().unwrap());
-    if let Some(y) = invalid.filter(|&y| first < y && y < last) {
-        boundaries.insert(y);
-    }
     for (y, delta) in cover {
         let start = count == 0;
         count += delta;
@@ -277,10 +320,10 @@ fn strokes(
         );
         boundaries.extend([a, b]);
     }
-    // Elsewhere ask at each row that starts between the two dots
+    // Elsewhere ask at each row that starts between the two stops
     // around this part. The line keeps its ink if each change shown
     // above has happened there and no other has. The piece below a
-    // dot belongs to the next row. No row starts between two dots
+    // dot belongs to the next row. No row starts between two stops
     // on the same one.
     let mut settled = BTreeSet::new();
     let cuts: Vec<_> = boundaries.iter().copied().collect();
@@ -289,8 +332,8 @@ fn strokes(
         if starts.contains_key(&a) || scope.is_some_and(|(end, _, _)| a < end) {
             continue;
         }
-        let above = grid.row(*states.range(..=a).next_back().unwrap().0);
-        let below = grid.row(*states.range(b..).next().unwrap().0);
+        let above = grid.row(*stops.range(..=a).next_back().unwrap());
+        let below = grid.row(*stops.range(b..).next().unwrap());
         let (mut from, mut previous) = (a, None);
         for row in above + 1..=below {
             let to = if row == below {
@@ -334,7 +377,7 @@ fn strokes(
                 mark.kind == "line" && pending.is_none(),
                 "wrong insertion interval"
             );
-            ensure!(end == b && state == g.state, "gap crosses a change");
+            ensure!(end == b && state == g.state(), "gap crosses a change");
             mark.dates(g.first - 1, g.last)?;
             mark.caption()?.verify(grid, [&g.word])?;
         } else if settled.contains(&a) {
@@ -751,7 +794,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
             .references
             .values()
             .find(|r| r.slot == slot)
-            .and_then(|r| r.lost.map(|lost| geo.invalid(h, r.origin, lost)))
+            .and_then(|r| r.lost.map(|lost| geo.invalid(h, r, lost)))
             .transpose()?;
         strokes(
             grid,

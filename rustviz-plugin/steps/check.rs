@@ -746,7 +746,7 @@ fn checked(file: &str) -> Vec<Value> {
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|e| e["op"] == "Drop")
+                .filter(|e| e["op"] == "Drop" || e["op"] == "DropThrough")
                 .count();
             assert_eq!(proof["drops"].as_array().unwrap().len(), drops);
         } else {
@@ -1419,8 +1419,8 @@ fn unused(x:i32){&x;}
             ("local", "Outside"),
             ("nested", "Outside"),
             ("change", "Inside"),
-            ("read", "Outside"),
-            ("reborrow", "Outside"),
+            ("read", "Inside"),
+            ("reborrow", "Inside"),
             ("converted", "Outside"),
             ("temporary", "Outside"),
             ("result", "Outside"),
@@ -1522,7 +1522,11 @@ fn check_edit(
     edit: &str,
     denials: &[(&str, u64, u64)],
 ) {
-    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+    let permitted = key
+        .split('.')
+        .fold(&gap(h, row)[slot], |field, k| &field[k])
+        .as_bool()
+        .unwrap();
     assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
     let mut lines: Vec<_> = src.lines().collect();
     lines.insert(row as usize - 1, edit);
@@ -1697,7 +1701,7 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
             ("take", "Inside"),
             ("replace", "Inside"),
             ("compare", "Inside"),
-            ("reference", "Outside"),
+            ("reference", "Inside"),
             ("number", "Outside")
         ]
     );
@@ -1714,6 +1718,9 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(replace["shared"]["ends"][1]["after"], 6);
     assert_eq!(replace["shared"]["loans"]["10"]["receipt"], 9);
+    let reader = &methods[5]["values"]["Ok"];
+    assert_eq!(reader["events"][1]["mode"], "Share");
+    assert_eq!(reader["shared"]["loans"], json!({}));
 }
 
 #[test]
@@ -2092,7 +2099,10 @@ fn after(x:i32) -> i32 { x }
 }
 
 mod construction;
+mod dereference;
 mod exclusive;
+mod pointers;
+mod reborrows;
 mod vectors;
 mod wholes;
 

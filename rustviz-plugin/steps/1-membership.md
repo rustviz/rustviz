@@ -14,7 +14,7 @@ The tests invoke the real driver for each file. With this plugin installed, run 
 
 ## The language
 
-A function here is a safe synchronous free function with a Rust ABI, no generics except implicit input lifetimes and no `const`. Values are [integers, f32, f64, char](7-scalars.md), bool, unit, the standard String and [closed whole values](13-wholes.md), all passed by value. Also allow [shared references and their copies](10-shared.md), including [calls and two String methods](11-calls.md). Allow [reused names and plain blocks](8-scopes.md), optional `mut`, declarations with or without an initializer, expression statements and an optional tail expression or direct final `return e;` in the function body. Parentheses are transparent. Calls take expressions as arguments. Assignment returns unit. Allow [primitive arithmetic, its compound assignments and comparisons](9-operators.md).
+A function here is a safe synchronous free function with a Rust ABI, no generics except implicit input lifetimes and no `const`. Values are [integers, f32, f64, char](7-scalars.md), bool, unit, the standard String and [closed whole values](13-wholes.md), all passed by value. Also allow [shared references and their copies](10-shared.md), including [calls and two String methods](11-calls.md). Allow [reused names and plain blocks](8-scopes.md), optional `mut`, declarations with or without an initializer, expression statements and an optional tail expression or direct final `return e` in the function body, with or without a trailing semicolon. Parentheses are transparent. Calls take expressions as arguments. Assignment returns unit. Allow [primitive arithmetic, its compound assignments and comparisons](9-operators.md).
 
 ## Three claims
 

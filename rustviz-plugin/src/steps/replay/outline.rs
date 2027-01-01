@@ -9,8 +9,7 @@ use crate::steps::{
     history::{Arm, Fork, Label},
     lowered,
     paths::Choice,
-    words::Ground,
-    written::{Place, Slot},
+    written::{Place, Slot, Target},
     Kind,
 };
 use rustc_hir::{
@@ -27,7 +26,7 @@ use rustc_middle::{
 use rustc_span::{BytePos, Span};
 use std::{
     cmp::Reverse,
-    collections::{BTreeMap, HashMap, VecDeque},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
 pub(super) struct Var {
@@ -57,7 +56,7 @@ pub(super) struct Receipt {
 }
 
 pub(super) struct Store {
-    pub place: Place,
+    pub target: Target,
     pub receipt: Receipt,
     // A shared address forwarded after the join to an empty
     // holder must end in a move at this assignment.
@@ -84,7 +83,7 @@ pub(super) struct Call {
 
 pub(super) struct Calculation {
     pub site: Site,
-    pub target: Option<Place>,
+    pub target: Option<Target>,
     pub last: Option<usize>,
 }
 
@@ -107,13 +106,15 @@ pub(super) struct Outline {
     pub stores: VecDeque<Store>,
     pub stages: BTreeMap<Local, Stage>,
     pub borrows: VecDeque<Place>,
+    // Base token to its place and the end of the operand of '*'.
+    pub loads: BTreeMap<usize, (Place, usize)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
-    /// A statement with a semicolon can have two ends. Check
-    /// the scope of an actual drop against the full statement,
-    /// and charge it by the first legal insertion after the match.
-    pub match_statements: BTreeMap<usize, (Site, Site)>,
+    /// Match expression start to full compiled statement.
+    pub match_statements: BTreeMap<usize, Site>,
+    /// End of an optional semicolon to the already complete statement.
+    detached: BTreeMap<usize, Site>,
 }
 
 pub(super) fn site(file: &File, span: Span) -> Check<Site> {
@@ -179,6 +180,7 @@ struct Syntax<'tcx> {
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
     addresses: Vec<&'tcx hir::Expr<'tcx>>,
+    stars: Vec<&'tcx hir::Expr<'tcx>>,
     calculations: Vec<(&'tcx hir::Expr<'tcx>, &'tcx hir::Expr<'tcx>)>,
     calls: Vec<&'tcx hir::Expr<'tcx>>,
     potential: Vec<&'tcx hir::Expr<'tcx>>,
@@ -198,6 +200,9 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
         }
         match e.kind {
             E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
+            E::Unary(hir::UnOp::Deref, _) => {
+                self.stars.push(e);
+            }
             E::Assign(..) => self.assignments.push(e),
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
@@ -205,9 +210,14 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
                 self.calculations.push((e, rhs));
             }
             E::Binary(_, _, rhs) => self.calculations.push((e, rhs)),
-            E::Unary(_, arg) if !matches!(arg.kind, E::Lit(_)) => self.calculations.push((e, arg)),
+            E::Unary(hir::UnOp::Neg, arg) if !matches!(arg.kind, E::Lit(_)) => {
+                self.calculations.push((e, arg))
+            }
             E::MethodCall(_, receiver, _, _) => {
-                self.addresses.push(receiver);
+                // A written address contributes its own place.
+                if !matches!(receiver.kind, E::AddrOf(..)) {
+                    self.addresses.push(receiver);
+                }
                 self.calls.push(e);
             }
             E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
@@ -558,11 +568,12 @@ impl Outline {
         syntax.visit_body(body);
         let formats = &program.formats;
         let route = Route::read(file, types, &mut syntax, via, program)?;
-        let returned = block.stmts.last().and_then(|s| match s.kind {
-            S::Semi(hir::Expr {
-                kind: E::Ret(Some(arg)),
-                ..
-            }) => Some(*arg),
+        let last = block.expr.or_else(|| match block.stmts.last()?.kind {
+            S::Semi(e) => Some(e),
+            _ => None,
+        });
+        let returned = last.and_then(|e| match e.kind {
+            E::Ret(arg) => arg,
             _ => None,
         });
         let tail = returned
@@ -581,6 +592,7 @@ impl Outline {
         let mut intervals = vec![];
         let mut discards = vec![];
         let mut match_statements = BTreeMap::new();
+        let mut detached = BTreeMap::new();
         let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
@@ -633,6 +645,12 @@ impl Outline {
                     _ => next,
                 };
                 if entered
+                    && completed.end != next.end
+                    && detached.insert(next.end, completed).is_some()
+                {
+                    return Err(Error::Source);
+                }
+                if entered
                     && matches!(
                         s.kind,
                         S::Semi(hir::Expr {
@@ -640,9 +658,7 @@ impl Outline {
                             ..
                         })
                     )
-                    && match_statements
-                        .insert(anchor.start, (next, completed))
-                        .is_some()
+                    && match_statements.insert(anchor.start, next).is_some()
                 {
                     return Err(Error::Source);
                 }
@@ -652,7 +668,9 @@ impl Outline {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
-                    S::Semi(e) | S::Expr(e) if entered && super::whole_value(types.expr_ty(e)) => {
+                    S::Semi(e) | S::Expr(e)
+                        if entered && super::tracked_result(types.expr_ty(e)) =>
+                    {
                         discards.push(next)
                     }
                     _ => {}
@@ -724,10 +742,23 @@ impl Outline {
             }
             let entered = route.entered(pat.span);
             if let Some(rhs) = init.filter(|_| entered) {
+                let receipt = match rhs.kind {
+                    E::Block(b, None) if kind.is_mutable_reference() => {
+                        // The private reborrow of this block's result
+                        // delivers at the store, after every nested close.
+                        let block = site(file, b.span)?;
+                        Receipt {
+                            point: block.end,
+                            brace: Some(block),
+                            arm_value: None,
+                        }
+                    }
+                    _ => receipt(file, &route, rhs, kind == Kind::UNIT, None)?,
+                };
                 stores.push(Store {
-                    place: Place { slot: index, token },
+                    target: Target::direct(Place { slot: index, token }),
                     forward: None,
-                    receipt: receipt(file, &route, rhs, kind == Kind::Value(Ground::Unit), None)?,
+                    receipt,
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
@@ -770,7 +801,14 @@ impl Outline {
         syntax.addresses.sort_by_key(|e| e.span.lo());
         syntax.addresses.dedup_by_key(|e| e.hir_id);
         let mut borrows = VecDeque::new();
-        for expression in syntax.addresses {
+        // Of the written dereferences, remove those that form
+        // places for a borrow or a store. The remaining occurrences
+        // must each be reached by a distinct copy instruction.
+        let place = |e: &hir::Expr<'tcx>| -> Check<Target> {
+            let (expression, through) = match e.kind {
+                E::Unary(hir::UnOp::Deref, ptr) => (ptr, true),
+                _ => (e, false),
+            };
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
                 return Err(Error::Binding);
             };
@@ -779,7 +817,15 @@ impl Outline {
             };
             let slot = *ids.get(&id).ok_or(Error::Binding)?;
             let token = token(file, expression.span, false)?;
-            borrows.push_back(Place { slot, token });
+            Ok(Target {
+                place: Place { slot, token },
+                through,
+            })
+        };
+        let mut places = HashSet::new();
+        for address in syntax.addresses {
+            places.insert(address.hir_id);
+            borrows.push_back(place(address)?.place);
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
@@ -789,16 +835,10 @@ impl Outline {
                 E::Assign(left, _, _) | E::AssignOp(_, left, _) => left,
                 _ => return Err(Error::Destination),
             };
-            let E::Path(hir::QPath::Resolved(_, p)) = left.kind else {
-                return Err(Error::Binding);
-            };
-            let Res::Local(id) = p.res else {
-                return Err(Error::Binding);
-            };
-            let slot = *ids.get(&id).ok_or(Error::Binding)?;
-            let token = token(file, left.span, false)?;
+            places.insert(left.hir_id);
+            let target = place(left)?;
             if matches!(e.kind, E::AssignOp(..)) {
-                updates.insert(e.hir_id, Place { slot, token });
+                updates.insert(e.hir_id, target);
             } else if let E::Assign(
                 _,
                 rhs @ hir::Expr {
@@ -810,16 +850,16 @@ impl Outline {
             {
                 direct.insert(
                     rhs.hir_id,
-                    (
-                        Place { slot, token },
-                        site(file, left.span)?,
-                        site(file, e.span)?,
-                    ),
+                    (target, site(file, left.span)?, site(file, e.span)?),
                 );
             }
-            let place = Place { slot, token };
             if let E::Assign(_, rhs, _) = e.kind {
                 if route.selected.contains_key(&rhs.hir_id) {
+                    if target.through {
+                        return Err(Error::Destination);
+                    }
+                    let place = target.place;
+                    let slot = place.slot;
                     if vars[slot].kind.is_reference() {
                         // The entire forwarding chain must reach the
                         // first write of this declared, empty holder.
@@ -829,7 +869,7 @@ impl Outline {
                             return Err(Error::Destination);
                         }
                         stores.push(Store {
-                            place,
+                            target,
                             receipt: receipt(file, &route, rhs, false, None)?,
                             forward: Some(site(file, e.span)?),
                         });
@@ -852,7 +892,7 @@ impl Outline {
                 }
             }
             stores.push(Store {
-                place,
+                target,
                 forward: None,
                 receipt: Receipt {
                     point: site(file, e.span)?.end,
@@ -861,9 +901,24 @@ impl Outline {
                 },
             });
         }
+        let mut loads = BTreeMap::new();
+        for e in syntax
+            .stars
+            .into_iter()
+            .filter(|e| !places.contains(&e.hir_id))
+        {
+            let E::Unary(hir::UnOp::Deref, operand) = e.kind else {
+                return Err(Error::Operand);
+            };
+            let source = place(e)?.place;
+            let row = site(file, operand.span)?.last;
+            if loads.insert(source.token.start, (source, row)).is_some() {
+                return Err(Error::Operand);
+            }
+        }
         // Inside-out on equal ends, even when the left tokens are
         // written in the reverse order of their actual writes.
-        stores.sort_by_key(|s| (s.receipt.point, Reverse(s.place.token.start)));
+        stores.sort_by_key(|s| (s.receipt.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
             // A block forces its consumer to wait. An immediate literal
@@ -1043,6 +1098,7 @@ impl Outline {
             tail,
             vars,
             borrows,
+            loads,
             stores: stores.into(),
             stages: stages(file, b, &slot, choices, arguments)?,
             slot,
@@ -1050,7 +1106,16 @@ impl Outline {
             calls,
             discards: discards.into(),
             match_statements,
+            detached,
         })
+    }
+
+    // Keep each original compiler extent for comparison. An insertion
+    // before an optional ';' makes it a separate empty statement. All
+    // the effects at its former end precede that insertion, including
+    // a drop of the subject and storage ends of argument temporaries.
+    pub fn completion(&self, extent: Site) -> Site {
+        self.detached.get(&extent.end).copied().unwrap_or(extent)
     }
 
     pub fn named(&self, local: Local) -> Option<Slot> {

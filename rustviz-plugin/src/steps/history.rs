@@ -75,6 +75,14 @@ pub(super) struct Turn {
 }
 
 impl History {
+    /// Ends at an entrance precede the event at the same cut.
+    pub fn ends_after(&self, event: Id) -> bool {
+        self.shared
+            .ends
+            .binary_search_by_key(&(event, usize::MAX), |e| e.at(&self.turns))
+            .is_ok()
+    }
+
     /// A whole temporary originates at a named use or at the return
     /// of a call or a finished construction. Never look up the current occupant.
     pub fn supplied<'a>(&'a self, f: &'a super::written::Function, id: Id) -> Option<&'a Kind> {
@@ -82,6 +90,7 @@ impl History {
             Action::Read { source, .. } => Some(&f.bindings.get(source.slot)?.ty),
             Action::Call { result, .. }
             | Action::Build { result, .. }
+            | Action::Load { result, .. }
             | Action::Save { result, .. } => Some(result),
             _ => None,
         }
@@ -235,6 +244,32 @@ pub(super) enum Action {
         receipt: Id,
         mode: Mode,
     },
+    /// Copy the whole value behind this pointer. An implicit
+    /// read belongs to one built-in compound update.
+    Load {
+        source: Place,
+        receipt: Id,
+        result: Kind,
+        implicit: bool,
+        /// Copy and first receipt of this binding occur in one
+        /// instruction. A loan required by the copy can expire
+        /// only after the receipt, even when a gap can intercept
+        /// a unit before the new name is visible.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        direct: Option<Slot>,
+    },
+    /// Retained drop before a projected store. The receipt
+    /// identifies the pointer, never the departing contents.
+    DropThrough {
+        target: Place,
+        receipt: Id,
+    },
+    /// Install new contents without installing a pointer.
+    Store {
+        target: Place,
+        receipt: Id,
+        input: Input,
+    },
     Borrow {
         source: Place,
         receipt: Id,
@@ -246,6 +281,11 @@ pub(super) enum Action {
     Inspect {
         slot: Slot,
         receipt: Id,
+    },
+    /// The ordinary end of storage of a mutable pointer local. A
+    /// surviving descendant can still require the earlier owner.
+    Retire {
+        slot: Slot,
     },
     Compute {
         site: Site,
@@ -310,6 +350,9 @@ pub(super) enum Mode {
     /// Testing a variant reads the tag even for a non-Copy enum.
     Discriminant,
     Copy,
+    /// A written &*q or a method's autoref through shared q.
+    /// One address copy, with no new borrow in the BorrowSet.
+    Share,
     Move,
 }
 
@@ -404,15 +447,59 @@ pub(super) struct Shared {
     /// Each pending operand can keep a local loan through to a call.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub arguments: std::collections::BTreeMap<Id, Waiting>,
+    /// At a public reservation, earlier shared references still
+    /// needed on that place. List their receipts in binding order.
+    /// Two receipts can have the same origin.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub at_reservation: std::collections::BTreeMap<Id, Vec<Id>>,
+    /// Dereferences, and ordinary uses whose contents no longer
+    /// follow just from the slot receipt. A Store observes the old
+    /// contents and starts a new version on normal completion.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub contents: std::collections::BTreeMap<Id, Contents>,
+    /// Effective mutable arguments in operand order. Each grants
+    /// permission to change an object, with unknown outcome.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
+}
+
+/// A local object or the referent of an incoming pointer. Its
+/// latest description can be an Enter, Write, Store or opaque Call.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Contents {
+    pub root: Slot,
+    pub since: Id,
 }
 
 impl Shared {
+    pub fn weakens(&self, issue: Id) -> bool {
+        self.forwarded
+            .get(&issue)
+            .and_then(|chain| chain.last())
+            .is_some_and(|step| step.kind == BorrowKind::Shared)
+    }
+
+    // Public reborrows can branch but every issue has just one supplier.
+    // Allocation order gives a decreasing index even after pointer moves.
+    pub fn lineage(&self, head: Id) -> impl Iterator<Item = Id> + '_ {
+        std::iter::successors(Some(head), |&k| self.loans[&k].parent)
+    }
+
+    pub fn kept(&self, operand: Waiting) -> impl Iterator<Item = Id> + '_ {
+        std::iter::once(operand.issue)
+            .chain(operand.through)
+            .flat_map(|i| self.lineage(i))
+    }
+
     fn empty(&self) -> bool {
         self.references.is_empty()
             && self.loans.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()
             && self.arguments.is_empty()
+            && self.at_reservation.is_empty()
+            && self.contents.is_empty()
+            && self.writable.is_empty()
     }
 }
 
@@ -433,6 +520,12 @@ pub(super) enum Loss {
     Borrow(Id),
     /// Activation of a reservation at this call.
     Activation(Id),
+    /// A mutable loan can no longer extend across even a shared
+    /// access, unlike a shared loan which survives a reservation.
+    Read(Id),
+    SharedBorrow(Id),
+    Reservation(Id),
+    Update(Id),
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -440,18 +533,52 @@ pub(super) struct Reference {
     pub slot: Slot,
     pub origin: Origin,
     pub lost: Option<Loss>,
+    /// The obstructed issue if the conflict is on an ancestor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ancestor: Option<Id>,
+}
+
+impl Reference {
+    pub fn new(slot: Slot, origin: Origin) -> Self {
+        Self {
+            slot,
+            origin,
+            lost: None,
+            ancestor: None,
+        }
+    }
+
+    pub fn obstruct(&mut self, issue: Id, cause: Loss) {
+        self.lost = Some(cause);
+        if self.origin != Origin::Issue(issue) {
+            self.ancestor = Some(issue)
+        }
+    }
+
+    pub fn obstacle(&self) -> Option<Id> {
+        let Origin::Issue(k) = self.origin else {
+            return None;
+        };
+        self.lost.map(|_| self.ancestor.unwrap_or(k))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub(super) struct Forward {
     pub kind: BorrowKind,
     pub cut: usize,
+    /// A reserved argument always outlives the call. For a local
+    /// reborrow, compare the end of the private base's storage too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Site>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
 pub(super) struct Loan {
     pub owner: Slot,
     pub receipt: Id,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Id>,
 }
 
 /// Exactly one end per issue *on this word*. A use on an unchosen
@@ -536,8 +663,19 @@ impl LoanEnd {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(super) enum Holder {
-    Named { slot: Slot, receipt: Id },
-    Argument { operand: Id, call: Id },
+    Named {
+        slot: Slot,
+        receipt: Id,
+    },
+    Argument {
+        operand: Id,
+        call: Id,
+    },
+    /// Death of the base can end the *restriction* on it before
+    /// a derived reference's last use. No receipt is read here.
+    Storage {
+        slot: Slot,
+    },
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
@@ -548,12 +686,6 @@ pub(super) struct Waiting {
     /// the existing loan behind the reference in r.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub through: Option<Id>,
-}
-
-impl Waiting {
-    pub fn keeps(self, id: Id) -> bool {
-        self.issue == id || self.through == Some(id)
-    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]

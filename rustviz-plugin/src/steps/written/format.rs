@@ -119,11 +119,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             // A formatter takes a shared address, even for a whole
             // with its own implementation. Counts are checked below.
-            let place = self.place(arg)?;
-            if self.bindings[place.slot].ty.is_mutable_reference() {
-                return Err((Type, arg.span));
-            }
-            places.push(place);
+            // For a pointer the slot itself is borrowed. The
+            // resulting &&mut T is private to the invocation.
+            places.push(self.place(arg)?);
         }
         let mut used = BTreeSet::new();
         for maker in *makers {

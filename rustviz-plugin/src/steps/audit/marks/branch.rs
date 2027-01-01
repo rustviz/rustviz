@@ -213,7 +213,7 @@ impl<'a> Ink<'a> {
             .map(|&(v, i)| family.visits[v].c.columns[s].changes[i].after == Some(Access::Waiting));
         let waiting = waits.next().context("dot without a way")?;
         ensure!(waits.all(|w| w == waiting), "dot with different roles");
-        let y = dot(m.el, x, destruction, waiting)?;
+        let y = dot(m.el, x, destruction, waiting, false)?;
         grid.use_track(row, y)?;
         let role = match (&words[0].claim, fact) {
             (Claim::Parameter(..), _) => Use::Entry,
@@ -625,7 +625,7 @@ pub(super) fn read(
                 continue;
             }
             if let Some(reason) = r.lost {
-                let y = v.geo.invalid(v.history, r.origin, reason)?;
+                let y = v.geo.invalid(v.history, r, reason)?;
                 *losses.entry((r.slot, y)).or_default() |= 1 << i;
             }
         }

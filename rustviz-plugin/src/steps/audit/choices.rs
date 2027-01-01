@@ -14,6 +14,7 @@ use rustc_span::Span;
 use std::collections::HashSet;
 
 struct Scan<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
     file: &'a File,
     locate: &'a dyn Fn(Span) -> Option<Site>,
     site: Site,
@@ -28,6 +29,99 @@ struct Scan<'a, 'tcx> {
 impl Scan<'_, '_> {
     fn at(&self, span: Span) -> bool {
         !span.from_expansion() && (self.locate)(span) == Some(self.site)
+    }
+
+    fn drop_call(&self, f: &hir::Expr<'_>) -> bool {
+        use rustc_middle::ty;
+        let E::Path(hir::QPath::Resolved(_, path)) = f.kind else {
+            return false;
+        };
+        if !self.at(f.span) {
+            return false;
+        }
+        let Some(name) = path.segments.last().map(|s| s.ident) else {
+            return false;
+        };
+        let ty::FnDef(id, _) = *self.types.expr_ty(f).kind() else {
+            return false;
+        };
+        !id.is_local()
+            && self.tcx.crate_name(id.krate).as_str() == "core"
+            && self.tcx.get_diagnostic_item(rustc_span::sym::mem_drop) == Some(id)
+            && matches!(
+                (self.locate)(name.span).and_then(|s| fragment(self.file, s)),
+                Some("drop" | "r#drop")
+            )
+    }
+
+    // On the pin only the list arm of the standard macro calls
+    // this function. Its identity distinguishes both an empty
+    // invocation and repetition, even with a zero count.
+    fn vector_elements(&self, e: &hir::Expr<'_>) -> bool {
+        use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+        let E::Call(func, [_]) = e.kind else {
+            return false;
+        };
+        let data = e.span.ctxt().outer_expn_data();
+        let Some(id) = data.macro_def_id else {
+            return false;
+        };
+        if id.is_local()
+            || data.parent != rustc_span::ExpnId::root()
+            || data.call_site.from_expansion()
+            || (self.locate)(data.call_site) != Some(self.site)
+            || self.tcx.crate_name(id.krate).as_str() != "alloc"
+            || self
+                .tcx
+                .get_diagnostic_item(rustc_span::Symbol::intern("vec_macro"))
+                != Some(id)
+        {
+            return false;
+        }
+        let rustc_middle::ty::FnDef(call, _) = *self.types.expr_ty(func).kind() else {
+            return false;
+        };
+        let list = rustc_span::Symbol::intern("box_assume_init_into_vec_unsafe");
+        if call.krate != id.krate || self.tcx.get_diagnostic_item(list) != Some(call) {
+            return false;
+        }
+        let Some(text) = fragment(self.file, self.site) else {
+            return false;
+        };
+        let mut i = 0;
+        let mut previous = "";
+        let tokens = tokenize(text, FrontmatterAllowed::No).filter_map(|t| {
+            let start = i;
+            i += t.len as usize;
+            match t.kind {
+                K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => None,
+                _ => Some((t.kind, &text[start..i])),
+            }
+        });
+        for (kind, text) in tokens {
+            if kind == K::Bang {
+                return matches!(previous, "vec" | "r#vec");
+            }
+            previous = text;
+        }
+        false
+    }
+
+    fn braces(&self, e: &hir::Expr<'_>) -> bool {
+        let E::Block(block, _) = e.kind else {
+            return false;
+        };
+        self.at(e.span)
+            && !block.span.from_expansion()
+            && (self.locate)(block.span).is_some_and(|at| {
+                let Some(s) = fragment(self.file, at) else {
+                    return false;
+                };
+                at.start >= self.site.start
+                    && at.end <= self.site.end
+                    && s.starts_with('{')
+                    && s.ends_with('}')
+            })
     }
 
     fn pattern(&mut self, p: &hir::Pat<'_>) {
@@ -96,10 +190,29 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
     }
 
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
-        if e.span.from_expansion() || self.found {
+        if self.found {
+            return;
+        }
+        // Only the list notice uses a generated callee as evidence.
+        // Its expansion must lead back to the exact written invocation.
+        if self.reason == Reason::VectorElements {
+            self.found = self.vector_elements(e);
+            if !self.found {
+                intravisit::walk_expr(self, e);
+            }
+            return;
+        }
+        if e.span.from_expansion() {
             return;
         }
         match e.kind {
+            E::Call(f, _) if self.reason == Reason::DropCall => {
+                self.found = self.drop_call(f);
+            }
+            E::Block(..) if self.reason == Reason::MutableBlock => {
+                self.found = self.braces(e)
+                    && matches!(self.types.expr_ty(e).kind(), rustc_middle::ty::Ref(_,_,m) if m.is_mut());
+            }
             E::If(_, _, other) => self.choice(e, "if", other.is_some()),
             E::Match(_, arms, hir::MatchSource::Normal | hir::MatchSource::Postfix) => {
                 self.choice(e, "match", arms.len() >= 2);
@@ -125,18 +238,7 @@ impl<'tcx> Visitor<'tcx> for Scan<'_, 'tcx> {
             E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs)
                 if self.reason == Reason::BlockAssignment && self.at(rhs.span) =>
             {
-                if let E::Block(b, _) = rhs.kind {
-                    self.found = !b.span.from_expansion()
-                        && (self.locate)(b.span).is_some_and(|at| {
-                            let Some(s) = fragment(self.file, at) else {
-                                return false;
-                            };
-                            at.start >= self.site.start
-                                && at.end <= self.site.end
-                                && s.starts_with('{')
-                                && s.ends_with('}')
-                        });
-                }
+                self.found = self.braces(rhs);
             }
             E::Assign(place, rhs, _) => {
                 self.visit_expr(rhs);
@@ -172,6 +274,9 @@ pub(super) fn inspect(
         }
         Reason::If
         | Reason::Match
+        | Reason::MutableBlock
+        | Reason::DropCall
+        | Reason::VectorElements
         | Reason::BlockAssignment
         | Reason::IfArgument
         | Reason::MatchArgument
@@ -183,6 +288,7 @@ pub(super) fn inspect(
         _ => return Ok(()),
     }
     let mut scan = Scan {
+        tcx,
         file,
         locate,
         site: e.site.context("no construct site")?,

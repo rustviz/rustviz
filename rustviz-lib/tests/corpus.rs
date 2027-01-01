@@ -449,11 +449,35 @@ fn embedded_variants() {
     common::run("embedded", &cases, "RV_JOBS", |name, _, rv, report| {
         let reason = match name {
             "if_let_guard" => Notice::PatternBinding,
+            "same_holder" => {
+                let inventory = rv.inventory();
+                assert_eq!((report.bodies, report.drawn), (4, 2));
+                assert_eq!(
+                    inventory
+                        .iter()
+                        .map(|f| (f.name.as_str(), f.notice.as_ref()))
+                        .collect::<Vec<_>>(),
+                    [
+                        ("take", None),
+                        ("no_else", Some(&Notice::PatternBinding)),
+                        ("with_else", Some(&Notice::PatternBinding)),
+                        ("main", None)
+                    ]
+                );
+                Notice::PatternBinding
+            }
+            "repointed" => {
+                assert_eq!((report.bodies, report.drawn), (1, 0));
+                Notice::PatternBinding
+            }
             _ => Notice::Outside,
         };
         assert!(
-            rv.inventory().iter().any(|f| f.notice.as_ref() == Some(&reason)),
-            "{name}: {:?}", rv.inventory()
+            rv.inventory()
+                .iter()
+                .any(|f| f.notice.as_ref() == Some(&reason)),
+            "{name}: {:?}",
+            rv.inventory()
         );
         if name == "literal_delimiters" {
             let code = rv.code_panel_string();

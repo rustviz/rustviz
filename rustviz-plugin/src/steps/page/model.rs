@@ -30,6 +30,8 @@ pub(super) enum Fact {
     Direct(Id, Id),
     /// Index in Shared::ends.
     Release(Id),
+    /// Run of ends on an intermediate pointer’s closing dot.
+    Storage(Id, usize),
     Function(Id),
     End(Slot),
     Gap(usize, Slot),
@@ -109,6 +111,9 @@ pub(super) struct Dot {
     // The receipt can share the supplier's caption. Its own event
     // still dates the installation and prevents a merge backwards.
     pub install: Option<Id>,
+    // This dot is an access to the contents, not a transfer of
+    // the pointer kept in this column.
+    pub through: bool,
     pub words: Vec<Word>,
     pub drop: Option<Id>,
     pub after: Option<Brush>,
@@ -154,11 +159,11 @@ pub(super) struct Arrow {
 impl Arrow {
     pub fn loan(&self) -> Option<Borrowing> {
         match self.word.claim {
-            Claim::CallBorrow { access, .. } | Claim::Returned { access, .. } => Some(access),
-            Claim::Borrow { .. }
-            | Claim::Release { .. }
-            | Claim::Away { .. }
-            | Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
+            Claim::CallBorrow { access, .. }
+            | Claim::Returned { access, .. }
+            | Claim::Borrow { access, .. }
+            | Claim::Release { access, .. } => Some(access),
+            Claim::Away { .. } | Claim::SelectedEnd(_) => Some(Borrowing::SHARED),
             _ => None,
         }
     }
@@ -177,6 +182,14 @@ pub(super) struct Moment {
 }
 
 impl Moment {
+    pub fn column_input(&self, call: Id, row: usize) -> Option<&Arrow> {
+        self.arrow.as_ref().filter(|arrow| {
+            self.row == row
+                && arrow.to == Port::Function(call)
+                && matches!(arrow.from, Port::Column(_))
+        })
+    }
+
     // Each payment for a construction occupies its own track. A
     // direct last payment may already contain the final receipt.
     pub fn construction(&self) -> bool {

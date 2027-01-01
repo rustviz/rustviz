@@ -96,10 +96,11 @@ impl Obligations {
             match &e.action {
                 Action::Read { source, .. }
                 | Action::Mention { source, .. }
-                | Action::Borrow { source, .. } => {
+                | Action::Borrow { source, .. }
+                | Action::Load { source, .. } => {
                     self.names.insert(source.token.start, Name(source.slot));
                 }
-                Action::Write { target, .. } => {
+                Action::Write { target, .. } | Action::Store { target, .. } => {
                     self.names.insert(target.token.start, Name(target.slot));
                 }
                 Action::Call { path, args, .. } => {

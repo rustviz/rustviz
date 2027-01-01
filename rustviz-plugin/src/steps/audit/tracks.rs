@@ -60,6 +60,7 @@ pub(super) struct Geometry {
     reserved: BTreeMap<Stamp, Stamp>,
     count: usize,
     releases: Vec<Stamp>,
+    storage: BTreeSet<Stamp>,
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     closed: BTreeMap<Slot, Px>,
@@ -127,7 +128,17 @@ impl Geometry {
                 .iter()
                 .enumerate()
                 .map(|(id, e)| match e.point {
-                    history::End::Use(u) => (u.after, usize::MAX, Phase::Release(id)),
+                    history::End::Use(u) => {
+                        // A direct copy and its first receipt are the
+                        // same instruction. Its release follows both.
+                        let after = match h.events[u.after].action {
+                            history::Action::Load {
+                                direct: Some(_), ..
+                            } => u.after + 1,
+                            _ => u.after,
+                        };
+                        (after, usize::MAX, Phase::Release(id))
+                    }
                     history::End::Entry { turn, .. } => {
                         let t = &h.turns[turn];
                         (t.start, t.fork.test.end, Phase::Entrance(id))
@@ -135,6 +146,7 @@ impl Geometry {
                 })
                 .collect(),
             joint: None,
+            storage: BTreeSet::new(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
             barriers: h
@@ -182,14 +194,21 @@ impl Geometry {
         Ok(self.count + end)
     }
 
-    pub fn invalid(&self, h: &History, origin: history::Origin, loss: history::Loss) -> Result<Px> {
+    pub fn invalid(
+        &self,
+        h: &History,
+        reference: &history::Reference,
+        loss: history::Loss,
+    ) -> Result<Px> {
         use history::Loss::*;
         match loss {
-            Move(k) | Replace(k) | Borrow(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
+            Move(k) | Replace(k) | Borrow(k) | Read(k) | SharedBorrow(k) | Reservation(k)
+            | Update(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
-                let history::Origin::Issue(k) = origin else {
+                let history::Origin::Issue(head) = reference.origin else {
                     bail!("no local supplier")
                 };
+                let k = reference.ancestor.unwrap_or(head);
                 let owner = h.shared.loans[&k].owner;
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
@@ -267,6 +286,21 @@ impl Geometry {
                 self.closed.insert(s, y);
                 let &(end, rank) = self.closing.get(&s).context("missing scope")?;
                 let key = (effect.order, end, Phase::Close(rank));
+                if let Some(Fact::Storage(first, n)) = effect.words.get(1).map(|w| w.fact) {
+                    ensure!(
+                        n != 0 && effect.words.len() == 2,
+                        "empty or split storage end"
+                    );
+                    self.storage.insert(key);
+                    for id in first..first + n {
+                        let event = self.release(id)?;
+                        ensure!(
+                            self.releases[id].0 < effect.order
+                                && self.events.insert((s, event), (x, y)).is_none(),
+                            "misdated storage end"
+                        );
+                    }
+                }
                 ensure!(
                     self.order.insert(key, y).is_none_or(|at| at == y),
                     "split closure"
@@ -386,7 +420,7 @@ impl Geometry {
         let [hit, shaft, head] = children(el)?;
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
-            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..}
+            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
             if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
@@ -603,8 +637,9 @@ impl Geometry {
         }
         ensure!(self.order.values().is_sorted(), "effects out of order");
         let mut previous: Option<(Px, bool)> = None;
-        for (&(event, _, phase), &y) in &self.order {
-            let ended_here = matches!(phase, Phase::Release(_) | Phase::Entrance(_));
+        for (&key @ (event, _, phase), &y) in &self.order {
+            let ended_here = matches!(phase, Phase::Release(_) | Phase::Entrance(_))
+                || self.storage.contains(&key);
             if let Some((z, ended)) = previous {
                 ensure!(
                     z < y || (!ended_here && !ended),

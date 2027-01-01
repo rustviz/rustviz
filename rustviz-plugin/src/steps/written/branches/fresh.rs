@@ -22,7 +22,9 @@ fn owner(e: &Expr) -> Option<Slot> {
 
 fn install(e: &Expr) -> Option<Slot> {
     match &e.form {
-        Form::Assign { target, value } if target.slot == HOLDER => owner(value),
+        Form::Assign { target, value } if !target.through && target.place.slot == HOLDER => {
+            owner(value)
+        }
         _ => None,
     }
 }
@@ -114,7 +116,7 @@ pub(super) fn pair(body: &Scope, slots: &[Binding]) -> bool {
             Some(Expr {
                 form: Form::Assign { target, value },
                 ..
-            }) if target.slot == HOLDER => (value.as_ref(), true),
+            }) if !target.through && target.place.slot == HOLDER => (value.as_ref(), true),
             Some(e) => (e, false),
             None => return false,
         },

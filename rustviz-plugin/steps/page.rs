@@ -4,6 +4,7 @@ use super::{json, output, Path, Value};
 use roxmltree::{Document, Node};
 use std::collections::BTreeSet;
 
+mod both;
 mod choices;
 mod grouping;
 mod inside;
@@ -975,7 +976,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
             "7",
             "x₁",
             "hidden",
-            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁.",
+            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁. This borrow ends on L9.",
         ),
         (
             "12",
@@ -1173,6 +1174,64 @@ fn two_addresses_share_a_return_but_keep_both_issues() {
     double_join_between(&doc, "x", center(dots[0]), center(dots[1]));
     let next = marks(&doc, "line").find(|&n| at(n, "29", "x")).unwrap();
     assert_eq!(next.attribute("data-rv-state"), Some("full_privilege"));
+}
+
+#[test]
+fn a_copy_through_a_reference_can_be_the_last_input_unless_another_loan_ends() {
+    let page = draw("18/compare");
+    let bodies = page["inventory"].as_array().unwrap();
+    assert_eq!(bodies.len(), 7);
+    assert!(bodies.iter().all(|b| b["drawn"] == true));
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let score = |row| {
+        let mut dots = marks(&doc, "dot")
+            .filter(|&n| at(n, row, "score"))
+            .collect::<Vec<_>>();
+        dots.sort_by_key(|n| center(*n));
+        dots
+    };
+    let facts = |row| {
+        score(row)
+            .into_iter()
+            .map(|d| details(d)["items"][0]["fact"].clone())
+            .collect::<Vec<_>>()
+    };
+
+    // Both the adjusted and the written address end with the call.
+    for (row, issue) in [("9", 4), ("13", 1)] {
+        assert_eq!(
+            facts(row),
+            [json!({"Direct":[issue,0]}), json!({"Event":issue+1})]
+        );
+        let dots = score(row);
+        double_join_between(&doc, "score", center(dots[0]), center(dots[1]));
+        let address = marks(&doc, "arrow")
+            .find(|&a| at(a, row, "score") && a.attribute("data-rv-event") == Some("borrow"))
+            .unwrap();
+        assert_eq!(details(address)["items"][0], details(dots[0])["items"][0]);
+    }
+
+    // In last, consuming *q ends its loan before compare returns.
+    // The same tokens in later leave the older loan outstanding.
+    assert_eq!(
+        facts("18"),
+        [
+            json!({"Event":4}),
+            json!({"Release":0}),
+            json!({"Release":1})
+        ]
+    );
+    assert_eq!(facts("23"), [json!({"Direct":[4,0]})]);
+    assert!(details(score("23")[0])["items"][0]["text"]
+        .as_str()
+        .unwrap()
+        .ends_with("After that, what score points to is still borrowed."));
+    assert_eq!(facts("28"), [json!({"Event":1})]);
+    assert_eq!(facts("29"), [json!({"Event":2}), json!({"Release":0})]);
+    assert_eq!(
+        facts("33"),
+        [json!({"Event":1}), json!({"Event":2}), json!({"Release":0})]
+    );
 }
 
 #[test]
@@ -1664,19 +1723,41 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
         line("30", "s").attribute("data-rv-state"),
         Some("full_privilege_uninit")
     );
-    let held = details(line("18", "s"));
-    let text = held["items"][0]["text"].as_str().unwrap();
-    assert!(
-        text.contains("s is borrowed immutably by old.")
-            && text.contains("push_str has reserved a mutable borrow of s.")
+    assert_eq!(
+        details(line("18", "s"))["items"][0]["text"],
+        "s is borrowed immutably by old. push_str has reserved a mutable borrow of s. The last of these borrows ends on L21. Until push_str begins, you can only read s or borrow it immutably."
     );
+    assert!(details(line("37", "r"))["items"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("You can reassign r"));
+    assert!(marks(&doc, "arrow").any(|m| m.attribute("data-tooltip-text") == Some("suffix borrows what r points to mutably for the call. That borrow ends when suffix returns.")));
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
-        "s was borrowed mutably on L21, so you can’t use old."
+        "s was borrowed mutably once push_str’s arguments were ready, on L21, so you can’t use old."
     );
     assert_eq!(
         details(line("25", "s"))["items"][0]["text"],
         "s is a mutable reference to a String. You can read or write through s."
+    );
+}
+
+#[test]
+fn a_reservation_through_a_fixed_pointer_limits_the_referent() {
+    let page = draw("17/keepers");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = |row, name| marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+    assert_eq!(
+        details(line("40", "r"))["items"][0]["text"],
+        "push has reserved a mutable borrow of what r points to. This borrow ends on L43. You can read through r, but you can’t write through it or move it here."
+    );
+    assert_eq!(
+        details(line("8", "view"))["items"][0]["text"],
+        "What pen points to was borrowed mutably on L8, so you can’t use view."
+    );
+    assert_eq!(
+        details(line("44", "r"))["items"][0]["text"],
+        "v moved on L44, so you can’t use r."
     );
 }
 
@@ -1729,7 +1810,7 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
     assert_eq!(
         page["notes"],
         json!([
-            "Not drawn, because this version only shows simple moves, copies and borrows: `pattern`, `repeat`.",
+            "Not drawn, because RustViz doesn't cover everything used here yet: `pattern`, `repeat`.",
             "Not drawn, because this version doesn’t show patterns that bind a name: `inspect`.",
             "Not drawn, because an assignment has a block on the right: `replace`, `update`."
         ])
@@ -1740,7 +1821,7 @@ fn only_the_construct_that_stopped_the_reader_supplies_a_reason() {
 fn a_lowered_block_is_no_evidence_of_a_written_one() {
     let p = draw("16/reasons");
     assert_eq!(p["notes"],json!([
-        "Not drawn, because this version only shows simple moves, copies and borrows: `construct`, `pair`, `ignore`.",
+        "Not drawn, because RustViz doesn't cover everything used here yet: `construct`, `pair`, `ignore`.",
         "Not drawn, because an assignment has a block on the right: `braced`.",
         "Not drawn, because it’s inside an `impl`: `P::new`."
     ]));
@@ -2733,7 +2814,7 @@ fn the_reservation_explains_the_older_borrow_and_links_its_last_use() {
                         .starts_with("push reserves")
             })
             .unwrap();
-        assert_eq!(mark.attribute("data-tooltip-text"),Some("push reserves a mutable borrow of v. That’s allowed while r borrows v, because push only uses v after r’s last use."));
+        assert_eq!(mark.attribute("data-tooltip-text"),Some("push reserves a mutable borrow of v. That’s allowed while r borrows v, because this immutable borrow ends before push uses its mutable borrow."));
         let links = &details(mark)["pieces"];
         assert_eq!(
             links,
@@ -2758,7 +2839,11 @@ fn the_reservation_explains_the_older_borrow_and_links_its_last_use() {
         assert!(m
             .attribute("data-tooltip-text")
             .unwrap()
-            .contains("after their last uses"));
+            .contains(if found == 0 {
+                "this immutable borrow ends before push uses its mutable borrow"
+            } else {
+                "both immutable borrows end before push uses its mutable borrow"
+            }));
         found += 1;
     }
     assert_eq!(found, 2);
@@ -3587,6 +3672,248 @@ fn skip_is_closed_under_every_mark_link_and_name() {
 }
 
 #[test]
+fn a_pointer_close_joins_all_its_lenders_even_when_they_share_a_print() {
+    let p = draw("17/loan_groups");
+    let entries = p["inventory"].as_array().unwrap();
+    assert!(entries.iter().all(|r| r["drawn"] == true), "{entries:?}");
+    let rows = p["author_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w[0].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(rows, [5, 6, 8, 30, 37, 38]);
+    let svg = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let columns = marks(&svg, "header")
+        .map(|n| n.attribute("data-rv-label").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(columns.join(" "), "x s here also pen y x y x s old y p a b");
+    let survives = marks(&svg, "dot")
+        .filter_map(|n| n.attribute("data-tooltip-text"))
+        .filter(|s| s.contains("s stays borrowed, because here and also are still used."))
+        .count();
+    assert_eq!(survives, 1);
+}
+
+#[test]
+fn the_two_halves_of_a_saved_copy_cross_the_excerpt_cut_together() {
+    let p = draw("18/two_stars");
+    let rows = p["author_warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w[0].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(rows, [4, 6, 7]);
+    let svg = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let columns = marks(&svg, "header")
+        .map(|n| n.attribute("data-rv-label").unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(columns.join(" "), "x y source target n saved");
+    let stars = marks(&svg, "dot")
+        .filter(|n| n.children().any(|c| c.has_tag_name("path")))
+        .map(|n| {
+            (
+                n.attribute("data-rv-label").unwrap(),
+                n.attribute("data-rv-line").unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(stars, [("source", "8"), ("target", "8")]);
+}
+
+#[test]
+fn the_lost_loan_the_conflict_and_the_survivor_can_concern_different_places() {
+    let p = draw("19/borrowed_place");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let on = |kind, line, name| {
+        marks(&doc, kind)
+            .filter(|&n| at(n, line, name))
+            .map(|n| n.attribute("data-tooltip-text").unwrap())
+            .collect::<Vec<_>>()
+    };
+    // Identical earlier loans. Only the second conflict is through r.
+    assert_eq!(
+        on("line", "5", "old"),
+        ["r was borrowed immutably on L5, so you can’t use old."]
+    );
+    assert_eq!(
+        on("line", "10", "old"),
+        ["What r points to was borrowed immutably on L10, so you can’t use old."]
+    );
+    for kind in ["dot", "arrow"] {
+        assert_eq!(on(kind, "16", "r"), ["println! borrows r immutably until it returns. After that, what r points to is still borrowed."]);
+    }
+    assert_eq!(on("dot", "25", "r"), ["see has returned, so this immutable borrow of what r points to ends here, but what r points to is still borrowed."]);
+    // The formatter uses the last copy too. Both end at its return.
+    assert_eq!(
+        on("arrow", "31", "r"),
+        ["println! borrows r immutably until it returns."]
+    );
+    assert_eq!(on("line", "42", "q"), ["What r points to was borrowed mutably once add’s arguments were ready, on L42, so you can’t use q."]);
+    assert!(on("line", "40", "r")
+        .iter()
+        .any(|s| s
+            .ends_with("You can read through r, but you can’t write through it or move it here.")));
+}
+
+#[test]
+fn a_reservation_names_every_current_reader_and_counts_distinct_loans() {
+    // A reader created inside the block is absent at reservation.
+    // While it lives the answer at the break is still the same.
+    let p = draw("19/activation");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let line = marks(&doc, "line").find(|&n| at(n, "34", "v")).unwrap();
+    assert_eq!(line.attribute("data-tooltip-text").unwrap(), "v is borrowed immutably by r. push has reserved a mutable borrow of v. The last of these borrows ends on L36. Until push begins, you can only read v or borrow it immutably.");
+    // For each reservation expect the uses of the earlier names in
+    // binding order, each distinct loan end at first occurrence,
+    // then every supplier and its declaration in receipt order.
+    for (example, expected) in [
+        (
+            "19/activation",
+            vec![
+                (
+                    5,
+                    "r borrows v, because this immutable borrow ends",
+                    vec![[5, 11, 12], [5, 13, 16], [4, 13, 14], [4, 8, 9]],
+                ),
+                (
+                    11,
+                    "r and q borrow v, because both immutable borrows end",
+                    vec![
+                        [11, 11, 12],
+                        [11, 13, 16],
+                        [11, 21, 22],
+                        [11, 23, 26],
+                        [9, 13, 14],
+                        [9, 8, 9],
+                        [10, 13, 14],
+                        [10, 8, 9],
+                    ],
+                ),
+                (
+                    18,
+                    "q and r borrow v, because this immutable borrow ends",
+                    vec![
+                        [18, 21, 22],
+                        [18, 23, 26],
+                        [18, 11, 12],
+                        [16, 13, 14],
+                        [16, 8, 9],
+                        [17, 10, 11],
+                        [15, 8, 9],
+                    ],
+                ),
+                (
+                    23,
+                    "view borrows what p points to, because this immutable borrow ends",
+                    vec![[23, 11, 15], [23, 16, 19], [22, 17, 18], [22, 8, 12]],
+                ),
+            ],
+        ),
+        (
+            "19/earlier",
+            vec![
+                (
+                    9,
+                    "r borrows what p points to, because this immutable borrow ends",
+                    vec![[9, 12, 13], [8, 14, 15], [8, 8, 9]],
+                ),
+                (
+                    15,
+                    "next borrows v, because this immutable borrow ends",
+                    vec![
+                        [15, 11, 15],
+                        [15, 16, 19],
+                        [13, 13, 14],
+                        [13, 8, 9],
+                        [14, 15, 16],
+                        [14, 8, 12],
+                    ],
+                ),
+                (
+                    21,
+                    "a borrows v, because this immutable borrow ends",
+                    vec![[21, 11, 12], [21, 13, 16], [19, 13, 14], [19, 8, 9]],
+                ),
+                (
+                    28,
+                    "a, b, and c borrow v, because all 3 immutable borrows end",
+                    vec![
+                        [28, 11, 12],
+                        [28, 13, 16],
+                        [28, 21, 22],
+                        [28, 23, 26],
+                        [28, 31, 32],
+                        [28, 33, 36],
+                        [25, 13, 14],
+                        [25, 8, 9],
+                        [26, 13, 14],
+                        [26, 8, 9],
+                        [27, 13, 14],
+                        [27, 8, 9],
+                    ],
+                ),
+                (
+                    31,
+                    "r borrows v, because this immutable borrow ends",
+                    vec![[31, 48, 49], [31, 50, 53], [31, 38, 39], [31, 33, 34]],
+                ),
+                (
+                    35,
+                    "r borrows v, because this immutable borrow ends",
+                    vec![[36, 18, 19], [37, 10, 13], [34, 13, 14], [34, 8, 9]],
+                ),
+            ],
+        ),
+    ] {
+        let p = draw(example);
+        let svg = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        for kind in ["dot", "arrow"] {
+            let hits = marks(&svg, kind)
+                .filter(|n| {
+                    n.attribute("data-tooltip-text")
+                        .unwrap()
+                        .contains("That’s allowed while ")
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(hits.len(), expected.len(), "{example} {kind}");
+            for (line, why, links) in &expected {
+                let mark = hits
+                    .iter()
+                    .find(|n| n.attribute("data-rv-line").unwrap() == line.to_string())
+                    .unwrap();
+                let title = mark.attribute("data-tooltip-text").unwrap();
+                let call = if *line == 9 { "add" } else { "push" };
+                assert!(
+                    title.ends_with(&format!(
+                        "That’s allowed while {why} before {call} uses its mutable borrow."
+                    )),
+                    "{title}"
+                );
+                let d = details(*mark);
+                // On one line the dot can also say where the earlier
+                // borrow started. Follow only the reservation's links.
+                let items = d["items"].as_array().unwrap();
+                let mut claims = items.iter().filter(|item| {
+                    item["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("That’s allowed while ")
+                });
+                let sites = claims.next().unwrap()["pieces"].as_array().unwrap();
+                assert!(claims.next().is_none());
+                assert_eq!(sites.len(), 2 + links.len());
+                for (index, token) in sites[2..].iter().zip(links) {
+                    let site = &d["pieces"][index.as_u64().unwrap() as usize - 1];
+                    assert_eq!(*site, json!([token]), "{title}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_multiline_let_has_a_scope_explanation_only_as_far_as_its_semicolon_row() {
     let page = draw("15/lines");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -3968,4 +4295,74 @@ fn a_join_keeps_its_ink_exactly_where_rustc_agrees() {
         untried.into_inner().unwrap(),
         BTreeSet::from([47, 79, 84, 85, 91, 92, 113, 118, 148, 149])
     );
+}
+
+#[test]
+fn standard_names_have_to_mean_the_standard_call() {
+    let page = draw("19/which_calls");
+    assert_eq!(
+        page["notes"],
+        json!([
+            "Not drawn, because it calls `drop`: `finish`.",
+            "Not drawn, because it uses `vec!` with elements: `pair`."
+        ])
+    );
+    let timeline = page["timeline_panel"].as_str().unwrap();
+    assert!(timeline.contains("counts moves into other."));
+    assert!(timeline.contains("ticket moves into library::drop."));
+}
+
+#[test]
+fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let path = dir.path().join("standard_names.rs");
+    std::fs::write(
+        &path,
+        r#"
+        #![allow(unused)]
+        use std::mem::drop as discard;
+        use std::vec as books;
+        fn qualified(book: String) { std::mem::drop::<String>(book); }
+        fn raw(book: String) { std::mem::r#drop(book); }
+        fn grouped(book: String) { ((std::mem::drop::<String>))(book); }
+        fn renamed(book: String) { discard(book); }
+        fn filled() { let shelf = std::vec![{ let n = 1; n }, 2]; }
+        fn also_filled() { let list = ::std::vec /* A */ ! (3,); }
+        fn with_inner_list() { let list = std::r#vec![vec![0; 2]]; }
+        fn renamed_list() { let shelf = books![1]; }
+        fn repeat() { let shelf = vec![0; 0]; }
+        fn guarded(used: bool, book: String) { if used { drop(book); } }
+        macro_rules! vec { ($n:expr) => { $n } }
+        fn namesake() { let count = vec![5]; }
+    "#,
+    )
+    .unwrap();
+    let p = output("page", "standard_names", &path);
+    let reasons: Vec<_> = p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["notice"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            "DropCall",
+            "DropCall",
+            "DropCall",
+            "Outside",
+            "VectorElements",
+            "VectorElements",
+            "VectorElements",
+            "Outside",
+            "Outside",
+            "DropCall",
+            "Outside"
+        ]
+    );
+    assert_eq!(p["notes"],json!([
+        "Not drawn, because RustViz doesn't cover everything used here yet: `renamed`, `renamed_list`, `repeat`, `namesake`.",
+        "Not drawn, because each calls `drop`: `qualified`, `raw`, `grouped`, `guarded`.",
+        "Not drawn, because each uses `vec!` with elements: `filled`, `also_filled`, `with_inner_list`."
+    ]));
 }

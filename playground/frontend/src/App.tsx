@@ -357,7 +357,9 @@ const Description: React.FC = () => (
       the Rust compiler without running it.
     </p>
     <p>
-      A thick dashed arrow shows a mutable borrow in a call.
+      A thick dashed arrow shows a mutable borrow. A star on a dot
+      marks a read or write through a reference. Hover over a line
+      between statements to see which uses are allowed there.
       Functions with field access, branches, loops or
       closures may have no timeline. Look for the explanation
       beside the diagram. Other functions in the file can still be drawn.

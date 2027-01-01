@@ -222,7 +222,7 @@ impl Tested {
         if leg == Some(1) {
             end = end.to(Some(arm_label(file, grid, &t.fork, t.arm)?.1));
         }
-        col.close(at, event.row, end, Some(at));
+        col.close(at, event.row, vec![end], Some(at));
         Ok(())
     }
 }

@@ -6,6 +6,7 @@ use super::*;
 use crate::steps::{
     history::{Action, Mode, State},
     words::Exit,
+    written::Binding,
 };
 
 pub(super) struct Visit<'a> {
@@ -217,7 +218,7 @@ pub(super) struct Gap {
 }
 
 impl Gap {
-    fn reasons(&self, slot: Slot, name: &str) -> Result<Sentence> {
+    fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
         use crate::steps::words::Change;
         let fact = Fact::Gap(self.first, slot);
         let mut first = self.reasons[0].1.clone();
@@ -234,9 +235,20 @@ impl Gap {
                     cause,
                     line,
                     hidden: None,
+                    through: false,
+                    mutable,
                 } => {
+                    // `let mut r = &x` is a shared reference. Losing
+                    // its referent does not rule out replacing r.
                     ensure!(
-                        r == name && self.state == Access::None && w.sites.len() == 4,
+                        matches!(
+                            cause,
+                            Change::End | Change::Borrow(_) | Change::Move | Change::Assignment
+                        ) && r == &binding.label
+                            && *mutable == binding.mutable
+                            && matches!(binding.ty, Kind::Shared(_))
+                            && self.state == Access::None
+                            && w.sites.len() == 4,
                         "wrong unusable reference"
                     );
                     let loss = invalid.get_or_insert_with(|| w.clone());
@@ -249,7 +261,7 @@ impl Gap {
                     if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
                         lines.insert(*line);
                     } else {
-                        causes.push((*cause, BTreeSet::from([*line])));
+                        causes.push((cause.clone(), BTreeSet::from([*line])));
                     }
                     if !loss.sites.contains(&w.sites[3]) {
                         loss.sites.push(w.sites[3]);
@@ -334,7 +346,7 @@ impl Gap {
                 self.reasons.iter().fold(0, |sum, (bit, _)| sum | bit) == self.ways,
                 "missing reason on a visit"
             );
-            return self.reasons(slot, &name);
+            return self.reasons(slot, b);
         }
         let loss = &self.loss;
         let claim = match (loss.moved, loss.empty) {
@@ -496,7 +508,11 @@ pub(in crate::steps::audit) fn forks(
                             history::Loss::Move(i)
                             | history::Loss::Borrow(i)
                             | history::Loss::Activation(i)
-                            | history::Loss::Replace(i) => inside(&i),
+                            | history::Loss::Replace(i)
+                            | history::Loss::SharedBorrow(i)
+                            | history::Loss::Read(i)
+                            | history::Loss::Reservation(i)
+                            | history::Loss::Update(i) => inside(&i),
                         })
                 });
                 let touched = col.changes.iter().any(|d| {
@@ -623,13 +639,13 @@ impl<'a> Family<'a> {
                         ways: 0,
                         first: g.first,
                         last: g.last,
-                        state: g.state,
+                        state: g.state(),
                         loss: Losses::default(),
                         reasons: vec![],
                         alternative: None,
                     });
                     ensure!(
-                        group.ways & bit == 0 && group.last == g.last && group.state == g.state,
+                        group.ways & bit == 0 && group.last == g.last && group.state == g.state(),
                         "inconsistent edits"
                     );
                     if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {

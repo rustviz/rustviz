@@ -48,6 +48,8 @@ use words::Kind;
 pub(super) enum Reason {
     FunctionItem,
     ImplItem,
+    DropCall,
+    VectorElements,
     Header,
     Generic,
     Expansion,
@@ -84,6 +86,7 @@ pub(super) enum Reason {
     PatternBinding,
     PatternFields,
     BlockAssignment,
+    MutableBlock,
     Branch,
     Cycle,
     Detached,
@@ -159,7 +162,10 @@ impl Record {
             Some(Reason::PatternBinding) => Notice::PatternBinding,
             Some(Reason::PatternFields) => Notice::PatternFields,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
+            Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
+            Some(Reason::DropCall) => Notice::DropCall,
+            Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,
         }
     }
@@ -422,6 +428,7 @@ mod tests {
                 block: site,
                 statements: vec![],
                 tail: None,
+                outgoing: None,
                 enclosure: None,
             },
             discards: vec![],

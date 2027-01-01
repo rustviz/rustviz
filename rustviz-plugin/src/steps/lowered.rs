@@ -88,6 +88,8 @@ pub(super) struct Size {
     pub(super) path_cells: usize,
     #[serde(skip)]
     pub(super) loan_cells: usize,
+    #[serde(skip)]
+    pub(super) ancestry_cells: usize,
 }
 
 impl Size {
@@ -109,6 +111,11 @@ impl Size {
             ("uses", uses, 1_200_000),
             ("paths", self.path_cells.saturating_mul(ways), 400_000_000),
             ("loans", self.loan_cells.saturating_mul(ways), 1_200_000),
+            (
+                "ancestry",
+                self.ancestry_cells.saturating_mul(ways),
+                1_200_000,
+            ),
         ]
         .into_iter()
         .find(|&(_, measured, limit)| measured > limit)
@@ -168,13 +175,46 @@ fn size(
         .saturating_mul(paths)
         .saturating_add(input.subset_base.len());
     let (locations, counts) = counts(b);
+    // A local mutable pointer has one installation. At each row
+    // or instruction a carrier can visit each such base at most
+    // once. Charge even private pointers for the carrier count.
+    let mut bases = 0usize;
+    let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
     // No instruction, even a storage marker, may mention it.
     for (l, d) in b.local_decls.iter_enumerated() {
+        if let ty::Ref(_, _, m) = d.ty.kind() {
+            carriers += 1;
+            if m.is_mut() && l.index() > b.arg_count && d.is_user_variable() {
+                bases += 1;
+            }
+        }
         if d.ty.is_never() && counts[l.index()] != 0 {
             return Err((Type, d.source_info.span));
         }
     }
+    // Nested mutable blocks can add arbitrarily many private
+    // reborrows to one operand. Count every immediate mutable
+    // link from one temporary into another. A link into a named
+    // pointer is already charged there. A reservation or a shared
+    // borrow can only terminate the mutable part of a chain.
+    let private = |l: mir::Local| l.index() > b.arg_count && !b.local_decls[l].is_user_variable();
+    let middle = facts
+        .borrow_set
+        .location_map()
+        .values()
+        .filter(|loan| {
+            let p = loan.borrowed_place();
+            matches!(
+                loan.kind(),
+                mir::BorrowKind::Mut {
+                    kind: mir::MutBorrowKind::Default
+                }
+            ) && matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                && private(p.local)
+                && private(loan.assigned_place().local)
+        })
+        .count();
     Ok((
         Size {
             ways: 1,
@@ -183,6 +223,10 @@ fn size(
             rows,
             occurrences: counts.iter().copied().max().unwrap_or(0),
             path_cells,
+            ancestry_cells: bases
+                .saturating_add(middle)
+                .saturating_mul(carriers)
+                .saturating_mul(locations.max(rows)),
             loan_cells: facts
                 .borrow_set
                 .location_map()
@@ -299,8 +343,39 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
-fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
+// Exactly the place used by one value access. Reborrows through
+// anonymous pointers have a separate discipline in borrowing.
+pub(super) fn place_type<'tcx>(b: &Body<'tcx>, p: Place<'tcx>, write: bool) -> Option<Ty<'tcx>> {
+    let d = &b.local_decls[p.local];
+    if p.projection.is_empty() {
+        return Some(d.ty);
+    }
+    let ty::Ref(_, inner, m) = *d.ty.kind() else {
+        return None;
+    };
+    (matches!(p.projection.as_ref(), [mir::PlaceElem::Deref])
+        && (d.is_user_variable() || (1..=b.arg_count).contains(&p.local.index()))
+        && (!write || m.is_mut())
+        && !inner.is_ref()
+        && !inner.is_str())
+    .then_some(inner)
+}
+
+fn operand<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    file: &File,
+    b: &Body<'tcx>,
+    o: &Operand<'tcx>,
+    at: Span,
+) -> Check<()> {
     match o {
+        Operand::Copy(p) if !p.projection.is_empty() => {
+            let t = place_type(b, *p, false).ok_or((Projection, at))?;
+            if classify(tcx, file, t, at)?.moves() {
+                return Err((UnsupportedOperand, at));
+            }
+            Ok(())
+        }
         Operand::Copy(p) | Operand::Move(p) => place(*p, at),
         Operand::Constant(c) if scalar(tcx, c.const_.ty()).is_some() => Ok(()),
         Operand::Constant(c)
@@ -315,6 +390,7 @@ fn operand<'tcx>(tcx: TyCtxt<'tcx>, o: &Operand<'tcx>, at: Span) -> Check<()> {
 
 fn statement<'tcx>(
     tcx: TyCtxt<'tcx>,
+    file: &File,
     b: &Body<'tcx>,
     s: &mir::Statement<'tcx>,
     cleanup: bool,
@@ -341,16 +417,22 @@ fn statement<'tcx>(
             place(pair.1, at)
         }
         S::Assign(pair) => {
-            place(pair.0, at)?;
+            let result = place_type(b, pair.0, true).ok_or((Projection, at))?;
             match &pair.1 {
                 // The separate arithmetic pass must consume every
-                // operation and every projected field on this path.
+                // operation and every projected result on this path.
                 Rvalue::BinaryOp(..) | Rvalue::UnaryOp(..) if !cleanup => Ok(()),
                 Rvalue::Use(Operand::Move(p)) if !cleanup && !p.projection.is_empty() => Ok(()),
-                Rvalue::Use(o) => operand(tcx, o, at),
-                Rvalue::Ref(..) if !cleanup => Ok(()), // checked with the installation below
+                Rvalue::Use(o) => {
+                    operand(tcx, file, b, o, at)?;
+                    if o.ty(&b.local_decls, tcx) != result && !result.is_ref() {
+                        return Err((Type, at));
+                    }
+                    Ok(())
+                }
+                Rvalue::Ref(..) if !cleanup => place(pair.0, at), // checked with the installation below
                 Rvalue::Aggregate(k, fields) => {
-                    aggregate::check(tcx, b, pair.0.local, k, &fields.raw, at)
+                    aggregate::check(tcx, b, result, k, &fields.raw, at)
                 }
                 _ => Err((UnsupportedValue, at)),
             }
@@ -486,19 +568,18 @@ fn instructions<'tcx>(
             if controls.contains(&loc) || support {
                 continue;
             }
-            statement(tcx, b, s, cleanup)?;
+            statement(tcx, file, b, s, cleanup)?;
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
-                if b.local_decls[dst].ty.is_ref()
+                if pair.0.projection.is_empty()
+                    && b.local_decls[dst].ty.is_ref()
                     && !installed.insert(dst)
                     && second.replace((dst, s.source_info.span)).is_some()
                 {
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    if let Some(mode) = borrowing::check(b, dst, kind, p, s.source_info.span)? {
-                        receivers.insert(dst, mode);
-                    }
+                    borrowing::check(b, dst, kind, p, s.source_info.span, &mut receivers)?;
                 }
             }
         }
@@ -533,7 +614,7 @@ fn instructions<'tcx>(
                 || borrowing::method(tcx, b, id, params, args, result, &mut receivers)
             {
                 for arg in args.iter() {
-                    operand(tcx, &arg.node, arg.span)?;
+                    operand(tcx, file, b, &arg.node, arg.span)?;
                 }
             } else if !string(tcx, id, params, args, result) {
                 return Err((Call, at));
@@ -729,6 +810,7 @@ mod tests {
             occurrences: 400,
             path_cells: 400_000_000,
             loan_cells: 1_200_000,
+            ancestry_cells: 1_200_000,
         };
         assert_eq!(exact.excess(), None);
         for (s, excess) in [
@@ -766,6 +848,13 @@ mod tests {
                     ..exact
                 },
                 ("loans", 1_200_001, 1_200_000),
+            ),
+            (
+                Size {
+                    ancestry_cells: 1_200_001,
+                    ..exact
+                },
+                ("ancestry", 1_200_001, 1_200_000),
             ),
             (
                 Size {

@@ -205,12 +205,25 @@ impl Contract {
                     ensure!(*k < id && seen.insert(*k), "reused field input");
                     let e = &h.events[*k];
                     let (origin, supply, port, moves) = match &e.action {
+                        Action::Load {
+                            source,
+                            implicit: false,
+                            ..
+                        } => {
+                            let (p, _) = self.indirect.get(k).context("missing field access")?;
+                            (
+                                source.token,
+                                Supply::Through(p.clone()),
+                                Some(Subject::Slot(source.slot)),
+                                false,
+                            )
+                        }
                         Action::Read { source, mode, .. } => {
                             let b = &self.columns[source.slot];
                             let by_move = takes(&b.kind);
                             ensure!(
                                 !reference(&b.kind)
-                                    && *mode != Mode::Update
+                                    && matches!(mode, Mode::Copy | Mode::Move)
                                     && (*mode == Mode::Move) == by_move,
                                 "wrong field access"
                             );
@@ -270,7 +283,11 @@ impl Contract {
             let word = Sentence::at(fact, claim, origin)
                 .to(field.label)
                 .to(Some(shape.head))
-                .to(binding);
+                .to(binding)
+                .to(match fact {
+                    Fact::Event(k) => self.indirect.get(&k).and_then(|p| p.1),
+                    _ => None,
+                });
             // Only the final visible delivery can share a height with
             // an uninterrupted fresh receipt. Literals have no track.
             let join = binding.is_some() && Some(n) == last && row == h.events[id].row;
@@ -350,7 +367,9 @@ impl Contract {
         let product = product(h, id)?;
         if let Destination::Binding(write, p, drop) = dest {
             ensure!(
-                write > id && h.events[write].row == row && self.columns[p.slot].kind == *result,
+                write > id
+                    && h.events[write].row == row
+                    && self.receives(write, p.slot)? == *result,
                 "wrong result installation"
             );
             self.groups.insert(Fact::Event(write), Fact::Event(id));
@@ -407,6 +426,11 @@ impl Contract {
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
             Destination::Saving(..) => bail!("construction as choice result"),
+            Destination::Binding(write, p, _) if self.indirect.contains_key(&write) => (
+                Subject::Slot(p.slot),
+                Some(p.token),
+                Delivery::Through(self.indirect[&write].0.clone()),
+            ),
             Destination::Binding(_, p, old) => {
                 let name = self.columns[p.slot].label.clone();
                 let d = match old {
@@ -421,7 +445,11 @@ impl Contract {
             ty: result.clone(),
             to: delivery,
         };
-        let word = Sentence::event(id, claim, shape.head).to(target);
+        let link = match dest {
+            Destination::Binding(write, ..) => self.indirect.get(&write).and_then(|p| p.1),
+            _ => None,
+        };
+        let word = Sentence::event(id, claim, shape.head).to(target).to(link);
         match dest {
             Destination::Binding(write, p, drop) => {
                 // The one public transfer says whether anything had

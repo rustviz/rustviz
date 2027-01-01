@@ -42,7 +42,25 @@ fn fragment(file: &File, site: Site) -> Option<&str> {
     file.text.get(site.start..site.end)
 }
 
-// From a constructor, call name or return keyword, a ')' without
+// Find a leading operator or keyword inside any written grouping.
+fn leading(file: &File, site: Site) -> Result<(usize, &str)> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let text = fragment(file, site).context("missing expression")?;
+    let mut at = 0;
+    for t in tokenize(text, FrontmatterAllowed::No) {
+        let start = at;
+        at += t.len as usize;
+        if !matches!(
+            t.kind,
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } | K::OpenParen
+        ) {
+            return Ok((site.start + start, &text[start..at]));
+        }
+    }
+    bail!("empty expression")
+}
+
+// From a constructor, call name, '*' or return keyword, a ')' without
 // a corresponding open can only close grouping that started before
 // this head. Keep every matched ')' including the tuple's own close.
 // The last remaining token determines the completion row.
@@ -93,6 +111,55 @@ struct Member<'a> {
     forks: BTreeMap<usize, marks::Fork>,
 }
 
+impl<'a> Member<'a> {
+    fn derive(file: &File, grid: &Grid, r: &'a Record) -> Result<Self> {
+        let f = r.written.as_ref().ok().context("missing function")?;
+        // The artist reads the source proposal. Derive this
+        // contract from the independently reconstructed walk.
+        let histories = r
+            .proof
+            .as_ref()
+            .and_then(|v| v.as_ref().ok())
+            .context("missing replay")?;
+        ensure!(histories.len() == f.ways, "wrong number of visits");
+        let visits: Vec<_> = histories.iter().map(|p| &p.value.observed).collect();
+        let mut reads_through = vec![0; f.bindings.len()];
+        for h in &visits {
+            for event in &h.events {
+                if let history::Action::Read { source, .. }
+                | history::Action::Mention { source, .. } = event.action
+                {
+                    let through = &mut reads_through[source.slot];
+                    *through = (*through).max(source.token.first);
+                }
+            }
+        }
+        let mut member = Member {
+            owner: r.owner,
+            top: r.heading.first,
+            f,
+            visits,
+            reads_through,
+            contracts: vec![],
+            forks: BTreeMap::new(),
+        };
+        let places = results(file, grid, f, &member.visits)?;
+        let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
+        let tests = subjects(file, grid, &member, first)?;
+        for path in histories.iter() {
+            let p = &path.value;
+            let contract =
+                Contract::derive(file, &member, &p.observed, grid, &places, &tests, p.literal)
+                    .with_context(|| format!("history {}", r.owner))?;
+            member.contracts.push(contract);
+        }
+        member.permissions()?;
+        member.forks = marks::forks(&member, &places, &tests, first)?;
+        contract::excerpt(file, &mut member);
+        Ok(member)
+    }
+}
+
 fn members<'a>(
     file: &File,
     grid: &Grid,
@@ -137,56 +204,7 @@ fn members<'a>(
         );
         let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let f = r.written.as_ref().ok().context("missing function")?;
-                // The artist reads the source proposal. Derive this
-                // contract from the independently reconstructed walk.
-                let histories = r
-                    .proof
-                    .as_ref()
-                    .and_then(|v| v.as_ref().ok())
-                    .context("missing replay")?;
-                ensure!(histories.len() == f.ways, "wrong number of visits");
-                let visits: Vec<_> = histories.iter().map(|p| &p.value.observed).collect();
-                let mut reads_through = vec![0; f.bindings.len()];
-                for h in &visits {
-                    for event in &h.events {
-                        if let history::Action::Read { source, .. }
-                        | history::Action::Mention { source, .. } = event.action
-                        {
-                            let through = &mut reads_through[source.slot];
-                            *through = (*through).max(source.token.first);
-                        }
-                    }
-                }
-                let mut member = Member {
-                    owner: r.owner,
-                    top: r.heading.first,
-                    f,
-                    visits,
-                    reads_through,
-                    contracts: vec![],
-                    forks: BTreeMap::new(),
-                };
-                let places = results(file, grid, f, &member.visits)?;
-                let first =
-                    f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
-                let tests = subjects(file, grid, &member, first)?;
-                for path in histories.iter() {
-                    let p = &path.value;
-                    let contract = Contract::derive(
-                        file,
-                        &member,
-                        &p.observed,
-                        grid,
-                        &places,
-                        &tests,
-                        p.literal,
-                    )
-                    .with_context(|| format!("history {}", r.owner))?;
-                    member.contracts.push(contract);
-                }
-                member.forks = marks::forks(&member, &places, &tests, first)?;
-                contract::excerpt(file, &mut member);
+                let member = Member::derive(file, grid, r)?;
                 bodies.push(member);
                 (true, None)
             }

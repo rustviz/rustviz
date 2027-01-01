@@ -333,6 +333,15 @@ include passing `&mut s` and calling `s.push_str("!")`. In
 [reservations](rustviz-plugin/steps/16/reservations.rs), look for
 the read of a vector between reserving it for `push` and writing
 through that borrow. A thick dashed arrow shows a mutable borrow.
+You can also [lend through a reference](rustviz-plugin/steps/17-reborrows.md)
+and see how long the original borrow lasts.
+
+A star by a dot marks a [read or write through a reference](rustviz-plugin/steps/18-dereference.md).
+In `*r = y;` the dot is on r's column. The value goes into the
+place r points to. What if you pass r itself? Compare
+[passing r and passing {r}](rustviz-plugin/steps/19-pointers.md).
+Or try `let r = &v; v.push(r.len());` and hover over the
+[reservation](rustviz-plugin/steps/19/activation.rs).
 
 The [first branching lesson](rustviz-plugin/steps/21-if.md) covers
 unit-valued `if`, `else if` and `else` in functions without references.
@@ -430,7 +439,12 @@ For a call and a choice ending on different lines, see
 In [messages](rustviz-plugin/steps/22/messages.rs), follow the result
 of `start` into a variable borrowed by `exclaim` in the caller.
 
-Functions using projections, loops, guards, closures or unsupported
+The [combined rule](rustviz-plugin/steps/36-with-19.md) applies
+per function. For example, a call may take a mutable borrow inside
+a choice. A local mutable reference and a choice in the same
+function are still outside.
+
+Functions using field access, loops, guards, closures or unsupported
 macros generally get a notice. Other functions in the same
 file can still be drawn. A `// rustviz: skip` on a function leaves out its
 drawing. On a `let` it requests omission of that variable. All

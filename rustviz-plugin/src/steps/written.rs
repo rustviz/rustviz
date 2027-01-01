@@ -49,6 +49,9 @@ pub(super) struct Scope {
     pub block: Site,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
+    /// Reborrow the block's result after its lexical close.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outgoing: Option<Forwarding>,
     #[serde(flatten)]
     pub enclosure: Option<Enclosure>,
 }
@@ -139,12 +142,37 @@ pub(super) struct Place {
     pub token: Site,
 }
 
+/// The name r always denotes its binding. Only the explicit
+/// dereference writes through it to a separate place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(super) struct Target {
+    #[serde(flatten)]
+    pub place: Place,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub through: bool,
+}
+
+impl Target {
+    pub fn direct(place: Place) -> Self {
+        Self {
+            place,
+            through: false,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Ingredient {
     pub field: Field,
     pub value: Expr,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub constant: Option<(Constant, usize)>,
+}
+
+#[derive(Serialize, Copy, Clone)]
+pub(super) struct Forwarding {
+    pub kind: BorrowKind,
+    pub storage: Option<Site>,
 }
 
 #[derive(Serialize)]
@@ -174,22 +202,24 @@ pub(super) enum Form {
         args: Vec<Expr>,
     },
     Update {
-        target: Place,
+        target: Target,
         op: Operator,
         value: Box<Expr>,
     },
     Literal(Site),
     Read(Place),
+    Share(Place),
+    Load(Place),
     Borrow {
         #[serde(flatten)]
         source: Place,
         #[serde(skip_serializing_if = "Access::direct_shared")]
         access: Access,
         #[serde(skip_serializing_if = "Option::is_none")]
-        forward: Option<BorrowKind>,
+        forward: Option<Forwarding>,
     },
     Assign {
-        target: Place,
+        target: Target,
         value: Box<Expr>,
     },
     Format {
@@ -552,6 +582,9 @@ struct Reader<'a, 'tcx> {
     // A second installation must be accounted for by the complete
     // choice before it can pass the source rule.
     second: Option<Span>,
+    // A later numerical read can be the first conflict on a
+    // pointer. Reserve room for its mark even inside a calculation.
+    exposed: BTreeSet<Slot>,
     pending: Vec<(Slot, usize, Span)>,
 }
 
@@ -626,6 +659,43 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn place(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
         self.plain(e)?;
         self.local(e)
+    }
+
+    // The caller checks the outer adjustments (a method receiver
+    // can have an autoref). The written inner place has none.
+    fn dereference(&self, e: &hir::Expr<'tcx>, mutable: bool) -> Check<Place> {
+        let E::Unary(hir::UnOp::Deref, ptr) = e.kind else {
+            return Err((Projection, e.span));
+        };
+        let base = self.place(ptr)?;
+        let ty::Ref(_, inner, m) = *self.types.expr_ty(ptr).kind() else {
+            return Err((Projection, e.span));
+        };
+        if (mutable && !m.is_mut())
+            || self.types.expr_ty(e) != inner
+            || self.types.type_dependent_def_id(e.hir_id).is_some()
+            || !self.types.expr_adjustments(ptr).is_empty()
+        {
+            return Err((Projection, e.span));
+        }
+        Ok(base)
+    }
+
+    fn destination(&mut self, e: &hir::Expr<'tcx>) -> Check<Target> {
+        if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
+            self.plain(e)?;
+            let place = self.dereference(e, true)?;
+            self.charge(place.token);
+            Ok(Target {
+                place,
+                through: true,
+            })
+        } else {
+            let place = self.place(e)?;
+            self.installation(place.slot, e.span)?;
+            self.changes[place.slot] += 1;
+            Ok(Target::direct(place))
+        }
     }
 
     fn local(&self, e: &hir::Expr<'tcx>) -> Check<Place> {
@@ -736,6 +806,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         let definition = self.cx.def_path_str(id);
         let (args, text) = match role {
             DefKind::Fn => {
+                let spelled_drop = matches!(q, hir::QPath::Resolved(_, p)
+                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop));
+                if spelled_drop
+                    && !id.is_local()
+                    && self.cx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
+                {
+                    return Err((DropCall, f.span));
+                }
                 let local = id.as_local().ok_or((Call, f.span))?;
                 signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
                     TypeLimit(..) => (reason, f.span),
@@ -743,7 +821,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 })?;
                 let values = args
                     .iter()
-                    .map(|arg| self.argument(arg))
+                    .map(|arg| self.expr(arg, Use::Argument))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -755,7 +833,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.container(e, f, args, id)?;
                 let values = args
                     .iter()
-                    .map(|arg| self.argument(arg))
+                    .map(|arg| self.expr(arg, Use::Argument))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -817,8 +895,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let mut ranges = self.file.statements(block.span)?;
         let site = ranges.block;
         let mut statements = Vec::new();
-        let mut enclosure = None;
-        let mut tail = block.expr;
+        let mut terminal = None;
         for (i, stmt) in block.stmts.iter().enumerate() {
             let here = match stmt.kind {
                 S::Semi(e) | S::Expr(e)
@@ -839,9 +916,6 @@ impl<'tcx> Reader<'_, 'tcx> {
                     // Reserve the lexical number now. Only a completed let
                     // can be found by a subsequent use of this spelling.
                     let slot = self.bind(l.pat, stmt.span, site)?;
-                    if self.bindings[slot].ty.is_mutable_reference() {
-                        return Err((Type, l.pat.span));
-                    }
                     if self.bindings[slot].ty.is_reference() {
                         if let Some(ty) = l.ty {
                             reference_type(ty)?;
@@ -851,23 +925,37 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                     }
                     let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
+                    if let Some(Expr {
+                        ty,
+                        form: Form::Block(block),
+                        ..
+                    }) = &value
+                    {
+                        if ty.is_mutable_reference()
+                            && !matches!(
+                                block.outgoing,
+                                Some(Forwarding {
+                                    kind: BorrowKind::Mutable,
+                                    ..
+                                })
+                            )
+                        {
+                            return Err((
+                                MutableBlock,
+                                l.init.ok_or((Expression, stmt.span))?.span,
+                            ));
+                        }
+                    }
                     self.activate(slot);
                     Action::Let { slot, value }
                 }
-                S::Semi(
-                    e @ hir::Expr {
-                        kind: E::Ret(Some(operand)),
-                        ..
-                    },
-                ) if outer && i + 1 == block.stmts.len() && tail.is_none() => {
-                    // The never-typed control node has no value. Preserve
-                    // its own boundary and check the actual operand below.
-                    source(self.cx, e.hir_id, e.span)?;
-                    enclosure = Some(Enclosure::Terminal {
-                        statement,
-                        end: self.file.ungrouped(e)?.last,
-                    });
-                    tail = Some(*operand);
+                S::Semi(e)
+                    if outer
+                        && i + 1 == block.stmts.len()
+                        && block.expr.is_none()
+                        && matches!(e.kind, E::Ret(Some(_))) =>
+                {
+                    terminal = Some((e, statement));
                     break;
                 }
                 S::Semi(e) | S::Expr(e) => {
@@ -879,7 +967,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow { .. }) {
+                        if matches!(leaf.form, Form::Borrow { .. } | Form::Share(_)) {
                             return Err((Expression, e.span));
                         }
                     }
@@ -914,10 +1002,31 @@ impl<'tcx> Reader<'_, 'tcx> {
             });
         }
 
-        let tail = tail.map(|e| self.expr(e, usage)).transpose()?;
-        if block.expr.is_some() {
-            enclosure = Some(Enclosure::TailStatement(ranges.tail()?));
-        }
+        // A direct final return has one operand and no later gap.
+        // With a semicolon it was the last statement. Without one
+        // it occupies the complete tail, including any parentheses.
+        let last = match block.expr {
+            Some(e) => Some((e, ranges.tail()?)),
+            None => terminal,
+        };
+        let (tail, enclosure) = if let Some((e, extent)) = last {
+            let (operand, enclosure) = match e.kind {
+                E::Ret(Some(arg)) if outer => {
+                    source(self.cx, e.hir_id, e.span)?;
+                    (
+                        arg,
+                        Enclosure::Terminal {
+                            statement: extent,
+                            end: self.file.ungrouped(e)?.last,
+                        },
+                    )
+                }
+                _ => (e, Enclosure::TailStatement(extent)),
+            };
+            (Some(self.expr(operand, usage)?), Some(enclosure))
+        } else {
+            (None, None)
+        };
         for s in statements.iter().rev() {
             if let Action::Let { slot, .. } = s.action {
                 self.visible
@@ -930,6 +1039,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             block: site,
             statements,
             tail,
+            outgoing: None,
             enclosure,
         })
     }
@@ -953,12 +1063,12 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     // The HIR of (a, b) = t is itself a block, even in u = ((a, b) = t).
     // Require the delimiters of a source block before naming one.
-    fn block_rhs(&self, rhs: &hir::Expr<'tcx>) -> Check<()> {
-        let E::Block(block, _) = rhs.kind else {
+    fn exclude_block(&self, expr: &hir::Expr<'tcx>, reason: super::Reason) -> Check<()> {
+        let E::Block(block, _) = expr.kind else {
             return Ok(());
         };
-        if rhs.span.from_expansion() {
-            return Err((Expansion, rhs.span));
+        if expr.span.from_expansion() {
+            return Err((Expansion, expr.span));
         }
         let text = self.file.snippet(self.file.written(block.span)?);
         let synthesized = matches!(
@@ -967,11 +1077,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if matches!(local.source, hir::LocalSource::AssignDesugar)
         );
         let why = if !synthesized && text.starts_with('{') && text.ends_with('}') {
-            BlockAssignment
+            reason
         } else {
             Expression
         };
-        Err((why, rhs.span))
+        Err((why, expr.span))
     }
 
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
@@ -1047,14 +1157,13 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Type, e.span));
         }
         if compound {
-            self.block_rhs(right)?;
-            let target = self.place(left)?;
+            self.exclude_block(right, BlockAssignment)?;
             let base = self.pending.len();
             let value = Box::new(self.expr(right, Use::Arithmetic)?);
             // The implicit target read is here, after the RHS.
             // Only inputs of this update finish before its own write.
             self.finish(base)?;
-            self.changes[target.slot] += 1;
+            let target = self.destination(left)?;
             Ok(Form::Update { target, op, value })
         } else {
             Ok(Form::Calculate {
@@ -1088,8 +1197,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             };
         }
         let base = self.pending.len();
-        let site = self.plain(e)?;
-        let ungrouped = self.file.ungrouped(e)?;
         let ty = kind(
             self.cx,
             self.file,
@@ -1097,9 +1204,11 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
-        if ty.is_mutable_reference() {
-            return Err((Expression, e.span));
+        if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
+            return self.reference(e, ty, usage);
         }
+        let site = self.plain(e)?;
+        let ungrouped = self.file.ungrouped(e)?;
         let form = match e.kind {
             E::Path(ref q)
                 if matches!(
@@ -1112,6 +1221,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             E::Path(_) => {
                 let place = self.place(e)?;
                 if usage == Use::Arithmetic {
+                    if self.exposed.contains(&place.slot) {
+                        self.charge(place.token);
+                    }
                     self.pending
                         .push((place.slot, self.changes[place.slot], e.span));
                 } else {
@@ -1119,17 +1231,10 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 Form::Read(place)
             }
-            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) => {
-                let source = self.place(place)?;
-                if !ty.is_reference() || self.bindings[source.slot].ty.is_reference() {
-                    return Err((Type, e.span));
-                }
-                self.charge(source.token);
-                Form::Borrow {
-                    source,
-                    access: Access::SHARED,
-                    forward: None,
-                }
+            E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
+                let place = self.dereference(e, false)?;
+                self.charge(place.token);
+                Form::Load(place)
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(ungrouped),
@@ -1149,12 +1254,10 @@ impl<'tcx> Reader<'_, 'tcx> {
             // share a row with a move made before that close.
             E::Assign(left, right, _) => {
                 if !right.span.from_expansion() {
-                    self.block_rhs(right)?;
+                    self.exclude_block(right, BlockAssignment)?;
                 }
                 let value = Box::new(self.expr(right, Use::Finish)?);
-                let target = self.place(left)?;
-                self.installation(target.slot, left.span)?;
-                self.changes[target.slot] += 1;
+                let target = self.destination(left)?;
                 Form::Assign { value, target }
             }
             E::Call(f, args) => self.call(e, f, args, ty.clone(), ungrouped)?,
@@ -1217,6 +1320,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         changes: vec![],
         references: BTreeSet::new(),
         second: None,
+        exposed: BTreeSet::new(),
         pending: vec![],
     };
     let e = body.value;
@@ -1252,7 +1356,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         return Err((Type, block.span));
     }
     let ways = if r.branching {
-        branches::check(&scope, &r.bindings, &r.discards, r.second, block.span)?
+        branches::check(&scope, &r.bindings, &r.discards, r.second, block)?
     } else if let Some(span) = r.second {
         return Err((SecondReference, span));
     } else {

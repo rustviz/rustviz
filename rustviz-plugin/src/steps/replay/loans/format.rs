@@ -359,6 +359,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         until,
                         index,
                     });
+                    self.last_operand.record(call, k, &[index]);
                     let mut from = vec![outer];
                     let mut through = None;
                     if b.local_decls[input.source].ty.is_ref() {
@@ -371,12 +372,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                         from.push(c.region);
                         if let Origin::Issue(inner) = c.origin {
-                            let index = self.evidence.issues[&inner].index;
-                            self.packed.push(Held {
+                            self.packed.extend(c.trail.iter().map(|&index| Held {
                                 start,
                                 until,
                                 index,
-                            });
+                            }));
+                            self.last_operand.record(call, k, &c.trail);
                             through = Some(inner);
                         }
                     }

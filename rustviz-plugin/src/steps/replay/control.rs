@@ -184,13 +184,12 @@ impl<'tcx> Machine<'_, 'tcx> {
         if t.input != Input::From(value) {
             return Err(Error::Operand);
         }
-        let (scope, completed) = match t.fork.arms[0].label {
+        let scope = match t.fork.arms[0].label {
             Label::Let { .. } => {
                 if self.open.last() != Some(&i) {
                     return Err(Error::Choices);
                 }
-                let yes = t.fork.arms[0].body.ok_or(Error::Choices)?;
-                (yes, yes)
+                t.fork.arms[0].body.ok_or(Error::Choices)?
             }
             Label::Case { .. } => {
                 if self.visits[i].join != bb || self.open.contains(&i) || self.events.len() != t.end
@@ -202,7 +201,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     .match_statements
                     .get(&extent.start)
                     .copied()
-                    .unwrap_or((extent, extent))
+                    .unwrap_or(extent)
             }
             _ => return Err(Error::Choices),
         };
@@ -210,6 +209,7 @@ impl<'tcx> Machine<'_, 'tcx> {
         if at.end != scope.end || at.start + 1 != at.end {
             return Err(Error::Scope);
         }
+        let completed = self.outline.completion(scope);
         self.record(
             completed.end,
             completed.last,
@@ -426,7 +426,13 @@ impl<'tcx> Machine<'_, 'tcx> {
     // can be private work, or a change of arm with no public event.
     // An index n means just after n MIR operations on this visit.
     // This is the common bracket, also for loans on a straight path.
-    pub(super) fn bracket(&self, g: &Gap, events: &[Event], turns: &[Turn]) -> Check<Bracket> {
+    pub(super) fn bracket(
+        &self,
+        g: &Gap,
+        events: &[Event],
+        turns: &[Turn],
+        loans: &loans::Evidence,
+    ) -> Check<Bracket> {
         if turns.len() != self.visits.len() || g.cut > self.points.len() {
             return Err(Error::Choices);
         }
@@ -447,25 +453,6 @@ impl<'tcx> Machine<'_, 'tcx> {
                 join = Some(join.map_or(visit.after, |j: usize| j.min(visit.after)));
             }
         }
-        if let Some(&next) = self.points.get(g.cut) {
-            // A semicolon after a unit tail redirects a simultaneous
-            // outward delivery to anonymous unit. No reference or
-            // active local receives that delivery.
-            let intercept = first == next
-                && match events[g.cut].action {
-                    Write { target, .. } => {
-                        self.outline.vars[target.slot].kind == Kind::UNIT
-                            && !g.active.contains(&target.slot)
-                    }
-                    Return { .. } => self.body.return_ty().is_unit(),
-                    _ => false,
-                };
-            last = last.min(if intercept {
-                next
-            } else {
-                next.checked_sub(1).ok_or(Error::Order)?
-            });
-        }
         // Even a Copy local has a storage end, with no public
         // destruction to date it. Stay on the same side of every
         // such end as the written insertion. This also puts a gap
@@ -481,20 +468,73 @@ impl<'tcx> Machine<'_, 'tcx> {
                 }
             }
         }
+        // A private pointer can die before a reborrow's last use.
+        // Its death has no mark but constrains the cut just as a
+        // named base does. Use the actual StorageDead on this walk.
+        for &after in &loans.private_ends {
+            let loc = self.path[after - 1];
+            let original = site(self.file, self.body.source_info(loc).span)?;
+            let end = self.outline.completion(original);
+            if end.last < g.first {
+                first = first.max(after);
+            } else if g.last <= end.last {
+                last = last.min(after - 1);
+            } else {
+                return Err(Error::Scope);
+            }
+        }
+
+        // A semicolon can intercept an outward unit delivery.
+        // The actual call may already have returned, even before
+        // a silent storage end above. Only an inactive destination
+        // or the caller can have received that unit.
+        let mut next = g.cut;
+        let intercept = self.points.get(next).is_some_and(|&end| end <= first);
+        if intercept {
+            match events[next].action {
+                Write { target, .. } => {
+                    let v = &self.outline.vars[target.slot];
+                    if v.kind != Kind::UNIT
+                        || v.uninitialized
+                        || v.token.first >= g.first
+                        || g.active.contains(&target.slot)
+                    {
+                        return Err(Error::Order);
+                    }
+                }
+                Return { .. } if self.body.return_ty().is_unit() => {}
+                _ => return Err(Error::Order),
+            }
+            next += 1;
+        }
+        if let Some(&point) = self.points.get(next) {
+            last = last.min(point.checked_sub(1).ok_or(Error::Order)?);
+        }
         if first > last {
             return Err(Error::Order);
         }
-        Ok(Bracket { first, last, join })
+        // At an intercepted delivery place the edit at the first
+        // legal point. Still check demand through the entire wait.
+        let steady_through = last;
+        if intercept {
+            last = first;
+        }
+        Ok(Bracket {
+            first,
+            last,
+            steady_through,
+            join,
+        })
     }
 
-    pub(super) fn cuts(&self, h: &History) -> Check<Vec<Cut>> {
+    pub(super) fn cuts(&self, h: &History, loans: &loans::Evidence) -> Check<Vec<Cut>> {
         if h.turns.is_empty() {
             return Ok(vec![]);
         }
         h.gaps
             .iter()
             .map(|g| {
-                let bracket = self.bracket(g, &h.events, &h.turns)?;
+                let bracket = self.bracket(g, &h.events, &h.turns, loans)?;
                 // The first admissible point has already counted the last
                 // public write, move or completed join. Ground private work
                 // through the rest of the bracket cannot change those facts.
@@ -507,6 +547,7 @@ impl<'tcx> Machine<'_, 'tcx> {
 pub(super) struct Bracket {
     pub first: usize,
     pub last: usize,
+    pub steady_through: usize,
     // At this index we must stop *on* the selected incoming edge.
     join: Option<usize>,
 }
@@ -655,6 +696,7 @@ impl Witnesses {
                 return Err(Error::Operand);
             };
             let by = match d.by {
+                Holder::Storage { .. } => return Err(Error::Ownership),
                 Holder::Named { slot, receipt } => {
                     if !matches!(h.shared.references.get(&receipt),
                         Some(r) if r.slot==slot && r.origin == Origin::Issue(d.issue))
@@ -833,6 +875,7 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
         "21/braces",
         "22/messages",
         "24/redirect",
+        "36/detached",
     ] {
         with_compiler(source, move |tcx, file| {
             let mut caught = BTreeSet::new();
@@ -849,15 +892,30 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
                     let mut m =
                         Machine::for_path(tcx, &file, def, &program, &path.via, &elaboration)
                             .unwrap();
-                    let h = m.trace().unwrap();
+                    let mut h = m.trace().unwrap();
                     census.visit(&m, &h).unwrap();
+                    let loans = loans::check(&m, &mut h).unwrap();
                     for g in &h.gaps {
-                        let r = m.bracket(g, &h.events, &h.turns).unwrap();
+                        let r = m.bracket(g, &h.events, &h.turns, &loans).unwrap();
                         if (name == "copied" && g.first == 6)
                             || (name == "called" && g.first == 12)
                             || (name == "inside" && g.first == 19)
                         {
                             assert_eq!(r.first, r.last, "{name}");
+                            caught.insert(g.first);
+                        }
+                        if source == "36/detached" && matches!(g.first, 10 | 23) {
+                            let dead = *loans.private_ends.first().unwrap();
+                            assert_eq!(loans.private_ends.len(), 1);
+                            let at = site(&file, b.source_info(m.path[dead - 1]).span).unwrap();
+                            // The base of &mut s dies at the actual ';'.
+                            // In separate, an edit can leave this ';'
+                            // on its own. In grouped, the match needs it.
+                            assert_eq!(
+                                (g.last, at.last),
+                                if g.first == 10 { (11, 10) } else { (23, 22) }
+                            );
+                            assert!(dead <= r.first);
                             caught.insert(g.first);
                         }
                         let points = (r.first..=r.last)
@@ -902,6 +960,8 @@ fn every_point_in_the_bracket_preserves_the_active_roots() {
             }
             if source == "21/positions" {
                 assert_eq!(caught, BTreeSet::from([6, 12, 19, 22]));
+            } else if source == "36/detached" {
+                assert_eq!(caught, BTreeSet::from([10, 23]));
             }
         });
     }

@@ -232,7 +232,7 @@ impl ResultPlace {
             c.columns[target.slot].install(i, row, word, None);
             return Ok(());
         }
-        c.columns[self.slot].close(i, row, word.clone(), None);
+        c.columns[self.slot].close(i, row, vec![word.clone()], None);
         c.columns[target.slot].install(i, row, word.clone(), old.map(|j| (j, target.token)));
         ensure!(
             c.transfers

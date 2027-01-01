@@ -111,13 +111,17 @@ fn a_fixed_pointer_allows_mutation_and_a_reserved_one_allows_replacement() {
         json!({"read":true,"write":false})
     );
     assert_eq!(gap(through, 41)[0]["through"]["write"], true);
+    for row in [38, 39] {
+        check_edit(src, through, row, 0, "read", "let _ = &r;", &[]);
+        check_edit(src, through, row, 0, "through.read", "let _ = &*r;", &[]);
+    }
     check_edit(
         src,
         through,
         38,
         0,
         "assign",
-        "r=Box::leak(Box::new(String::new()));",
+        "r = Box::leak(Box::new(String::new())); r.push('!');",
         &[],
     );
     check_edit(

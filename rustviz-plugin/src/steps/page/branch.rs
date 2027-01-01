@@ -366,7 +366,7 @@ impl States {
                     if let Some((_, dates)) = losses.iter_mut().find(|(k, _)| k == cause) {
                         dates.push(*line);
                     } else {
-                        losses.push((*cause, vec![*line]));
+                        losses.push((cause.clone(), vec![*line]));
                     }
                 } else {
                     available = true;
