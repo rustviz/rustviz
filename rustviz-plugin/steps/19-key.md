@@ -54,7 +54,18 @@ restriction. This test precedes name lookup.
 * **Double.** The binding is visible and the value usable. A fixed
   binding or a remaining restriction rules out `&mut r`. Either a
   shared loan or a reservation suffices to prevent a move. Without
-  a loan the answer about a move still depends on later demand.
+  a loan a move takes the current receipt away. It therefore
+  fails if the suffix still needs that receipt. A use of a
+  replacement value or a drop at scope exit does not require
+  keeping this one. Passing a Copy value leaves the original
+  in place.
+
+  In [before](17/obstacles.rs) look at the double line for r
+  just above lines 5 and 6. In both places no borrow blocks
+  a move. Inserting `let other = r;` above 5 would leave the
+  next reborrow without its supplier. Above 6 the same edit
+  works. The two hovers give the same answer about writing
+  through r.
 
 For the last case let r have type `&mut T`. Without a restriction
 the line's sentence grants writing through r. Otherwise the remaining

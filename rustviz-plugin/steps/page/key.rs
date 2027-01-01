@@ -463,7 +463,7 @@ fn each_kind_has_its_own_visible_explanation() {
         ("full_privilege", "You can read the variable, change it or borrow it mutably."),
         ("partial_privilege", concat!(
             "You can read the variable, but not borrow the variable itself mutably. ",
-            "While it's borrowed, you can't move it either. ",
+            "You can't move it while it's borrowed or still needed later. ",
             "For a &mut reference, the hover says whether you can write through it."
         )),
         ("hidden", "The variable has a value, but here its name means another variable."),
@@ -730,5 +730,37 @@ fn the_three_copies_in_a_swap_carry_values_between_the_right_dots() {
                 .unwrap();
             assert!(stars[0] < center(end) && center(end) < stars[1]);
         }
+    }
+}
+
+#[test]
+fn a_double_line_with_no_borrow_can_still_forbid_a_move() {
+    let p = draw("17/obstacles");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    let checked = super::super::checked("17/obstacles");
+    let h = &checked[0]["values"]["Ok"];
+    for (above, can_move) in [(5, false), (6, true)] {
+        let row = (above - 1).to_string();
+        let mark = super::marks(&doc, "line")
+            .find(|&n| super::at(n, &row, "r"))
+            .unwrap();
+        assert_eq!(kind(mark), "partial_privilege");
+        let fact = &super::details(mark)["items"][0]["fact"]["Gap"];
+        let g = &h["gaps"][fact[0].as_u64().unwrap() as usize];
+        assert_eq!(g["first"], above);
+        assert_eq!(fact[1], 1);
+        let r = &super::super::gap(h, above)[1];
+        assert!(r.get("demands").is_none());
+        assert_eq!(r["through"]["write"], true);
+        assert_eq!(r["take"], can_move);
+        super::super::check_edit(
+            include_str!("../17/obstacles.rs"),
+            h,
+            above,
+            1,
+            "take",
+            "    let other = r;",
+            if can_move { &[] } else { &[("E0382", 6, 5)] },
+        );
     }
 }

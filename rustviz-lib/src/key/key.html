@@ -10,7 +10,7 @@
     <dt><svg role="img" aria-label="Thick line" data-sample="full_privilege" viewBox="40 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="5" points="64,64 64,100"/></g></svg></dt>
     <dd>You can read the variable, change it or <b>borrow it mutably</b>.</dd>
     <dt><svg role="img" aria-label="Double line" data-sample="partial_privilege" viewBox="144 68 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" points="166,64 166,100"/><polyline stroke-width="1.6" points="170,64 170,100"/></g></svg></dt>
-    <dd>You can read the variable, but <b>not</b> borrow the variable itself mutably. While it's borrowed, you can't move it either. For a <code>&amp;mut</code> reference, the hover says whether you can write through it.</dd>
+    <dd>You can read the variable, but <b>not</b> borrow the variable itself mutably. You can't move it while it's borrowed or still needed later. For a <code>&amp;mut</code> reference, the hover says whether you can write through it.</dd>
     <dt><svg role="img" aria-label="Dotted line" data-sample="hidden" viewBox="40 139 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="4" stroke-linecap="round" stroke-dasharray="0 7" points="64,136 64,172"/></g></svg></dt>
     <dd>The variable has a value, but here its name means <b>another variable</b>.</dd>
     <dt><svg role="img" aria-label="Short dashes" data-sample="full_privilege_uninit" viewBox="248 136 48 28"><g fill="none" stroke="var(--ink)"><polyline stroke-width="1.6" stroke-dasharray="4 3" points="270,136 270,172"/><polyline stroke-width="1.6" stroke-dasharray="4 3" points="274,136 274,172"/></g></svg></dt>
