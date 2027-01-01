@@ -130,8 +130,10 @@ fn product(book: &Book<'_>, id: Id, shape: &Shape, ty: &Kind, fields: &[Contribu
                 Some(0) if element.needs_drop() => Repetition::Dropped,
                 Some(0) => Repetition::Evaluated,
                 Some(1) => Repetition::Kept,
-                _ if method == Initialization::Fill => Repetition::Fill,
-                _ if method == Initialization::TestZero => Repetition::CanFill,
+                None if method == Initialization::TestZero && element.needs_drop() => {
+                    Repetition::DropIfEmpty
+                }
+                _ if method != Initialization::Clone => Repetition::LengthOnly,
                 Some(n) => Repetition::Clones {
                     count: n - 1,
                     source,

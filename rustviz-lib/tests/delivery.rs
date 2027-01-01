@@ -408,7 +408,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "comparisons",
             include_str!("../../rustviz-plugin/steps/9/comparisons.rs"),
-            (2, 0, 5),
+            (3, 0, 4),
         ),
         (
             "contributions",
@@ -483,7 +483,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "formatting",
             include_str!("../../rustviz-plugin/steps/12/formatting.rs"),
-            (4, 0, 2),
+            (5, 0, 1),
         ),
         (
             "templates",
@@ -513,7 +513,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "whole_limits",
             include_str!("../../rustviz-plugin/steps/13/whole_limits.rs"),
-            (3, 0, 12),
+            (4, 0, 11),
         ),
         (
             "constants",
@@ -858,7 +858,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "print_limits",
             include_str!("../../rustviz-plugin/steps/everyday/print_limits.rs"),
-            (3, 0, 7),
+            (7, 0, 3),
         ),
         (
             "tokens",

@@ -76,8 +76,8 @@ fn product(columns: &[Column], h: &Facts<'_>, id: Id) -> Result<Product> {
                     }
                 }
                 (Some(1), _) => Repetition::Kept,
-                (_, None) => Repetition::CanFill,
-                (_, Some(false)) => Repetition::Fill,
+                (None, None) if drops(element) => Repetition::DropIfEmpty,
+                (_, None | Some(false)) => Repetition::LengthOnly,
                 (None, Some(true)) => Repetition::CloneForLength,
                 (Some(n), Some(true)) => {
                     let source = match input {

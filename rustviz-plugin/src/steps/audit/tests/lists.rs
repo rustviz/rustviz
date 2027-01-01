@@ -146,8 +146,12 @@ fn dates_and_suppliers_in_the_borrowed_list_picture_must_be_readable_back() {
                 "push borrows b immutably until it returns.",
             ),
             (
+                "last keeps b borrowed immutably because Rust uses one lifetime for the elements of books.",
                 "last keeps b borrowed immutably.",
-                "books keeps b borrowed immutably.",
+            ),
+            (
+                "one lifetime for the elements of books.",
+                "one lifetime for the elements of last.",
             ),
             ("This borrow ends on L6.", "This borrow ends on L5."),
             ("all 3 immutable borrows end", "both immutable borrows end"),
@@ -187,10 +191,13 @@ fn the_selected_body_can_disprove_three_matching_accounts_of_repetition() {
             ),
             ("clones of the supplied reference", "clones of name"),
             (
-                "vec! fills the list without calling clone",
-                "vec! clones the supplied value",
+                "At length zero, vec! drops the supplied value.",
+                "At length zero, vec! keeps the supplied value.",
             ),
-            ("For this element type, vec! can fill", "vec! always fills"),
+            (
+                "with 5 elements.",
+                "with 5 elements. vec! clones the supplied value.",
+            ),
         ] {
             let mut page = draw();
             assert!(page.timeline_panel.contains(before), "{before}");
@@ -239,5 +246,27 @@ fn the_selected_body_can_disprove_three_matching_accounts_of_repetition() {
             .contains("Two of them are clones of row"));
         let err = publish(tcx, &file, &records, wrong).unwrap_err();
         assert!(format!("{err:#}").contains("wrong clone policy"), "{err:#}");
+    });
+}
+
+#[test]
+fn a_later_assignment_limits_the_claim_about_last_use() {
+    with_compiler("20/replacing_books", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        publish(tcx, &file, &records, draw()).unwrap();
+        let limit = "best isn’t used again before it gets a new value on L5";
+        for wrong in [
+            "best isn’t used after L4",
+            "best isn’t used again before it gets a new value on L6",
+            "b isn’t used again before it gets a new value on L5",
+        ] {
+            let mut page = draw();
+            assert!(page.timeline_panel.contains(limit));
+            page.timeline_panel = page.timeline_panel.replace(limit, wrong);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, page).is_err(), "{wrong}");
+        }
     });
 }

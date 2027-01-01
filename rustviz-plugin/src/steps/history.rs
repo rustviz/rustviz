@@ -342,9 +342,9 @@ fn prefix(slots: &[Slot]) -> bool {
     slots.iter().copied().eq(0..slots.len())
 }
 
-/// Receipts, loans and ends have independent identities. The current
-/// language proves one receipt per reference binding and one end per
-/// issue on its single path. Those are checks on the records.
+/// Receipts, loans and ends have independent identities. One
+/// binding can receive several values with enclosed lifetimes.
+/// Each issue has one end on the single path.
 #[derive(Debug, Default, PartialEq, Eq, Serialize)]
 pub(super) struct Shared {
     /// Keyed by the Enter or Write supplying the reference.

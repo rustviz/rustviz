@@ -51,6 +51,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     pub targets: BTreeMap<Id, Slot>,
     last: BTreeMap<Id, Id>,
+    next_write: BTreeMap<Id, Id>,
 }
 
 impl<'a> Facts<'a> {
@@ -132,6 +133,23 @@ impl<'a> Facts<'a> {
             .copied()
     }
 
+    // No name can refer to the value past this use. A later
+    // occupant of the slot bars an unqualified last-use claim.
+    pub fn release_date(&self, receipt: Id, at: Id) -> Result<crate::steps::words::ReleaseDate> {
+        use crate::steps::words::ReleaseDate;
+        ensure!(
+            self.last.get(&receipt).copied().unwrap_or(receipt) == at,
+            "wrong last access to receipt"
+        );
+        Ok(match self.next_write.get(&receipt) {
+            Some(&next) => {
+                ensure!(at < next, "last access after replacement");
+                ReleaseDate::NextWrite(self.events[next].row)
+            }
+            None => ReleaseDate::LastUse(self.events[at].row),
+        })
+    }
+
     // The initializer inspection precedes every use by name. If it
     // is the last use, no later written occurrence can be owed.
     pub fn named_after(&self, receipt: Id, at: Id) -> bool {
@@ -173,6 +191,17 @@ impl<'a> Basis<'a> {
         let through_use = self.through_use(&sources, &arguments)?;
         let gaps = self.gaps(&breaks, &sources, &keepers, &blocked)?;
         let at_reservation = self.reservations(&sources, &ends, &arguments, &enclosed)?;
+        let mut next_write = BTreeMap::new();
+        for states in &sources.changes {
+            let mut next = None;
+            for &(_, state) in states.iter().rev() {
+                if let State::Full(k) = state {
+                    if let Some(later) = next.replace(k) {
+                        next_write.insert(k, later);
+                    }
+                }
+            }
+        }
         let chains::Sources {
             references,
             loans,
@@ -193,6 +222,7 @@ impl<'a> Basis<'a> {
             through_use,
             component,
             last,
+            next_write,
             indirect,
             targets,
             shared: Shared {

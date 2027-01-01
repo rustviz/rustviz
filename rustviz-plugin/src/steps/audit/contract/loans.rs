@@ -1,6 +1,7 @@
 //! A keeper can name an ancestor of the address it holds. Derive
 //! that relation once from the actual suppliers. Then read the
 //! releases and the intervals between them as separate obligations.
+mod lifetime;
 use super::*;
 use crate::steps::words::{BorrowedPlace, Line, Readers};
 
@@ -643,6 +644,10 @@ impl Loans<'_> {
                         ensure!(date == usage, "keepers disagree on the end of a borrow");
                     }
                     let last = *dates.values().max().context("missing last demand")?;
+                    if let Some(slot) = lifetime::via(h, &answer.demands) {
+                        links.push(f.bindings[slot].token);
+                        restriction.element_lifetime = Some(f.bindings[slot].label.clone());
+                    }
                     links.push(self.last_token(last)?);
                     ensure!(!blocked || holders.is_empty(), "incompatible loans");
                     Line::Borrowed {
@@ -845,7 +850,7 @@ impl Loans<'_> {
                         access,
                         still,
                         last: f.bindings[s].label.clone(),
-                        line: row,
+                        date: h.release_date(receipt, l.after)?,
                         owner: label,
                     };
                     let word = Sentence::at(Fact::Release(id), claim, last).to(Some(source.token));

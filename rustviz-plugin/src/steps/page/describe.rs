@@ -2,11 +2,12 @@
 //! a dot. This pass has no coordinates or compiler queries.
 mod construction;
 mod indirect;
+mod lifetime;
 
 use super::{model::*, *};
 use crate::steps::words::{
     temporary, BorrowKind, BorrowedPlace, Change, Claim, Exit, Hidden, Line, Pointee, ReadFor,
-    Readers, Referent, Restriction, To, WriteFrom,
+    Readers, Referent, ReleaseDate, Restriction, To, WriteFrom,
 };
 use crate::steps::written::{Form, Place};
 use history::{Action::*, Cause, Holder, Input, Loss, Mode, Origin, State};
@@ -306,6 +307,10 @@ impl Book<'_> {
                         .0
                         .push(label);
                 }
+            }
+            if let Some(slot) = lifetime::via(h, &answer.demands) {
+                restriction.element_lifetime = Some(f.bindings[slot].label.clone());
+                links.push(f.bindings[slot].token);
             }
             links.push(last_use(f, h, last));
             Line::Borrowed {
@@ -1146,13 +1151,21 @@ impl Book<'_> {
                     },
                 )
             }
-            Holder::Named { slot: s, .. } => (
+            Holder::Named { slot: s, receipt } => (
                 Port::Column(s),
                 Claim::Release {
                     access,
                     still,
                     last: self.body.columns[s].label.clone(),
-                    line: self.h.events[end.after].row,
+                    date: self.h.events[receipt + 1..]
+                        .iter()
+                        .find_map(|event| match event.action {
+                            Write { target, .. } if target.slot == s => {
+                                Some(ReleaseDate::NextWrite(event.row))
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or(ReleaseDate::LastUse(self.h.events[end.after].row)),
                     owner: label,
                 },
             ),

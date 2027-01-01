@@ -344,6 +344,9 @@ impl Borrowing {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct Restriction {
+    /// A later argument and an earlier result use this list's element lifetime.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub element_lifetime: Option<String>,
     /// A whole can require this loan without containing the address.
     pub carried: bool,
     pub through: bool,
@@ -362,8 +365,8 @@ pub enum Repetition {
     Kept,
     Clones { count: u128, source: Option<String> },
     CloneForLength,
-    Fill,
-    CanFill,
+    LengthOnly,
+    DropIfEmpty,
 }
 
 /// Only a construction with checked contents can claim a particular
@@ -435,13 +438,8 @@ impl Product {
                     CloneForLength if *element == Kind::STRING => text.push_str(". At length zero, vec! drops the String. Otherwise it keeps the String and clones it for the other positions"),
                     CloneForLength if element.needs_drop() => text.push_str(". At length zero, vec! drops the supplied value. Otherwise it keeps that value and clones it for the other positions"),
                     CloneForLength => text.push_str(". For a nonempty list, vec! keeps the supplied value and clones it for the other positions"),
-                    Fill => text.push_str(". vec! fills the list without calling clone"),
-                    CanFill => {
-                        if length.is_none() && element.needs_drop() {
-                            text.push_str(". At length zero, vec! drops the supplied value");
-                        }
-                        text.push_str(". For this element type, vec! can fill the list without calling clone");
-                    }
+                    LengthOnly => (),
+                    DropIfEmpty => text.push_str(". At length zero, vec! drops the supplied value"),
                 }
                 text
             }
@@ -575,6 +573,12 @@ pub enum Line {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum ReleaseDate {
+    LastUse(usize),
+    NextWrite(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     AtBreak(Line, Permissions),
     IndirectCopy(Pointee, ReadFor),
@@ -635,7 +639,7 @@ pub enum Claim {
         access: Borrowing,
         still: Option<BorrowedPlace>,
         last: String,
-        line: usize,
+        date: ReleaseDate,
         owner: String,
     },
     Heading(String, Kind),
@@ -752,7 +756,13 @@ impl Line {
                 };
                 if !holders.is_empty() {
                     loan.push(if restriction.carried {
-                        format!("{}.", kept(holders, "immutably"))
+                        let mut sentence = kept(holders, "immutably");
+                        if let Some(list) = &restriction.element_lifetime {
+                            sentence.push_str(&format!(
+                                " because Rust uses one lifetime for the elements of {list}"
+                            ));
+                        }
+                        format!("{sentence}.")
                     } else {
                         format!("{what} is borrowed immutably by {}.", names(holders))
                     });
@@ -1112,12 +1122,15 @@ impl Claim {
                 access,
                 last,
                 owner,
-                line,
+                date,
                 still,
-            } => format!(
-                "{last} isn’t used after L{line}, so {}",
-                end_of_borrow(owner, *access, *still)
-            ),
+            } => {
+                let when = match date {
+                    ReleaseDate::LastUse(line) => format!("after L{line}"),
+                    ReleaseDate::NextWrite(line) => format!("again before it gets a new value on L{line}"),
+                };
+                format!("{last} isn’t used {when}, so {}", end_of_borrow(owner, *access, *still))
+            }
             Empty(x) => format!("{x} has no value yet."),
             Assigned(x, Kind::STR) => {
                 format!("{x} is assigned an immutable reference to a string literal.")
@@ -1401,7 +1414,7 @@ mod tests {
                 last: r(),
                 still: Some(BorrowedPlace::Binding),
                 owner: x(),
-                line: 7
+                date: ReleaseDate::LastUse(7)
             }
             .say(),
             "r isn’t used after L7, so this immutable borrow of x ends here, but x is still borrowed."

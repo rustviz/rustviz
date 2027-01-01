@@ -5,7 +5,8 @@ use super::*;
 use crate::steps::answer::Permissions;
 use crate::steps::words::{
     Assembly, BorrowKind, BorrowedPlace, Borrowing, Change, Delivery, Exit, Ground, Hidden, Line,
-    Pointee, Product, ReadFor, Referent, Repetition, Restriction, Supply, To, WriteFrom,
+    Pointee, Product, ReadFor, Referent, ReleaseDate, Repetition, Restriction, Supply, To,
+    WriteFrom,
 };
 
 fn string(ty: &Kind) -> bool {
@@ -209,12 +210,12 @@ impl Reader<'_> {
                 effect,
             } => {
                 self.length(vector, *length)?;
-                self.take(". ")?;
                 match effect {
-                    Repetition::Dropped => self.take("vec! drops the supplied value"),
-                    Repetition::Evaluated => self.take("vec! still evaluates the value once"),
-                    Repetition::Kept => self.take("vec! keeps the supplied value"),
+                    Repetition::Dropped => self.take(". vec! drops the supplied value"),
+                    Repetition::Evaluated => self.take(". vec! still evaluates the value once"),
+                    Repetition::Kept => self.take(". vec! keeps the supplied value"),
                     Repetition::Clones { count, source } => {
+                        self.take(". ")?;
                         match *count {
                             1 => self.take("One of them is a clone")?,
                             2 => self.take("Two of them are clones")?,
@@ -234,6 +235,7 @@ impl Reader<'_> {
                         })
                     }
                     Repetition::CloneForLength => {
+                        self.take(". ")?;
                         if drops(element) {
                             self.take("At length zero, vec! drops the ")?;
                             if string(element) {
@@ -246,14 +248,9 @@ impl Reader<'_> {
                         }
                         self.take(" and clones it for the other positions")
                     }
-                    Repetition::Fill => self.take("vec! fills the list without calling clone"),
-                    Repetition::CanFill => {
-                        if length.is_none() && drops(element) {
-                            self.take("At length zero, vec! drops the supplied value. ")?;
-                        }
-                        self.take(
-                            "For this element type, vec! can fill the list without calling clone",
-                        )
+                    Repetition::LengthOnly => Ok(()),
+                    Repetition::DropIfEmpty => {
+                        self.take(". At length zero, vec! drops the supplied value")
                     }
                 }
             }
@@ -349,6 +346,10 @@ impl Reader<'_> {
             if limit.carried {
                 self.kept(readers, x, limit.through)?;
                 self.take(" immutably")?;
+                if let Some(name) = &limit.element_lifetime {
+                    self.take(" because Rust uses one lifetime for the elements of ")?;
+                    self.take(name)?;
+                }
             } else {
                 self.subject(x, limit.through)?;
                 self.take(" is borrowed immutably by ")?;
@@ -1068,12 +1069,18 @@ impl Reader<'_> {
             }
             Release {
                 last,
-                line,
+                date,
                 owner,
                 still,
                 access,
             } => {
-                self.take(format!("{last} isn’t used after L{line}, so "))?;
+                self.take(format!("{last} isn’t used "))?;
+                match date {
+                    ReleaseDate::LastUse(n) => self.take(format!("after L{n}, so "))?,
+                    ReleaseDate::NextWrite(n) => {
+                        self.take(format!("again before it gets a new value on L{n}, so "))?
+                    }
+                }
                 self.end(owner, *access, *still)?;
             }
             Contribute {
@@ -1235,6 +1242,7 @@ mod tests {
             (
                 replaceable(Line::Borrowed {
                     restriction: Restriction {
+                        element_lifetime: None,
                         through: true,
                         mutable: Some((vec!["q".into()], BorrowKind::Mutable)),
                         indirect: false,

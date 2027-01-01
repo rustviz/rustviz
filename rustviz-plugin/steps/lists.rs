@@ -282,7 +282,7 @@ fn a_list_keeps_several_loans_until_its_final_use() {
     for required in [
         "books keeps b borrowed immutably. This borrow ends on L6.",
         "push borrows b immutably.",
-        "last keeps b borrowed immutably. This borrow ends on L13.",
+        "last keeps b borrowed immutably because Rust uses one lifetime for the elements of books. This borrow ends on L13.",
         "◇1 keeps a borrowed immutably. This borrow ends on L28.",
         "read keeps a borrowed immutably. This borrow ends on L37.",
         "all 3 immutable borrows end before push uses its mutable borrow",
@@ -671,7 +671,11 @@ fn an_overwritten_option_cannot_be_read_by_its_old_name() {
     let index = private["index"].as_u64().unwrap().to_string();
     assert_eq!(private["reserve"], json!([0, 10]));
     assert_eq!(proof["activations"][index], json!([0, 11]));
-    panel("20/replacing_books");
+    let xml = panel("20/replacing_books");
+    assert!(xml.contains("best isn’t used again before it gets a new value on L5, so this immutable borrow of a ends here."));
+    assert!(!xml.contains("best isn’t used after L4"));
+    assert!(xml.contains("title isn’t used again before it gets a new value on L"));
+    assert!(xml.contains("shelf isn’t used again before it gets a new value on L"));
 }
 
 #[test]
@@ -703,13 +707,13 @@ fn a_copy_into_the_macro_and_an_element_clone_are_different_questions() {
         "One of them is a clone of page.",
         "3 of them are clones of title.",
         "At length zero, vec! drops the supplied value. Otherwise it keeps that value and clones it for the other positions.",
-        "For this element type, vec! can fill the list without calling clone.",
-        "vec! fills the list without calling clone.",
+        "At length zero, vec! drops the supplied value.",
         "Two of them are clones of the supplied value.",
     ] {
         assert!(xml.contains(line),"{line}");
     }
     assert!(!xml.contains("clones of name."));
+    assert!(!xml.contains("without calling clone"));
 }
 
 #[test]
