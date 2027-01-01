@@ -8,6 +8,7 @@ mod both;
 mod choices;
 mod grouping;
 mod inside;
+mod key;
 mod stops;
 
 fn draw(example: &str) -> Value {
@@ -19,6 +20,9 @@ fn draw(example: &str) -> Value {
     let mut ids = BTreeSet::new();
     for field in ["code_panel", "timeline_panel"] {
         let doc = Document::parse(page[field].as_str().unwrap()).unwrap();
+        if field == "timeline_panel" {
+            key::check_coverage(&doc);
+        }
         let height = format!("{}px", page["height"]);
         assert_eq!(
             doc.root_element().attribute("height"),
@@ -1503,14 +1507,14 @@ fn hidden_lines_link_both_declarations_and_the_outer_permission_returns() {
         (
             "6",
             "x₁",
-            "x₁ still has its value, but here x means x₂.",
+            "x₁ has a value, but here x means x₂.",
             6,
             "hidden",
         ),
         (
             "9",
             "x₁",
-            "x₁ still has its value, but here x means x₃.",
+            "x₁ has a value, but here x means x₃.",
             9,
             "hidden",
         ),
@@ -1716,7 +1720,7 @@ fn hidden_values_keep_their_own_loan_and_cause_of_loss() {
             "7",
             "x₁",
             "hidden",
-            "x₁ still has its value, but here x means x₂. x₁ is borrowed immutably by r₁. This borrow ends on L9.",
+            "x₁ has a value, but here x means x₂. x₁ is borrowed immutably by r₁. This borrow ends on L9.",
         ),
         (
             "12",
@@ -2821,7 +2825,7 @@ fn reading_during_a_reservation_has_its_own_mark_and_access() {
     assert!(details(line("37", "r"))["items"][0]["text"]
         .as_str()
         .unwrap()
-        .contains("You can reassign r"));
+        .ends_with("You can read through r, but you can’t write through it or move it here."));
     assert!(marks(&doc, "arrow").any(|m| m.attribute("data-tooltip-text") == Some("suffix borrows what r points to mutably for the call. That borrow ends when suffix returns.")));
     assert_eq!(
         details(line("21", "old"))["items"][0]["text"],
@@ -3790,7 +3794,7 @@ fn a_result_column_gets_one_supply_per_arm_and_one_common_use() {
         assert_eq!(
             header.attribute("data-tooltip-text"),
             Some(
-                "s can still have a value here, so the result of the `if` has a column of its own."
+                "s can still have a value here, so the result of the if expression has a column of its own."
             )
         );
         assert_eq!(
@@ -3929,7 +3933,9 @@ fn look_for_an_old_value_throughout_the_expression() {
         .unwrap();
     assert_eq!(
         header.attribute("data-tooltip-text"),
-        Some("s can have a value here, so the result of the `if` has a column of its own.")
+        Some(
+            "s can have a value here, so the result of the if expression has a column of its own."
+        )
     );
     assert_eq!(
         details(header)["pieces"],
@@ -4173,7 +4179,9 @@ fn a_grey_heading_explains_occupancy_while_a_triangle_tells_of_a_drop() {
     .enumerate()
     {
         let h = heads[i];
-        let why=format!("s can still have a value here, so the result of the `{keyword}` has a column of its own.");
+        let why = format!(
+            "s can still have a value here, so the result of the {keyword} expression has a column of its own."
+        );
         assert_eq!(h.attribute("data-tooltip-text"), Some(why.as_str()));
         assert_eq!(
             details(h)["pieces"],
@@ -5668,4 +5676,130 @@ fn spelling_and_the_selected_arm_both_matter_to_the_notice() {
         "Not drawn, because each calls `drop`: `qualified`, `raw`, `grouped`, `guarded`.",
         "Not drawn, because each uses `vec!` with elements: `filled`, `also_filled`, `with_inner_list`."
     ]));
+}
+
+#[test]
+fn a_format_conflict_cites_the_underlined_name_while_the_dot_marks_completion() {
+    for (example, name, dot, row, start, end) in [
+        ("17/last_loan", "price", "28", 26, 8, 13),
+        ("19/last_pointer", "r", "9", 7, 8, 9),
+        ("19/call_ends", "price", "32", 30, 19, 24),
+    ] {
+        let p = draw(example);
+        let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+        let reason = format!("{name} was borrowed immutably on L{row}, so you can’t use old.");
+        let line = marks(&doc, "line")
+            .find(|n| n.attribute("data-tooltip-text") == Some(&reason))
+            .unwrap();
+        let piece = json!([[row, start, end]]);
+        assert_eq!(details(line)["pieces"][3], piece);
+        for kind in ["dot", "arrow"] {
+            let issue = marks(&doc, kind).find(|&n| at(n, dot, name)).unwrap();
+            assert_eq!(details(issue)["pieces"][0], piece);
+        }
+    }
+}
+
+#[test]
+fn simultaneous_releases_show_children_before_parents_and_keep_sibling_order() {
+    let p = draw("19/call_ends");
+    let doc = Document::parse(p["timeline_panel"].as_str().unwrap()).unwrap();
+    assert!(p["inventory"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["drawn"] == true));
+    let returns = |line| {
+        let mut dots = marks(&doc, "dot")
+            .filter(|n| n.attribute("data-rv-line") == Some(line))
+            .filter_map(|dot| {
+                Some((
+                    center(dot),
+                    details(dot)["items"][0]["fact"]["Release"].as_u64()?,
+                    dot,
+                ))
+            })
+            .collect::<Vec<_>>();
+        // A named end has a dot on each side. Use the receiving dot.
+        dots.sort_by_key(|&(y, ..)| y);
+        let mut ordered = Vec::new();
+        for (_, id, dot) in dots {
+            let label = dot.attribute("data-rv-label").unwrap();
+            if marks(&doc, "arrow").any(|a| {
+                a.attribute("data-rv-line") == Some(line)
+                    && a.attribute("data-rv-to-label") == Some(label)
+                    && details(a)["items"][0]["fact"]["Release"] == id
+            }) {
+                ordered.push((id, label));
+            }
+        }
+        ordered
+    };
+    // Each number is still the identity in the original trace.
+    assert_eq!(returns("4"), [(1, "r"), (0, "v")]);
+    assert_eq!(returns("14"), [(1, "r"), (3, "r"), (0, "x"), (2, "y")]);
+    // The intermediate pointer is already gone.
+    assert_eq!(returns("24"), [(2, "p"), (1, "x")]);
+}
+
+#[test]
+fn an_offer_is_about_one_visible_binding_and_one_possible_edit() {
+    let page = draw("19/one_statement");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let words = |row: &str, name: &str| {
+        marks(&doc, "line")
+            .find(|&n| at(n, row, name))
+            .unwrap()
+            .attribute("data-tooltip-text")
+            .unwrap()
+    };
+    assert_eq!(words("5", "x₁"), "x₁ has a value, but here x means x₂.");
+    assert_eq!(
+        words("10", "text₁"),
+        "text₁ has a value, but here text means text₂."
+    );
+    // The shared loan survives the read in +=. The store ends it.
+    for (row, cause) in [("17", "updated"), ("24", "reassigned")] {
+        assert_eq!(
+            words(row, "r₁"),
+            format!("x was {cause} on L{row}, so you can’t use r₁, and here r means r₂.")
+        );
+    }
+    assert_eq!(
+        words("18", "r₁"),
+        "x was updated on L17, so you can’t use r₁ until you assign it a new value."
+    );
+    assert!(words("28", "r").ends_with("You can’t move r or read or write through it here."));
+    assert!(words("34", "r")
+        .ends_with("You can reassign r, but you can’t move it or read or write through it here."));
+    assert_eq!(words("39", "r"), "r moved on L39, so you can’t use r.");
+}
+
+#[test]
+fn every_column_links_the_last_use_of_its_keepers() {
+    let page = draw("19/last_use");
+    assert!(page.get("notes").is_none());
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (row, columns, last) in [
+        ("7", &["x", "r"][..], 9),
+        ("17", &["r", "p"], 20),
+        ("17", &["x"], 21),
+        ("30", &["p", "x"], 34),
+    ] {
+        for name in columns {
+            let mark = marks(&doc, "line").find(|&n| at(n, row, name)).unwrap();
+            let d = details(mark);
+            let words = d["items"][0]["text"].as_str().unwrap();
+            assert!(words.contains(&format!("ends on L{last}.")), "{words}");
+            assert!(
+                d["pieces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|link| link[0][0] == last),
+                "{d}"
+            );
+        }
+    }
 }

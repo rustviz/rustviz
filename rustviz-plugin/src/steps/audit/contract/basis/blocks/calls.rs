@@ -1,0 +1,159 @@
+//! Check each application against a declaration. Each operand has
+//! its own extent, even if two names denote the same loan or two
+//! literals lead to no borrowing at all. Only after this check may
+//! the rest of the contract use the argument and requirement lists.
+use super::*;
+use declarations::Callee;
+
+impl Scan<'_> {
+    pub(super) fn application(&mut self, e: &Expr) -> Result<Id> {
+        let Form::Call {
+            path,
+            definition,
+            args,
+            slice_of,
+            selected,
+            text,
+        } = &e.form
+        else {
+            bail!("expected call")
+        };
+        let site = self
+            .program
+            .calls
+            .get(&path.start)
+            .context("unresolved call occurrence")?;
+        ensure!(
+            site.path == *path && site.name == *definition,
+            "call with another definition"
+        );
+        let mut inputs = Vec::new();
+        if let Some(literal) = text {
+            ensure!(
+                matches!(site.target, Callee::Value)
+                    && args.is_empty()
+                    && matches!(site.operands.as_slice(),[a] if a.start<=literal.start && literal.end<=a.end),
+                "wrong text operand"
+            );
+            inputs.push(Input::Constant);
+        } else {
+            ensure!(
+                args.iter()
+                    .map(|e| e.site)
+                    .eq(site.operands.iter().copied()),
+                "wrong actual operands"
+            );
+            for a in args {
+                let k = self.operand(a)?;
+                inputs.push(match k {
+                    Some(i) if matches!(self.basis.events[i].action, Action::Compute { .. }) => {
+                        Input::Computed(i)
+                    }
+                    Some(i) => Input::From(i),
+                    None => Input::Constant,
+                });
+            }
+        }
+        let mut source = None;
+        let due: &[usize] = match site.target {
+            Callee::Local(id) => self
+                .program
+                .selected
+                .get(&id.index.as_u32())
+                .context("unknown local definition")?,
+            Callee::StringView => {
+                let [receiver] = args.as_slice() else {
+                    bail!("wrong String receiver")
+                };
+                ensure!(
+                    e.ty == Kind::STR && receiver.ty == Kind::Shared(Ground::String),
+                    "wrong slice conversion"
+                );
+                let slot = match &receiver.form {
+                    Form::Borrow {
+                        source,
+                        access,
+                        forward: None,
+                    } if *access == history::Access::SHARED
+                        && self.basis.f.bindings[source.slot].ty == Kind::STRING =>
+                    {
+                        source.slot
+                    }
+                    Form::Read(p) | Form::Share(p)
+                        if self.basis.f.bindings[p.slot].ty == receiver.ty =>
+                    {
+                        p.slot
+                    }
+                    _ => bail!("no binding behind slice"),
+                };
+                source = Some(slot);
+                &[0]
+            }
+            Callee::Trim | Callee::Index => &[0],
+            Callee::Value => &[],
+        };
+        ensure!(
+            selected == due && *slice_of == source,
+            "wrong written requirement or String receiver"
+        );
+        let mut obligations = vec![];
+        for &position in due {
+            let a = args.get(position).context("absent required argument")?;
+            ensure!(
+                reference(&a.ty) && reference(&e.ty),
+                "nonreference in lifetime relation"
+            );
+            obligations.push(history::Requirement {
+                position,
+                site: site.operands[position],
+            });
+        }
+        if args.iter().any(|a| reference(&a.ty)) {
+            self.need(At::Complete)?;
+        }
+        let k = self.need(At::Call(*path))?;
+        let Action::Call {
+            definition: callee,
+            args: actual,
+            result,
+            requires,
+            slice_of: base,
+            format: None,
+            ..
+        } = &self.basis.events[k].action
+        else {
+            bail!("wrong call kind")
+        };
+        ensure!(
+            callee == definition && *actual == inputs,
+            "wrong call or operand producer"
+        );
+        ensure!(*result == e.ty, "wrong contents delivered by call");
+        ensure!(
+            *requires == obligations && *base == source,
+            "wrong required input, occurrence or String receiver"
+        );
+        Ok(k)
+    }
+
+    pub(super) fn projected(
+        &mut self,
+        source: written::Place,
+        field: &history::ProjectedField,
+    ) -> Result<Id> {
+        let k = self.need(At::Read(source))?;
+        let (base, member) = self
+            .program
+            .fields
+            .get(&field.token.start)
+            .context("no such field occurrence")?;
+        ensure!(
+            source.slot == 0
+                && source.token == *base
+                && member == field
+                && matches!(&self.basis.events[k].action,Action::Read{mode:Mode::Field(used),..} if used==field),
+            "wrong field or receiver"
+        );
+        Ok(k)
+    }
+}

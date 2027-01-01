@@ -4,6 +4,7 @@
 mod authors;
 mod cost;
 mod fields;
+pub(super) use fields::expressions;
 mod names;
 mod routes;
 use super::*;

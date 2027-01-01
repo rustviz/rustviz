@@ -34,8 +34,10 @@ The lesson also covers [immutable references and their copies](steps/10-shared.m
 [mutable borrows in calls](steps/16-exclusive.md)
 and [local reborrows](steps/17-reborrows.md). Try
 `change(&mut text)`, `text.push_str("!")` or `values.push(values.len())`.
-A thick dashed arrow shows a mutable borrow. Hover over the line during
-a later argument to see what you can still do with the receiver.
+A thick dashed arrow starts a mutable borrow or reserves it for a
+call. In [leave_space](steps/16/reservations.rs), hover over the
+double line for `words` just above line 11. Can you still read
+`words` while `push` waits?
 
 With `r: &mut String`, compare `let q = r;` with `let q: &mut String = r;`.
 The first moves the reference. The second borrows through it. You
@@ -46,7 +48,10 @@ A star on a dot shows an [access through a reference](steps/18-dereference.md).
 In `*r = y;`, the star is on r's column. The value of y goes into
 the place r points to. The triangle inside that dot means Rust drops
 the previous value first. Compare [two replacements](steps/18/through.rs)
-and try [a copy through r](steps/18/copy_out.rs).
+and try [a copy through r](steps/18/copy_out.rs). In the
+[swap](steps/19/swap.rs), follow the thin arrow from star to
+star on line 5. The number is copied and both references stay
+where they are.
 
 The [pointer examples](steps/19-pointers.md) include `let q = &*r;`,
 `r.len()` and `println!("{r}")`. Compare [passing r and passing {r}](steps/19/braces.rs)
@@ -90,7 +95,9 @@ Start with [membership](steps/1-membership.md), then [follow each value](steps/2
 [draw the transfers](steps/4-page.md) and
 [check the delivered panels](steps/5-delivery.md). The
 [comparison argument](steps/15-checks.md) lists what each reading
-establishes and what they share. [Source and arrival](steps/source-and-arrival.md)
+establishes and what they share. See [which answers the page reader
+derives](steps/19-answers.md) for the checks on every place where a
+statement fits. [Source and arrival](steps/source-and-arrival.md)
 covers the commands, book and playground.
 
 ## Installing

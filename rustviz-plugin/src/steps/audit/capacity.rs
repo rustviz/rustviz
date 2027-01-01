@@ -193,7 +193,7 @@ pub(in crate::steps) fn deliver(
     verify_work(file, records, &limits, budget)?;
     let attempt = |limits: &Limits| {
         let page = page::offer(file, records, limits);
-        inspect(file, records, page, limits)
+        inspect(tcx, file, records, page, limits)
     };
     let full = attempt(&limits)?;
     let Some(limit) = byte_limit.filter(|&v| full.bytes() > v) else {

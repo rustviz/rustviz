@@ -23,8 +23,8 @@ pub struct Gap {
     pub row: usize,
     pub full: bool,
     pub exclusive: bool,
-    pub shared: bool,
     pub borrowed_mutably: bool,
+    pub borrowed_immutably: bool,
 }
 
 fn number(el: Node<'_, '_>, key: &str) -> usize {
@@ -1201,7 +1201,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     details.pieces.len() == 2
                 );
                 assert!(details.items[0].text.ends_with(&format!(
-                    "the result of the `{word}` has a column of its own."
+                    "the result of the {word} expression has a column of its own."
                 )));
             }
             "header" => {
@@ -1217,11 +1217,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         assert!(title.contains(&format!(". *{name} is ")));
                         copies.insert(slot);
                     } else {
-                        assert!(
-                            title == &format!("{name}: &str, which can be copied.")
-                                || title.ends_with(&format!(" out through {name}.")),
-                            "{title}"
-                        );
+                        if title != &format!("{name}: &str, which can be copied.") {
+                            let (source, rest) = title.split_once(", which can be ").unwrap();
+                            let base = source.strip_prefix(&format!("{name}: &")).unwrap();
+                            let ty = base.strip_prefix("mut ").unwrap_or(base);
+                            let mode = if pointer { "moved" } else { "copied" };
+                            assert_eq!(
+                                rest,
+                                format!("{mode}. You can’t move the {ty} out of *{name}.")
+                            );
+                        }
                     }
                 }
                 let fixed = details.items.len() == 2;
@@ -1704,8 +1709,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         row,
                         full: read,
                         exclusive,
-                        shared: !active_mut && !question.active.is_empty(),
                         borrowed_mutably: active_mut,
+                        borrowed_immutably: !question.active.is_empty()
+                            && sentence.contains(" is borrowed immutably by "),
                     });
                     // A numbered heading is a display label. The edit
                     // spells the actual declaration and can test only

@@ -20,25 +20,21 @@ impl Obstruction {
             unreachable!()
         };
         let mark = |i: Id, cause| {
-            let through = match h.events[i].action {
-                Borrow { access, .. } => access.through,
-                Read { .. } => false,
-                Load { .. } => true,
+            let site = argument(h, i);
+            let (through, line) = match h.events[i].action {
+                Borrow { access, .. } => (access.through, site.first),
+                Read { .. } => (false, h.events[i].row),
+                Load { .. } => (true, h.events[i].row),
                 _ => unreachable!("access invalidating a reference"),
             };
-            (
-                Fact::Event(i),
-                through,
-                cause,
-                argument(h, i),
-                h.events[i].row,
-            )
+            (Fact::Event(i), through, cause, site, line)
         };
         let (dot, through, cause, site, line) = match loss {
             Loss::Move(i) => mark(i, Change::Move),
             Loss::Read(i) => mark(i, Change::Read),
             Loss::SharedBorrow(i) => mark(i, Change::SharedBorrow),
-            Loss::Borrow(i) | Loss::Reservation(i) => mark(i, Change::Borrow(None)),
+            Loss::Borrow(i) => mark(i, Change::Borrow),
+            Loss::Reservation(i)=>mark(i,Change::Reservation),
             Loss::Close(s) => {
                 let end = last_byte(f.bindings[s].scope);
                 (Fact::End(s), false, Change::End, end, end.last)
@@ -101,7 +97,7 @@ impl Obstruction {
                 (
                     Fact::Release(end),
                     through,
-                    Change::Borrow(name),
+                    Change::Activation(name),
                     *site,
                     row,
                 )

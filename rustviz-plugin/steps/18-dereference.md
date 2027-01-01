@@ -175,8 +175,10 @@ long the original owner remains restricted.
 
 The supplier is independent and well typed. No proposed use
 extends past the statement. The copy has the same read
-conflicts as a short shared borrow through the pointer. Moving
-a non-Copy value out through either reference is forbidden.
+conflicts as a short shared borrow through the pointer. A direct
+read cannot move a non-Copy value out of `*r`. An operation
+such as `std::mem::take(r)` replaces the value. It is a call
+with its own effect on the object.
 The store requires exclusive access but leaves both
 initializations and all needed address paths available. The
 fresh ground replacement and its possible destruction add no
@@ -409,10 +411,41 @@ In [copy_out](18/copy_out.rs) compare the copy into n with the
 one into the parameter y in [later](18/sequence.rs). The arrow
 to n and its two dots precede release. For y, the starred read
 and the receiving dot have each other's links, with the release
-between them. Two pointer accesses in `*r = *q;` similarly
-require two dots, even if the names coincide. A call cannot
-share a sign with its last input across a release. A compound
-target has a starred read and a starred installation. Hover over
+between them.
+
+For a copy between stars, read the arrow in the same way
+as any other copy. In [swap](19/swap.rs) the three steps go
+from a to t, from b to a, then from t to b. A star selects the
+referent on **that** end. In `local` the middle arrow has four
+links, to the two occurrences and both ground declarations.
+The arrow and both dots tell the same sentence. Its event is
+the load. The receiving dot also dates the store, including
+any loss at that store, as in `change`.
+
+Here is the criterion for that middle arrow. Require different
+columns and no end between read and write. A dereference in
+this position is a whole copy. Thus no old destructor is due.
+The right operand has no block or other effect between the
+load and the store. The consumer requires adjacent operations
+on one display row. There is no break between them. Without
+an intervening end we can put the two dots at one height.
+Direction recovers their order. A loan ending at the store
+still gets its mark below both.
+
+In `last`, or on line 18 of [stars](18/stars.rs), writing
+through the parent requires the end of the child's loan after
+the read. Identifying the two heights would leave no place
+for that end. And `*a = *a` needs two stars on one column.
+The read and write can have different consequences even there.
+An earlier shared child could survive the read but would be
+lost at the write. In both cases use separate heights and the
+two links. The reader computes the exception from the slots
+of the load and store and the ends due after the load. It
+checks both dots in either case and requires exactly one thin
+arrow in the first case above.
+
+A call cannot share a sign with its last input across a release.
+A compound target has a starred read and a starred installation. Hover over
 each in [stars](18/stars.rs). The host measures the whole dot
 groups on that row when placing a tooltip, including both stars.
 It tries positions clear of these groups and the highlighted
@@ -434,8 +467,9 @@ receipt rule above.
 
 The [excerpt rule](15-excerpts.md) applies to these incidences
 before placement. In [two_stars](18/two_stars.rs) there is no
-arrow from source to target. The saved read and its subsequent
-write each address *both* pointers. Following these links, then
+arrow from source to target. The loan of x ends immediately
+after the read. The saved read and its subsequent write each
+address *both* pointers. Following these links, then
 the identity of each address, reaches both ground variables.
 Keeping just y therefore retains all four columns in `keep`.
 All four disappear together in `omit`.

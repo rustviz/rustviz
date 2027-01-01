@@ -4,13 +4,14 @@
 mod fresh;
 use super::*;
 use crate::steps::{
+    answer::Permissions,
     history::{Action, Mode, State},
-    words::Exit,
+    words::{Exit, Line},
     written::Binding,
 };
 
 pub(super) struct Visit<'a> {
-    pub history: &'a History,
+    pub history: Facts<'a>,
     pub c: Contract,
     pub geo: Geometry,
     pub stops: Vec<Vec<lane::Stop>>,
@@ -35,7 +36,7 @@ struct Losses {
 }
 
 impl Losses {
-    fn observe(&mut self, bit: Ways, h: &History, slot: Slot, state: State) -> Result<()> {
+    fn observe(&mut self, bit: Ways, h: &Facts<'_>, slot: Slot, state: State) -> Result<()> {
         match state {
             State::Empty => self.empty |= bit,
             State::Moved(k) => {
@@ -130,7 +131,7 @@ impl Dot {
                 );
             } else if fact == Fact::End(s) {
                 ensure!(change.after.is_none(), "ongoing exit");
-                exits.observe(1 << v, visit.history, s, visit.history.exit[s])?;
+                exits.observe(1 << v, &visit.history, s, visit.history.exit[s])?;
             } else {
                 ensure!(
                     word.claim == common.claim && change.after.is_some(),
@@ -211,6 +212,7 @@ pub(super) struct Gap {
     pub first: usize,
     pub last: usize,
     pub state: Access,
+    rights: Permissions,
     loss: Losses,
     // The verdict is common, the evidence need not be.
     reasons: Vec<(Ways, Sentence)>,
@@ -218,6 +220,13 @@ pub(super) struct Gap {
 }
 
 impl Gap {
+    fn line(word: &Sentence) -> Result<&Line> {
+        let Claim::AtBreak(line, _) = &word.claim else {
+            bail!("missing line")
+        };
+        Ok(line)
+    }
+
     fn reasons(&self, slot: Slot, binding: &Binding) -> Result<Sentence> {
         use crate::steps::words::Change;
         let fact = Fact::Gap(self.first, slot);
@@ -228,8 +237,8 @@ impl Gap {
         let mut invalid: Option<Sentence> = None;
         let mut dates = BTreeSet::new();
         for (bit, w) in &self.reasons {
-            match &w.claim {
-                Claim::Invalid {
+            match Self::line(w)? {
+                Line::Invalid {
                     via: None,
                     name: r,
                     owner,
@@ -237,16 +246,18 @@ impl Gap {
                     line,
                     hidden: None,
                     through: false,
-                    mutable,
                 } => {
                     // `let mut r = &x` is a shared reference. Losing
                     // its referent does not rule out replacing r.
                     ensure!(
                         matches!(
                             cause,
-                            Change::End | Change::Borrow(_) | Change::Move | Change::Assignment
+                            Change::End
+                                | Change::Borrow
+                                | Change::Activation(_)
+                                | Change::Move
+                                | Change::Assignment
                         ) && r == &binding.label
-                            && *mutable == binding.mutable
                             && matches!(binding.ty, Kind::Shared(_))
                             && self.state == Access::None
                             && w.sites.len() == 4,
@@ -255,10 +266,17 @@ impl Gap {
                     let loss = invalid.get_or_insert_with(|| w.clone());
                     ensure!(
                         loss.sites[..3] == w.sites[..3]
-                            && matches!(&loss.claim, Claim::Invalid{owner:x,..} if x==owner),
+                            && matches!(&loss.claim, Claim::AtBreak(Line::Invalid{owner:x,..},_) if x==owner),
                         "different invalidated references"
                     );
                     lost |= *bit;
+                    // Keep the activation witness on each arrival.
+                    // Group equal phrases before collecting dates.
+                    let cause = if *cause == Change::Activation(None) {
+                        &Change::Borrow
+                    } else {
+                        cause
+                    };
                     if let Some((_, lines)) = causes.iter_mut().find(|(k, _)| k == cause) {
                         lines.insert(*line);
                     } else {
@@ -268,11 +286,14 @@ impl Gap {
                         loss.sites.push(w.sites[3]);
                     }
                 }
-                Claim::Borrowed { until, .. } => {
-                    let Claim::Borrowed {
-                        until: ref mut previous,
-                        ..
-                    } = first.claim
+                Line::Borrowed { until, .. } => {
+                    let Claim::AtBreak(
+                        Line::Borrowed {
+                            until: ref mut previous,
+                            ..
+                        },
+                        _,
+                    ) = first.claim
                     else {
                         bail!("loan at only some visits")
                     };
@@ -290,14 +311,14 @@ impl Gap {
             }
         }
         if let Some(mut loss) = invalid {
-            let Claim::Invalid { name: r, owner, .. } = loss.claim else {
+            let Claim::AtBreak(Line::Invalid { name: r, owner, .. }, _) = loss.claim else {
                 unreachable!()
             };
             for (_, w) in &self.reasons {
                 ensure!(
-                    match &w.claim {
-                        Claim::Invalid { .. } => true,
-                        Claim::Reference(a, crate::steps::words::Referent::Local(b)) =>
+                    match Self::line(w)? {
+                        Line::Invalid { .. } => true,
+                        Line::Reference(a, crate::steps::words::Referent::Local(b)) =>
                             a == &r && b == &owner && w.sites == loss.sites[..2],
                         _ => false,
                     },
@@ -306,22 +327,25 @@ impl Gap {
             }
             causes.sort_by_key(|(_, dates)| dates.first().copied());
             loss.fact = fact;
-            loss.claim = Claim::InvalidOnWays {
-                name: r,
-                owner,
-                causes: causes
-                    .into_iter()
-                    .map(|(k, d)| (k, d.into_iter().collect()))
-                    .collect(),
-                possible: lost != self.ways,
-            };
+            loss.claim = Claim::AtBreak(
+                Line::InvalidOnWays {
+                    name: r,
+                    owner,
+                    causes: causes
+                        .into_iter()
+                        .map(|(k, d)| (k, d.into_iter().collect()))
+                        .collect(),
+                    possible: lost != self.ways,
+                },
+                self.rights,
+            );
             return Ok(loss);
         }
-        if let Claim::Borrowed { until, .. } = &mut first.claim {
+        if let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut first.claim {
             ensure!(
                 self.reasons
                     .iter()
-                    .all(|(_, w)| matches!(w.claim, Claim::Borrowed { .. })),
+                    .all(|(_, w)| matches!(w.claim, Claim::AtBreak(Line::Borrowed { .. }, _))),
                 "missing restriction"
             );
             *until = dates.into_iter().collect();
@@ -351,109 +375,22 @@ impl Gap {
         }
         let loss = &self.loss;
         let claim = match (loss.moved, loss.empty) {
-            (0, 0) => Claim::Full(name, b.ty.clone()),
-            (0, k) if k == self.ways => Claim::Empty(name),
-            (0, _) => Claim::MaybeEmpty(name),
-            (m, e) => Claim::Unavailable {
+            (0, 0) => Line::Full(name, b.ty.clone()),
+            (0, k) if k == self.ways => Line::Empty(name),
+            (0, _) => Line::MaybeEmpty(name),
+            (m, e) => Line::Unavailable {
                 name,
                 lines: loss.dates(),
                 possible: (m | e) != self.ways,
                 empty: e != 0,
-                mutable: b.mutable,
             },
         };
-        Ok(loss.link(Sentence::at(Fact::Gap(self.first, slot), claim, b.token)))
+        Ok(loss.link(Sentence::at(
+            Fact::Gap(self.first, slot),
+            Claim::AtBreak(claim, self.rights),
+            b.token,
+        )))
     }
-}
-
-// At a dispatch only a named reference can carry a loan over
-// the cut. Recover every demand from the resolved future reads,
-// even if a second holder of the same issue would suffice.
-fn check_departures(h: &History, visits: &[&History]) -> Result<()> {
-    use history::{End, Origin};
-    type Readers = BTreeMap<(Slot, Id), BTreeMap<usize, Site>>;
-    for (turn, t) in h.turns.iter().enumerate() {
-        let mut before = BTreeMap::<Id, Readers>::new();
-        let mut after = BTreeSet::new();
-        for other in visits {
-            let Some(a) = other.turns.get(turn) else {
-                continue;
-            };
-            if t.fork.test != a.fork.test
-                || h.turns[..turn]
-                    .iter()
-                    .zip(&other.turns)
-                    .any(|(x, y)| x.arm != y.arm || x.fork.test != y.fork.test)
-            {
-                continue;
-            }
-            ensure!(t.start == a.start, "different dispatch cuts");
-            for event in &other.events[a.start..] {
-                let (Action::Read {
-                    source, receipt, ..
-                }
-                | Action::Mention {
-                    source,
-                    receipt: Some(receipt),
-                    ..
-                }) = event.action
-                else {
-                    continue;
-                };
-                if receipt >= t.start {
-                    continue;
-                }
-                let Some(r) = h.shared.references.get(&receipt) else {
-                    continue;
-                };
-                let Origin::Issue(k) = r.origin else { continue };
-                ensure!(
-                    r.slot == source.slot
-                        && other
-                            .shared
-                            .references
-                            .get(&receipt)
-                            .is_some_and(|x| x.origin == r.origin && x.slot == r.slot),
-                    "wrong incoming carrier"
-                );
-                before
-                    .entry(k)
-                    .or_default()
-                    .entry((r.slot, receipt))
-                    .or_default()
-                    .insert(source.token.start, source.token);
-                if t.arm == a.arm {
-                    after.insert(k);
-                }
-            }
-        }
-        for e in h.shared.ends.iter().filter(|e| e.issue < t.start) {
-            let readers = before.remove(&e.issue);
-            let (at, past) = match e.point {
-                End::Use(u) => (u.after >= t.start, u.after >= t.start),
-                End::Entry { turn: i, .. } => (i >= turn, i > turn),
-            };
-            ensure!(
-                at == readers.is_some() && past == after.contains(&e.issue),
-                "wrong demand at dispatch"
-            );
-            if at && !past {
-                let End::Entry { departed, .. } = &e.point else {
-                    bail!("missing entry end")
-                };
-                let due = readers.unwrap();
-                ensure!(due.len() == departed.len(), "missing departing name");
-                for (((slot, receipt), uses), r) in due.into_iter().zip(departed) {
-                    ensure!(
-                        (slot, receipt) == (r.slot, r.receipt) && uses.values().eq(&r.uses),
-                        "wrong departing name or uses"
-                    );
-                }
-            }
-        }
-        ensure!(before.is_empty(), "unaccounted incoming demand");
-    }
-    Ok(())
 }
 
 #[derive(Default)]
@@ -477,7 +414,7 @@ pub(in crate::steps::audit) fn forks(
 ) -> Result<BTreeMap<usize, Fork>> {
     let mut forks = BTreeMap::new();
     let f = m.f;
-    for (v, (&h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
+    for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         let bit = 1 << v;
         for t in &h.turns {
             let fork = forks.entry(t.fork.test.start).or_insert_with(|| Fork {
@@ -600,16 +537,14 @@ impl<'a> Family<'a> {
         };
         let f = m.f;
         let neutral = m.contracts[0].columns.len();
-        for (v, (&h, mut c)) in m
-            .visits
-            .iter()
+        for (v, (h, mut c)) in std::mem::take(&mut m.visits)
+            .into_iter()
             .zip(std::mem::take(&mut m.contracts))
             .enumerate()
         {
             let bit = 1 << v;
-            check_departures(h, &m.visits)?;
-            let geo = Geometry::new(width, h, &c)?;
-            c.project(h)?;
+            let geo = Geometry::new(width, &h, &c)?;
+            c.project(&h)?;
             for k in c.printed.keys() {
                 *family.glyphs.entry(*k).or_default() |= bit;
             }
@@ -636,24 +571,31 @@ impl<'a> Family<'a> {
                     };
                     let cut = &h.gaps[k];
                     let index = cut.active.binary_search(&s).ok().context("inactive gap")?;
+                    let Claim::AtBreak(_, rights) = g.word.claim else {
+                        bail!("not a line")
+                    };
                     let group = family.gaps.entry((s, g.first)).or_insert_with(|| Gap {
                         ways: 0,
                         first: g.first,
                         last: g.last,
-                        state: g.state(),
+                        state: g.state,
+                        rights,
                         loss: Losses::default(),
                         reasons: vec![],
                         alternative: None,
                     });
                     ensure!(
-                        group.ways & bit == 0 && group.last == g.last && group.state == g.state(),
+                        group.ways & bit == 0
+                            && group.last == g.last
+                            && group.state == g.state
+                            && group.rights == rights,
                         "inconsistent edits"
                     );
                     if reference(&f.bindings[s].ty) || !cut.slots[index].demands.is_empty() {
                         group.reasons.push((bit, g.word.clone()));
                     }
                     group.ways |= bit;
-                    group.loss.observe(bit, h, s, cut.slots[index].state)?;
+                    group.loss.observe(bit, &h, s, cut.slots[index].state)?;
                 }
             }
             let stops = (0..=neutral).map(|_| vec![]).collect();

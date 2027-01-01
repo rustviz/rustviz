@@ -103,7 +103,7 @@ impl Loans<'_> {
                     };
                     ensure!(source.slot == x, "wrong conflicting issue");
                     let why = match (lost, access.kind) {
-                        (Loss::Borrow(_), BorrowKind::Mutable) => Why::Borrow(None),
+                        (Loss::Borrow(_), BorrowKind::Mutable) => Why::Borrow,
                         (Loss::SharedBorrow(_), BorrowKind::Shared)
                             if initial.kind == BorrowKind::Mutable =>
                         {
@@ -112,11 +112,11 @@ impl Loans<'_> {
                         (Loss::Reservation(_), BorrowKind::Reserved)
                             if initial.kind == BorrowKind::Mutable =>
                         {
-                            Why::Borrow(None)
+                            Why::Reservation
                         }
                         _ => bail!("compatible loans"),
                     };
-                    (k, why, access.through, h.events[k].row, source.token)
+                    (k, why, access.through, source.token.first, source.token)
                 }
                 Loss::Read(k) => {
                     let (Action::Read {
@@ -189,12 +189,13 @@ impl Loans<'_> {
                         (access.through || !h.turns.is_empty()) && source.token.first < date;
                     let name =
                         (path.first < date || prior_receiver).then(|| c.calls[&call].0.clone());
-                    (call, Why::Borrow(name), access.through, date, path)
+                    (call, Why::Activation(name), access.through, date, path)
                 }
                 Loss::Close(s) => {
                     ensure!(s == x, "wrong end of storage");
                     let close = h
-                        .departures()
+                        .closes
+                        .iter()
                         .find(|c| c.slots.contains(&s))
                         .context("unrecorded close")?;
                     ensure!(

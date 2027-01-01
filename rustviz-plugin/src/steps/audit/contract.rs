@@ -3,12 +3,13 @@
 //! there. In particular a delayed argument never reads the slot again.
 //! This pass uses no x or y coordinates and no proposed sign or dot.
 mod arms;
+mod basis;
+pub(super) use basis::Facts;
 mod construction;
 mod excerpt;
 mod indirect;
 mod literals;
 mod loans;
-mod permissions;
 pub(super) use excerpt::excerpt;
 mod references;
 mod results;
@@ -16,6 +17,7 @@ mod subjects;
 pub(super) use arms::arm_label;
 pub(super) use results::{results, ResultPlace};
 pub(super) use subjects::{subjects, Tested};
+mod statements;
 
 use super::super::{
     history::{Action, Cause, Holder, Input, Label, Loss, Mode, Origin, Selector, State},
@@ -81,11 +83,20 @@ pub(super) struct Change {
     pub after: Option<Access>,
 }
 
+impl Change {
+    // Order alone is not identity. Entry releases are *before*
+    // the event of the same number. Ordinary releases are after
+    // it. Neither one can pay for the operation at that number.
+    fn marks(&self, event: Id) -> bool {
+        self.order == event && !matches!(self.words[0].fact, Fact::Release(_) | Fact::End(_))
+    }
+}
+
 pub(super) struct Interval {
     pub first: usize,
     pub last: usize,
     pub word: Sentence,
-    permission: permissions::Permission,
+    pub state: Access,
 }
 
 pub(super) struct Column {
@@ -178,6 +189,8 @@ pub(super) struct Contract {
     pub omitted: BTreeSet<Slot>,
     pub requests: Vec<(usize, bool)>,
     pub transfers: BTreeMap<Id, Transfer>,
+    // Position of each release among the releases on this page.
+    pub release_rank: Vec<usize>,
     pub free: BTreeMap<Id, FreeSign>,
     pub calls: BTreeMap<Id, (String, Site)>,
     subscripts: BTreeSet<Id>,
@@ -191,11 +204,8 @@ pub(super) struct Contract {
     extended: BTreeMap<Id, Sentence>,
     results: BTreeMap<Id, Sentence>,
     unused: BTreeSet<Id>,
-    indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     // Exact exceptions derived from the field text and its operand.
     pub direct_literals: BTreeSet<(Id, usize)>,
-    // (call, issue) -> all the operands by which that call holds it.
-    held: BTreeMap<(Id, Id), Vec<(Id, Site)>>,
 }
 
 // These are projections of the checked MIR classification. Use
@@ -228,16 +238,14 @@ fn whole(ty: &Kind) -> bool {
     matches!(ty, Kind::Value(Ground::String | Ground::Whole(_)))
 }
 
-fn supply<'a>(f: &'a Function, h: &'a History, id: Id) -> Result<&'a Kind> {
-    Ok(
-        match &h.events.get(id).context("unknown producer")?.action {
-            Action::Read { source, .. } => &f.bindings[source.slot].ty,
-            Action::Call { result, .. }
-            | Action::Build { result, .. }
-            | Action::Load { result, .. } => result,
-            _ => bail!("missing value producer"),
-        },
-    )
+fn supply<'a>(f: &'a Function, events: &'a [history::Event], id: Id) -> Result<&'a Kind> {
+    Ok(match &events.get(id).context("unknown producer")?.action {
+        Action::Read { source, .. } => &f.bindings[source.slot].ty,
+        Action::Call { result, .. }
+        | Action::Build { result, .. }
+        | Action::Load { result, .. } => result,
+        _ => bail!("missing value producer"),
+    })
 }
 
 fn spelling(raw: &str, f: &Function) -> String {
@@ -318,7 +326,7 @@ enum Destination<'a> {
 
 // Compare a change at the start of an arm even with a close at
 // the same event cut. The byte within the cut gives their order.
-fn completion(h: &History, end: &history::LoanEnd) -> (Id, usize) {
+fn completion(h: &Facts<'_>, end: &history::LoanEnd) -> (Id, usize) {
     match end.point {
         history::End::Use(u) => (u.after, usize::MAX),
         history::End::Entry { turn, .. } => {
@@ -328,9 +336,9 @@ fn completion(h: &History, end: &history::LoanEnd) -> (Id, usize) {
     }
 }
 
-fn position(h: &History, d: &Change) -> ((Id, usize), Option<usize>) {
+fn position(h: &Facts<'_>, rank: &[usize], d: &Change) -> ((Id, usize), Option<usize>) {
     match d.words[0].fact {
-        Fact::Release(id) => (completion(h, &h.shared.ends[id]), Some(id)),
+        Fact::Release(id) => (completion(h, &h.shared.ends[id]), Some(rank[id])),
         Fact::End(_) => ((d.order, d.words[0].sites[0].end), None),
         _ => ((d.order, usize::MAX), None),
     }
@@ -346,7 +354,7 @@ impl Contract {
         }
     }
 
-    pub fn project(&mut self, h: &History) -> Result<()> {
+    pub fn project(&mut self, h: &Facts<'_>) -> Result<()> {
         for (&id, (_, s)) in &self.calls {
             ensure!(
                 self.printed.insert(Fact::Function(s.start), id).is_none(),
@@ -393,7 +401,7 @@ impl Contract {
         &mut self,
         file: &File,
         f: &Function,
-        h: &History,
+        h: &Facts<'_>,
         write: Id,
         k: Id,
     ) -> Result<()> {
@@ -498,7 +506,7 @@ impl Contract {
 
     fn use_input(
         &mut self,
-        h: &History,
+        h: &Facts<'_>,
         id: Id,
         to: Destination<'_>,
         seen: &mut BTreeSet<Id>,
@@ -568,40 +576,36 @@ impl Contract {
         } else if let Some(word) = self.results.get(&id).or_else(|| self.extended.get(&id)) {
             word.clone()
         } else {
-            let mut link = None;
             let indirect = match to {
                 Destination::Binding(write, place, drop) => {
                     if matches!(e.action, Action::Load { direct: None, .. })
-                        && (self.indirect.contains_key(&write)
-                            || h.shared.contents[&id].root == place.slot
-                            || h.shared
-                                .ends
-                                .iter()
-                                .any(|end| completion(h, end) == (id, usize::MAX)))
+                        && self.saved(h, id, write, place)?
                     {
                         ensure!(drop.is_none(), "destruction of a saved copy");
-                        return self.saved(h, id, write, place);
+                        return Ok(());
                     }
-                    self.indirect.get(&write)
+                    h.indirect.get(&write)
                 }
                 _ => None,
             };
-            let claim = if let Some((p, site)) = indirect {
-                link = *site;
-                let (ty, src) = match from {
-                    Call(_) => {
-                        let Action::Call { result, .. } = &e.action else {
-                            bail!("missing producer")
-                        };
+            let source = h.indirect.get(&id);
+            let claim = if let Some((p, _)) = indirect {
+                let (ty, src) = match (&e.action, from) {
+                    (Action::Load { result, .. }, Slot(_)) => {
+                        let (q, _) = source.context("missing indirect source")?;
+                        (result.clone(), WriteFrom::Through(q.clone()))
+                    }
+                    (Action::Call { result, .. }, Call(_)) => {
                         (result.clone(), WriteFrom::Call(who))
                     }
-                    Slot(s) => (self.columns[s].kind.clone(), WriteFrom::Binding(who)),
+                    (Action::Read { .. }, Slot(s)) => {
+                        (self.columns[s].kind.clone(), WriteFrom::Binding(who))
+                    }
                     _ => bail!("unsupported indirect input"),
                 };
                 ensure!(takes(&ty) == moves, "wrong transfer to pointee");
                 Claim::IndirectWrite(p.clone(), ty, src)
-            } else if let Some((p, site)) = self.indirect.get(&id) {
-                link = *site;
+            } else if let Some((p, _)) = source {
                 Claim::IndirectCopy(p.clone(), ReadFor::Transfer(target))
             } else {
                 match (from, moves) {
@@ -739,7 +743,10 @@ impl Contract {
                     _ => bail!("unexpected producer"),
                 }
             };
-            Sentence::event(id, claim, origin).to(token).to(link)
+            Sentence::event(id, claim, origin)
+                .to(token)
+                .to(source.and_then(|p| p.1))
+                .to(indirect.and_then(|p| p.1))
         };
 
         if let (Action::Call { args, .. }, Call(consumer)) = (&e.action, dest) {
@@ -808,7 +815,7 @@ impl Contract {
         match to {
             Destination::Binding(write, p, drop) => {
                 ensure!(row == h.events[write].row, "transfer dates differ");
-                if self.indirect.contains_key(&write) {
+                if h.indirect.contains_key(&write) {
                     let col = &mut self.columns[p.slot];
                     col.changes.push(Change {
                         order: write,
@@ -930,7 +937,7 @@ impl Contract {
     // Recover the actual write for the loss. The cited line is
     // the written target. A replacing drop must be on the dot
     // that installs the new value, even on a different line.
-    fn assignment(&self, h: &History, k: Id) -> Result<written::Place> {
+    fn assignment(&self, h: &Facts<'_>, k: Id) -> Result<written::Place> {
         let cause = h.events.get(k).context("missing cause of loss")?;
         let (slot, dropped) = match cause.action {
             Action::Drop {
@@ -951,7 +958,7 @@ impl Contract {
                 if dropped {
                     c.destruction == Some(k)
                 } else {
-                    c.order == k
+                    c.marks(k)
                 }
             })
             .context("missing assignment dot")?;
@@ -981,7 +988,7 @@ impl Contract {
     // Compare each dot with the place in the source where its change
     // happens. Follow the required states down the column. An equal
     // state on both sides is true in between, whatever its reason.
-    fn settle(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
+    fn settle(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let finish = |token: Site| {
             h.closes
                 .iter()
@@ -1041,7 +1048,7 @@ impl Contract {
                 }
                 before = after;
             }
-            for e in &h.events {
+            for e in h.events {
                 if let Action::Borrow { source, .. } = e.action {
                     if source.slot == slot && b.mutable {
                         rows.push((source.token.first, e.row));
@@ -1057,7 +1064,7 @@ impl Contract {
                         let dot = self.columns[source.slot]
                             .changes
                             .iter()
-                            .find(|c| c.order == k)
+                            .find(|c| c.marks(k))
                             .context("missing immutable borrow dot")?;
                         rows.push((source.token.first, dot.row));
                     }
@@ -1073,7 +1080,7 @@ impl Contract {
         Ok(())
     }
 
-    fn calculated(h: &History, k: Id, by: Id, seen: &mut BTreeSet<Id>) -> Result<(Kind, Site)> {
+    fn calculated(h: &Facts<'_>, k: Id, by: Id, seen: &mut BTreeSet<Id>) -> Result<(Kind, Site)> {
         ensure!(
             k < by && seen.insert(k),
             "missing or repeated numerical input"
@@ -1090,12 +1097,12 @@ impl Contract {
     fn temporary(
         &mut self,
         f: &Function,
-        h: &History,
+        h: &Facts<'_>,
         value: Id,
         seen: &mut BTreeSet<Id>,
     ) -> Result<Slot> {
         let s = self.columns.len();
-        let kind = supply(f, h, value)?;
+        let kind = supply(f, h.events, value)?;
         ensure!(drops(kind), "drop without glue");
         self.columns.push(Column {
             kind: kind.clone(),
@@ -1115,13 +1122,13 @@ impl Contract {
     pub fn derive(
         file: &File,
         member: &Member<'_>,
-        h: &History,
+        h: &Facts<'_>,
         grid: &Grid,
         places: &[ResultPlace],
         tests: &[Tested],
-        mut literal: Option<Site>,
     ) -> Result<Self> {
         use Action::*;
+        let mut literal = h.literal;
         let mut c = Self::default();
         let f = member.f;
         c.declarations(file, f)?;
@@ -1141,13 +1148,11 @@ impl Contract {
         }
         let mut dropped_tests = BTreeSet::new();
         c.references(file, f, h)?;
-        c.contents(f, h)?;
         c.constructions(file, f, h)?;
-        let mut discards = f.discards.iter();
+        let mut discards = h.discards.iter();
         let mut seen = BTreeSet::new();
         let mut borrowed = None;
         let mut replacement: Option<(Slot, Id)> = None;
-        let mut exit = vec![None; f.bindings.len()];
         for (i, e) in h.events.iter().enumerate() {
             let row = e.row;
             if let Some(leaf) = e.arm_value {
@@ -1331,7 +1336,7 @@ impl Contract {
                     };
                     if let Store { receipt, .. } = e.action {
                         ensure!(
-                            drops(&c.receives(i, slot)?) == dropped.is_some(),
+                            drops(&c.receives(h, i, slot)?) == dropped.is_some(),
                             "wrong projected destruction"
                         );
                         if let Some(old) = dropped {
@@ -1374,9 +1379,9 @@ impl Contract {
                                 )?
                             }
                         }
-                        Input::Constant | Input::Computed(_) if c.indirect.contains_key(&i) => {
-                            let (p, site) = &c.indirect[&i];
-                            let ty = c.receives(i, slot)?;
+                        Input::Constant | Input::Computed(_) if h.indirect.contains_key(&i) => {
+                            let (p, site) = &h.indirect[&i];
+                            let ty = c.receives(h, i, slot)?;
                             let col = &mut c.columns[slot];
                             ensure!(scalar(&ty) && dropped.is_none(), "not a scalar assignment");
                             let origin = if let Input::Computed(k) = *input {
@@ -1419,7 +1424,7 @@ impl Contract {
                 Unused { value } => {
                     let id = *value;
                     ensure!(id < i && seen.insert(id), "reused discard");
-                    let kind = supply(f, h, id)?;
+                    let kind = supply(f, h.events, id)?;
                     ensure!(
                         (whole(kind) || matches!(kind, Kind::Mutable(_))) && !drops(kind),
                         "unaccounted drop"
@@ -1484,9 +1489,7 @@ impl Contract {
                         drops(&f.bindings[s].ty) && replacement.replace((s, i)).is_none(),
                         "unpaired replacement"
                     ),
-                    Cause::Exit(s) => {
-                        ensure!(exit[s].replace((i, *value)).is_none(), "repeated exit")
-                    }
+                    Cause::Exit(_) => {} // charged to the closing brace in Basis
                     Cause::Test { turn, .. } => {
                         ensure!(dropped_tests.insert(turn), "duplicate temporary drop")
                     }
@@ -1609,14 +1612,7 @@ impl Contract {
                     };
                     col.add(i, row, word, after);
                 }
-                Retire { slot } => {
-                    ensure!(
-                        matches!(f.bindings[*slot].ty, Kind::Mutable(_))
-                            && f.bindings[*slot].scope.last == row,
-                        "wrong storage boundary"
-                    );
-                }
-                Inspect { .. } | Complete { .. } => {}
+                Retire { .. } | Inspect { .. } | Complete { .. } => {}
                 Read { .. } | Borrow { .. } | Load { .. } => {} // charged to the consumer, if any
             }
         }
@@ -1750,15 +1746,11 @@ impl Contract {
             let brace = end_token(file, end.block, "}")?;
             for &s in &end.slots {
                 let b = &f.bindings[s];
-                ensure!(b.scope == end.block, "wrong closing brace");
-                let (why, destruction) = match (h.exit[s], exit[s]) {
-                    (State::Moved(id), None) => (Exit::Moved(h.events[id].row), None),
-                    (State::Full(k), Some((id, value))) if drops(&b.ty) && k == value => {
-                        (Exit::Dropped, Some(id))
-                    }
-                    (State::Empty, None) => (Exit::Plain, None),
-                    (State::Full(_), None) if !drops(&b.ty) => (Exit::Plain, None),
-                    _ => bail!("wrong exit destruction"),
+                let destruction = h.destruction[s];
+                let why = match h.exit[s] {
+                    State::Moved(id) => Exit::Moved(h.events[id].row),
+                    State::Full(_) if destruction.is_some() => Exit::Dropped,
+                    State::Full(_) | State::Empty => Exit::Plain,
                 };
                 let word = Sentence::at(
                     Fact::End(s),
@@ -1771,7 +1763,8 @@ impl Contract {
         }
         ensure!(survivors.is_empty(), "storage end without brace");
         for col in &mut c.columns {
-            col.changes.sort_by_key(|change| position(h, change));
+            col.changes
+                .sort_by_key(|change| position(h, &c.release_rank, change));
             // A name used in an earlier operand may be paid for only
             // at its call. Verify emptiness in actual event order.
             for (i, ch) in col.changes.iter().enumerate() {
@@ -1786,6 +1779,7 @@ impl Contract {
             }
         }
         c.settle(file, f, h)?;
+        c.statements(file, f, h)?;
         Ok(c)
     }
 }

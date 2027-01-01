@@ -73,7 +73,7 @@ impl Obligations {
         }
     }
 
-    fn index(&mut self, f: &Function, h: &History, c: &Contract) {
+    fn index(&mut self, f: &Function, h: &Facts<'_>) {
         self.names.clear();
         let mut family = BTreeMap::new();
         let mut declaration = BTreeMap::new();
@@ -137,7 +137,7 @@ impl Obligations {
                 Origin::Literal => {}
             }
         }
-        for &(call, loan) in c.held.keys() {
+        for &(call, loan) in h.held.keys() {
             self.pair(Call(call), Name(h.shared.loans[&loan].owner));
         }
     }
@@ -239,9 +239,9 @@ pub(in crate::steps::audit) fn excerpt(file: &File, m: &mut Member<'_>) {
             graph.root(Name(s));
         }
     }
-    for (v, (&h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
+    for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
         graph.visit = v;
-        graph.index(f, h, c);
+        graph.index(f, h);
         graph.read(c);
     }
     let forced = graph.reachable(&graph.keep);

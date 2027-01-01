@@ -323,18 +323,21 @@ that place, but listing just the uses of the referent would
 undercount the uses of r. In `through`, at either break in the
 block, try `let _ = &r;` as well as `let _ = &*r;`. The first
 takes the address of the pointer itself. It needs no dereference.
-Reassigning a mutable r still works. Give it a fresh String before
-line 38. Writing through the replacement is legal too. The original
-address remains saved. A hidden name gets the shadowing explanation
-in place of an offer to use it.
+A replacement of sufficient lifetime for a mutable r still
+works. The original address remains saved. Since r in this
+example is an incoming mutable reference, an ordinary fresh
+local would be too short-lived. The [offer](19-answers.md)
+is left out. Compare `incoming` and `local` in
+[one_statement](19/one_statement.rs). A hidden name gets the
+shadowing explanation in place of an offer to use it.
 
 ### Checking an answer from the events
 
-The [reader of permissions](../src/steps/audit/contract/permissions.rs)
-needs the break, its in-scope slots in declaration order, the events
-and the loan history. It checks all six answers, including the two
-for access through a mutable reference. None supplies a premise for
-any of the others.
+The [reader of permissions](../src/steps/audit/contract/basis/permissions.rs)
+takes the breaks, slots and outstanding demands reconstructed
+[from the typed program and the operations](19-answers.md).
+It checks all six answers, including the two for access through
+a mutable reference. No proposed answer supplies a premise.
 
 Induct on the event prefix ending at the break. A declaration
 without a value starts empty. Only entry and installation give
@@ -361,9 +364,10 @@ as a call operand has its own outstanding loans.
 
 Compare the state, visibility, loss and each edit answer. Derive
 the required stroke and the offer of reassignment from the same
-calculation. The extra index has at most one entry per event.
-The scan advances once along the events and visits only the
-columns and open issues already charged at each break.
+calculation. The last-use index has at most one entry per event.
+Looking up a receipt uses the prefix of the slot's installations
+and moves. Testing each holder's interval at each break is
+bounded by the grid and ancestry charges of [17](17-reborrows.md).
 
 The [page reader](../src/steps/audit/contract.rs) reconstructs these
 obligations from the compiler history, including both incident

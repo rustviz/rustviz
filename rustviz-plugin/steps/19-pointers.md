@@ -367,6 +367,10 @@ versions and the first reason for each unavailable value.
 
 ## D2 · What the reader of the page can check
 
+[Which answers come from the two readings?](19-answers.md)
+lists the premises and the derivations required before the
+first mark can be accepted.
+
 Work backwards from the consumers. A method needs one receiver
 operand at its resolved occurrence. Its incoming transfer
 identifies the source and the method. A shared pointer copy
@@ -481,6 +485,9 @@ is that of r itself. Extending the mutable loan of `*r` across
 this deep read would conflict. A shared access to the fixed
 pointer remains possible. The interval to the formatting dot is
 therefore faded on `old`, while the double line on r stays full.
+The cause on `old` names line 7, the underlined r. Line 9 is
+the completion of the invocation. It still dates the end of
+the borrow.
 In `append` the last actual demand from `view` ends at `len`
 but the reference can still be used before activation of `push`.
 The extra grouping leaves both dates fixed. In `change` compare

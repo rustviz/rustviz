@@ -212,7 +212,7 @@ impl<'a> Ink<'a> {
             let change = &visit.c.columns[s].changes[i];
             (
                 change.after == Some(Access::Waiting),
-                pointed_access(visit.history, s, change),
+                pointed_access(&visit.history, s, change),
             )
         });
         let (waiting, through) = roles.next().context("dot without a way")?;
@@ -365,6 +365,26 @@ impl<'a> Ink<'a> {
         let top = rings().find_map(|r| r.a);
         let bottom = rings().find_map(|r| r.b).context("missing join")?;
         Ok((top, bottom))
+    }
+
+    // No projection sees two sibling arms. A neutral column can
+    // carry independent forks in both of them on the same row.
+    // Require row then arm order even without an upper ring. A
+    // release on the implicit skip is due on the test row, above
+    // later rows of the first arm. Below the join one return can
+    // have separate tips with the supports of these arms again.
+    fn arm_order(&self, grid: &Grid, family: &Family<'_>) -> Result<()> {
+        for fork in family.forks.values() {
+            let (_, bottom) = self.dates(fork)?;
+            let arms = self.marks.range(..bottom).filter_map(|(&y, &(_, ways))| {
+                fork.choices
+                    .iter()
+                    .position(|&arm| ways & arm == ways)
+                    .map(|arm| (grid.row(y), arm))
+            });
+            ensure!(arms.is_sorted(), "arms out of source order");
+        }
+        Ok(())
     }
 
     // The unlabelled legs are readable in source order only if the
@@ -632,7 +652,7 @@ pub(super) fn read(
                 continue;
             }
             if let Some(reason) = r.lost {
-                let y = v.geo.invalid(v.history, r, reason)?;
+                let y = v.geo.invalid(&v.history, r, reason)?;
                 *losses.entry((r.slot, y)).or_default() |= 1 << i;
             }
         }
@@ -665,6 +685,7 @@ pub(super) fn read(
         }
         signs(grid, &mut v.geo, m.owner, &v.c, select(&ink.glyphs, bit))?;
     }
+    ink.arm_order(grid, &family)?;
     for ((s, ways), (x, mark)) in ink.legs {
         let &(k, _) = family.arms.get(&ways).context("extra arm")?;
         let ring = ink.rings.get(&(s, k)).context("leg without ring")?;

@@ -930,6 +930,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Progra
     }
     let (mut size, counts) = size(tcx, facts, snippet.lines().count())?;
     let routes = flow::walks(tcx, file, b, &normal, &mut size, &counts)?;
+    formats.visits(b, &routes.paths)?;
     let (mut interfaces, second) = instructions(
         tcx,
         file,

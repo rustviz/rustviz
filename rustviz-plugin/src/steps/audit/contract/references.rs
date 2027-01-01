@@ -6,7 +6,7 @@ use crate::steps::words::{Continuation, Ground, Receipt, ResultForm};
 impl Contract {
     // Recover the disposition by looking for the consumer. The calls
     // used as destinations need names before their inputs are checked.
-    pub(super) fn references(&mut self, file: &File, f: &Function, h: &History) -> Result<()> {
+    pub(super) fn references(&mut self, file: &File, f: &Function, h: &Facts<'_>) -> Result<()> {
         let mut uses = BTreeMap::new();
         for (i, e) in h.events.iter().enumerate() {
             match &e.action {
@@ -182,7 +182,7 @@ impl Contract {
                     r.site.start <= token.start && token.end <= r.site.end,
                     "wrong argument span"
                 );
-                for &issue in witnesses::issues(h, &origin)? {
+                for &issue in h.issues(&origin)? {
                     Self::argument(h, k, i, issue)?;
                     issues.insert(issue);
                 }
@@ -251,7 +251,7 @@ impl Contract {
                             source.slot == slot
                                 && binding.ty == Kind::Shared(Ground::String)
                                 && !shared.slices.contains(&k)
-                                && witnesses::issues(h, &origin)? == shared.results[&i],
+                                && h.issues(&origin)? == shared.results[&i],
                             "not the copied String reference"
                         );
                         ResultForm::Through(binding.label.clone())
@@ -294,7 +294,7 @@ impl Contract {
     // Recover the signs from the checked transfers, independently
     // of the writer's input classification. Transfer keys increase
     // in event order, then in the order of separate releases.
-    pub(super) fn unused_signs(&mut self, h: &History) -> Result<()> {
+    pub(super) fn unused_signs(&mut self, h: &Facts<'_>) -> Result<()> {
         if self.unused.is_empty() {
             return Ok(());
         }
@@ -386,7 +386,7 @@ impl Contract {
         }
     }
 
-    fn argument(h: &History, id: Id, call: Id, issue: Id) -> Result<Site> {
+    fn argument(h: &Facts<'_>, id: Id, call: Id, issue: Id) -> Result<Site> {
         let saved = h
             .shared
             .arguments
@@ -407,8 +407,7 @@ impl Contract {
                     ..
                 }
             ) && h.shared.references.get(&receipt).is_some_and(|r| {
-                r.slot == source.slot
-                    && witnesses::issues(h, &r.origin).is_ok_and(|ids| ids.contains(&issue))
+                r.slot == source.slot && h.issues(&r.origin).is_ok_and(|ids| ids.contains(&issue))
             }) =>
             {
                 source.token
@@ -417,7 +416,10 @@ impl Contract {
                 source,
                 mode: Mode::Copy | Mode::Share,
                 receipt,
-            } if witnesses::issues(h, &h.shared.references[&receipt].origin)?.contains(&issue) => {
+            } if h
+                .issues(&h.shared.references[&receipt].origin)?
+                .contains(&issue) =>
+            {
                 source.token
             }
             Action::Call { path, .. }
@@ -432,7 +434,7 @@ impl Contract {
         })
     }
 
-    pub(super) fn last_token(file: &File, f: &Function, h: &History, k: Id) -> Result<Site> {
+    pub(super) fn last_token(file: &File, f: &Function, h: &Facts<'_>, k: Id) -> Result<Site> {
         Ok(match h.events[k].action {
             Action::Inspect { slot, .. } => f.bindings[slot].token,
             Action::Retire { slot } => end_token(file, f.bindings[slot].scope, "}")?,
@@ -452,8 +454,8 @@ impl Contract {
 
     // Determine the public head by the affected value, without
     // consulting the conflict list supplied by replay.
-    pub(super) fn conflict(h: &History, origin: Origin, loss: Loss) -> Result<Id> {
-        let issues = witnesses::issues(h, &origin)?;
+    pub(super) fn conflict(h: &Facts<'_>, origin: Origin, loss: Loss) -> Result<Id> {
+        let issues = h.issues(&origin)?;
         // A mutable result has just one possible cause. The caller
         // checks the precise access and its date against this loan,
         // including a later read, reservation or shared borrow.

@@ -121,7 +121,7 @@ impl Tested {
     pub(super) fn require(
         &self,
         c: &mut Contract,
-        h: &History,
+        h: &Facts<'_>,
         file: &File,
         grid: &Grid,
         n: usize,

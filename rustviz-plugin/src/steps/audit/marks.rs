@@ -176,7 +176,7 @@ fn dot(el: Element<'_>, x: Px, drop: Option<bool>, waiting: bool, through: bool)
 
 // A release can share the event index of the last access.
 // Only the change for the access carries the star.
-fn pointed_access(history: &History, slot: Slot, change: &Change) -> bool {
+fn pointed_access(history: &Facts<'_>, slot: Slot, change: &Change) -> bool {
     if !matches!(change.words[0].fact, Fact::Event(_)) {
         return false;
     }
@@ -190,7 +190,7 @@ fn pointed_access(history: &History, slot: Slot, change: &Change) -> bool {
 // Match whole changes, allowing adjacent changes to share a dot
 // on their common row. A replacement must accompany its receipt.
 fn dots(
-    history: &History,
+    history: &Facts<'_>,
     grid: &mut Grid,
     geo: &mut Geometry,
     slot: Slot,
@@ -329,7 +329,7 @@ fn strokes(
         let full = match role {
             Role::Answer(g) => {
                 ensure!(mark.kind == "line", "wrong insertion interval");
-                ensure!(state == g.state(), "wrong state at gap");
+                ensure!(state == g.state, "wrong state at gap");
                 mark.dates(g.first - 1, g.last)?;
                 mark.caption()?.verify(grid, [&g.word])?;
                 true
@@ -697,7 +697,7 @@ fn signs(
 
 fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> Result<Bounds> {
     let owner = member.owner;
-    let h = member.visits[0];
+    let h = &member.visits[0];
     let contract = &member.contracts[0];
     let mut tag = Tag::open(group, "g")?;
     tag.expect("data-rv-owner", owner.to_string())?;

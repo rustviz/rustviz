@@ -128,6 +128,10 @@ impl Caption {
                 "wrong fact for {:?}",
                 sentence.fact
             );
+            ensure!(
+                matches!(item.fact, Fact::Gap(..)) == matches!(sentence.claim, Claim::AtBreak(..)),
+                "statement explanation on the wrong mark"
+            );
             speech::check(&sentence.claim, &item.text)
                 .with_context(|| format!("wrong sentence for {:?}", sentence.fact))?;
             ensure!(item.pieces.len() == sentence.sites.len(), "link count");
@@ -204,13 +208,16 @@ fn a_literal_and_a_copied_reference_cannot_be_described_as_mutable_or_moved() {
 
 #[test]
 fn read_parameter_and_referent_without_using_the_writer() {
-    use crate::steps::words::{Ground, Referent};
+    use crate::steps::words::{examples::readable, Ground, Line, Referent};
     let x = "x".to_string();
     let claims = [
         Claim::Parameter(x.clone(), Kind::Shared(Ground::String)),
-        Claim::Reference(x.clone(), Referent::External(Ground::String)),
-        Claim::Reference(x.clone(), Referent::External(Ground::Str)),
-        Claim::Reference(x, Referent::Literal),
+        readable(Line::Reference(
+            x.clone(),
+            Referent::External(Ground::String),
+        )),
+        readable(Line::Reference(x.clone(), Referent::External(Ground::Str))),
+        readable(Line::Reference(x, Referent::Literal)),
     ];
     for (i, line) in [
         "The caller copies an immutable reference to a String into x.",

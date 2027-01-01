@@ -89,6 +89,10 @@ pub(super) struct Proof {
     /// obligations for the reader of the serialized page.
     #[serde(skip)]
     pub(super) observed: History,
+    /// Byte position of each public operation in the MIR walk. Keep
+    /// the positions, including ties, independently of any edit cut.
+    #[serde(skip)]
+    pub(super) positions: Vec<usize>,
     /// Span of the actual constant installed in the return place.
     #[serde(skip)]
     pub(super) literal: Option<Site>,
@@ -1045,7 +1049,7 @@ impl<'tcx> Machine<'_, 'tcx> {
     fn formatting(&mut self, loc: mir::Location, index: usize, role: Role) -> Check<()> {
         let op = &self.program.formats.calls[index];
         match role {
-            Role::Private => {}
+            Role::Private | Role::Leave => {}
             Role::Address(i) => {
                 let input = &op.addresses[i];
                 let slot = self.outline.named(input.source).ok_or(Error::Binding)?;
@@ -1195,11 +1199,15 @@ impl<'tcx> Machine<'_, 'tcx> {
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
             if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
-                let T::Call {
-                    target: Some(next), ..
-                } = t.kind
-                else {
-                    return Err(Error::Order);
+                let next = match (role, &t.kind) {
+                    (Role::Leave, T::Goto { target }) => *target,
+                    (
+                        Role::Private | Role::Consume | Role::Deliver,
+                        T::Call {
+                            target: Some(to), ..
+                        },
+                    ) => *to,
+                    _ => return Err(Error::Order),
                 };
                 self.formatting(loc, index, role)?;
                 bb = next;
@@ -1674,6 +1682,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
                 .tcx
                 .get_diagnostic_item(rustc_span::Symbol::intern("string_as_str")),
             observed,
+            positions: self.parts,
             literal,
         })
     }

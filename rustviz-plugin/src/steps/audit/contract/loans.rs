@@ -3,20 +3,14 @@
 //! releases and the intervals between them as separate obligations.
 mod conflicts;
 use super::*;
-use crate::steps::words::{BorrowedPlace, Readers};
-use permissions::Questions;
+use crate::steps::words::{BorrowedPlace, Line, Readers};
 
 struct Loans<'a> {
-    h: &'a History,
+    h: &'a Facts<'a>,
     f: &'a Function,
     file: &'a File,
     grid: &'a Grid,
     reads_through: &'a [usize],
-    // Root first, strictly increasing in issue order.
-    paths: BTreeMap<Id, Vec<Id>>,
-    // If a reborrow descends from a mutable result, the root
-    // of the path gives an obligation but not an address.
-    returned_by: BTreeMap<Id, Id>,
 }
 
 impl Contract {
@@ -24,160 +18,38 @@ impl Contract {
         &mut self,
         file: &File,
         member: &Member<'_>,
-        h: &History,
+        h: &Facts<'_>,
         grid: &Grid,
     ) -> Result<BTreeMap<Slot, Sentence>> {
-        let f = member.f;
-        let mut paths = BTreeMap::<Id, Vec<Id>>::new();
-        let mut returned_by = BTreeMap::new();
-        for (&k, loan) in &h.shared.loans {
-            let Action::Borrow {
-                source,
-                access,
-                receipt,
-            } = h.events[k].action
-            else {
-                bail!("missing borrower")
-            };
-            ensure!(
-                loan.owner == source.slot && loan.receipt == receipt,
-                "wrong base"
-            );
-            let parent = if access.through {
-                let r = h
-                    .shared
-                    .references
-                    .get(&receipt)
-                    .context("missing reborrow supplier")?;
-                ensure!(
-                    r.slot == source.slot && matches!(f.bindings[r.slot].ty, Kind::Mutable(_)),
-                    "wrong pointer"
-                );
-                match r.origin {
-                    Origin::Issue(id) => {
-                        if let Some(&call) = returned_by.get(&id) {
-                            returned_by.insert(k, call);
-                        }
-                        Some(id)
-                    }
-                    Origin::Parameter(_) => None,
-                    Origin::Result(call) => {
-                        returned_by.insert(k, call);
-                        let [k] = h
-                            .shared
-                            .results
-                            .get(&call)
-                            .context("missing mutable result")?[..]
-                        else {
-                            bail!("expected a single mutable supplier");
-                        };
-                        Some(k)
-                    }
-                    Origin::Literal => bail!("not a mutable supplier"),
-                }
-            } else {
-                None
-            };
-            ensure!(loan.parent == parent, "wrong loan ancestry");
-            let mut path = match parent {
-                None => vec![],
-                Some(id) => paths.get(&id).context("no prior parent")?.clone(),
-            };
-            path.push(k);
-            paths.insert(k, path);
-        }
         let loans = Loans {
             h,
-            f,
+            f: member.f,
             file,
-            paths,
-            returned_by,
             grid,
             reads_through: &member.reads_through,
         };
-        loans.arguments(self)?;
         loans.releases(self)?;
-        let mut questions = Questions::new(f, h);
-        loans.gaps(self, &mut questions)?;
-        loans.reservations(self, &questions)?;
-        loans.storage(self, &questions)
+        loans.gaps(self)?;
+        loans.reservations(self)?;
+        loans.storage(self)
     }
 }
 
 impl Loans<'_> {
     fn supplier(&self, origin: Origin) -> Origin {
         match origin {
-            Origin::Issue(id) if self.returned_by.contains_key(&id) => {
-                Origin::Result(self.returned_by[&id])
+            Origin::Issue(id) if self.h.returned_by.contains_key(&id) => {
+                Origin::Result(self.h.returned_by[&id])
             }
             _ => origin,
         }
     }
 
     fn keeps(&self, head: Id, issue: Id) -> bool {
-        self.paths
+        self.h
+            .paths
             .get(&head)
             .is_some_and(|p| p.binary_search(&issue).is_ok())
-    }
-
-    // Charge every call operand once, including each use of a copy.
-    // Reconstruct the original saved value from the actual event and
-    // expand its ancestry using the source of each reborrow above.
-    fn arguments(&self, c: &mut Contract) -> Result<()> {
-        let h = self.h;
-        let mut expected = BTreeMap::new();
-        for (call, e) in h.events.iter().enumerate() {
-            let Action::Call { args, format, .. } = &e.action else {
-                continue;
-            };
-            for input in args {
-                let Input::From(id) = *input else { continue };
-                ensure!(id < call, "argument position");
-                let (token, issues) = match h.events[id].action {
-                    Action::Borrow {
-                        source, receipt, ..
-                    } => {
-                        let mut heads = vec![id];
-                        // Formatting the pointer requires both its storage
-                        // and its value. A reborrow already has a parent.
-                        if let (Some(_), Some(r)) = (format, h.shared.references.get(&receipt)) {
-                            ensure!(r.slot == source.slot, "argument receipt");
-                            heads.extend(witnesses::issues(h, &r.origin)?);
-                        }
-                        (source.token, heads)
-                    }
-                    Action::Read {
-                        source,
-                        receipt,
-                        mode: Mode::Copy | Mode::Share | Mode::Move,
-                    } => {
-                        let Some(r) = h.shared.references.get(&receipt) else {
-                            continue;
-                        };
-                        ensure!(r.slot == source.slot, "argument receipt");
-                        (source.token, witnesses::issues(h, &r.origin)?.to_vec())
-                    }
-                    Action::Call {
-                        path, ref result, ..
-                    } if reference(result) => {
-                        (path, witnesses::issues(h, &Origin::Result(id))?.to_vec())
-                    }
-                    _ => continue,
-                };
-                if issues.is_empty() {
-                    continue;
-                }
-                let saved = history::Waiting { issues, call };
-                for &head in &saved.issues {
-                    for &loan in self.paths.get(&head).context("missing argument ancestry")? {
-                        c.held.entry((call, loan)).or_default().push((id, token));
-                    }
-                }
-                ensure!(expected.insert(id, saved).is_none(), "repeated argument");
-            }
-        }
-        ensure!(expected == h.shared.arguments, "held operands");
-        Ok(())
     }
 
     fn last_token(&self, k: Id) -> Result<Site> {
@@ -190,7 +62,7 @@ impl Loans<'_> {
         slot: Slot,
         receipt: Id,
         links: &mut Vec<Site>,
-    ) -> Result<Claim> {
+    ) -> Result<Line> {
         let (h, f) = (self.h, self.f);
         let b = &f.bindings[slot];
         let r = h.shared.references.get(&receipt).context("no supplier")?;
@@ -233,6 +105,7 @@ impl Loans<'_> {
             Origin::Literal => Referent::Literal,
             Origin::Issue(k) => {
                 let root = *self
+                    .h
                     .paths
                     .get(&k)
                     .and_then(|path| path.first())
@@ -253,9 +126,9 @@ impl Loans<'_> {
             }
         };
         Ok(if matches!(b.ty, Kind::Mutable(_)) {
-            Claim::MutableReference(b.label.clone(), target)
+            Line::MutableReference(b.label.clone(), target)
         } else {
-            Claim::Reference(b.label.clone(), target)
+            Line::Reference(b.label.clone(), target)
         })
     }
 
@@ -282,7 +155,7 @@ impl Loans<'_> {
                     Action::Borrow { .. } if operand == d.issue => continue,
                     Action::Read { receipt, .. } | Action::Borrow { receipt, .. } => receipt,
                     Action::Call { .. }
-                        if witnesses::issues(h, &Origin::Result(operand))?.contains(&d.issue) =>
+                        if h.issues(&Origin::Result(operand))?.contains(&d.issue) =>
                     {
                         continue
                     }
@@ -296,7 +169,7 @@ impl Loans<'_> {
                 .context("missing keeper")?
                 .origin;
             ensure!(
-                witnesses::issues(h, &origin)?.contains(&d.issue)
+                h.issues(&origin)?.contains(&d.issue)
                     && needed.insert(id, origin).is_none_or(|x| x == origin),
                 "wrong requirements of a keeper"
             );
@@ -339,96 +212,19 @@ impl Loans<'_> {
         links.extend(trail.into_iter().rev().flatten());
         Ok(())
     }
-    // Two backwards questions. Which *loans* still have an end
-    // after the reservation? Which earlier *receipts* still have
-    // a use? A copied address can change only the second answer.
-    fn reservations(&self, c: &mut Contract, questions: &Questions<'_>) -> Result<()> {
+    fn reservations(&self, c: &mut Contract) -> Result<()> {
         let (f, h) = (self.f, self.h);
-        let mut expected = BTreeMap::new();
-        for (&id, loan) in &h.shared.loans {
-            let Action::Borrow { access, .. } = h.events[id].action else {
-                bail!("missing loan")
-            };
-            if access.kind != BorrowKind::Reserved {
-                continue;
-            }
-            let saved = h
-                .shared
-                .arguments
-                .get(&id)
-                .context("reservation without call")?;
-            ensure!(saved.issues == [id], "wrong reservation operand");
-            let call = saved.call;
-            let use_at = call.checked_sub(1).context("missing activation boundary")?;
-            ensure!(
-                matches!(h.events[use_at].action,Action::Complete{call:k} if k==call),
-                "missing call completion"
-            );
-            let mut earlier = BTreeMap::new();
-            for end in &h.shared.ends {
-                if end.issue >= id || completion(h, end) < (id, usize::MAX) {
-                    continue;
-                }
-                let prior = &h.shared.loans[&end.issue];
-                if prior.owner != loan.owner {
-                    continue;
-                }
-                ensure!(
-                    prior.receipt == loan.receipt
-                        && matches!(h.events[end.issue].action,
-                    Action::Borrow{access:a,..} if a.through == access.through && a.kind==BorrowKind::Shared),
-                    "wrong loan at reservation"
-                );
-                let after = end.last().context("choice inside a reservation")?.after;
-                ensure!(
-                    id < after && after < use_at,
-                    "reservation must outlast the immutable borrow"
-                );
-                earlier.insert(end.issue, after);
-            }
-            let mut seen = BTreeSet::new();
-            let mut by_slot = BTreeMap::new();
-            for (&receipt, r) in h.shared.references.range(..id) {
-                let Some(at) = questions.last_use(receipt).filter(|&at| at > id) else {
-                    continue;
-                };
-                let mut issues = vec![];
-                for &issue in witnesses::issues(h, &r.origin)? {
-                    if h.shared.loans[&issue].owner != loan.owner {
-                        continue;
-                    }
-                    ensure!(
-                        earlier.get(&issue).is_some_and(|&end| at <= end)
-                            && matches!(f.bindings[r.slot].ty, Kind::Shared(_)),
-                        "wrong reader at reservation"
-                    );
-                    seen.insert(issue);
-                    issues.push(issue);
-                }
-                if !issues.is_empty() {
-                    ensure!(
-                        by_slot.insert(r.slot, (receipt, issues, at)).is_none(),
-                        "repeated reader"
-                    );
-                }
-            }
-            ensure!(
-                seen.iter().eq(earlier.keys()),
-                "loan without a reader at reservation"
-            );
-            if by_slot.is_empty() {
-                continue;
-            }
-            let names = Readers {
-                holders: by_slot
-                    .keys()
-                    .map(|&s| f.bindings[s].label.clone())
-                    .collect(),
-                loans: earlier.len(),
-            };
+        for (&id, receipts) in &h.shared.at_reservation {
+            let loan = &h.shared.loans[&id];
+            let mut issues = BTreeSet::new();
+            let mut holders = Vec::new();
             let mut links = vec![];
             let mut demands = vec![];
-            for (&slot, &(receipt, ref issues, at)) in &by_slot {
+            for &receipt in receipts {
+                let r = &h.shared.references[&receipt];
+                let slot = r.slot;
+                holders.push(f.bindings[slot].label.clone());
+                let at = *h.last.get(&receipt).context("missing last read")?;
                 let (Action::Read { source, .. }
                 | Action::Load { source, .. }
                 | Action::Borrow { source, .. }) = h.events[at].action
@@ -437,20 +233,35 @@ impl Loans<'_> {
                 };
                 ensure!(source.slot == slot, "wrong reader");
                 links.push(source.token);
-                for &issue in issues {
-                    links.push(self.last_token(earlier[&issue])?);
+                for &issue in h.issues(&r.origin)? {
+                    if h.shared.loans[&issue].owner != loan.owner {
+                        continue;
+                    }
+                    issues.insert(issue);
+                    let end = h
+                        .shared
+                        .ends
+                        .iter()
+                        .find(|e| e.issue == issue)
+                        .and_then(|e| e.last())
+                        .context("missing reader end")?;
+                    links.push(self.last_token(end.after)?);
                     demands.push(history::Demand {
                         issue,
                         by: Holder::Named { slot, receipt },
                     });
                 }
             }
+            let names = Readers {
+                holders,
+                loans: issues.len(),
+            };
             self.suppliers(&demands, &mut links)?;
             let tr = c.transfers.get_mut(&id).context("missing reservation")?;
             let dot = c.columns[loan.owner]
                 .changes
                 .iter_mut()
-                .find(|d| d.order == id)
+                .find(|d| d.marks(id))
                 .context("missing reservation dot")?;
             for word in [&mut tr.word, &mut dot.words[0]] {
                 let Claim::CallBorrow {
@@ -468,29 +279,18 @@ impl Loans<'_> {
                     }
                 }
             }
-            expected.insert(
-                id,
-                by_slot
-                    .into_values()
-                    .map(|(receipt, ..)| receipt)
-                    .collect::<Vec<_>>(),
-            );
         }
-        ensure!(
-            h.shared.at_reservation == expected,
-            "incomplete group of readers at reservation"
-        );
         Ok(())
     }
 
     // Storage kills do not restore a permission on a later line.
     // Charge a whole run to the one close at this brace. Derive
     // surviving names from actual uses of the installed receipts.
-    fn storage(&self, c: &Contract, questions: &Questions<'_>) -> Result<BTreeMap<Slot, Sentence>> {
+    fn storage(&self, c: &Contract) -> Result<BTreeMap<Slot, Sentence>> {
         let (h, f) = (self.h, self.f);
         let mut runs = BTreeMap::<Slot, Vec<Id>>::new();
         for (id, end) in h.shared.ends.iter().enumerate() {
-            if let Some(Holder::Storage { slot }) = end.last().map(|u| u.by) {
+            if let Some(Holder::Storage { slot, .. }) = end.last().map(|u| u.by) {
                 runs.entry(slot).or_default().push(id)
             }
         }
@@ -518,16 +318,16 @@ impl Loans<'_> {
                     bail!("no issue")
                 };
                 links.push(source.token);
-                for (&(call, issue), inputs) in &c.held {
+                for (&(call, issue), inputs) in &h.held {
                     if issue == end.issue && at < call && inputs.iter().any(|&(k, _)| k < at) {
                         calls.insert(call);
                     }
                 }
-                let root = self.paths[&end.issue][0];
+                let root = h.paths[&end.issue][0];
                 roots.insert(h.shared.loans[&root].owner);
                 for (&receipt, r) in h.shared.references.range(..at) {
                     if let Origin::Issue(head) = r.origin {
-                        if questions.named_after(receipt, at) && self.keeps(head, end.issue) {
+                        if h.named_after(receipt, at) && self.keeps(head, end.issue) {
                             names.insert(r.slot);
                         }
                     }
@@ -559,12 +359,12 @@ impl Loans<'_> {
         Ok(out)
     }
 
-    fn gaps(&self, c: &mut Contract, questions: &mut Questions<'_>) -> Result<()> {
+    fn gaps(&self, c: &mut Contract) -> Result<()> {
         let (h, f, file) = (self.h, self.f, self.file);
         let conflicts = self.conflicts(c)?;
         let mut until = BTreeMap::new();
-        for (id, e) in h.shared.ends.iter().enumerate() {
-            ensure!(until.insert(e.issue, id).is_none(), "two ends on a chain");
+        for e in &h.shared.ends {
+            ensure!(until.insert(e.issue, e).is_none(), "two ends on a chain");
         }
         ensure!(
             until.keys().eq(h
@@ -575,12 +375,11 @@ impl Loans<'_> {
             "wrong set of releases"
         );
         for (i, gap) in h.gaps.iter().enumerate() {
-            questions.advance(gap)?;
             // Derive the number of loans from the transitions. Two
             // holders can carry one and one call can hold several.
             let mut open = BTreeMap::<Slot, BTreeSet<Id>>::new();
             for (&issue, loan) in h.shared.loans.range(..gap.cut) {
-                let end = &h.shared.ends[*until.get(&issue).context("gap after return")?];
+                let end = *until.get(&issue).context("gap after return")?;
                 let active = match end.point {
                     history::End::Use(u) => gap.cut <= u.after,
                     history::End::Entry { turn, .. } => {
@@ -604,12 +403,15 @@ impl Loans<'_> {
                     State::Full(receipt) => conflicts.get(&receipt).filter(|x| x.precedes(gap)),
                     _ => None,
                 };
-                let permission = questions.check(slot, answer, &due, loss.map(|o| o.lost))?;
+                ensure!(
+                    loss.map(|o| o.lost) == answer.invalid,
+                    "wrong loss at break"
+                );
                 let mut blocked = false;
                 let other = answer.hidden_by.map(|s| &f.bindings[s]);
                 let hidden = other.map(|v| (b.spelling.clone(), v.label.clone()));
                 let mut links = vec![];
-                let claim = if let Some(o) = loss {
+                let line = if let Some(o) = loss {
                     ensure!(o.slot == slot, "wrong unusable reference");
                     let State::Full(receipt) = answer.state else {
                         bail!("empty reference")
@@ -634,7 +436,7 @@ impl Loans<'_> {
                         // A conflict on an ancestor of a reborrow
                         // still has just one path. Only a result
                         // can need another independent input here.
-                        for &input in witnesses::issues(h, &origin)? {
+                        for &input in h.issues(&origin)? {
                             if input != o.issue {
                                 let Action::Borrow { source, .. } = h.events[input].action else {
                                     bail!("not a required loan")
@@ -647,10 +449,9 @@ impl Loans<'_> {
                         None
                     };
                     links.extend(o.links);
-                    Claim::Invalid {
+                    Line::Invalid {
                         via,
                         through: o.through,
-                        mutable: b.mutable,
                         name,
                         owner: f.bindings[o.owner].label.clone(),
                         cause: o.cause.clone(),
@@ -662,11 +463,13 @@ impl Loans<'_> {
                     let mut restriction = Restriction::default();
                     let mut waiting = BTreeSet::new();
                     let mut named = BTreeSet::new();
-                    let mut latest = None;
+                    let mut dates = BTreeMap::new();
                     let mut exclusive = None;
                     for d in &answer.demands {
                         let l = &h.shared.loans[&d.issue];
-                        let after = until[&d.issue];
+                        let date = *h.through_use.get(&d.by).context("undated keeper")?;
+                        let end = dates.entry(d.issue).or_insert(date);
+                        *end = (*end).max(date);
                         ensure!(
                             l.owner == slot && d.issue < gap.cut && due.contains(&d.issue),
                             "wrong outstanding obligation"
@@ -697,7 +500,7 @@ impl Loans<'_> {
                                 ensure!(
                                     gap.slots[index].state == State::Full(receipt)
                                         && r.slot == s
-                                        && witnesses::issues(h, &r.origin)?
+                                        && h.issues(&r.origin)?
                                             .iter()
                                             .any(|&head| self.keeps(head, d.issue)),
                                     "wrong holder at gap"
@@ -710,7 +513,6 @@ impl Loans<'_> {
                                     restriction.indirect = true;
                                 }
                                 if !named.insert(s) {
-                                    latest = latest.max(Some(after));
                                     continue;
                                 }
                                 links.push(v.token);
@@ -735,7 +537,7 @@ impl Loans<'_> {
                                     "argument outside call"
                                 );
                                 links.push(
-                                    c.held
+                                    h.held
                                         .get(&(call, d.issue))
                                         .and_then(|v| {
                                             v.iter().find_map(|&(i, s)| (i == operand).then_some(s))
@@ -753,7 +555,6 @@ impl Loans<'_> {
                                 let (name, path) = &c.calls[&call];
                                 links.push(*path);
                                 if !waiting.insert(call) {
-                                    latest = latest.max(Some(after));
                                     continue;
                                 }
                                 name.clone()
@@ -767,24 +568,35 @@ impl Loans<'_> {
                             ensure!(*kind == access.kind, "inconsistent mutable access");
                             names.push(label);
                         }
-                        latest = latest.max(Some(after));
                     }
-                    let last = &h.shared.ends[latest.context("missing last demand")?];
-                    let (site, date) = match last.point {
-                        history::End::Use(u) => (self.last_token(u.after)?, h.events[u.after].row),
-                        history::End::Entry { turn, .. } => {
-                            let t = &h.turns[turn];
-                            let site = arm_label(file, self.grid, &t.fork, t.arm)?.1;
-                            let date = t.fork.arms[t.arm]
-                                .body
-                                .map_or(t.fork.test.last, |body| body.first);
-                            (site, date)
-                        }
+                    // Check every open loan against the keepers at this break,
+                    // even if another loan supplies the date in the sentence.
+                    for (issue, &date) in &dates {
+                        let end = until[issue];
+                        let usage = match end.last().map(|u| u.by) {
+                            Some(Holder::Storage { last, .. }) => (last, usize::MAX),
+                            _ => end.at(&h.turns),
+                        };
+                        ensure!(date == usage, "keepers disagree on the end of a borrow");
+                    }
+                    let (&issue, &when) = dates
+                        .iter()
+                        .max_by_key(|(_, d)| **d)
+                        .context("missing last demand")?;
+                    let site = if when.1 == usize::MAX {
+                        self.last_token(when.0)?
+                    } else {
+                        let history::End::Entry { turn, .. } = until[&issue].point else {
+                            bail!("missing entrance");
+                        };
+                        let t = &h.turns[turn];
+                        arm_label(file, self.grid, &t.fork, t.arm)?.1
                     };
+                    let date = h.demand_row(when)?;
                     links.push(site);
                     self.suppliers(&answer.demands, &mut links)?;
                     ensure!(!blocked || holders.is_empty(), "incompatible loans");
-                    Claim::Borrowed {
+                    Line::Borrowed {
                         restriction,
                         owner: name,
                         holders,
@@ -798,7 +610,7 @@ impl Loans<'_> {
                         State::Full(_) => Hidden::Full,
                         State::Empty => Hidden::Empty,
                     };
-                    Claim::Shadow {
+                    Line::Shadow {
                         name,
                         value,
                         spelling: b.spelling.clone(),
@@ -806,18 +618,18 @@ impl Loans<'_> {
                     }
                 } else {
                     match answer.state {
-                        State::Empty => Claim::Empty(name),
-                        State::Moved(id) => Claim::Lost {
+                        State::Empty => Line::Empty(name),
+                        State::Moved(id) => Line::Lost {
                             name,
                             line: h.events[id].row,
-                            mutable: b.mutable,
                         },
                         State::Full(receipt) if reference(&b.ty) => {
                             self.reference(c, slot, receipt, &mut links)?
                         }
-                        State::Full(_) => Claim::Full(name, b.ty.clone()),
+                        State::Full(_) => Line::Full(name, b.ty.clone()),
                     }
                 };
+                let claim = Claim::AtBreak(line, answer.permissions(slot, f.parameters));
                 let mut word =
                     Sentence::at(Fact::Gap(i, slot), claim, b.token).to(other.map(|v| v.token));
                 for site in links {
@@ -826,13 +638,79 @@ impl Loans<'_> {
                 c.columns[slot].intervals.push(Interval {
                     first: gap.first,
                     last: gap.last,
-                    permission,
+                    state: if answer.hidden_by.is_some()
+                        && matches!(answer.state, State::Full(_))
+                        && answer.invalid.is_none()
+                        && !blocked
+                    {
+                        Access::Hidden
+                    } else if answer.exclusive {
+                        Access::ReadWrite
+                    } else if answer.read {
+                        Access::Read
+                    } else {
+                        Access::None
+                    },
                     word,
                 });
             }
             ensure!(open.is_empty(), "loan without a live owner");
         }
         Ok(())
+    }
+
+    // Walk every family from the last sibling to the first, parents
+    // before children. Reversing gives children before parents and
+    // siblings in issue order. Traverse even a parent whose storage
+    // ends early. Its children still belong to the same family.
+    fn postorder(&self) -> Result<BTreeMap<Id, usize>> {
+        let h = self.h;
+        // First order just the actual reborrows. A formatter's
+        // address has no descendants. Attach this leaf to the
+        // earliest of the loans of the value it formats. This
+        // preserves their order and puts the leaf before them all.
+        let mut parents: BTreeMap<_, _> =
+            h.shared.loans.iter().map(|(&k, v)| (k, v.parent)).collect();
+        let rank = Self::visit_order(&parents)?;
+        for (&issue, parent) in &mut parents {
+            let Some(held) = h.shared.arguments.get(&issue) else {
+                continue;
+            };
+            ensure!(
+                held.issues.first() == Some(&issue),
+                "wrong borrowed argument"
+            );
+            if let Some(&earliest) = held.issues.iter().skip(1).min_by_key(|k| rank[k]) {
+                ensure!(
+                    parent.is_none() && earliest < issue,
+                    "not a formatting address"
+                );
+                *parent = Some(earliest);
+            }
+        }
+        Self::visit_order(&parents)
+    }
+
+    fn visit_order(parents: &BTreeMap<Id, Option<Id>>) -> Result<BTreeMap<Id, usize>> {
+        let mut children = BTreeMap::<_, Vec<Id>>::new();
+        for (&issue, &parent) in parents {
+            children.entry(parent).or_default().push(issue);
+        }
+        let mut stack = children.remove(&None).unwrap_or_default();
+        let mut visited = Vec::new();
+        while let Some(k) = stack.pop() {
+            visited.push(k);
+            if let Some(branch) = children.remove(&Some(k)) {
+                stack.extend(branch);
+            }
+        }
+        ensure!(visited.len() == parents.len(), "incomplete release order");
+        Ok(visited
+            .into_iter()
+            .rev()
+            .enumerate()
+            .map(|(i, k)| (k, i))
+            .collect())
     }
 
     // Separate trace identity for each release, even when the final
@@ -845,15 +723,22 @@ impl Loans<'_> {
         let mut joined = BTreeSet::new();
         let mut due = BTreeSet::new();
         let mut ends = h.shared.ends.iter().peekable();
-        let mut prev = None;
-        for (id, end) in h.shared.ends.iter().enumerate() {
+        let rank = self.postorder()?;
+        let mut display: Vec<_> = h.shared.ends.iter().enumerate().collect();
+        ensure!(
+            display.windows(2).all(|pair| {
+                let key = |i: usize| (completion(h, pair[i].1), pair[i].1.issue);
+                key(0) < key(1)
+            }),
+            "wrong order of loan ends"
+        );
+        display.sort_by_key(|(_, e)| (completion(h, e), rank[&e.issue]));
+        c.release_rank.resize(display.len(), 0);
+        for (position, (id, end)) in display.into_iter().enumerate() {
+            c.release_rank[id] = position;
             let k = end.issue;
             let point = completion(h, end);
-            ensure!(
-                (k, usize::MAX) < point && prev.is_none_or(|p| p < (point, k)),
-                "wrong order of loan ends"
-            );
-            prev = Some((point, k));
+            ensure!((k, usize::MAX) < point, "release before issue");
             // Charge every end at this position, including simultaneous
             // ones, before asking which of the issues so far remain.
             while let Some(e) = ends.next_if(|e| completion(h, e) <= point) {
@@ -956,9 +841,10 @@ impl Loans<'_> {
                                 None,
                             )
                         }
-                        Holder::Storage { slot } => {
+                        Holder::Storage { slot, last } => {
                             ensure!(
                                 slot == owner
+                                    && last > l.after
                                     && access.through
                                     && matches!(h.events[l.after].action,Action::Retire {slot:s} if s==owner),
                                 "false storage end"
@@ -969,9 +855,7 @@ impl Loans<'_> {
                             let r = &h.shared.references[&receipt];
                             ensure!(
                                 r.slot == s
-                                    && witnesses::issues(h, &r.origin)?
-                                        .iter()
-                                        .any(|&head| self.keeps(head, k)),
+                                    && h.issues(&r.origin)?.iter().any(|&head| self.keeps(head, k)),
                                 "bad release endpoints"
                             );
                             let claim = Claim::Release {
@@ -1013,7 +897,7 @@ impl Loans<'_> {
                             let Action::Call { args, .. } = &h.events[call].action else {
                                 bail!("caller")
                             };
-                            let saved = c.held.get(&(call, k)).context("no holding argument")?;
+                            let saved = h.held.get(&(call, k)).context("no holding argument")?;
                             for &(_, site) in saved {
                                 word = word.to(Some(site));
                             }
@@ -1049,7 +933,7 @@ impl Loans<'_> {
                                     let dot = c.columns[owner]
                                         .changes
                                         .iter_mut()
-                                        .find(|d| d.order == k)
+                                        .find(|d| d.marks(k))
                                         .context("no borrow dot")?;
                                     for word in [&mut tr.word, &mut dot.words[0]] {
                                         if let Claim::CallBorrow {
@@ -1116,8 +1000,10 @@ impl Loans<'_> {
             for mark in &mut c.columns[owner].changes {
                 // When multiple loans end at one return, only the
                 // final end dot can restore write access.
-                let (point, rank) = position(h, mark);
-                if (k, usize::MAX) <= point && (point, rank) < (completion(h, l), Some(id)) {
+                let (point, rank) = position(h, &c.release_rank, mark);
+                if (k, usize::MAX) <= point
+                    && (point, rank) < (completion(h, l), Some(c.release_rank[id]))
+                {
                     ensure!(
                         matches!(mark.after, Some(Access::Read | Access::ReadWrite)),
                         "move during a borrow"

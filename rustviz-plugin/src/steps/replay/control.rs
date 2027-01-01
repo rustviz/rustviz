@@ -272,7 +272,14 @@ impl<'tcx> Machine<'_, 'tcx> {
                 if boundary.is_some_and(|p| (visit.first + j < p) != (turn.arm == 0)) {
                     return Err(Error::Order);
                 }
-                let at = site(self.file, span)?;
+                // A generated operation belongs to its written
+                // invocation, already identified at the sink. A
+                // library span alone cannot witness an arm.
+                let at = if let Some(&(id, _)) = self.program.formats.steps.get(&loc) {
+                    self.program.formats.calls[id].site
+                } else {
+                    site(self.file, span)?
+                };
                 if let Some(region) = arm.body {
                     witnessed |= region.start <= at.start && at.end <= region.end;
                 } else {

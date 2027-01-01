@@ -35,6 +35,7 @@ mod matching;
 mod mentions;
 mod page;
 mod paired;
+mod printing;
 mod results;
 mod stored;
 mod suppliers;

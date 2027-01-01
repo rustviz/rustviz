@@ -539,8 +539,12 @@ fn ends(file: &File, proof: &Proof, held: &[Holding], retired: &BTreeMap<Slot, I
         let (mut point, mut by) = (v.until(h), v.by);
         if let Some(&d) = retired.get(&slot) {
             if (d, usize::MAX) < point {
+                ensure!(point.1 == usize::MAX, "retirement across a choice");
+                by = Holder::Storage {
+                    slot,
+                    last: point.0,
+                };
                 point = (d, usize::MAX);
-                by = Holder::Storage { slot };
             }
         }
         expected.push((point, k, by, v.departure));

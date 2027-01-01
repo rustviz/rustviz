@@ -4,7 +4,7 @@
 //! tell this reader what to require.
 use super::{
     file::{File, Site},
-    history::{self, History, Id},
+    history::{self, Id},
     page::{Entry, Page},
     words::{Claim, Kind, Notice},
     written::{Function, Slot},
@@ -104,7 +104,7 @@ struct Member<'a> {
     owner: u32,
     top: usize,
     f: &'a Function,
-    visits: Vec<&'a History>,
+    visits: Vec<Facts<'a>>,
     // The latest source token for a read of each name, including
     // uses on visits other than the one being described.
     reads_through: Vec<usize>,
@@ -113,7 +113,12 @@ struct Member<'a> {
 }
 
 impl<'a> Member<'a> {
-    fn derive(file: &File, grid: &Grid, r: &'a Record) -> Result<Self> {
+    fn derive(
+        tcx: rustc_middle::ty::TyCtxt<'_>,
+        file: &File,
+        grid: &Grid,
+        r: &'a Record,
+    ) -> Result<Self> {
         let f = r.written.as_ref().ok().context("missing function")?;
         // The artist reads the source proposal. Derive this
         // contract from the independently reconstructed walk.
@@ -123,19 +128,30 @@ impl<'a> Member<'a> {
             .and_then(|v| v.as_ref().ok())
             .context("missing replay")?;
         ensure!(histories.len() == f.ways, "wrong number of visits");
+        // Compare the witnesses with the recorded walk first, so
+        // that a missing edge or conversion gets its own diagnosis.
         let future = witnesses::Continuations::collect(histories.iter().map(|p| &p.value))?;
         for p in histories.iter() {
             witnesses::verify(file, f, &p.value, &future)
                 .with_context(|| format!("reference evidence of {}", r.name))?;
         }
-        let visits: Vec<_> = histories.iter().map(|p| &p.value.observed).collect();
+        // Nothing computed there is an input to the page reader.
+        let visits = Facts::check(tcx, r.def, file, f, histories)?;
         let mut reads_through = vec![0; f.bindings.len()];
         for h in &visits {
-            for event in &h.events {
+            for event in h.events {
                 if let history::Action::Read { source, .. }
+                | history::Action::Borrow { source, .. }
                 | history::Action::Mention { source, .. } = event.action
                 {
-                    let through = &mut reads_through[source.slot];
+                    // A borrowed statement temporary has no named column.
+                    let Some(through) = reads_through.get_mut(source.slot) else {
+                        ensure!(
+                            matches!(event.action, history::Action::Borrow { .. }),
+                            "unnamed pointer read"
+                        );
+                        continue;
+                    };
                     *through = (*through).max(source.token.first);
                 }
             }
@@ -152,14 +168,11 @@ impl<'a> Member<'a> {
         let places = results(file, grid, f, &member.visits)?;
         let first = f.bindings.len() + places.iter().filter(|r| r.slot >= f.bindings.len()).count();
         let tests = subjects(file, grid, &member, first)?;
-        for path in histories.iter() {
-            let p = &path.value;
-            let contract =
-                Contract::derive(file, &member, &p.observed, grid, &places, &tests, p.literal)
-                    .with_context(|| format!("history {}", r.owner))?;
+        for h in &member.visits {
+            let contract = Contract::derive(file, &member, h, grid, &places, &tests)
+                .with_context(|| format!("history {}", r.owner))?;
             member.contracts.push(contract);
         }
-        member.permissions()?;
         member.forks = marks::forks(&member, &places, &tests, first)?;
         contract::excerpt(file, &mut member);
         Ok(member)
@@ -167,6 +180,7 @@ impl<'a> Member<'a> {
 }
 
 fn members<'a>(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
     file: &File,
     grid: &Grid,
     records: &'a [Record],
@@ -210,7 +224,7 @@ fn members<'a>(
         );
         let (drawn, why) = match decision {
             Decision::Inside if matches!(&r.proof, Some(Ok(_))) => {
-                let member = Member::derive(file, grid, r)?;
+                let member = Member::derive(tcx, file, grid, r)?;
                 bodies.push(member);
                 (true, None)
             }
@@ -251,7 +265,7 @@ pub(super) fn publish(
     page: Page<'_>,
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
-    Ok(inspect(file, records, page, &BTreeMap::new())?.text)
+    Ok(inspect(tcx, file, records, page, &BTreeMap::new())?.text)
 }
 
 struct Checked {
@@ -263,13 +277,14 @@ struct Checked {
 // The only path from the two SVG strings to output. Validate the
 // very bytes about to be serialized, with no later string patches.
 fn inspect(
+    tcx: rustc_middle::ty::TyCtxt<'_>,
     file: &File,
     records: &[Record],
     page: Page<'_>,
     limits: &BTreeMap<u32, Decision>,
 ) -> Result<Checked> {
     let mut grid = Grid::new(file);
-    let mut bodies = members(file, &grid, records, &page, limits)?;
+    let mut bodies = members(tcx, file, &grid, records, &page, limits)?;
     let height = Px::try_from(page.height)?;
     ensure!((50..=Px::MAX / 8).contains(&height), "height");
     for raw in [&page.code_panel, &page.timeline_panel] {

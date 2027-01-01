@@ -1723,6 +1723,46 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "read_aloud",
+            include_str!("../../rustviz-plugin/steps/42/read_aloud.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "two_letters",
+            include_str!("../../rustviz-plugin/steps/42/two_letters.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "print_twice",
+            include_str!("../../rustviz-plugin/steps/42/print_twice.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "print_a_list",
+            include_str!("../../rustviz-plugin/steps/42/print_a_list.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "print_on_arrival",
+            include_str!("../../rustviz-plugin/steps/42/print_on_arrival.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "one_visit",
+            include_str!("../../rustviz-plugin/steps/43/one_visit.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "two_forks",
+            include_str!("../../rustviz-plugin/steps/41/two_forks.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "first_write",
+            include_str!("../../rustviz-plugin/steps/41/first_write.rs"),
+            (4, 0, 0),
+        ),
+        (
             "separate_functions",
             include_str!("../../rustviz-plugin/steps/36/separate_functions.rs"),
             (3, 0, 5),
@@ -2651,6 +2691,36 @@ fn moves_and_omissions_reach_the_library() {
             "pointer_braces",
             include_str!("../../rustviz-plugin/steps/19/braces.rs"),
             (6, 0, 0),
+        ),
+        (
+            "lines_key",
+            include_str!("../../rustviz-plugin/steps/4/key.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "ending_key",
+            include_str!("../../rustviz-plugin/steps/15/key.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "call_ends",
+            include_str!("../../rustviz-plugin/steps/19/call_ends.rs"),
+            (5, 0, 0),
+        ),
+        (
+            "swap",
+            include_str!("../../rustviz-plugin/steps/19/swap.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "one_statement",
+            include_str!("../../rustviz-plugin/steps/19/one_statement.rs"),
+            (8, 0, 0),
+        ),
+        (
+            "last_use",
+            include_str!("../../rustviz-plugin/steps/19/last_use.rs"),
+            (5, 0, 0),
         ),
         (
             "tokens",

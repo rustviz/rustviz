@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './index.css';
+import '../../../rustviz-lib/src/key/key.css';
+import keyButton from '../../../rustviz-lib/src/key/button.html?raw';
+import drawingKey from '../../../rustviz-lib/src/key/key.html?raw';
 import { extensions } from './setup';
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -602,6 +605,8 @@ type Display =
 const App: React.FC = () => {
   const [display, setDisplay] = useState<Display>({ state: 'starting' });
   const isLoading = display.state === 'loading';
+  const hasDrawing = display.state === 'ready' && display.page.timeline_panel.includes('data-rv-kind=');
+  const vizRef = useRef<HTMLDivElement>(null);
   const inflightRef = useRef<AbortController | null>(null);
   const [editor, setEditor] = useState<Editor | null>(null);
   // Colour theme. index.html already applied the saved one before first
@@ -792,6 +797,24 @@ const App: React.FC = () => {
     handleClick();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor]);
+
+  // Print the key in normal flow. Use the renderer's dark-on-light
+  // palette for the panels even when printing without backgrounds.
+  useEffect(() => {
+    const content = vizRef.current;
+    if (!hasDrawing || !content) return;
+    const before = () => {
+      document.getElementById('rv-drawing-key')?.hidePopover?.();
+      content.dataset.rvTheme = 'rust';
+    };
+    const after = () => { delete content.dataset.rvTheme; };
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return () => {
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+    };
+  }, [hasDrawing]);
 
   // Bind after both panels are mounted. Replacing either panel or
   // showing an error must also dismiss a hover on the previous page.
@@ -1137,7 +1160,10 @@ const App: React.FC = () => {
             <ErrorCard err_string={display.message} kind={display.kind} code={display.code} />
           )}
           {display.state === 'ready' && (
-            <div className="viz-content">
+            <div className="viz-content" ref={vizRef}>
+              {hasDrawing && (
+                <div className="viz-key" dangerouslySetInnerHTML={{ __html: keyButton }} />
+              )}
               {display.page.notes.map(note => (
                 <p className="rv-note" key={note}>
                   {note.split(/(`[^`]+`)/).map((part, index) =>
@@ -1145,19 +1171,24 @@ const App: React.FC = () => {
                   )}
                 </p>
               ))}
-              <div className="flex-container vis_block">
-                <div
-                  className="ex2 code_panel"
-                  dangerouslySetInnerHTML={{ __html: display.page.code_panel }}
-                />
-                <div
-                  className="ex2 tl_panel"
-                  data-rv-figure-id={
-                    TELEMETRY_ENABLED ? figureIdFor(display.code) : undefined
-                  }
-                  style={{ width: 'auto' }}
-                  dangerouslySetInnerHTML={{ __html: display.page.timeline_panel }}
-                />
+              <div className="viz-row">
+                <div className="flex-container vis_block">
+                  <div
+                    className="ex2 code_panel"
+                    dangerouslySetInnerHTML={{ __html: display.page.code_panel }}
+                  />
+                  <div
+                    className="ex2 tl_panel"
+                    data-rv-figure-id={
+                      TELEMETRY_ENABLED ? figureIdFor(display.code) : undefined
+                    }
+                    style={{ width: 'auto' }}
+                    dangerouslySetInnerHTML={{ __html: display.page.timeline_panel }}
+                  />
+                </div>
+                {hasDrawing && (
+                  <div className="viz-key-space" dangerouslySetInnerHTML={{ __html: drawingKey }} />
+                )}
               </div>
             </div>
           )}

@@ -2,14 +2,24 @@
 //! arrow attached to it carries the pointee, never the pointer.
 use super::*;
 
-// Show both pointer accesses. A saved copy into an ordinary
-// variable can also have an intervening loan end. A copy straight
-// into a new binding has no point at which to separate the two.
+// A copy arrow places both dots at the same height. Keep the
+// two steps separate if we need that interval for a release or
+// would put two dots on one column. Loading straight into a new
+// binding always happens in one instruction.
 pub(super) fn separate(h: &History, read: Id, write: Id, target: Place) -> bool {
-    matches!(h.events[read].action, Load { direct: None, .. })
-        && (matches!(h.events[write].action, Store { .. })
-            || h.shared.contents[&read].root == target.slot
-            || h.ends_after(read))
+    let Load {
+        source,
+        direct: None,
+        ..
+    } = h.events[read].action
+    else {
+        return false;
+    };
+    let same = match h.events[write].action {
+        Store { .. } => source.slot == target.slot,
+        _ => h.shared.contents[&read].root == target.slot,
+    };
+    same || h.ends_after(read)
 }
 
 impl Book<'_> {
@@ -36,11 +46,9 @@ impl Book<'_> {
         dot
     }
 
-    pub(super) fn read_through(&mut self, id: Id, source: Place) {
-        let row = self.h.events[id].row;
-        let from = self.pointed(id, source.slot);
-        let receiver = self.to[id];
-        let (usage, link) = match receiver {
+    // All other loads supply a transfer in the ordinary way.
+    pub(super) fn lone_star(&self, id: Id, source: Place) -> Option<Dot> {
+        let (usage, link) = match self.to[id] {
             Destination::Store(write, p) if separate(self.h, id, write, p) => {
                 (ReadFor::Assignment, Some(p.token))
             }
@@ -49,25 +57,9 @@ impl Book<'_> {
                 (ReadFor::Test, None)
             }
             Destination::Unused => (ReadFor::Unused, None),
-            _ => {
-                let (port, to, link) = self.destination(receiver);
-                let mut word = Word::new(
-                    Fact::Event(id),
-                    Claim::IndirectCopy(from, ReadFor::Transfer(to)),
-                    source.token,
-                );
-                if let Some(s) = link {
-                    word = word.also(s)
-                }
-                word = self.link_owner(id, word);
-                let mut dots = vec![self.starred(id, source.slot, word.clone())];
-                if let Destination::Store(write, target) = receiver {
-                    dots.push(self.receipt(write, target, word.clone()))
-                }
-                self.transfer(row, Port::Column(source.slot), port, false, word, dots);
-                return;
-            }
+            _ => return None,
         };
+        let from = self.pointed(id, source.slot);
         let mut word = Word::new(
             Fact::Event(id),
             Claim::IndirectCopy(from, usage),
@@ -76,8 +68,7 @@ impl Book<'_> {
         if let Some(s) = link {
             word = word.also(s)
         }
-        let dot = self.starred(id, source.slot, self.link_owner(id, word));
-        self.body.moments.push(Moment::dots(row, vec![dot]))
+        Some(self.starred(id, source.slot, self.link_owner(id, word)))
     }
 
     pub(super) fn receive_copy(&self, id: Id, target: Place, input: &Input) -> Dot {
@@ -124,44 +115,5 @@ impl Book<'_> {
             Claim::IndirectWrite(self.pointed(id, target.slot), Kind::Value(t.clone()), from);
         let word = self.link_owner(id, Word::new(Fact::Event(id), claim, target.token));
         self.receipt(id, target, word)
-    }
-
-    pub(super) fn transfer_through(
-        &mut self,
-        id: Id,
-        from: Port,
-        token: Site,
-        ty: &Kind,
-        write: Id,
-        target: Place,
-    ) {
-        let src = match from {
-            Port::Column(s) => WriteFrom::Binding(self.body.columns[s].label.clone()),
-            Port::Function(i) => WriteFrom::Call(self.body.calls[&i].0.clone()),
-            _ => unreachable!(),
-        };
-        let claim = Claim::IndirectWrite(self.pointed(write, target.slot), ty.clone(), src);
-        let word = self.link_owner(
-            write,
-            Word::new(Fact::Event(id), claim, token).also(target.token),
-        );
-        let mut dots = vec![];
-        if let Port::Column(s) = from {
-            let after = if ty.moves() {
-                Brush::Missing
-            } else {
-                self.access(s, (id, None))
-            };
-            dots.push(self.named(s, word.clone(), after))
-        }
-        dots.push(self.receipt(write, target, word.clone()));
-        self.transfer(
-            self.h.events[id].row,
-            from,
-            Port::Column(target.slot),
-            ty.moves(),
-            word,
-            dots,
-        );
     }
 }

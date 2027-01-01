@@ -7,6 +7,7 @@ use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
 use serde::{Deserialize, Serialize};
 
+mod answer;
 mod arithmetic;
 mod audit;
 mod author;

@@ -318,8 +318,8 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     for (issue, (mut after, mut by)) in final_use {
         let slot = shared.loans[&issue].owner;
         if let Some(&end) = retired.get(&slot).filter(|&&end| end < after) {
+            by = Holder::Storage { slot, last: after };
             after = end;
-            by = Holder::Storage { slot };
         }
         shared.ends.push(LoanEnd::used(issue, after, by));
     }

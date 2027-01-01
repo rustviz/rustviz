@@ -6,7 +6,7 @@ pub(super) use holders::Continuations;
 
 use super::*;
 use crate::steps::{
-    history::{Action::*, BorrowKind, Cause, Input, Loss, Mode, Origin, State, Waiting},
+    history::{Action::*, BorrowKind, Cause, History, Input, Loss, Mode, Origin, State, Waiting},
     replay::Proof,
 };
 use std::cmp::Reverse;

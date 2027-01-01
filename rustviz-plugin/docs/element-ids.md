@@ -33,6 +33,13 @@ access for each affected issue appears in `conflicts` on the
 receipt in issue order. The earliest one in execution order gives
 `lost`. See [the combined rules](../steps/51-joined.md).
 
+For a drawing, the [page reader](../steps/43-contract.md) starts
+from the agreed operations and their positions in the typed
+program. It reconstructs the other history fields before checking
+the marks. The operation positions used for this check are private.
+The checked trace alone does not certify a delivered page.
+
+
 ## Families of histories
 
 [Choices](../steps/21-if.md) introduce parallel arrays under
@@ -55,7 +62,6 @@ has no close. Its locals have no exit on this path. The proof gives
 one `cuts` entry for each gap, omitting the field for no gaps. `Before`
 names a block and statement index. `Edge` names a from and to block,
 after the successful edge effect and before joining the other arm.
-
 ## Delivered output
 
 One object with inventory, optional notes, optional `author_warnings`, integer height, code_panel and timeline_panel. Author warnings refer to physical lines and go to the author separately. The two panels are XML SVG documents. Use an XML parser once. **After decoding an attribute, its contents are plain text or JSON.** In particular, `<Text>::from` is a name. Each inventory record gives owner, name, heading and the flattened publication decision. Author carries a line and a legacy hidden flag, always false. Page limits can change an Inside record to TooLarge. The record also has drawn and a nullable [notice](../src/steps/words.rs). The notes array contains the visible notices in groups.
@@ -77,9 +83,9 @@ The roots carry width and height in px, viewBox, xml:space and data-rv-panel. Th
 
 The timeline has one group per drawn owner, including an empty body. `data-rv-owner` gives its number. A confirmed group can be empty, including after an [excerpt](../steps/15-excerpts.md). The children with data-rv-kind are groups. Read the actual shapes inside them. The subject key in data-rv-var and data-hash is v{owner}-{slot}, f{owner}-{call event}, d{owner}-{build event}, caller or literal. The name is data-rv-label. Marks carry a style setting the ink. data-rv-kind is header, temporary, line, scope, connector, dot, arrow, build or fn. The noninteractive temporary and connector have no tooltip.
 
-An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A fact is an externally tagged variant Heading(slot), Fixed(slot), Scope(slot), End(slot), Gap([gap index,slot]), Event(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index) or Function(call index). The end index refers to shared.ends. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
+An interactive mark has data-rv-body, unique data-rv-id, data-rv-line and data-rv-line-end, class tooltip-trigger, data-tooltip-text and data-rv-details. For an interval, the two rows name its bounding rows. Details JSON has items and pieces. Each item contains text, fact and a list of **one-based** indices into pieces. One piece is an array of triples [visible row, start, end] with zero-based UTF-16 offsets and exclusive end. On continuation lines the range skips indentation. Whitespace inside a literal or comment stays part of that token. A [fact](../src/steps/page/model.rs) is an externally tagged variant Heading(slot), Fixed(slot), Scope(slot), End(slot), Gap([gap index,slot]), Event(event index), Direct([issue event,end index]), Element([build event,source ordinal]), ResultType(build event), Release(end index), Storage([end index,length]) or Function(call index). The end index refers to `shared.ends`. Storage covers a run of ends at an intermediate pointer's closing dot. The flat title joins the item texts with spaces. Neither occurrence identity nor evidence is determined by the text alone.
 
-The text baseline is 5 below the midpoint of the first and last track of that source row. Tracks within a row are spaced by 36. The gap above a row accounts for headings, nearby choices and the number of tracks on both rows. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, slice, borrow or end_borrow. A new borrow of a named String still has the borrow arrow when the receiving function takes a slice. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. A construction sign is a numbered diamond. The end carries no value. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
+The text baseline is 5 below the midpoint of the first and last tracks of that source row. Tracks within a row are spaced by 36. The gap above a row accounts for headings, nearby choices and the number of tracks on both rows. Headers center the variable columns. Dots are circles. A triangle on one has data-rv-drop on the containing group and data-rv-destruction equal to the drop's event index. Unfaded vertical lines carry data-rv-state. Their geometry encodes full_privilege, partial_privilege, hidden or full_privilege_uninit. Only a `line` answers an insertion question. A `connector` is unfaded where its state is [settled](../steps/delivery-proof.md). Every other `connector` and each `scope` has opacity 0.32 and no data-rv-state. A scope hover names the binding and the row of the semicolon after which it comes into scope. Its dates are the bounds of the `let` statement. An arrow's subject is its source, data-rv-to and data-rv-to-label describe its destination. data-rv-event is init_ref_param, move, copy, slice, borrow or end_borrow. A new borrow of a named String still has the borrow arrow when the receiving function takes a slice. Borrow and end_borrow have dashed shafts. Their width is 4 for mutable loans including reservations and 2 for immutable loans. An end arrow carries no value. A construction sign has a hit rectangle, a diamond and its number. Its label is ◇ followed by the number. A shaft and a transformed arrowhead give the direction. Transparent hit paths are not extra transfers. A function sign has a hit rectangle centered on its track and a text ƒ six units below it. Events on a single row can use more than one track.
 
 For [an explicit String::as_str](../steps/38-views.md) the input arrow
 has event `copy` on a saved shared reference or `borrow` on a named
@@ -121,7 +127,9 @@ is a nonzero hexadecimal mask. Bit zero belongs to the first complete
 key. `data-rv-choice` is the byte offset of the test. A `fork` has
 a circle at each end and a `leg` has the two slants of one alternative,
 except on a new result or a tested temporary as described below. A `rail`
-continues a leg without offering an edit. The leg hover has a
+continues a leg without offering an edit. Both link the arm's source
+anchor with `data-rv-line` and `data-rv-line-end`. A slope can meet a
+ring several rows below its anchor. The leg hover has a
 `Way([test offset, arm])` fact. `data-rv-control` identifies a fork
 without a variable. A `line` still gives one actual insertion interval,
 even inside an arm. Its mask selects visits to the break.
@@ -266,8 +274,24 @@ The receipt can be `null`. It is not an input operand. The
 corresponding dot links the name and the underscore. It uses
 `Event` on a straight history and `At` for a family. No `Turn`,
 `Way` or test read is owed for this match.
-
 On a dot, a six-ray star above and to the right of the circle means a value access through that pointer. The path is a child of the dot after the circle and optional triangle. A triangle here belongs to the old contents of the pointed-to place. Match an arrow's endpoint to its dot by subject and occurrence, since a transfer into a star does not install a reference. An indirect read saved before a loan ends and the subsequent receipt can be two separately dated dots with links to both uses.
+
+In [swap](../steps/19/swap.rs) the thin arrow on line 5
+and both starred dots share the load's `Event`. Follow that
+index to the store consuming the load. The links name the
+source pointer and then the destination pointer, followed by
+the local owners in that order when present. When a copy
+needs both stars in one column or on opposite sides of a
+release, the dots have separate `Event` indices and no copy
+arrow.
+
+Indices in `shared.ends` keep issue order for ties. Read
+separate marks at one operation from top to bottom, children
+before parents. In [append](../steps/19/call_ends.rs) on
+line 4, `Release(1)` precedes `Release(0)`. Both date the
+same return. In a multiline print the borrow dot is on the
+last row of the invocation. The reason for an earlier reference
+becoming unusable cites the row of the underlined operand.
 
 On a reservation with earlier readers, both the dot and the arrow
 link the place and the call, the last use of each earlier name in
@@ -278,6 +302,26 @@ the item. The dot can also carry an earlier item with links of its
 own. A transfer through a block can have a sending dot and a later
 receiving dot. Follow the links to the supplier, binding and closing
 brace on both dots.
+
+The [drawing key](../../rustviz-lib/src/key/key.html) uses crops of these same groups.
+A dashed arrow includes the dot on the borrowed column. The two
+outgoing samples reflect the whole crop to keep this dot on the left.
+See [what the signs promise](../steps/19-key.md) and
+[which ways count](../steps/40-key.md). The fork sample takes
+both legs and their verticals from one choice. The ring sample
+shows a variable with its incoming line. A thin grey stroke comes
+with its receipt dot. A dashed stem and both its tips share
+the entry for a returning arrow. On each visit read just one tip
+and its dot. The hollow triangle has a proper subset of the
+visits to its dot. These samples keep the visible geometry and
+paint without mark identities, hit paths or links.
+The [page tests](../steps/page/key.rs) check the visible shapes against the
+named examples, look for a key entry for every mark and check the
+words of each row. Each of the four kinds of line has a faded
+sample in the row about joins. An unfaded join looks like an answer
+and needs no row of its own. After a drawing
+changes, run `RV_UPDATE_KEY=1 cargo test -p rustviz-plugin --test steps page::key::key_samples_match_rendered_marks`
+from the workspace and check the viewBoxes in both clients.
 
 ## Reading an id
 

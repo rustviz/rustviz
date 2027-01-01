@@ -1,0 +1,212 @@
+//! The assertions of an editable line. The grammar checks the visible
+//! words against this closed vocabulary. Check what they *say* against
+//! this answer, even if both sides have chosen the same wrong words.
+use super::*;
+use crate::steps::{
+    history::{Answer, Through},
+    words::Line,
+};
+
+mod suppliers;
+use suppliers::Wording;
+
+impl Contract {
+    pub(in crate::steps::audit) fn statements(
+        &self,
+        file: &File,
+        f: &Function,
+        h: &Facts<'_>,
+    ) -> Result<()> {
+        let mut columns: Vec<_> = self.columns.iter().map(|c| c.intervals.iter()).collect();
+        for (i, gap) in h.gaps.iter().enumerate() {
+            for (&s, a) in gap.active.iter().zip(&gap.slots) {
+                let interval = columns[s].next().context("missing statement answer")?;
+                ensure!(
+                    interval.word.fact == Fact::Gap(i, s)
+                        && (interval.first, interval.last) == (gap.first, gap.last),
+                    "wrong statement or column"
+                );
+                interval
+                    .assertions(&Wording { file, f, h }, s, a)
+                    .with_context(|| {
+                        format!("words for {} on L{}", f.bindings[s].label, gap.first)
+                    })?;
+            }
+        }
+        ensure!(
+            columns.iter_mut().all(|c| c.next().is_none()),
+            "extra statement answer"
+        );
+        Ok(())
+    }
+}
+
+impl Interval {
+    fn assertions(&self, words: &Wording<'_>, s: Slot, a: &Answer) -> Result<()> {
+        let (f, h) = (words.f, words.h);
+        let Claim::AtBreak(line, rights) = &self.word.claim else {
+            bail!("missing line explanation");
+        };
+        let b = &f.bindings[s];
+        // Do not use Answer::permissions here. Even a genuine grant
+        // could have been borrowed from a different slot or break.
+        let offer = a.assign && !(s < f.parameters && matches!(b.ty, Kind::Mutable(_)));
+        ensure!(
+            rights.offers_assignment() == offer,
+            "wrong offer of reassignment"
+        );
+        ensure!(
+            rights.read() == a.read && rights.through() == a.through,
+            "wrong permission to read or to use the pointer"
+        );
+
+        // Silence leaves assignment open. Even a thick line promises
+        // only reading, assignment and an exclusive borrow.
+        let full = matches!(a.state, State::Full(_));
+        let here = h.at_visit.contains(&(self.first, s));
+        let available = here && full && a.hidden_by.is_none() && a.invalid.is_none();
+        let valid = match self.state {
+            Access::ReadWrite => available && a.read && a.exclusive && a.assign,
+            Access::Read => available && a.read && !a.exclusive,
+            Access::Hidden => full && a.hidden_by.is_some() && !a.read && !a.exclusive,
+            Access::None => !a.read && !a.exclusive,
+            Access::Control | Access::Waiting => false,
+        };
+        ensure!(valid, "line contradicts the answer");
+
+        let hidden = a.hidden_by.map(|x| (&b.spelling, &f.bindings[x].label));
+        let selected =
+            |pair: &Option<(String, String)>| pair.as_ref().map(|(x, y)| (x, y)) == hidden;
+        let free = a.invalid.is_none() && a.demands.is_empty();
+        let no_use = !a.read
+            && !a.exclusive
+            && a.take != Some(true)
+            && a.through.is_none_or(|t| !t.read && !t.write);
+        let label = &b.label;
+        let valid = match line {
+            // Combined reasons are checked only after grouping visits.
+            Line::EitherOwner { .. }
+            | Line::InvalidOnWays { .. }
+            | Line::MaybeBorrowed { .. }
+            | Line::MaybeEmpty(_)
+            | Line::Unavailable { .. } => false,
+            Line::Empty(x) => {
+                x == label && free && hidden.is_none() && a.state == State::Empty && no_use
+            }
+            Line::Full(x, t) => x == label && free && available && t == &b.ty && !reference(t),
+            Line::Reference(x, target) => {
+                x == label
+                    && free
+                    && available
+                    && matches!(b.ty, Kind::Shared(_))
+                    && words.points_to(a, target)?
+            }
+            Line::MutableReference(x, target) => {
+                x == label
+                    && words.points_to(a, target)?
+                    && free
+                    && available
+                    && a.through
+                        == Some(Through {
+                            read: true,
+                            write: true,
+                        })
+            }
+            Line::Lost { name, line } => {
+                name == label
+                    && free
+                    && hidden.is_none()
+                    && no_use
+                    && matches!(a.state, State::Moved(k) if h.events[k].row == *line)
+            }
+            Line::Shadow {
+                name,
+                value,
+                spelling,
+                by,
+            } => {
+                let occupied = match (value, a.state) {
+                    (Hidden::Full, State::Full(_)) | (Hidden::Empty, State::Empty) => true,
+                    (Hidden::Moved(line), State::Moved(k)) => *line == h.events[k].row,
+                    _ => false,
+                };
+                name == label && free && occupied && hidden == Some((spelling, by)) && no_use
+            }
+            Line::Invalid {
+                name,
+                hidden,
+                cause,
+                owner,
+                line,
+                through,
+                via,
+            } => {
+                let loss = a.invalid.context("no reason for invalidity")?;
+                let State::Full(receipt) = a.state else {
+                    bail!("missing pointer")
+                };
+                let reference = h
+                    .shared
+                    .references
+                    .get(&receipt)
+                    .context("missing invalid reference")?;
+                let issue = reference.obstacle().context("missing cause of loss")?;
+                let slot = h.shared.loans[&issue].owner;
+                let subject = &f.bindings[slot];
+                let (reason, indirect, date) = words.loss(loss, slot)?;
+                name == label
+                    && owner == &subject.label
+                    && selected(hidden)
+                    && *cause == reason
+                    && *through == indirect
+                    && *line == date
+                    && *via == words.owners(receipt, indirect)?
+                    && no_use
+                    && a.demands.is_empty()
+            }
+            Line::Borrowed {
+                owner,
+                restriction,
+                until,
+                several,
+                hidden,
+                holders,
+            } => {
+                // The same holder has exactly one last use through
+                // all descendants. A different group can have a later one.
+                let last = a
+                    .demands
+                    .iter()
+                    .map(|d| h.through_use[&d.by])
+                    .max()
+                    .context("no holder for borrow date")?;
+                let many = a.demands.iter().any(|d| d.issue != a.demands[0].issue);
+                words.holders(a, restriction, holders)?;
+                let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
+                let permission = if hidden.is_some() {
+                    no_use
+                } else if restriction.through {
+                    a.through
+                        == Some(Through {
+                            read: !active,
+                            write: false,
+                        })
+                        && a.take == Some(false)
+                } else {
+                    !a.assign && if active { no_use } else { available }
+                };
+                owner == label
+                    && selected(hidden)
+                    && full
+                    && permission
+                    && !a.exclusive
+                    && a.take != Some(true)
+                    && a.invalid.is_none()
+                    && *several == many
+                    && *until == [h.demand_row(last)?]
+            }
+        };
+        ensure!(valid, "sentence contradicts the answer");
+        Ok(())
+    }
+}

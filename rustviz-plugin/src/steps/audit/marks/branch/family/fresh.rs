@@ -26,7 +26,7 @@ pub(in crate::steps::audit::marks::branch) struct Return {
 }
 
 fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
-    let h = v.history;
+    let h = &v.history;
     let ([turn], [end]) = (h.turns.as_slice(), h.shared.ends.as_slice()) else {
         bail!("wrong number of supplying arms or ends")
     };
@@ -106,7 +106,7 @@ fn tip(f: &Function, v: &mut Visit<'_>, arm: usize, slot: Slot) -> Result<Tip> {
 pub(super) fn derive(f: &Function, family: &mut Family<'_>) -> Result<Option<Return>> {
     let mut suppliers = BTreeMap::<Slot, BTreeSet<usize>>::new();
     for visit in &family.visits {
-        let h = visit.history;
+        let h = &visit.history;
         for r in h.shared.references.values() {
             if let Origin::Issue(i) = r.origin {
                 let Action::Borrow { source, .. } = h.events[i].action else {
@@ -181,14 +181,14 @@ fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Op
         let [(1, a), (2, b)] = g.reasons.as_slice() else {
             bail!("missing arrival of r")
         };
-        if matches!(a.claim, Claim::Empty(_)) {
+        if matches!(a.claim, Claim::AtBreak(Line::Empty(_), _)) {
             return Ok(None);
         }
         let left = &f.bindings[x.owner];
         let right = &f.bindings[y.owner];
         for (word, owner) in [(a, left), (b, right)] {
             ensure!(
-                matches!(&word.claim, Claim::Reference(n,Referent::Local(t)) if n==&holder.label && t==&owner.label)
+                matches!(&word.claim, Claim::AtBreak(Line::Reference(n,Referent::Local(t)),_) if n==&holder.label && t==&owner.label)
                     && word.sites == [holder.token, owner.token]
                     && g.state == Access::Read,
                 "wrong holder or referent"
@@ -197,11 +197,14 @@ fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Op
         let claim = if x.owner == y.owner {
             a.claim.clone()
         } else {
-            Claim::EitherOwner {
-                name: holder.label.clone(),
-                first: left.label.clone(),
-                second: right.label.clone(),
-            }
+            Claim::AtBreak(
+                Line::EitherOwner {
+                    name: holder.label.clone(),
+                    first: left.label.clone(),
+                    second: right.label.clone(),
+                },
+                g.rights,
+            )
         };
         return Ok(Some(
             Sentence::at(key, claim, holder.token)
@@ -217,14 +220,17 @@ fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Op
     let mut support = 0;
     for (bit, w) in &g.reasons {
         let t = &arms[bit.trailing_zeros() as usize];
-        let Claim::Borrowed {
-            owner,
-            holders,
-            several: false,
-            until,
-            hidden: None,
-            restriction,
-        } = &w.claim
+        let Claim::AtBreak(
+            Line::Borrowed {
+                owner,
+                holders,
+                several: false,
+                until,
+                hidden: None,
+                restriction,
+            },
+            rights,
+        ) = &w.claim
         else {
             bail!("expected one shared loan")
         };
@@ -235,7 +241,7 @@ fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Op
                 && until == &[t.row]
                 && restriction.mutable.is_none()
                 && !restriction.through
-                && !restriction.replace
+                && !rights.offers_assignment()
                 && w.sites == [var.token, holder.token, t.path, t.issue],
             "wrong alternative loan at break"
         );
@@ -263,12 +269,15 @@ fn answer(f: &Function, g: &Gap, s: Slot, r: Slot, arms: &[Tip; 2]) -> Result<Op
     let mut answer = g.reasons[0].1.clone();
     answer.fact = key;
     if support != 3 {
-        answer.claim = Claim::MaybeBorrowed {
-            owner: var.label.clone(),
-            holder: holder.label.clone(),
-            moved,
-            mutable: var.mutable,
-        };
+        answer.claim = Claim::AtBreak(
+            Line::MaybeBorrowed {
+                owner: var.label.clone(),
+                holder: holder.label.clone(),
+                moved,
+                mutable: var.mutable,
+            },
+            g.rights,
+        );
     }
     for t in arms {
         if t.owner == s {
