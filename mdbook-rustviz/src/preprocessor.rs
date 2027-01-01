@@ -24,7 +24,7 @@ use crate::cfg::Cfg;
 use core::str;
 use std::path::Path;
 use std::fs;
-use rustviz_lib::Rustviz;
+use rustviz_lib::{key, Rustviz};
 
 /// Keeps the embedded panels on the book's theme (see the file).
 const THEME_JS: &str = include_str!("theme.js");
@@ -200,10 +200,56 @@ fn base64url(bytes: &[u8]) -> String {
 	out
 }
 
-/// Right-aligned (to the figure's edge: same -75px side margins as the
-/// figure block, so the link lines up with the box above it) small "Open in Playground" link placed under a figure;
-/// empty when `playground_url` is empty (links disabled). `code` is the
-/// figure's source exactly as written in the block.
+/// Each figure can have a link, a key, both or neither. All the
+/// drawings in the chapter use the same key and renderer palette.
+struct FigureControls<'a> {
+	playground_url: &'a str,
+	css: Option<String>,
+}
+
+impl FigureControls<'_> {
+	fn button(&mut self, timeline: &str) -> &'static str {
+		if !timeline.contains("data-rv-kind=") {
+			return "";
+		}
+		// The panels are separate documents. Give the inline samples
+		// the very same stylesheet, including all five palettes.
+		if self.css.is_none() {
+			let Some((css, _)) = timeline
+				.split_once("<style><![CDATA[")
+				.and_then(|(_, rest)| rest.split_once("]]></style>"))
+			else {
+				warn!("Missing RustViz stylesheet, omitting the drawing key");
+				return "";
+			};
+			self.css = Some(css.to_owned());
+		}
+		key::BUTTON.trim()
+	}
+
+	fn row(&mut self, timeline: &str, code: &str) -> String {
+		let button = self.button(timeline);
+		let link = playground_link(self.playground_url, code);
+		if button.is_empty() && link.is_empty() {
+			return String::new();
+		}
+		format!(r#"<div class="rv-playground-row">{button}{link}</div>"#)
+	}
+
+	fn append_key(self, chapter: &mut String) {
+		if let Some(css) = self.css {
+			// Keep the definitions out of mdBook's search index. theme.js
+			// mounts just one copy even in the combined print document.
+			let styles = key::CSS;
+			let key = key::POPOVER;
+			chapter.push_str(&format!(
+				"\n\n<style>\n{css}\n{styles}\n</style>\n<script type=\"text/html\" class=\"rv-key-template\">{key}</script>\n"
+			));
+		}
+	}
+}
+
+/// Encode the original source verbatim. An empty URL disables just the link.
 fn playground_link(playground_url: &str, code: &str) -> String {
 	// A bare #code= opens the default example. Preserve every byte
 	// of a nonempty program, including an all-whitespace block.
@@ -211,9 +257,8 @@ fn playground_link(playground_url: &str, code: &str) -> String {
 		return String::new();
 	}
 	format!(
-		"\n<div class=\"rv-playground-row\" style=\"text-align: right; margin: 0.3em -75px 0 -75px; font-size: 0.85em\">\
-		<a class=\"rv-playground-link\" href=\"{}#code={}\" target=\"_blank\" rel=\"noopener\" \
-		style=\"color: inherit; opacity: 0.75\">Open in Playground &#8599;</a></div>",
+		"<a class=\"rv-playground-link\" href=\"{}#code={}\" target=\"_blank\" rel=\"noopener\" \
+		style=\"color: inherit; opacity: 0.75\">Open in Playground &#8599;</a>",
 		html_attr_escape(playground_url),
 		base64url(code.as_bytes())
 	)
@@ -254,16 +299,17 @@ fn stamp(svg: &str, version: &str) -> String {
 /// (#816). It never gets less than half the row, or its own width when
 /// that is less (#1212): a timeline about as wide as the content column
 /// left it ~30px, with the code scrolled out of view. When both don't
-/// fit, the whole figure scrolls sideways instead.
+/// fit, the whole figure scrolls sideways instead. Let the wrapper
+/// grow and keep both SVGs at their natural scale for row alignment.
 fn figure_div(id_attr: &str, height: i32, root: &str, dir: &str, version: &str, code_width: Option<u32>) -> String {
 	let floor = code_width.map_or("50%".to_owned(), |w| format!("min(50%, {w}px)"));
 	format!(
-		r#"<div class="flex-container vis_block"{id_attr}
-      style="position:relative; margin-left:-75px; margin-right:-75px; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {height}px">
+		r#"<div class="flex-container vis_block rv-figure"{id_attr}
+      style="position:relative; display: flex; flex-direction: row; justify-content: flex-start; flex-wrap: nowrap; flex-shrink: 0; overflow-x: auto; overflow-y: hidden; height: {height}px">
       <noscript>Turn on JavaScript to open the two RustViz panels.</noscript>
       <template class="rv-pair" data-rv-version="{version}">
       <div style="flex: 1 1 auto; min-width: {floor}; overflow-x: auto; overflow-y: hidden">
-      <object type="image/svg+xml" class="{dir} code_panel" data="{root}examples/{dir}/vis_code.svg?rv={version}" style="display: block; min-width: 100%">RustViz couldn’t load the code panel.</object>
+      <object type="image/svg+xml" class="{dir} code_panel" data="{root}examples/{dir}/vis_code.svg?rv={version}" style="display: block">RustViz couldn’t load the code panel.</object>
       </div>
       <object type="image/svg+xml" class="{dir} tl_panel" data="{root}examples/{dir}/vis_timeline.svg?rv={version}" style="width: auto; flex-grow: 0; flex-shrink: 0" onmouseenter="helpers('{dir}')">RustViz couldn’t load the timeline.</object>
       </template>
@@ -297,7 +343,7 @@ fn rustviz_handler(
 	a_dir: &Path,
 	root: &str,
 	ex_counter: u32,
-	playground_url: &str,
+	controls: &mut FigureControls<'_>,
 	figure_id: Option<&str>,
 ) -> String {
 	let example_dir_str = format!("example-{ex_counter}");
@@ -330,7 +376,7 @@ fn rustviz_handler(
 				"{}{}{}",
 				page_notes(rv.notes()),
 				visualization_div,
-				playground_link(playground_url, code_string)
+				controls.row(&timeline, code_string)
 			)
 		}
 		Err(e) => {
@@ -360,11 +406,31 @@ fn process_code_blocks(
 		.filter(|c| matches!(c, std::path::Component::Normal(_)))
 		.map(|_| "../")
 		.collect();
+	let mut controls = FigureControls { playground_url: &cfg.playground_url, css: None };
+	// Extend into the gutters only with room for the figure, sidebar
+	// and page padding. Keep the buttons outside the scrolling figure.
 	let mut buf = format!(
-        "<style>@media (max-width: 640px) {{ .rv-playground-row {{ margin-left: 0 !important; margin-right: 0 !important; }} }}</style>\n{}\n{}\n\n",
-        helpers_script(),
-        telemetry.map_or("", |t| t.script.as_str())
-    );
+		r#"<style>
+.rv-figure {{ background: var(--rv-bg); }}
+.rv-playground-row {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: .3em; font-size: .85em; }}
+.rv-playground-link {{ margin-inline-start: auto; }}
+.rv-figure:not(.rv-ready) + .rv-playground-row .rv-key-open {{ display: none; }}
+@media screen and (min-width: 1249px) {{ .rv-figure, .rv-playground-row {{ margin-inline: -75px; }} }}
+/* On paper, fit both panels together without shrinking the key. */
+@media print {{
+  .rv-figure {{ height: auto !important; align-items: flex-start; }}
+  .rv-figure > div, .rv-figure > object {{ min-width: 0 !important; flex: 0 1 auto !important; }}
+  .rv-figure object {{ max-width: 100%; }}
+  body:not(:has(.rv-ready + .rv-playground-row .rv-key-open)) .rv-key {{ display: none; }}
+}}
+</style>
+{}
+{}
+
+"#,
+		helpers_script(),
+		telemetry.map_or("", |t| t.script.as_str())
+	);
 	replace_fences(&chapter.content, &cfg.code_block, &mut buf, |code, line| {
 		let fid = telemetry.map(|_| figure_id(code));
 		if let Some(id) = &fid {
@@ -379,12 +445,13 @@ fn process_code_blocks(
 			assets_dir,
 			&root,
 			*ex_counter,
-			&cfg.playground_url,
+			&mut controls,
 			fid.as_deref(),
 		);
 		*ex_counter += 1;
 		html
 	})?;
+	controls.append_key(&mut buf);
 	Ok(buf)
 }
 
@@ -522,6 +589,35 @@ mod tests {
 			div
 		);
 		assert!(figure_div("", 1, "", "e", "abc", None).contains("min-width: 50%"));
+	}
+
+	#[test]
+	fn figures_share_the_key_and_their_actual_panel_styles() {
+		let mut controls = FigureControls { playground_url: "", css: None };
+		let mut chapter = String::new();
+		assert!(controls.row("<svg/>", "").is_empty());
+		assert!(controls.row(r#"<svg><g data-rv-kind="line"/></svg>"#, "").is_empty());
+		let timeline = r#"<svg><style><![CDATA[.label { font-weight: bold; }]]></style><g data-rv-kind="build"/></svg>"#;
+		for _ in 0..2 {
+			let row = controls.row(timeline, "fn f() {}");
+			assert!(row.contains(r#"popovertarget="rv-drawing-key""#));
+			assert!(!row.contains("rv-playground-link"));
+			chapter.push_str(&row);
+		}
+		assert!(controls.row("<svg/>", "").is_empty());
+		controls.append_key(&mut chapter);
+		assert_eq!(chapter.matches(key::POPOVER).count(), 1);
+		assert_eq!(chapter.matches(".label { font-weight: bold; }").count(), 1);
+		assert_eq!(chapter.matches(key::CSS).count(), 1);
+	}
+
+	#[test]
+	fn a_page_without_marks_keeps_the_link_but_has_no_key() {
+		let mut controls = FigureControls { playground_url: DEFAULT_PLAYGROUND_URL, css: None };
+		let mut chapter = controls.row("<svg/>", "fn hello() {}");
+		controls.append_key(&mut chapter);
+		assert!(chapter.contains("rv-playground-link"));
+		assert!(!chapter.contains("rv-key"));
 	}
 
 	#[test]

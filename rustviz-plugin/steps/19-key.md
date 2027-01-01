@@ -1,0 +1,109 @@
+# What can I tell from the key alone?
+
+Try `*r = 9;` just before lines 14 and 15 of
+[same_place](19/same_place.rs). Only the second edit works.
+The double line is right both times. At both breaks `&r` works
+and `&mut r` fails. The last use of q changes the answer about
+writing through r. It leaves the binding of r immutable.
+
+The [key](../../rustviz-lib/src/key/key.html) makes a one-way
+claim. Given a checked drawing through [19](19-pointers.md),
+take a mark, its column or endpoints and the facts explained at
+that occurrence. They imply the row for the sign. The reader
+sometimes needs the linked source to select the row. For instance,
+two dashed arrows in [two_left_arrows](15/key.rs) point left.
+The first leaves price and the second returns to price.
+
+## B · Reading a line
+
+Keep the single edits of [16](16-exclusive.md#b--which-edits-work)
+and [17](17-reborrows.md#b--can-i-use-it-one-more-time), with
+independent, well-typed replacements of sufficient lifetime.
+Read means short shared access. A move takes the value away.
+Copying a value leaves it there. Apply the four line rows at
+a break where a statement can be added. As in [2](2-values.md),
+finish a tail of type `()` with a semicolon before inserting the
+statement. By the [partition of the strokes](delivery-proof.md),
+each such answer has full ink and a hover. Within an expression
+even a full join can have no hover, as on p above line 8 of
+[through](18/store_tracks.rs). A faded stroke gives no permission
+information. It can still locate a declaration's semicolon.
+
+At a break take the [reader's derivation](../src/steps/audit/contract/permissions.rs)
+of the contents and the restrictions still needed. Call a value
+usable if present, still valid and free of an active exclusive
+restriction. This test precedes name lookup.
+
+* **Short dashes.** Usability fails. At least one reason is given.
+  For example a read of x can already prevent a further use of r
+  in [obstacles](17/obstacles.rs). Giving the binding a fresh value
+  is a different question. A moved, visible mutable binding can
+  receive a fresh value. When a later binding hides it, an edit
+  using the same name tests the later binding.
+* **Dotted.** The value is usable but lookup chooses a later binding.
+* **Thick.** The binding is visible and mutable, the value is usable
+  and no restriction remains. Both kinds of short borrow work.
+  Replacement works since no loan protects the binding. A later
+  demand can still forbid a move.
+* **Double.** The binding is visible and the value usable. A fixed
+  binding or a remaining restriction rules out `&mut r`. Either a
+  shared loan or a reservation suffices to prevent a move. Without
+  a loan the answer about a move still depends on later demand.
+
+For the last case let r have type `&mut T`. Without a restriction
+the line's sentence grants writing through r. Otherwise the remaining
+issues are on `*r` and its sentence rules that write out. To see why,
+an explicit address of a pointer slot would require a nested reference,
+outside the rule. A formatting invocation can take that address
+privately, but its operands are names and no statement break intervenes
+before its return. A loan on `*r` can still admit a shallow assignment
+to a mutable r. The double line alone leaves writing through r
+undecided.
+
+The implication uses the heading as well as the explanation
+at the break. On r after line 4 of [obstacles](17/obstacles.rs),
+the line's sentence permits writing through r. Its heading
+supplies the reason why `&mut r` still fails. The implication
+does not require each sentence to list every obstacle.
+
+## D2, E and F · Reading the other signs
+
+Read the page as in [19](19-pointers.md#d2--what-the-reader-of-the-page-can-check).
+Project each occurrence as follows.
+
+* A column has its binding label or a temporary heading. Repeated
+  names have declaration ranks. Unkept results with columns have
+  a separate count in completion order, across types, with the
+  first suffix omitted. [Excerpts](15-excerpts.md) keep these
+  counts. A dot can carry several events. A triangle records
+  destruction. A star records a value access through the pointer.
+  Both apply on a replacing store with a drop, which destroys
+  the old contents of the place reached through the pointer.
+* A solid arrow carries a value. A straight arrow or a loop
+  gives the mode by width, thick for a move and thin for a copy.
+  A bend to or from above identifies the caller. A mutable
+  reference arriving from the caller can itself be a fresh
+  reborrow. A numbered diamond identifies a construction.
+  A function sign identifies a call, including the call made
+  by a formatting macro. Several signs can have the same call.
+* For a dashed arrow find the borrowed place. It can be x or
+  `*r`. On issue the arrow leaves its column. Thin means shared.
+  Thick includes a reservation while other arguments are being
+  evaluated, as on lines 33–36 of [activation](19/activation.rs).
+  An arrow back keeps that width and ends that loan. Other loans
+  can remain. An end can be included in the issue or on a dot.
+  On line 30 of [change](16/change.rs) both arguments finish
+  with the call and only x gets a separate arrow back.
+
+These cases exhaust the timeline marks. They imply no converse
+from an absent sign. A calculation can need a read dot without
+a copy arrow. See [compare](18/compare.rs) on line 33. The
+[delivery rules](delivery-proof.md) also explain the omissions
+between calls and calls with no displayed transfers or result.
+
+The [key tests](page/key.rs) require a row for each kind encountered
+in page examples. They compare the actual SVG samples with checked
+drawings and fix the words beside them. The implication above uses
+the meanings of those words as a premise. A comparison of strings
+cannot establish that premise or that a student will read a row as
+intended.

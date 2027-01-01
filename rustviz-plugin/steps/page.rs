@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 
 mod grouping;
 mod inside;
+mod key;
 mod stops;
 
 fn draw(example: &str) -> Value {
@@ -17,6 +18,9 @@ fn draw(example: &str) -> Value {
     let mut ids = BTreeSet::new();
     for field in ["code_panel", "timeline_panel"] {
         let doc = Document::parse(page[field].as_str().unwrap()).unwrap();
+        if field == "timeline_panel" {
+            key::check_coverage(&doc);
+        }
         let height = format!("{}px", page["height"]);
         assert_eq!(
             doc.root_element().attribute("height"),

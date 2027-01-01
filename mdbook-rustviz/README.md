@@ -12,7 +12,8 @@ full-scale book built this way;
 [`test-book/`](https://github.com/rustviz/rustviz/tree/main/mdbook-rustviz/test-book)
 in the repository is a small worked example.
 
-This branch shows straight-line moves and copies. It lists the functions
+This branch shows straight-line moves, copies, shared borrows and
+construction of whole values. It lists the functions
 outside this lesson above the two panels. Author omissions stay silent.
 Use a plugin built from the same revision.
 
@@ -56,11 +57,21 @@ use another tag):
 ````markdown
 ```rv
 fn main() {
-    let mut s = String::from("hello");
-    s.push_str(" world");
+    let b = Box::new(7);
+    let c = b;
+    let r = &c;
+    println!("{r}");
 }
 ```
 ````
+
+### Drawing key
+
+Select **Drawing key** under a drawing to see the same illustrated key
+as in the playground. Scroll inside it on a phone. Close it with ×,
+Escape or a tap outside. The key follows the book theme and prints
+once per document, even when closed. Turning off the playground links
+leaves the key available.
 
 ### "Open in Playground" links
 
