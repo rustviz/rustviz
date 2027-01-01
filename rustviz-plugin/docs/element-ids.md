@@ -39,6 +39,8 @@ On a dot, a six-ray star above and to the right of the circle means a value acce
 On a public reservation with earlier readers, both the dot and the arrow link the place, the call and each reader's declaration. Read the item's piece indices in order. The dot can also carry an earlier item with links of its own. A transfer through a block can have a sending dot and a later receiving dot. Follow the links to the supplier, binding and closing brace on both dots.
 
 The [drawing key](../../rustviz-lib/src/key/key.html) uses crops of these same groups.
+A dashed arrow includes the dot on the borrowed column. The two
+outgoing samples reflect the whole crop to keep this dot on the left.
 See [what the signs promise](../steps/19-key.md).
 The [page tests](../steps/page/key.rs) check the visible shapes against the
 named examples, look for a key entry for every mark and check the

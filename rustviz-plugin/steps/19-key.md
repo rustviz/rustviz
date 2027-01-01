@@ -14,6 +14,12 @@ sometimes needs the linked source to select the row. For instance,
 two dashed arrows in [two_left_arrows](15/key.rs) point left.
 The first leaves price and the second returns to price.
 
+In the key each dashed arrow has a dot at the borrowed end.
+It stays on the left so one can compare the two directions at
+either thickness. In a drawing there may be dots at **both**
+ends. Follow the source or the hover to identify the borrowed
+place.
+
 ## B · Reading a line
 
 Keep the single edits of [16](16-exclusive.md#b--which-edits-work)
@@ -71,12 +77,13 @@ does not require each sentence to list every obstacle.
 Read the page as in [19](19-pointers.md#d2--what-the-reader-of-the-page-can-check).
 Project each occurrence as follows.
 
-* A column has its binding label or a temporary heading. Repeated
-  names have declaration ranks. Unkept results with columns have
-  a separate count in completion order, across types, with the
-  first suffix omitted. [Excerpts](15-excerpts.md) keep these
-  counts. A dot can carry several events. A triangle records
-  destruction. A star records a value access through the pointer.
+* For headings like x₁ and x₂, the name is the same and the
+  suffixes give declaration order. A column explicitly headed
+  “the temporary …” has no binding name. Such columns count
+  completions across types, omitting the first suffix.
+  [Excerpts](15-excerpts.md) keep these counts. A dot can
+  carry several events. A triangle records destruction.
+  A star records a value access through the pointer.
   Both apply on a replacing store with a drop, which destroys
   the old contents of the place reached through the pointer.
 * A solid arrow carries a value. A straight arrow or a loop
@@ -88,8 +95,10 @@ Project each occurrence as follows.
   by a formatting macro. Several signs can have the same call.
 * For a dashed arrow find the borrowed place. It can be x or
   `*r`. On issue the arrow leaves its column. Thin means shared.
-  Thick includes a reservation while other arguments are being
-  evaluated, as on lines 33–36 of [activation](19/activation.rs).
+  Thick means a mutable borrow. For a two-phase borrow this
+  includes the reservation. The width alone gives no date of
+  activation. On lines 33–36 of [activation](19/activation.rs)
+  the thin arrow can still follow the thick one before push starts.
   An arrow back keeps that width and ends that loan. Other loans
   can remain. An end can be included in the issue or on a dot.
   On line 30 of [change](16/change.rs) both arguments finish
@@ -102,8 +111,14 @@ a copy arrow. See [compare](18/compare.rs) on line 33. The
 between calls and calls with no displayed transfers or result.
 
 The [key tests](page/key.rs) require a row for each kind encountered
-in page examples. They compare the actual SVG samples with checked
-drawings and fix the words beside them. The implication above uses
-the meanings of those words as a premise. A comparison of strings
-cannot establish that premise or that a student will read a row as
-intended.
+in page examples. They compare the SVG samples with checked drawings
+and fix the words beside them. Take the three arrows on line 4 of
+[reservations](16/reservations.rs) and the thin arrow back on line 5
+of [activation](19/activation.rs). Each sample includes the dot at
+the borrowed end on that track, checked against the same fact and
+links. Reflect both outgoing samples horizontally. Reflection
+preserves width, dashes and whether the arrow points at the dot.
+
+The implication above uses the meanings of those words as a
+premise. A comparison of strings cannot establish that premise
+or that a student will read a row as intended.

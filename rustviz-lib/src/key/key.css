@@ -97,11 +97,11 @@
 .rv-key svg[data-sample="header"],
 .rv-key svg[data-sample="star"],
 .rv-key svg[data-sample="star-drop"] { width: 24px; }
-/* Keep the two return shafts at the same scale as the outgoing ones. */
+/* Keep the borrowed dot in the same place and colour in all four samples. */
 .rv-key .rv-key-back { flex-direction: column; gap: 0; }
 .rv-key .rv-key-back svg { height: 20px; }
 .rv-key svg[data-sample="build"] { height: 32px; }
-.rv-key svg + svg { --ink: var(--rv-c12); }
+.rv-key dt:not(.rv-key-back) svg + svg { --ink: var(--rv-c12); }
 .rv-key ul { margin: 6px 0 0; padding-left: 1.3em; }
 .rv-key li + li { margin-top: 5px; }
 .rv-key code { padding: 1px 2px; font-size: .93em; white-space: nowrap; }

@@ -76,8 +76,13 @@ fn kind<'a>(mark: Node<'a, 'a>) -> &'a str {
         }
         "dot" => dot(mark),
         "arrow" => arrow(mark),
-        // The numbering row covers the two kinds of column heading.
-        "temporary" => "header",
+        // The same lettering is used on temporary columns. Their
+        // explicit prefix distinguishes them from a pair like x₁, x₂.
+        "temporary" => {
+            let label = mark.first_element_child().unwrap().text().unwrap();
+            assert!(label.starts_with("the temporary "));
+            "header"
+        }
         k @ ("header" | "fn" | "build") => k,
         other => panic!("unrecognized mark {other}"),
     }
@@ -87,19 +92,26 @@ fn numbers(s: &str) -> Vec<usize> {
     s.split([' ', ',']).map(|x| x.parse().unwrap()).collect()
 }
 
+fn view_box(sample: Node<'_, '_>) -> [usize; 4] {
+    numbers(sample.attribute("viewBox").unwrap())
+        .try_into()
+        .expect("missing viewBox")
+}
+
+fn coord(n: Node<'_, '_>, key: &str) -> usize {
+    n.attribute(key).unwrap().parse().unwrap()
+}
+
 // An exact copy can still miss the ink after a change of example.
 // Keep both strokes of a double line, the whole dot including its
 // star, and enough of the shaft to see the dashes behind the head.
 fn check_crop(sample: Node<'_, '_>, mark: Node<'_, '_>) {
-    let view = numbers(sample.attribute("viewBox").unwrap());
-    let [left, top, width, height] = view[..] else {
-        panic!("missing viewBox")
-    };
+    let view = view_box(sample);
+    let [left, top, width, height] = view;
     assert!(width > 0 && height > 0);
     let (right, bottom) = (left + width, top + height);
     let name = sample.attribute("data-sample").unwrap();
     let point = |x, y| left <= x && x <= right && top <= y && y <= bottom;
-    let coord = |n: Node<'_, '_>, key| n.attribute(key).unwrap().parse::<usize>().unwrap();
     match mark.attribute("data-rv-kind").unwrap() {
         "line" | "scope" | "connector" => {
             for path in mark
@@ -163,6 +175,81 @@ fn check_crop(sample: Node<'_, '_>, mark: Node<'_, '_>) {
             assert_eq!(coord(text, "y"), top + height / 2 + 5);
         }
         other => panic!("no sample rule for {other}"),
+    }
+}
+
+// Keep the drawing's paint and geometry. Leave out tooltip links,
+// identities and transparent pointer targets.
+fn ink(svg: &str, mark: Node<'_, '_>) -> String {
+    let mut group = String::from("<g");
+    for attr in ["fill", "stroke", "opacity"] {
+        if let Some(value) = mark.attribute(attr) {
+            group.push_str(&format!(r#" {attr}="{value}""#));
+        }
+    }
+    group.push('>');
+    for node in mark
+        .children()
+        .filter(|n| n.attribute("class") != Some("hit"))
+    {
+        group.push_str(&svg[node.range()]);
+    }
+    group.push_str("</g>");
+    group
+}
+
+fn illustration(svg: &str, sample: Node<'_, '_>, mark: Node<'_, '_>) -> String {
+    check_crop(sample, mark);
+    let (port, outgoing) = match mark.attribute("data-rv-event") {
+        Some("borrow") => ("data-rv-var", true),
+        Some("end_borrow") => ("data-rv-to", false),
+        _ => return ink(svg, mark),
+    };
+
+    // Take the dot from the borrowed column on this very track.
+    // In values.push(values.len()) one source line has three such dots.
+    let slot = mark.attribute(port).unwrap();
+    let path = numbers(shaft(mark).attribute("points").unwrap());
+    let [from, y, to, _] = path[..] else {
+        panic!("expected a straight arrow")
+    };
+    let endpoint = mark
+        .parent_element()
+        .unwrap()
+        .children()
+        .find(|m| {
+            m.attribute("data-rv-kind") == Some("dot")
+                && m.attribute("data-rv-var") == Some(slot)
+                && coord(m.first_element_child().unwrap(), "cy") == y
+        })
+        .expect("no dot for this borrow");
+    assert_eq!(dot(endpoint), "dot");
+    assert_eq!(super::details(endpoint), super::details(mark));
+    check_crop(sample, endpoint);
+
+    // Call arrows point left both going out and coming back. Reflect
+    // the entire outgoing sample so the borrowed dot stays on the left.
+    let circle = endpoint.first_element_child().unwrap();
+    let x = coord(circle, "cx");
+    let r = coord(circle, "r");
+    let [left, top, width, height] = view_box(sample);
+    assert!(from > to);
+    assert_eq!(y * 2, top * 2 + height);
+    let limits = if outgoing {
+        assert_eq!(from + r, x);
+        (to, x + r)
+    } else {
+        assert_eq!(to, x + r);
+        (x - r, from)
+    };
+    assert_eq!(limits, (left + 1, left + width - 1));
+    let arrow = ink(svg, mark);
+    let dot = ink(svg, endpoint);
+    if outgoing {
+        let offset = left * 2 + width;
+        format!(r#"<g transform="translate({offset} 0) scale(-1 1)">{arrow}{dot}</g>"#)
+    } else {
+        format!("<g>{arrow}{dot}</g>")
     }
 }
 
@@ -249,24 +336,7 @@ fn key_samples_match_rendered_marks() {
             assert_eq!(sample.attribute("aria-label"), Some(label));
         }
 
-        check_crop(sample, mark);
-
-        // Keep the drawing's paint and geometry. Leave out tooltip
-        // links, identities and transparent pointer targets.
-        let mut ink = String::from("<g");
-        for attr in ["fill", "stroke", "opacity"] {
-            if let Some(value) = mark.attribute(attr) {
-                ink.push_str(&format!(r#" {attr}="{value}""#));
-            }
-        }
-        ink.push('>');
-        for node in mark
-            .children()
-            .filter(|n| n.attribute("class") != Some("hit"))
-        {
-            ink.push_str(&svg[node.range()]);
-        }
-        ink.push_str("</g>");
+        let ink = illustration(svg, sample, mark);
         let cut = sample.range();
         assert!(
             html[cut.clone()].ends_with("</svg>"),
@@ -373,10 +443,10 @@ fn each_kind_has_its_own_visible_explanation() {
             "Dot",
             "Thick arrow",
             "Thin arrow",
-            "Thick dashed arrow",
-            "Thin dashed arrow",
-            "Thick dashed arrow back",
-            "Thin dashed arrow back",
+            "Thick dashed arrow from a dot",
+            "Thin dashed arrow from a dot",
+            "Thick dashed arrow back to a dot",
+            "Thin dashed arrow back to a dot",
             "Dot with a triangle",
             "Star at a dot",
             "Star at a dot with a triangle",
@@ -402,24 +472,18 @@ fn each_kind_has_its_own_visible_explanation() {
             "You may still be able to give it a new value."
         )),
         ("faded faded faded faded", "This just joins the marks. It says nothing about using the variable here."),
-        ("dot", "Something happens in this column."),
+        ("dot", "Something happens here."),
         ("move", "A value moves, for example a String."),
         ("copy", "A value that can be copied, such as a number, is passed on."),
-        ("borrow_mut", concat!(
-            "A mutable borrow of a variable or what it points to starts here or is reserved for a call. ",
-            "The arrow leads away from the column."
-        )),
+        ("borrow_mut", "A variable, or what it points to, is borrowed mutably. The arrow leads away from it."),
         ("borrow", "A variable, or what it points to, is borrowed immutably. The arrow leads away from it."),
-        ("end_borrow_mut end_borrow", concat!(
-            "A dashed arrow back to the column, left or right, means that borrow ends. ",
-            "A dot can show the end without an arrow back."
-        )),
+        ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed."),
         ("drop", "A value is dropped, for example a String."),
         ("star star-drop", "The value is read or changed through the reference: *r."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
         ("fn", "A function call. One call can have several."),
         ("build", "A value that's being put together, for example a struct or a tuple."),
-        ("header header", "Two variables with the same name, numbered in the order of their declarations. Temporary columns share a count. The first has no number."),
+        ("header header", "Two variables with the same name, numbered in the order of their declarations."),
     ] {
         let term = rows.next().unwrap();
         let explanation = rows.next().unwrap();
@@ -447,8 +511,8 @@ fn each_kind_has_its_own_visible_explanation() {
         omissions,
         [
             concat!(
-                "An arrow for a number, bool or char read only in a calculation or comparison. ",
-                "next(x) has an arrow from x. next(x + 1) doesn't. A dot can still show the read."
+                "An arrow for a number, bool or char read only in a calculation or comparison: ",
+                "next(x) has an arrow from x, next(x + 1) has none."
             ),
             "Numbers, bool, char and () that go straight from one call into another.",
             "A call that neither takes nor gives back anything the drawing shows, such as hello().",
