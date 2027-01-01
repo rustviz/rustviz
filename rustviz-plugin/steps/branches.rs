@@ -327,3 +327,31 @@ fn a_detached_semicolon_after_a_unit_block_leaves_a_place_to_write() {
             .all(|g| g["last"].as_u64().unwrap() < 36 || g["first"].as_u64().unwrap() > 36));
     }
 }
+
+#[test]
+fn a_test_and_its_arms_use_the_same_receiver_rule() {
+    for file in ["57/receiving", "57/terminal", "57/first_operand"] {
+        for row in checked(file) {
+            assert_eq!(row["decision"], "Inside", "{}", row["name"]);
+        }
+        let p = page::draw(file);
+        for entry in p["inventory"].as_array().unwrap() {
+            assert_eq!(entry["drawn"], true, "{}", entry["name"]);
+        }
+    }
+    let rows = checked("57/receiving");
+    for way in rows[1]["values"]["Ok"].as_array().unwrap() {
+        let h = &way["value"];
+        assert_eq!(gap(h, 13)[0]["exclusive"], false);
+        assert_eq!(gap(h, 19)[0]["exclusive"], true);
+        assert_eq!(gap(h, 19)[2]["read"], false);
+        let last = &h["shared"]["ends"][0];
+        let event = |n: &Value| &h["events"][n.as_u64().unwrap() as usize];
+        assert_eq!(event(&last["issue"])["row"], 12);
+        assert_eq!(event(&last["by"]["Argument"]["operand"])["mode"], "Share");
+        assert_eq!(
+            event(&last["after"])["call"],
+            last["by"]["Argument"]["call"]
+        );
+    }
+}

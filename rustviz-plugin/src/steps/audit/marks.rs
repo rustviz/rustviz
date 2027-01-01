@@ -519,9 +519,10 @@ fn arrows(
     for mut mark in arrows {
         let id = match mark.caption()?.items[0].fact {
             Fact::Event(i) | Fact::Direct(i, _) => i,
-            fact @ (Fact::At(_) | Fact::DirectAt(_) | Fact::ReleaseAt(..)) => {
-                *c.printed.get(&fact).context("unknown occurrence")?
-            }
+            fact @ (Fact::At(_)
+            | Fact::Calculated(..)
+            | Fact::DirectAt(_)
+            | Fact::ReleaseAt(..)) => *c.printed.get(&fact).context("unknown occurrence")?,
             Fact::Release(k) => geo.release(k)?,
             _ => bail!("arrow without event"),
         };
@@ -692,7 +693,7 @@ fn signs(
             for sentence in &tr.sign {
                 match sentence.fact {
                     Fact::Event(k) => geo.date(k, y)?,
-                    fact @ Fact::At(_) => geo.date(c.printed[&fact], y)?,
+                    fact @ (Fact::At(_) | Fact::Calculated(..)) => geo.date(c.printed[&fact], y)?,
                     _ => {}
                 }
             }
@@ -701,7 +702,9 @@ fn signs(
             let caption = mark.caption()?;
             let event = match caption.items[0].fact {
                 Fact::Event(k) if c.printed.is_empty() => k,
-                fact @ Fact::At(_) => *c.printed.get(&fact).context("sign on another path")?,
+                fact @ (Fact::At(_) | Fact::Calculated(..)) => {
+                    *c.printed.get(&fact).context("sign on another path")?
+                }
                 _ => bail!("no evidence for free sign"),
             };
             let sign = c.free.get(&event).context("extra sign")?;

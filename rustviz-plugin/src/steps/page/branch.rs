@@ -148,7 +148,27 @@ fn steps(
             let at = w.pieces[0].start;
             w.fact = match w.fact {
                 Fact::Event(_) if matches!(w.claim, Claim::Replaced(..)) => Fact::Prior(at),
-                Fact::Event(_) => Fact::At(at),
+                Fact::Event(k) => {
+                    use history::Input;
+                    let op = &h.events[k].action;
+                    let source = match op {
+                        Action::Write { input, .. }
+                        | Action::Return { input }
+                        | Action::Save { input, .. } => match input {
+                            Input::Computed(j) => &h.events[*j].action,
+                            _ => op,
+                        },
+                        _ => op,
+                    };
+                    match source {
+                        // The same initial byte can also select the
+                        // receiver, e.g. in r.len() + 1.
+                        Action::Compute { site, .. } if *site == w.pieces[0] => {
+                            Fact::Calculated(at, site.end)
+                        }
+                        _ => Fact::At(at),
+                    }
+                }
                 Fact::Direct(..) => Fact::DirectAt(at),
                 Fact::Release(r) => {
                     let Action::Borrow { source, .. } = h.events[h.shared.ends[r].issue].action

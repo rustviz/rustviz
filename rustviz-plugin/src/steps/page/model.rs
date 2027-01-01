@@ -16,6 +16,8 @@ pub(super) enum Fact {
     /// A branching page identifies the marked occurrence in each
     /// participating visit, never a receipt taken from another visit.
     At(usize),
+    /// The delivered calculation can start at its first operand.
+    Calculated(usize, usize),
     /// The borrow occurrence, with its return on the same mark.
     DirectAt(usize),
     /// The borrowing occurrence and the anchor of this return.

@@ -307,43 +307,6 @@ impl Position {
     }
 }
 
-// A borrow supplied directly to a call has the forms of 16. For
-// a method the first input precedes the method name. Require that
-// receiver itself to be a name. The only admitted method with a
-// mutable String receiver takes a string slice.
-fn call_borrow(arg: &Expr, path: Site, args: &[Expr]) -> bool {
-    let Form::Borrow {
-        source,
-        access,
-        forward,
-    } = arg.form
-    else {
-        return false;
-    };
-    let named = arg.ungrouped.start == source.token.start;
-    if arg.site.start < path.start {
-        return named
-            && forward.is_none()
-            && (arg.ty != Kind::Mutable(Ground::String)
-                || matches!(args, [_, text] if text.ty == Kind::STR));
-    }
-    if access.through {
-        // An adjusted mutable parameter. An explicit dereference
-        // would put a star or an ampersand before the name.
-        named && forward.is_none()
-    } else if access.kind == BorrowKind::Mutable {
-        matches!(
-            forward,
-            Some(Forwarding {
-                kind: BorrowKind::Reserved,
-                ..
-            })
-        )
-    } else {
-        access.direct_shared() && forward.is_none()
-    }
-}
-
 fn expression(
     e: &Expr,
     position: Position,
@@ -388,15 +351,15 @@ fn expression(
             }
             Ok(cost)
         }
-        // A block may contain the choice that prevents this
-        // reference from having a single supplier.
         Form::Block(block) => {
-            let cost = scope(block, position, bindings)?;
-            if e.ty.is_reference() {
-                Err((Branch, e.site))
-            } else {
-                Ok(cost)
+            // A block argument may forward a shared pointer. Its
+            // whole evaluation stays within this straight operand.
+            if e.ty.is_reference()
+                && (e.ty.is_mutable_reference() || position != Position::Argument)
+            {
+                return Err((Branch, e.site));
             }
+            scope(block, position, bindings)
         }
         Form::Borrow {
             access,
@@ -405,26 +368,27 @@ fn expression(
         } if access.direct_shared() => Ok(Cost::ONE),
         Form::Read(_) | Form::Literal(_) if e.ty.is_mutable_reference() => Err((Branch, e.site)),
         Form::Read(_) | Form::Literal(_) => Ok(Cost::ONE),
-        _ if e.ty.is_reference() => Err((Branch, e.site)),
         // The direct expansion has no editable break or control
         // transfer inside it. A String it returns is an ordinary
         // closed operand, including at the end of an arm.
         Form::Format { .. } => Ok(Cost::ONE),
         Form::Borrow { .. } | Form::Build { .. } => Err((Branch, e.site)),
-        Form::Call { path, args, .. } => {
+        Form::Call { args, .. } => {
             // An earlier argument can wait through a later choice.
             // On this step no saved address crosses that choice.
             let borrowed = args.iter().any(|a| a.ty.is_reference());
             let mut cost = Cost::ONE;
             for arg in args {
-                if call_borrow(arg, *path, args) {
-                    continue;
-                }
-                // A receiver always needs the direct form checked above.
-                if arg.site.start < path.start {
-                    return Err((Branch, arg.site));
-                }
+                // The typed reader has checked the method and each
+                // adjustment. The saved operand lives only to the call.
+                // Keep explicit stars for the general pointer rule.
                 let at = match &arg.form {
+                    Form::Share(p) if arg.ungrouped.start == p.token.start => continue,
+                    Form::Borrow { source, access, .. }
+                        if !access.through || arg.ungrouped.start == source.token.start =>
+                    {
+                        continue
+                    }
                     Form::Choose { arms, .. } if borrowed => {
                         return Err((
                             match arms[0].label {
@@ -500,6 +464,9 @@ fn scope(
                 ..
             } if fields.is_empty() => Cost::ONE,
             Action::Let { value: Some(e), .. } => {
+                if e.ty.is_reference() && matches!(e.form, Form::Block(_)) {
+                    return Err((Branch, e.site));
+                }
                 expression(e, within(Position::Result), bindings)?
             }
             Action::Let { slot, value: None } => {
@@ -529,10 +496,6 @@ pub(super) fn check(
     outer: &hir::Block<'_>,
 ) -> Check<usize> {
     let at = outer.span;
-    // The choice rule requires a semicolon on an explicit return.
-    if body.return_end().is_some() && outer.expr.is_some() {
-        return Err((Branch, at));
-    }
     // A spelling can be reused in disjoint scopes. Keep a single
     // lookup winner everywhere in an individual active stack.
     // The new name first enters lookup after its initializer.

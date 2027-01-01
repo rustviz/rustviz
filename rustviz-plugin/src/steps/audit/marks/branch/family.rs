@@ -92,7 +92,7 @@ impl Dot {
             let visit = &visits[v];
             let change = &visit.c.columns[s].changes[i];
             let mut iter = change.words.iter().rev();
-            let word = iter.next().context("empty change")?.printed();
+            let word = iter.next().context("empty change")?.printed(&visit.history);
             ensure!(word.fact == fact, "wrong evidence key");
             let (row, common) = main.get_or_insert((change.row, word.clone()));
             ensure!(
@@ -152,7 +152,10 @@ impl Dot {
                     "different transfers"
                 );
                 if change.destruction.is_some() {
-                    let old = iter.next().context("replacement text")?.printed();
+                    let old = iter
+                        .next()
+                        .context("replacement text")?
+                        .printed(&visit.history);
                     ensure!(matches!(old.fact, Fact::Prior(_)), "wrong replaced value");
                     before = Some(old);
                 }
@@ -634,7 +637,7 @@ impl<'a> Family<'a> {
                     continue;
                 }
                 for (i, d) in col.changes.iter().enumerate() {
-                    let word = d.words.last().context("missing change word")?.printed();
+                    let word = d.words.last().context("missing change word")?.printed(&h);
                     let dot = family.dots.entry((s, word.fact)).or_default();
                     ensure!(
                         dot.ways & bit == 0,

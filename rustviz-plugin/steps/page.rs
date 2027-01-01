@@ -12,7 +12,7 @@ mod key;
 mod notices;
 mod stops;
 
-fn draw(example: &str) -> Value {
+pub(super) fn draw(example: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("steps")
         .join(example)

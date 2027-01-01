@@ -459,3 +459,27 @@ fn a_qualified_activation_does_not_qualify_the_next_conflict() {
         assert!(publish(tcx, &file, &records, p).is_err());
     });
 }
+
+#[test]
+fn the_result_cannot_use_the_first_operands_key() {
+    with_compiler("57/first_operand", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let render = || page::render(&file, &records);
+        publish(tcx, &file, &records, render()).unwrap();
+        for (at, s) in ["s.len() < 8", "s.len() + 1", "s.len() + 2"]
+            .into_iter()
+            .flat_map(|expression| file.text.match_indices(expression))
+        {
+            let mut p = render();
+            let end = at + s.len();
+            let result = format!("Calculated&quot;:[{at},{end}]");
+            let operand = format!("At&quot;:{at}}}");
+            assert!(p.timeline_panel.contains(&result));
+            assert!(p.timeline_panel.contains(&operand));
+            p.timeline_panel = p.timeline_panel.replace(&result, &format!("At&quot;:{at}"));
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err());
+        }
+    });
+}

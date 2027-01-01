@@ -350,7 +350,7 @@ impl Contract {
             .chain(self.free.values_mut().map(|s| &mut s.word))
         {
             let before = word.fact;
-            *word = word.printed();
+            *word = word.printed(h);
             let event = match before {
                 Fact::Event(id) | Fact::Direct(id, _) => Some(id),
                 Fact::Release(end) => Some(h.events.len() + end),
