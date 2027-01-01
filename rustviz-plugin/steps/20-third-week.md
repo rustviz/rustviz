@@ -1,0 +1,23 @@
+# Twenty programs after lists
+
+[These programs](20/third_week.rs) are the sample, chosen before
+adding any of the lessons below. Run each body as an independent
+main with the pinned nightly, edition 2024. All twenty compiled.
+Require both a complete checked path and a page with a drawing.
+An outside notice is a missed program. A disagreement would be a
+different problem. This is a sample of common questions, not an
+estimate of the share of student programs that work.
+
+| First obstacle after lists | Programs |
+|---|---|
+| Reading through brackets | first_number, total_score, borrow_a_title, last_seat, price_label |
+| Comparing Strings | same_title, different_names, alphabetical_order |
+| Converting a borrow for a call or operator | add_surname, join_names, reverse_pages, sort_numbers |
+| A calculation or a String result inside printing | next_page, count_tickets, copy_a_message |
+| A receiver without a name | count_colors, copy_length |
+| Already drawn | last_ticket, count_books, give_a_point |
+
+The first four bracket programs use Vec with usize. The fifth
+selects part of a String. This split matters to the argument.
+There is no insertion or assignment at an index in this sample.
+The conversion group has two String and two slice receivers.
