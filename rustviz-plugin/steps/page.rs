@@ -63,6 +63,43 @@ fn at(n: Node<'_, '_>, line: &str, subject: &str) -> bool {
 }
 
 #[test]
+fn the_dashes_name_the_assignment_target_but_the_dot_dates_delivery() {
+    for (example, binding, owner, row, delivered, mutable) in [
+        ("split_assignment", "r", "s", 5, 6, true),
+        ("split_assignment", "r", "n", 11, 12, false),
+        ("split_inputs", "r", "y", 8, 9, false),
+        ("split_inputs", "copy", "y", 8, 9, true),
+    ] {
+        let page = draw(&format!("46/{example}"));
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let at_delivery = delivered.to_string();
+        let dot = marks(&doc, "dot")
+            .find(|&n| at(n, &at_delivery, owner))
+            .unwrap();
+        assert_eq!(dot.has_attribute("data-rv-drop"), owner != "n");
+        let suffix = if mutable { "’s old value" } else { "" };
+        let intro =
+            format!("{owner} was reassigned on L{row}, so you can’t use {binding}{suffix}.");
+        let mut rows = vec![at_delivery];
+        if example == "split_inputs" {
+            rows.push("11".into());
+        }
+        for line_at in rows {
+            let line = marks(&doc, "line")
+                .find(|&n| at(n, &line_at, binding))
+                .unwrap();
+            let sentence = line.attribute("data-tooltip-text").unwrap();
+            assert!(sentence.starts_with(&intro), "{sentence}");
+            let data = details(line);
+            assert_eq!(
+                data["pieces"].as_array().unwrap().last(),
+                Some(&json!([[row, 4, 5]]))
+            );
+        }
+    }
+}
+
+#[test]
 fn the_dashes_follow_the_first_conflict_of_a_required_input() {
     for (example, label, row, text, site) in [
         ("change_order", "r", "9", "y moved on L9", [9, 8, 9]),

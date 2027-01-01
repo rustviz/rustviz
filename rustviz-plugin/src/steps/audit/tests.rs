@@ -9,6 +9,29 @@ fn first(s: &mut String, old: &str, new: &str) {
 }
 
 #[test]
+fn a_reassignment_names_the_underlined_line_and_the_old_value() {
+    with_compiler("46/split_assignment", |tcx| {
+        let mut file = File::select(tcx, None).unwrap();
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        publish(&file, &records, draft()).unwrap();
+        for (text, altered) in [
+            ("s was reassigned on L5", "s was reassigned on L6"),
+            ("n was reassigned on L11", "n was reassigned on L12"),
+            ("use r’s old value.", "use r."),
+            ("using that value would keep", "using r would keep"),
+        ] {
+            let mut page = draft();
+            assert!(page.timeline_panel.matches(text).count() >= 2, "{text}");
+            page.timeline_panel = page.timeline_panel.replace(text, altered);
+            Document::parse(&page.timeline_panel).unwrap();
+            assert!(publish(&file, &records, page).is_err(), "{altered}");
+        }
+    });
+}
+
+#[test]
 fn only_a_checked_pair_can_be_published() {
     with_compiler("5/receipts", |tcx| {
         let mut file = File::select(tcx, None).unwrap();

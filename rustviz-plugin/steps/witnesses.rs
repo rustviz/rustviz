@@ -3,6 +3,117 @@
 use super::*;
 
 #[test]
+fn a_split_reassignment_is_reported_at_the_target() {
+    let src = include_str!("46/split_assignment.rs");
+    let items = checked("46/split_assignment");
+    let text = &items[0]["values"]["Ok"];
+    check_edit(src, text, 5, 1, "read", "let copy = r;", &[]);
+    check_edit(src, text, 7, 1, "read", "let copy = r;", &[("E0506", 5, 4)]);
+    check_edit(
+        src,
+        text,
+        7,
+        1,
+        "read",
+        "let saved = &r;",
+        &[("E0506", 5, 4)],
+    );
+    check_edit(
+        src,
+        text,
+        7,
+        1,
+        "exclusive",
+        "let saved = &mut r;",
+        &[("E0506", 5, 4)],
+    );
+    check_edit(src, text, 7, 1, "assign", "r = \"new\"; let copy = r;", &[]);
+    let value = &items[1]["values"]["Ok"];
+    check_edit(
+        src,
+        value,
+        13,
+        1,
+        "read",
+        "let copy = r;",
+        &[("E0506", 11, 10)],
+    );
+}
+
+#[test]
+fn both_replacements_matter_even_after_the_first_loss() {
+    let src = include_str!("46/split_inputs.rs");
+    let items = checked("46/split_inputs");
+    let h = &items[1]["values"]["Ok"];
+    for (slot, read) in [(2, "r;"), (3, "copy;")] {
+        check_edit(src, h, 8, slot, "read", read, &[]);
+        check_edit(src, h, 10, slot, "read", read, &[("E0506", 8, 6)]);
+        check_edit(
+            src,
+            h,
+            12,
+            slot,
+            "read",
+            read,
+            &[("E0506", 8, 6), ("E0506", 10, 6)],
+        );
+    }
+    check_edit(
+        src,
+        h,
+        12,
+        3,
+        "assign",
+        "copy = \"ok\"; let after = copy;",
+        &[],
+    );
+}
+
+#[test]
+fn the_old_reference_can_be_unusable_while_a_new_assignment_is_allowed() {
+    let src = include_str!("46/old_reference.rs");
+    let rows = checked("46/old_reference");
+    let first = &rows[0]["values"]["Ok"];
+    check_edit(
+        src,
+        first,
+        6,
+        1,
+        "read",
+        "let saved = view;",
+        &[("E0505", 5, 4)],
+    );
+    check_edit(
+        src,
+        first,
+        6,
+        1,
+        "assign",
+        "view = &t; let saved = view;",
+        &[],
+    );
+    let second = &rows[1]["values"]["Ok"];
+    check_edit(
+        src,
+        second,
+        11,
+        1,
+        "read",
+        "let saved = view;",
+        &[("E0502", 10, 9)],
+    );
+    check_edit(
+        src,
+        second,
+        11,
+        1,
+        "assign",
+        "view = \"again\"; let saved = view;",
+        &[],
+    );
+}
+
+#[test]
 fn moving_an_input_precedes_replacing_the_other_in_either_argument_order() {
     let src = include_str!("45/change_order.rs");
     let rows = checked("45/change_order");

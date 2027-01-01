@@ -434,6 +434,7 @@ pub enum Claim {
         owner: String,
     },
     Invalid {
+        mutable: bool,
         via: Option<(String, Vec<String>)>,
         name: String,
         owner: String,
@@ -842,6 +843,7 @@ impl Claim {
                 end_of_borrow(owner, *still)
             ),
             Invalid {
+                mutable,
                 via,
                 name,
                 owner,
@@ -857,12 +859,16 @@ impl Claim {
                     Change::Activation => "was borrowed exclusively",
                 };
                 let detail = via.as_ref().map_or_else(String::new, |(call, owners)| {
+                    let what = if *mutable { "that value" } else { name };
                     format!(
-                        " By {call}’s signature, using {name} would keep {} borrowed.",
+                        " By {call}’s signature, using {what} would keep {} borrowed.",
                         list(owners)
                     )
                 });
                 let mut sentence = format!("{owner} {change} on L{line}, so you can’t use {name}");
+                if *mutable {
+                    sentence.push_str("’s old value");
+                }
                 if let Some((spelling, by)) = hidden {
                     sentence.push_str(&format!(", and here {spelling} means {by}"));
                 }
@@ -1182,8 +1188,22 @@ mod tests {
             .say(),
             "r isn’t used after L7, so this immutable borrow of x ends here, but x is still borrowed."
         );
+        assert_eq!(
+            Invalid {
+                mutable: true,
+                via: Some(("pair".into(), vec![x(), "y".into()])),
+                name: r(),
+                owner: x(),
+                cause: Change::Assignment,
+                line: 9,
+                hidden: None,
+            }
+            .say(),
+            "x was reassigned on L9, so you can’t use r’s old value. By pair’s signature, using that value would keep x and y borrowed."
+        );
         let expired = |cause| {
             Invalid {
+                mutable: false,
                 via: None,
                 name: r(),
                 owner: x(),
@@ -1204,6 +1224,7 @@ mod tests {
         );
         assert_eq!(
             Invalid {
+                mutable: false,
                 via: None,
                 name: "r₁".into(),
                 owner: x(),

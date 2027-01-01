@@ -718,7 +718,7 @@ impl Contract {
                             ensure!(h.events[k].row == h.events[store].row, "split replacement");
                             ensure!(target.slot == x, "wrong replacement");
                             links.push(target.token);
-                            (Why::Assignment, h.events[k].row)
+                            (Why::Assignment, target.token.first)
                         }
                         Loss::Borrow(k) => {
                             let Action::Borrow { source, access, .. } = h.events[k].action else {
@@ -751,6 +751,7 @@ impl Contract {
                         }
                     };
                     Claim::Invalid {
+                        mutable: b.mutable,
                         via,
                         name,
                         owner: owner.label.clone(),

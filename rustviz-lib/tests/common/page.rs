@@ -806,11 +806,24 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         panic!("no conflict")
                     };
                     let mut other_issues = vec![];
+                    let suffix = if fixed { "" } else { "’s old value" };
+                    let (_, denial) = sentence.split_once(", so you can’t use ").unwrap();
+                    let (object, _) = denial.split_once([',', '.']).unwrap();
+                    assert_eq!(object, format!("{name}{suffix}"));
+                    if code == "E0506" {
+                        // A replacement is drawn at delivery. The compiler points
+                        // at the identifier being reassigned, even on another row.
+                        let [left] = loss[..] else {
+                            panic!("replacement without one target")
+                        };
+                        assert!(sentence.contains(&format!(" was reassigned on L{},", left[0])));
+                    }
                     if let Some((via, rest)) = before.split_first() {
                         let (call, kept) = &results[via];
                         let owners = kept.as_deref().expect("a result loss needs an owner");
+                        let what = if fixed { name } else { "that value" };
                         assert!(sentence.ends_with(&format!(
-                            " By {call}’s signature, using {name} would keep {owners} borrowed."
+                            " By {call}’s signature, using {what} would keep {owners} borrowed."
                         )));
                         for evidence in rest {
                             let [at] = evidence[..] else {

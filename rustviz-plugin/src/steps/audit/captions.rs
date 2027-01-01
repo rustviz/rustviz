@@ -637,6 +637,7 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
             "release endpoints"
         ),
         Claim::Invalid {
+            mutable,
             via,
             name,
             owner,
@@ -656,6 +657,12 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                     "{owner} {prefix} on L{line}, so you can’t use {name}"
                 ))
                 .context("wrong invalidation")?;
+            let rest = if *mutable {
+                rest.strip_prefix("’s old value")
+                    .context("wrong value of mutable binding")?
+            } else {
+                rest
+            };
             let rest = if let Some((spelling, by)) = hidden {
                 rest.strip_prefix(&format!(", and here {spelling} means {by}"))
                     .context("missing shadow")?
@@ -663,9 +670,10 @@ fn names(claim: &Claim, text: &str) -> Result<()> {
                 rest
             };
             if let Some((call, owners)) = via {
+                let subject = if *mutable { "that value" } else { name };
                 let names = rest
                     .strip_prefix(&format!(
-                        ". By {call}’s signature, using {name} would keep "
+                        ". By {call}’s signature, using {subject} would keep "
                     ))
                     .and_then(|s| s.strip_suffix(" borrowed."))
                     .context("no reason for the loss")?;

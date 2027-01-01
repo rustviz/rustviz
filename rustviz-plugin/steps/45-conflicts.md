@@ -51,7 +51,8 @@ activation. For r and copy keep both causes. Before the earlier
 one every required extension is compatible on this path, subject
 to the other [tests at the break](10-shared.md). From the earlier
 one on, at least one required extension fails. A later value for
-the same owner cannot renew the old borrow.
+the same owner cannot renew the old borrow. The [reason on the
+dashes](46-dates.md) dates a reassignment by its target token.
 
 Compare the [instruction dates](../src/steps/replay/loans.rs),
 including storage ends. Within an instruction operands precede

@@ -146,7 +146,7 @@ impl Book<'_> {
                             _ => None,
                         })
                         .expect("a replacement has an installation");
-                    (Change::Assignment, h.events[i].row, target.token)
+                    (Change::Assignment, target.token.first, target.token)
                 }
                 Loss::Close(_) => (Change::End, owner.scope.last, last_byte(owner.scope)),
                 Loss::Borrow(i) => (Change::Borrow, h.events[i].row, argument(h, i)),
@@ -168,6 +168,7 @@ impl Book<'_> {
             }
             links.extend([owner.token, source.token, site]);
             Claim::Invalid {
+                mutable: var.mutable,
                 via,
                 name,
                 owner: owner.label.clone(),

@@ -600,6 +600,21 @@ fn moves_and_omissions_reach_the_library() {
             (6, 0, 0),
         ),
         (
+            "split_assignment",
+            include_str!("../../rustviz-plugin/steps/46/split_assignment.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "split_inputs",
+            include_str!("../../rustviz-plugin/steps/46/split_inputs.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "old_reference",
+            include_str!("../../rustviz-plugin/steps/46/old_reference.rs"),
+            (2, 0, 0),
+        ),
+        (
             "change_order",
             include_str!("../../rustviz-plugin/steps/45/change_order.rs"),
             (3, 0, 0),
