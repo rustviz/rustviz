@@ -93,3 +93,63 @@ fn an_inner_choice_can_still_be_in_result_position() {
         ],
     );
 }
+
+#[test]
+fn distinguish_a_printing_call_from_a_calculated_argument() {
+    examples(
+        "50/print_length",
+        include_str!("../50/print_length.rs"),
+        &[
+            ("length", "", ""),
+            (
+                "together",
+                "FormatArgument",
+                r#"println!("{}", list.len())"#,
+            ),
+            ("both", "FormatArgument", r#"println!("{}", list.len())"#),
+            ("text", "FormatArgument", r#"format!("{sum}", sum = n + 1)"#),
+        ],
+    );
+}
+
+#[test]
+fn the_same_operator_can_have_different_roles() {
+    examples(
+        "50/conditions",
+        include_str!("../50/conditions.rs"),
+        &[
+            ("reversed", "", ""),
+            ("earlier", "NotPosition", "!c"),
+            ("string", "StringComparison", r#"s == "ready""#),
+            ("method", "EmptyTest", "is_empty"),
+            ("calculation", "CalculationChoice", "if c { 1 } else { 0 }"),
+            ("surprise", "Unreachable", "unreachable!()"),
+            ("number", "", ""),
+        ],
+    );
+    examples(
+        "49/used_by",
+        include_str!("../49/used_by.rs"),
+        &[
+            ("id", "", ""),
+            ("test", "TestChoice", "if c { true } else { false }"),
+            ("assign", "", ""),
+            ("done", "AssignmentValue", "if c { true } else { false }"),
+            ("both", "AssignmentValue", "if c { true } else { false }"),
+        ],
+    );
+}
+
+#[test]
+fn zero_repetitions_are_not_a_list_of_elements() {
+    examples(
+        "50/zero_times",
+        include_str!("../50/zero_times.rs"),
+        &[
+            ("nothing", "", ""),
+            ("written", "VectorElements", "vec![{ let n = 3; n }]"),
+            ("zero", "VectorRepeat", "vec![2; 0]"),
+            ("beside", "DropCall", "drop"),
+        ],
+    );
+}

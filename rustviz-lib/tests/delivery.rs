@@ -1663,6 +1663,46 @@ fn moves_and_omissions_reach_the_library() {
             (4, 0, 0),
         ),
         (
+            "zero_times",
+            include_str!("../../rustviz-plugin/steps/50/zero_times.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "conditions",
+            include_str!("../../rustviz-plugin/steps/50/conditions.rs"),
+            (2, 0, 5),
+        ),
+        (
+            "print_length",
+            include_str!("../../rustviz-plugin/steps/50/print_length.rs"),
+            (1, 0, 3),
+        ),
+        (
+            "one_call",
+            include_str!("../../rustviz-plugin/steps/49/one_call.rs"),
+            (3, 0, 3),
+        ),
+        (
+            "call_positions",
+            include_str!("../../rustviz-plugin/steps/49/call_positions.rs"),
+            (3, 0, 5),
+        ),
+        (
+            "used_by",
+            include_str!("../../rustviz-plugin/steps/49/used_by.rs"),
+            (2, 0, 3),
+        ),
+        (
+            "early",
+            include_str!("../../rustviz-plugin/steps/48/early.rs"),
+            (3, 0, 3),
+        ),
+        (
+            "arm",
+            include_str!("../../rustviz-plugin/steps/48/arm.rs"),
+            (2, 0, 6),
+        ),
+        (
             "which_line",
             include_str!("../../rustviz-plugin/steps/47/which_line.rs"),
             (4, 0, 0),

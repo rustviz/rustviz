@@ -1,6 +1,7 @@
 //! Read the source of a branch refusal from rustc's owner index.
 //! The proposed reason (including the absence of a reason) and the
 //! two membership failures are deliberately not inputs to this walk.
+mod expressions;
 mod holders;
 use super::{fragment, File, Notice, Site};
 use crate::steps::Obstacle;
@@ -15,6 +16,8 @@ use rustc_span::Span;
 use std::collections::HashSet;
 
 struct Index<'a, 'tcx> {
+    file: &'a File,
+    expanded: HashSet<rustc_span::ExpnId>,
     at: &'a dyn Fn(Span) -> Option<Site>,
     types: &'tcx TypeckResults<'tcx>,
     tcx: TyCtxt<'tcx>,
@@ -57,6 +60,8 @@ pub(super) fn find(
         _ => Default::default(),
     };
     let mut index = Index {
+        file,
+        expanded: HashSet::new(),
         positions,
         at: locate,
         types: tcx.typeck(def),
@@ -80,6 +85,7 @@ pub(super) fn find(
             }
             Node::Expr(e) if tcx.hir_enclosing_body_owner(e.hir_id) == def => {
                 if e.span.from_expansion() {
+                    index.expansion(e);
                     if matches!(e.kind, E::Loop(..)) {
                         let outer = e.span.ctxt().outer_expn_data();
                         if matches!(
@@ -92,6 +98,7 @@ pub(super) fn find(
                     continue;
                 }
                 index.operand(e);
+                index.expression(e);
                 match e.kind {
                     E::Loop(..) => index.add(Loop, e.span),
                     E::Ret(..) if !terminal(e, body) => index.add(EarlyReturn, e.span),

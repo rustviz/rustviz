@@ -3690,3 +3690,39 @@ fn a_direct_argument_can_preserve_or_lose_result_position() {
         );
     });
 }
+
+#[test]
+fn a_resolved_printing_invocation_alone_cannot_prove_the_argument_notice() {
+    use crate::steps::Obstacle;
+    with_compiler("50/print_length", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let p = page::render(&file, &records);
+        publish(tcx, &file, &records, p).unwrap();
+        let r = &mut records[2];
+        let good = r.obstacle.unwrap();
+        let text = r#"println!("{}", n)"#;
+        let start = r.heading.end + file.text[r.heading.end..].find(text).unwrap();
+        assert!(start < good.site.start);
+        let earlier = file.range(start, start + text.len()).unwrap();
+        for bad in [
+            None,
+            Some(Obstacle {
+                site: earlier,
+                ..good
+            }),
+            Some(Obstacle {
+                kind: Notice::VectorElements,
+                ..good
+            }),
+        ] {
+            records[2].obstacle = bad;
+            let p = page::render(&file, &records);
+            let err = publish(tcx, &file, &records, p).unwrap_err();
+            assert!(
+                format!("{err:#}").contains("wrong obstacle"),
+                "{bad:?} {err:#}"
+            );
+        }
+    });
+}

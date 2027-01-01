@@ -4,6 +4,7 @@
 //! an enclosing block. Look for a sufficient obstacle in source
 //! order, even when membership never reached that part of the body.
 //! Do not enter another function, closure or anonymous constant.
+mod expressions;
 mod holders;
 use super::{words::Notice, File, LocalDefId, Obstacle, Span, TyCtxt};
 use rustc_hir::{
@@ -35,6 +36,9 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
         }
     }
     let mut scan = Search {
+        tcx,
+        nesting: Default::default(),
+        expanded: HashSet::new(),
         file,
         inputs,
         parameters,
@@ -81,6 +85,9 @@ pub(super) fn first(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Option<Obs
 }
 
 struct Search<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    nesting: expressions::Nesting,
+    expanded: HashSet<rustc_span::ExpnId>,
     file: &'a File,
     inputs: HashSet<hir::HirId>,
     parameters: HashSet<rustc_span::Symbol>,
@@ -215,10 +222,29 @@ impl<'tcx> Visitor<'tcx> for Search<'_, 'tcx> {
             self.record(l.pat.span, Notice::Destructure);
         }
         self.binding(l);
+        if let Some(e) = l.init {
+            if !e.span.from_expansion() {
+                if let E::Assign(_, rhs, _) = e.kind {
+                    self.nesting.assignment.insert(rhs.hir_id);
+                }
+            }
+        }
         intravisit::walk_local(self, l);
     }
 
     fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        let enclosing = self.nesting.inside;
+        if e.span.from_expansion() {
+            self.expansion(e);
+        }
+        self.nest(e);
+        self.expression(e);
+        self.nesting.inside = enclosing;
+    }
+}
+
+impl<'tcx> Search<'_, 'tcx> {
+    fn expression(&mut self, e: &'tcx hir::Expr<'tcx>) {
         use Notice::*;
         // Peel precisely the for-loop lowering. A further macro
         // boundary is not evidence of a written loop.

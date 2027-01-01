@@ -35,6 +35,31 @@ impl Invocation {
     }
 }
 
+pub(super) enum Contents {
+    List,
+    Repeat,
+}
+
+// The three arms of the pinned macro. On a nonempty body the
+// repetition form has a top-level semicolon. A semicolon within
+// an element, e.g. in a block or an array, cannot substitute.
+pub(super) fn contents(file: &super::File, tokens: &super::expansion::Tokens) -> Option<Contents> {
+    use rustc_lexer::TokenKind as K;
+    if tokens.body.is_empty() || !matches!(file.snippet(tokens.name), "vec" | "r#vec") {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (kind, _) in &tokens.body {
+        match kind {
+            K::OpenParen | K::OpenBracket | K::OpenBrace => depth += 1,
+            K::CloseParen | K::CloseBracket | K::CloseBrace if depth > 0 => depth -= 1,
+            K::Semi if depth == 0 => return Some(Contents::Repeat),
+            _ => {}
+        }
+    }
+    Some(Contents::List)
+}
+
 pub(super) fn is_new(tcx: TyCtxt<'_>, id: DefId) -> bool {
     !id.is_local() && tcx.is_diagnostic_item(Symbol::intern("vec_new"), id)
 }

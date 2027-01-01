@@ -106,6 +106,7 @@ impl<'tcx> Index<'_, 'tcx> {
             if call.span.from_expansion() {
                 continue;
             }
+            self.enclosing(e.span, call, within);
             let (args, receiver) = match call.kind {
                 E::Call(_, args) => (args, None),
                 E::MethodCall(_, base, args, _) => (args, Some(base)),

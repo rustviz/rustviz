@@ -572,6 +572,13 @@ enum Use {
     Arithmetic,
 }
 
+pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> bool {
+    !id.is_local()
+        && tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
+        && matches!(q, hir::QPath::Resolved(_, p)
+                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop))
+}
+
 struct Reader<'a, 'tcx> {
     bangs: BTreeSet<BytePos>,
     branching: bool,
@@ -812,12 +819,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let definition = self.cx.def_path_str(id);
         let (args, text) = match role {
             DefKind::Fn => {
-                let spelled_drop = matches!(q, hir::QPath::Resolved(_, p)
-                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop));
-                if spelled_drop
-                    && !id.is_local()
-                    && self.cx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
-                {
+                if standard_drop(self.cx, q, id) {
                     return Err((DropCall, f.span));
                 }
                 let local = id.as_local().ok_or((Call, f.span))?;
