@@ -277,6 +277,12 @@ impl<'tcx> Machine<'_, 'tcx> {
                 // library span alone cannot witness an arm.
                 let at = match self.program.invocation(loc) {
                     Some(invocation) => invocation,
+                    // The only remaining generated assignment
+                    // admitted by lowered::statement builds a range.
+                    // Machine::trace requires the Index call to move
+                    // that key at the end of this very block. Let
+                    // its written brackets witness the arm.
+                    None if lowered::indexing::generated(span) => continue,
                     None => site(self.file, span)?,
                 };
                 if let Some(region) = arm.body {

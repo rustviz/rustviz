@@ -34,7 +34,7 @@ pub(in crate::steps) fn bounds<'tcx>(tcx: TyCtxt<'tcx>, key: Ty<'tcx>) -> Option
     })
 }
 
-pub(super) fn generated(at: Span) -> bool {
+pub(in crate::steps) fn generated(at: Span) -> bool {
     matches!(
         at.ctxt().outer_expn_data().kind,
         rustc_span::ExpnKind::Desugaring(rustc_span::DesugaringKind::RangeExpr)

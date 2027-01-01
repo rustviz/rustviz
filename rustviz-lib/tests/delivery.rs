@@ -3365,6 +3365,16 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "arm_prefix",
+            include_str!("../../rustviz-plugin/steps/64/arm_prefix.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "arm_argument",
+            include_str!("../../rustviz-plugin/steps/64/arm_argument.rs"),
+            (2, 0, 0),
+        ),
+        (
             "two_halves",
             include_str!("../../rustviz-plugin/steps/64/two_halves.rs"),
             (1, 0, 0),

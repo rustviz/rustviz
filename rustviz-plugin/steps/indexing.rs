@@ -189,6 +189,71 @@ fn grouped_subscripts_end_at_the_bracket_and_keep_the_inner_names() {
 }
 
 #[test]
+fn a_range_and_its_call_belong_to_the_same_arm() {
+    let list = checked("64/arm_argument");
+    let f = &list[1];
+    let ways = f["values"]["Ok"].as_array().unwrap();
+    assert_eq!(ways.len(), 3);
+    for (arm, kind) in ["Between", "From", "Full"].into_iter().enumerate() {
+        let h = &ways[arm]["value"];
+        assert_eq!(ways[arm]["via"][0]["arm"], arm);
+        assert_eq!(h["events"][5]["definition"], "std::ops::Index::index");
+        assert_eq!(h["events"][5]["range"], kind);
+        assert_eq!(h["events"][5]["path"]["first"], 9 + arm);
+        assert_eq!(
+            h["shared"]["ends"],
+            json!([{"issue":3,"after":6,"by":{"Argument":{"operand":5,"call":7}}}])
+        );
+    }
+    let p = page::draw("64/arm_argument");
+    assert_eq!(p["inventory"][1]["drawn"], true);
+    let xml = p["timeline_panel"].as_str().unwrap();
+    let doc = roxmltree::Document::parse(xml).unwrap();
+    let signs = doc
+        .descendants()
+        .filter(|n| {
+            n.attribute("data-rv-kind") == Some("arrow")
+                && n.attribute("data-rv-label") == Some("line")
+                && n.attribute("data-rv-event") == Some("borrow")
+        })
+        .map(|n| {
+            (
+                n.attribute("data-rv-line").unwrap(),
+                n.attribute("data-rv-ways").unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(signs, [("9", "1"), ("10", "2"), ("11", "4")]);
+}
+
+#[test]
+fn a_skipped_slice_issues_no_loan() {
+    let cases = checked("64/arm_prefix");
+    let h = &cases[0]["values"]["Ok"];
+    assert_eq!(h[0]["value"]["events"][7]["range"], "To");
+    assert!(h[1]["value"]["shared"]["loans"].is_null());
+    let src = include_str!("64/arm_prefix.rs");
+    check_edit(
+        src,
+        &h[0]["value"],
+        6,
+        0,
+        "exclusive",
+        "line.push_str(\"!\");",
+        &[("E0502", 6, 5)],
+    );
+    check_edit(
+        src,
+        &h[0]["value"],
+        7,
+        0,
+        "exclusive",
+        "line.push_str(\"!\");",
+        &[],
+    );
+}
+
+#[test]
 fn a_shared_slice_receiver_brings_a_lifetime_without_a_local_loan() {
     let bodies = checked("64/first_bytes");
     let prefix = &bodies[0];
