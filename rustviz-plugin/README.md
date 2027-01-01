@@ -79,7 +79,10 @@ when a call needs two inputs. Follow [a slice through trim and len](steps/52-tri
 when no name is given to the slice. Compare
 [the two paths in longest](steps/53-choices.md) with its caller.
 Each path returns one address. A use of the result can keep
-both arguments borrowed.
+both arguments borrowed. In [next_count](steps/56/next_count.rs),
+a [mutable result](steps/54-mutable.md) and a reborrow last
+through different lines. Compare [copying a number and keeping
+an element reference](steps/55-index.md).
 
 RustViz compiles the example without running it. Read each operation
 on the assumption that execution reaches it and each result on a normal
@@ -97,7 +100,9 @@ Start with [membership](steps/1-membership.md), then [follow each value](steps/2
 [comparison argument](steps/15-checks.md) lists what each reading
 establishes and what they share. See [which answers the page reader
 derives](steps/19-answers.md) for the checks on every place where a
-statement fits. [Source and arrival](steps/source-and-arrival.md)
+statement fits. For a returned reference the reader also checks
+[which arguments the result needs](steps/56-answers.md) and
+where the reference goes. [Source and arrival](steps/source-and-arrival.md)
 covers the commands, book and playground.
 
 ## Installing

@@ -322,9 +322,14 @@ gets a notice. For a parameter like `p: &mut u8`, read the line at
 the point where you want to write through p.
 
 The signature tells us which borrows must last. It can leave open
-which place the result points to. RustViz leaves out a function
-that reads through such a result or supplies a reference result
-through a mutable reborrow. See [the combined rules](rustviz-plugin/steps/51-joined.md).
+which place the result points to. In [next_count](rustviz-plugin/steps/56/next_count.rs),
+follow the [mutable reference](rustviz-plugin/steps/54-mutable.md)
+returned by `slot`. The borrow through `current` ends one line
+before the borrow of `total`. Compare [a copied element and a
+borrowed slice](rustviz-plugin/steps/55-index.md) and see
+[which inputs a result needs](rustviz-plugin/steps/56-answers.md).
+The [combined rules](rustviz-plugin/steps/51-joined.md) explain
+why a reference can become unusable after its borrow ends.
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with
