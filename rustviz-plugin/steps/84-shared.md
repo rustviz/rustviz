@@ -199,3 +199,10 @@ states the argument. The changes to shared files are as follows.
   tests in short_circuit check the actions, legal edits and
   wording. rustviz-lib/tests/common/page/loans identifies
   multiline bracket expressions using the two visible panels.
+
+## Successive choices
+
+| Shared file | Reason |
+| --- | --- |
+| src/steps/audit/marks/branch.rs | Limit the check of sibling order to their interval, even for a choice with no upper ring. See 84-order. |
+| rustviz-lib/tests/delivery/short_circuit.rs | Require all six examples from two_checks on the public page. |

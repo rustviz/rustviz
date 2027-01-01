@@ -611,3 +611,24 @@ fn three_reads_need_three_distinct_private_addresses() {
         }
     }
 }
+
+#[test]
+fn an_early_skip_has_its_own_releases_before_the_next_split() {
+    let rows = checked("84/two_checks");
+    for row in &rows {
+        let visits = paths(row);
+        assert_eq!(visits.len(), 3);
+        let ends = |i: usize| visits[i]["value"]["shared"]["ends"].as_array().unwrap();
+        match row["name"].as_str().unwrap() {
+            "reads" | "empty" => {
+                assert!(ends(0).iter().all(|e| e["by"]["Argument"].is_object()));
+                assert_eq!(ends(1)[1]["turn"], 1);
+                assert_eq!(ends(2).len(), 2);
+                assert!(ends(2).iter().all(|e| e["turn"] == 0));
+                assert_eq!(ends(1)[1]["issue"], ends(2)[1]["issue"]);
+            }
+            "new_score" | "last_score" => assert_eq!(ends(2)[0]["turn"], 0),
+            _ => {}
+        }
+    }
+}

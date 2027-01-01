@@ -440,13 +440,33 @@ impl<'a> Ink<'a> {
     // have separate tips with the supports of these arms again.
     fn arm_order(&self, grid: &Grid, family: &Family<'_>) -> Result<()> {
         for fork in family.forks.values() {
-            let (_, bottom) = self.dates(fork)?;
-            let arms = self.marks.range(..bottom).filter_map(|(&y, &(_, ways))| {
-                fork.choices
-                    .iter()
-                    .position(|&arm| ways & arm == ways)
-                    .map(|arm| (grid.row(y), arm))
-            });
+            let (top, bottom) = self.dates(fork)?;
+            // An earlier skip can force a later skip, so inclusion
+            // of supports alone does not put a mark in this fork.
+            // With no upper ring, start at the last common boundary.
+            // See 84-order. Each visit also checks the time order.
+            let start = top
+                .or_else(|| {
+                    self.marks
+                        .range(..bottom)
+                        .rev()
+                        .find_map(|(&y, &(role, ways))| {
+                            (matches!(role, Use::Split(_) | Use::Join(_))
+                                && ways & fork.ways == fork.ways)
+                                .then_some(y)
+                        })
+                })
+                .unwrap_or(Px::MIN);
+            ensure!(start < bottom, "reversed fork");
+            let arms = self
+                .marks
+                .range(start..bottom)
+                .filter_map(|(&y, &(_, ways))| {
+                    fork.choices
+                        .iter()
+                        .position(|&arm| ways & arm == ways)
+                        .map(|arm| (grid.row(y), arm))
+                });
             ensure!(arms.is_sorted(), "arms out of source order");
         }
         Ok(())
