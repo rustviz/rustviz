@@ -234,7 +234,11 @@ impl Book<'_> {
                         links.push(argument(h, other));
                     }
                 }
-                Some((call, self.result_owners(id)))
+                Some(crate::steps::words::WouldKeep {
+                    signature: (!self.file.snippet(self.body.calls[&id].1).starts_with('['))
+                        .then_some(call),
+                    owners: self.result_owners(id),
+                })
             } else {
                 None
             };

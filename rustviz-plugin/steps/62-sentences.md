@@ -34,8 +34,10 @@ the separate “by” before `e` makes that clear. The first
 `println!` ends the borrow made for `d`. The one through `e`
 lasts until the second print. In [keep_first](62/keep_first.rs)
 the subscript is a call in the compiler. Its second sentence
-says “Using first keeps v borrowed.” The spelling of the
-operation distinguishes brackets from an explicit call.
+says “Using first keeps v borrowed.” After the push on line 6
+an extra use is impossible and the same explanation becomes
+conditional. The spelling of the operation distinguishes
+brackets from an explicit call.
 
 **Each arm has its own source for the return.** In
 [choose_title](62/choose_title.rs) the bound `'b: 'a` allows the

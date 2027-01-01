@@ -426,7 +426,10 @@ impl Loans<'_> {
                         let call = c
                             .via(origin, &mut links)?
                             .context("missing result origin")?;
-                        let Claim::ReferenceResult { owners, .. } = &c.results[&id].claim else {
+                        let Claim::ReferenceResult {
+                            owners, brackets, ..
+                        } = &c.results[&id].claim
+                        else {
                             bail!("invalid call")
                         };
                         ensure!(
@@ -444,7 +447,10 @@ impl Loans<'_> {
                                 links.push(source.token);
                             }
                         }
-                        Some((call, owners.clone()))
+                        Some(crate::steps::words::WouldKeep {
+                            signature: (!brackets).then_some(call),
+                            owners: owners.clone(),
+                        })
                     } else {
                         None
                     };

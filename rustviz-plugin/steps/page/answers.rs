@@ -48,6 +48,15 @@ fn a_subscript_can_keep_its_receiver_borrowed() {
         let text = result["items"][0]["text"].as_str().unwrap();
         assert!(text.ends_with(". Using first keeps v borrowed.") && !text.contains("signature"));
     }
+    let lost = answer(&doc, "line", "6", "first");
+    assert!(lost["items"][0]["text"]
+        .as_str()
+        .unwrap()
+        .ends_with(". Using first would keep v borrowed."));
+    assert!(!page["timeline_panel"]
+        .as_str()
+        .unwrap()
+        .contains("By Index::index’s signature"));
 }
 
 #[test]

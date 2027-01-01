@@ -167,7 +167,7 @@ impl Wording<'_> {
         &self,
         receipt: Id,
         through: bool,
-    ) -> Result<Option<(String, Vec<String>)>> {
+    ) -> Result<Option<crate::steps::words::WouldKeep>> {
         let Some(call) = Delivery::of(self.h, receipt)?.signature(through) else {
             return Ok(None);
         };
@@ -181,7 +181,18 @@ impl Wording<'_> {
                 owners.push(self.f.bindings[source.slot].label.clone());
             }
         }
-        Ok(Some((self.name(call)?, owners)))
+        let Action::Call { path, .. } = self.h.events[call].action else {
+            bail!("missing supplier call")
+        };
+        let name = fragment(self.file, path).context("missing supplier path")?;
+        Ok(Some(crate::steps::words::WouldKeep {
+            signature: if name.starts_with('[') && name.ends_with(']') {
+                None
+            } else {
+                Some(self.name(call)?)
+            },
+            owners,
+        }))
     }
 
     // Reconstruct the list from the demands at this particular

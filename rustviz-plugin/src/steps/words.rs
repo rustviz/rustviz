@@ -491,6 +491,14 @@ pub struct Readers {
     pub loans: usize,
 }
 
+/// The result an extra use would depend on. A subscript has
+/// no written call whose signature the student could consult.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct WouldKeep {
+    pub signature: Option<String>,
+    pub owners: Vec<String>,
+}
+
 /// One explanation at an insertion point. The accompanying
 /// permissions determine which edits the explanation can offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -509,7 +517,7 @@ pub enum Line {
     },
     Invalid {
         through: bool,
-        via: Option<(String, Vec<String>)>,
+        via: Option<WouldKeep>,
         name: String,
         owner: String,
         cause: Change,
@@ -1060,11 +1068,15 @@ impl Line {
                     ),
                 };
                 let old = via.is_some() && allowed.offers_assignment();
-                let detail = via.as_ref().map_or_else(String::new, |(call, owners)| {
+                let detail = via.as_ref().map_or_else(String::new, |why| {
                     let what = if old { "that value" } else { name };
+                    let prefix = match &why.signature {
+                        Some(call) => format!(" By {call}’s signature, using"),
+                        None => " Using".into(),
+                    };
                     format!(
-                        " By {call}’s signature, using {what} would keep {} borrowed.",
-                        conjunction(owners)
+                        "{prefix} {what} would keep {} borrowed.",
+                        conjunction(&why.owners)
                     )
                 });
                 let mut sentence = format!("{change}, so you can’t use {name}");
@@ -1949,7 +1961,7 @@ mod tests {
         assert_eq!(
             replaceable(Line::Invalid {
                 through: false,
-                via: Some(("pair".into(), vec![x(), "y".into()])),
+                via: Some(WouldKeep{signature:Some("pair".into()),owners: vec![x(), "y".into()]}),
                 name: r(),
                 owner: x(),
                 cause: Change::Assignment,

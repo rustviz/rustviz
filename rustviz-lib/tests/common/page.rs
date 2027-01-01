@@ -767,6 +767,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     let mut mutable_results = BTreeMap::new();
     let mut results = BTreeMap::new();
     let mut via_string = BTreeSet::new();
+    // A subscript supplies a real method result, but it has no
+    // written method name. Read the first range of the source link.
+    let using = |call: &str, site: [usize; 3]| {
+        if source.token(site).starts_with('[') {
+            assert_eq!(call, "Index::index");
+            " Using".to_owned()
+        } else {
+            format!(" By {call}’s signature, using")
+        }
+    };
     // A call has the same label at every endpoint. It cannot have
     // the label of a variable in this function, even in its own let.
     let mut calls = BTreeMap::new();
@@ -907,7 +917,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 None
             } else {
                 Some(
-                    tail.strip_prefix(&format!(" By {call}’s signature, using {to} keeps "))
+                    tail.strip_prefix(&format!("{} {to} keeps ", using(call, d.pieces[0][0])))
                         .and_then(|s| s.strip_suffix(" borrowed."))
                         .unwrap()
                         .to_owned(),
@@ -1482,7 +1492,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         let owners = kept.as_deref().expect("a result loss needs an owner");
                         let what = if replaceable { "that value" } else { name };
                         assert!(sentence.ends_with(&format!(
-                            " By {call}’s signature, using {what} would keep {owners} borrowed."
+                            "{} {what} would keep {owners} borrowed.",
+                            using(call, via[0])
                         )));
                         for evidence in others.iter().chain([issue]) {
                             let [at] = evidence[..] else {

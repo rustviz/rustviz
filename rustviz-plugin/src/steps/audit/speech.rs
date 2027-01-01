@@ -1027,14 +1027,18 @@ impl Reader<'_> {
                 if let Some((spelling, by)) = hidden {
                     self.take(format!(", and here {spelling} means {by}"))?;
                 }
-                if let Some((call, owners)) = via {
+                if let Some(why) = via {
                     ensure!(!through, "indirect result conflict");
-                    self.take(". By ")?;
-                    self.take(call)?;
-                    self.take("’s signature, using ")?;
+                    if let Some(call) = &why.signature {
+                        self.take(". By ")?;
+                        self.take(call)?;
+                        self.take("’s signature, using ")?;
+                    } else {
+                        self.take(". Using ")?;
+                    }
                     self.take(if old { "that value" } else { name })?;
                     self.take(" would keep ")?;
-                    self.list(owners)?;
+                    self.list(&why.owners)?;
                     self.take(" borrowed")?;
                 }
             }

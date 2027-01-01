@@ -318,7 +318,7 @@ fn a_holder_needs_the_call_that_returned_this_reference() {
             else {
                 panic!()
             };
-            let (_, owners) = via.as_mut().unwrap();
+            let owners = &mut via.as_mut().unwrap().owners;
             assert_eq!(*owners, ["name", "date"]);
             owners.remove(0);
         },
