@@ -1506,13 +1506,18 @@ fn check_edit(
     edit: &str,
     denials: &[(&str, u64, u64)],
 ) {
+    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
+    assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
+    let mut lines: Vec<_> = src.lines().collect();
+    lines.insert(row as usize - 1, edit);
+    check_compiler(&lines.join("\n"), denials);
+}
+
+fn compiler_errors(src: &str) -> Vec<Value> {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let file = dir.path().join("edit.rs");
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
-    let permitted = gap(h, row)[slot][key].as_bool().unwrap();
-    let mut lines: Vec<_> = src.lines().collect();
-    lines.insert(row as usize - 1, edit);
-    std::fs::write(&file, lines.join("\n")).unwrap();
+    std::fs::write(&file, src).unwrap();
     let out = Command::new(&rustc)
         .args([
             EDITION,
@@ -1526,35 +1531,42 @@ fn check_edit(
         .output()
         .unwrap();
     let diagnostics = String::from_utf8(out.stderr).unwrap();
-    assert_eq!(denials.is_empty(), permitted, "{edit} on {row}");
-    assert_eq!(out.status.success(), permitted, "{diagnostics}");
-    if !denials.is_empty() {
-        assert_eq!(out.status.code(), Some(1));
-        let mut required = denials.to_vec();
-        for line in diagnostics.lines() {
-            let d: Value = serde_json::from_str(line).unwrap();
-            if d["level"] != "error" || d["spans"] == json!([]) {
-                continue;
-            }
-            let spans = d["spans"].as_array().unwrap();
-            let matching = required
-                .iter()
-                .position(|&(code, primary, other)| {
-                    d["code"]["code"] == code
-                        && spans
-                            .iter()
-                            .any(|s| s["is_primary"] == true && s["line_start"] == primary)
-                        && spans
-                            .iter()
-                            .any(|s| s["is_primary"] == false && s["line_start"] == other)
-                })
-                .unwrap_or_else(|| {
-                    panic!("unexpected diagnostic on L{row} for {edit}: {diagnostics}")
-                });
-            required.swap_remove(matching);
-        }
-        assert!(required.is_empty(), "missing {required:?} in {diagnostics}");
+    let errors: Vec<Value> = diagnostics
+        .lines()
+        .map(|s| serde_json::from_str::<Value>(s).unwrap())
+        .filter(|d| d["level"] == "error" && d["spans"] != json!([]))
+        .collect();
+    assert_eq!(
+        out.status.code(),
+        Some(i32::from(!errors.is_empty())),
+        "{src}\n{diagnostics}"
+    );
+    errors
+}
+
+fn check_compiler(src: &str, denials: &[(&str, u64, u64)]) {
+    let mut required = denials.to_vec();
+    let errors = compiler_errors(src);
+    for d in &errors {
+        let spans = d["spans"].as_array().unwrap();
+        let matching = required
+            .iter()
+            .position(|&(code, primary, other)| {
+                d["code"]["code"] == code
+                    && spans
+                        .iter()
+                        .any(|s| s["is_primary"] == true && s["line_start"] == primary)
+                    && spans
+                        .iter()
+                        .any(|s| s["is_primary"] == false && s["line_start"] == other)
+            })
+            .unwrap_or_else(|| panic!("unexpected diagnostic in {src}\n{d}"));
+        required.swap_remove(matching);
     }
+    assert!(
+        required.is_empty(),
+        "missing {required:?} in {src}\n{errors:?}"
+    );
 }
 
 #[test]
@@ -1644,6 +1656,22 @@ fn the_return_edge_can_precede_an_installation_or_replacement() {
     );
     assert_eq!(tail["shared"]["ends"][0]["after"], 2);
     assert_eq!(gap(tail, 10)[0]["exclusive"], true);
+    let grouped = &calls[8]["values"]["Ok"];
+    let dates: Vec<_> = ops(grouped)
+        .into_iter()
+        .filter(|(op, _)| matches!(*op, "Complete" | "Call"))
+        .collect();
+    assert_eq!(
+        dates,
+        [
+            ("Complete", 40),
+            ("Call", 40),
+            ("Complete", 43),
+            ("Call", 43),
+            ("Complete", 46),
+            ("Call", 48),
+        ]
+    );
     let methods = checked("11/methods");
     assert_eq!(
         ledger(&methods),

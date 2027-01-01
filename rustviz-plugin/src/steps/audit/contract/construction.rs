@@ -42,7 +42,7 @@ impl Contract {
                 continue;
             };
             ensure!(
-                event.row == site.last
+                event.row == end_row(file, *site, shape.head.start)?
                     && !reference(result)
                     && whole(result)
                     && site.start <= shape.head.start

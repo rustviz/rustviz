@@ -80,9 +80,38 @@ finds every such break between rows itself, including the one before
 `}` in a block without a value. Its list, with an answer for each name in
 scope, must equal the proposed one. The page reader then requires
 each of these answers. No statement fits between a final `n` and
-`}`, so there the key makes no promise. The one break left out follows
-a final `return`. The borrow checker skips the code there and accepts
-even the use of a moved value. That stretch stays faded.
+`}`, so there the key makes no promise. The exception is code after
+an explicit `return`. The borrow checker skips the code there and
+accepts even the use of a moved value. That stretch stays faded.
+
+In [value and leaving](15/parentheses.rs) the operand moves on
+the row of `name`. Before the close of the operand, try a pair
+`(name, { let _ = &name; }).0`. This fails with E0382 in either
+function. But before line 14 the operand in `leaving` has closed.
+In `(return (name), { let _ = &name; })` the second operand can
+never run. Waiting until the semicolon to fade would give an answer
+there. Use the end of the [return expression](2-values.md), keeping
+all grouping around its operand. Independently read the last statement.
+The only allowed explicit return begins with zero or more opening
+parentheses and the keyword. Remove the semicolon and take the
+keyword as the head of the expression.
+
+**Read the completion from the head.** The [page reader](../src/steps/audit/mod.rs)
+can now start at a known token. For an ordinary call use the path
+in the callee or the method identifier. For a macro use its invocation.
+For a construction use the constructor or the opening token of the
+tuple. Read up to the full extent, counting parenthesis depth from
+zero at this head. Ignore trivia and any `)` met at depth zero.
+Such a parenthesis closes an open **before** the head. For instance
+in `((read))(&book)` the two after `read` are ignored, and the one
+after `book` counts. Every parenthesis belonging to an operand or
+argument list matches an open at or after the head. No other token
+of a surrounding pair can follow the operation. Thus the final
+token left gives the required date. This works on the keyword
+above too. Require agreement even if changing the date would
+change no visible line. The [test](../src/steps/audit/tests.rs)
+moves a return from a call, an assembly and the end of a function
+in turn, with both histories agreeing and the page redrawn.
 
 Inside a statement you can still add an expression. So ask at every
 row, whatever is on it. A state is settled above a row if the changes
@@ -98,9 +127,12 @@ borrow of `price` ends at the second dot of `day`.
 Reads, borrows, moves, constructions and returns of loans have their
 dots on the row where they happen. An operand that takes several rows
 is read, borrowed or moved on the row of its name. A waiting argument
-therefore already shows in the line. In `waiting` the line of `book`
-is double from the row of `&book` to the return. An added `&book`
-is accepted at each row between and an added `&mut book` is refused.
+therefore already shows in the line. A [call](11-calls.md) finishes
+using its inputs at its own closing parenthesis, even if further
+parentheses enclose it or delivery of unit waits for a closing brace.
+In `waiting` the line of `book` is double from the row of `&book` to
+the return. An added `&book` is accepted at each row between and an
+added `&mut book` is refused.
 These are the exceptions, on both sides of the check. Each is a pair
 of rows, that of the dot and that of the change, and no row between
 them is settled.
@@ -131,6 +163,19 @@ row lies where the names can't be used for that reason. The
 row of this example, after the operand above and before the one
 below. Rustc agrees with each full line and contradicts each faded
 one. The test names the rows where nothing can be added.
+
+**An observation must preserve the original demands.** The
+[grouping test](page/grouping.rs) puts the probe before the next
+operand in a block or after a value as a second tuple element,
+projecting the first value for its consumer. For the cases tested,
+the saved value is ground or already needed by the original
+continuation. One case needs a different edit. In `renew` on the
+[holders](11/holders.rs) page the last `q;` copies a reference and
+discards it. Try `{ q; let _ = &mut x; }`. It works. Trying
+`(q, { let _ = &mut x; }).0` would now use the saved copy to assemble
+a tuple **after** the mutable borrow. Rustc rejects that change.
+A prediction for a break concerns the original program. It cannot
+be used to predict an edit that gives a reference another use.
 
 **A receipt can precede scope.** The source walk uses the enclosing
 statement. The [compiler walk](../src/steps/replay/outline.rs)

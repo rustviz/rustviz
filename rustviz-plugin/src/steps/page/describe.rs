@@ -245,8 +245,8 @@ struct Book<'a> {
 // its brace settles it. The borrow checker skips code after a final return.
 fn unsettled(f: &Function, h: &History) -> Vec<Vec<(usize, usize)>> {
     let mut rows = vec![vec![]; f.bindings.len()];
-    if let Some(end) = f.body.tail_extent().filter(|_| f.body.ends_in_return()) {
-        rows.fill(vec![(end.last, f.body.block.last)]);
+    if let Some(end) = f.body.return_end() {
+        rows.fill(vec![(end, f.body.block.last)]);
     }
     let finish = |token: Site| {
         h.closes

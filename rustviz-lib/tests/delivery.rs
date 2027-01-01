@@ -330,7 +330,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "returns",
             include_str!("../../rustviz-plugin/steps/11/returns.rs"),
-            (8, 0, 0),
+            (9, 0, 0),
         ),
         (
             "printing",
@@ -386,6 +386,11 @@ fn moves_and_omissions_reach_the_library() {
             "joins",
             include_str!("../../rustviz-plugin/steps/15/joins.rs"),
             (23, 0, 0),
+        ),
+        (
+            "parentheses",
+            include_str!("../../rustviz-plugin/steps/15/parentheses.rs"),
+            (4, 0, 0),
         ),
         (
             "page_order",

@@ -652,7 +652,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     head: op.path,
                     constructor: Constructor::EmptyVector,
                 };
-                let value = self.product(op.site, shape, vec![], op.result.clone());
+                let value = self.product(op.site, op.site.last, shape, vec![], op.result.clone());
                 self.store(op.to, value, op.invocation.span)?;
                 bb = next;
                 continue;
