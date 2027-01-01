@@ -265,7 +265,22 @@ impl Reader<'_> {
         if !readers.is_empty() {
             self.subject(x, limit.through)?;
             self.take(" is borrowed immutably by ")?;
-            self.list(readers)?;
+            if readers
+                .windows(2)
+                .any(|p| p[0].contains(" (from ") != p[1].contains(" (from "))
+            {
+                self.take(&readers[0])?;
+                for (i, name) in readers.iter().enumerate().skip(1) {
+                    self.take(if i + 1 == readers.len() {
+                        ", and by "
+                    } else {
+                        ", by "
+                    })?;
+                    self.take(name)?;
+                }
+            } else {
+                self.list(readers)?;
+            }
         }
         if let Some((y, mode)) = &limit.mutable {
             if !readers.is_empty() {
@@ -609,6 +624,7 @@ impl Reader<'_> {
     fn receipt(
         &mut self,
         call: &str,
+        brackets: bool,
         to: &Receipt,
         owners: &[String],
         form: &ResultForm,
@@ -691,6 +707,7 @@ impl Reader<'_> {
             match to {
                 Receipt::Unused | Receipt::Element(_) => return Ok(()),
                 Receipt::Caller => bail!("local owners on an escaping result"),
+                Receipt::Binding(x) if brackets => self.take(format!(". Using {x} keeps "))?,
                 Receipt::Binding(x) => {
                     self.take(format!(". By {call}’s signature, using {x} keeps "))?
                 }
@@ -1304,11 +1321,12 @@ impl Reader<'_> {
             }
             ReferenceResult {
                 call,
+                brackets,
                 to,
                 owners,
                 form,
             } => {
-                self.receipt(call, to, owners, form)?;
+                self.receipt(call, *brackets, to, owners, form)?;
             }
             Borrow {
                 slice,

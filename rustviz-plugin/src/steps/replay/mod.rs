@@ -460,6 +460,9 @@ impl<'tcx> Machine<'_, 'tcx> {
             let leaf = self.supplier(tail.arm_value, &value)?;
             let id = self.record(tail.point, row, Return { input: value.input });
             self.events[id].arm_value = leaf;
+            if let (Some(site), Kind::Shared(_)) = (leaf, &self.program.result) {
+                self.return_from_arm(id, site)?;
+            }
         } else if let Some(slot) = self.outline.named(dst) {
             let store = self.outline.stores.pop_front().ok_or(Error::Destination)?;
             let target = store.target.place;

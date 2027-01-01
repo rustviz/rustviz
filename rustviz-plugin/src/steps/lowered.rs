@@ -653,46 +653,87 @@ fn string_deref<'tcx>(
         && classify(tcx, file, dest, at) == Ok(Kind::STR)
 }
 
-// The return place has no local holder. Several assignments
-// are possible across the body if exactly one copy of a
-// shared parameter reaches each ordinary return. A second copy
-// on a single visit, even of the same parameter, fails the test.
-fn shared_returns(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> bool {
-    if paths.len() < 2 || !matches!(b.return_ty().kind(), ty::Ref(_, _, mir::Mutability::Not)) {
-        return false;
+// rustc can assign each arm directly to _0, or shorten the lifetime
+// of the whole choice by reborrowing through a private temporary.
+// Exempt only the locals which actually pass a parameter to _0.
+// A second definition on the same walk is never an alternative.
+fn shared_returns(b: &Body<'_>, paths: &Paths<Vec<usize>>) -> BTreeSet<mir::Local> {
+    let shared = |l: mir::Local| {
+        matches!(
+            b.local_decls[l].ty.kind(),
+            ty::Ref(_, _, mir::Mutability::Not)
+        )
+    };
+    let parameter = |l: mir::Local| (1..=b.arg_count).contains(&l.index());
+    if paths.len() < 2 || !shared(mir::RETURN_PLACE) {
+        return BTreeSet::new();
     }
-    paths.iter().all(|path| {
-        let mut copied = false;
+    let mut allowed = BTreeSet::new();
+    let mut other = BTreeSet::new();
+    for path in paths.iter() {
+        // A key without a source records a different operation or
+        // two writes. Neither can be used to justify the exception.
+        let mut sources = BTreeMap::new();
+        let mut at = 0;
         for &index in &path.value {
             let block = &b[mir::BasicBlock::from_usize(index)];
             for stmt in &block.statements {
-                let S::Assign(pair) = &stmt.kind else { continue };
-                if pair.0.local != mir::RETURN_PLACE {
+                let S::Assign(pair) = &stmt.kind else {
+                    continue;
+                };
+                let dst = pair.0.local;
+                if !shared(dst) {
                     continue;
                 }
-                // At a shorter lifetime rustc can first make a
-                // shared reborrow through exactly this parameter.
-                let p = match pair.1 {
-                    Rvalue::Use(Operand::Copy(p)) if p.as_local().is_some() => p,
+                let source = match pair.1 {
+                    Rvalue::Use(Operand::Copy(p))
+                        if dst == mir::RETURN_PLACE && parameter(p.local) =>
+                    {
+                        p.as_local()
+                    }
                     Rvalue::Ref(_, mir::BorrowKind::Shared, p)
-                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) => p,
-                    _ => return false,
+                        if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
+                    {
+                        Some(p.local)
+                    }
+                    _ => None,
                 };
-                if copied
-                    || pair.0.as_local().is_none()
-                    || !(1..=b.arg_count).contains(&p.local.index())
-                    || !matches!(b.local_decls[p.local].ty.kind(), ty::Ref(_, _, mir::Mutability::Not))
-                {
-                    return false;
-                }
-                copied = true;
+                at += 1;
+                sources.entry(dst).and_modify(|v| *v = None).or_insert(
+                    source
+                        .filter(|_| pair.0.as_local().is_some())
+                        .map(|l| (l, at)),
+                );
             }
-            if matches!(block.terminator().kind, T::Call { destination, .. } if destination.local == mir::RETURN_PLACE) {
-                return false;
+            if let T::Call { destination, .. } = block.terminator().kind {
+                sources.insert(destination.local, None);
             }
         }
-        copied
-    })
+        let mut next = mir::RETURN_PLACE;
+        let mut before = usize::MAX;
+        loop {
+            // Removing the destination requires a different local
+            // at every step, even on an ill-formed cycle.
+            let Some(Some((from, order))) = sources.remove(&next) else {
+                return BTreeSet::new();
+            };
+            allowed.insert(next);
+            if order >= before || !shared(from) {
+                return BTreeSet::new();
+            }
+            before = order;
+            if parameter(from) {
+                break;
+            }
+            if b.local_decls[from].is_user_variable() {
+                return BTreeSet::new();
+            }
+            next = from;
+        }
+        other.extend(sources.into_keys());
+    }
+    allowed.retain(|l| !other.contains(l));
+    allowed
 }
 
 /// Read each instruction once, including shared suffixes and cleanup.
@@ -705,7 +746,7 @@ fn instructions<'tcx>(
     forms: &Formats,
     vectors: &Vectors,
     controls: &BTreeSet<mir::Location>,
-    copying_to_caller: bool,
+    copying_to_caller: BTreeSet<mir::Local>,
 ) -> Check<(Interfaces, Option<(mir::Local, Span)>)> {
     let mut second = None;
     let mut interfaces = Interfaces::new();
@@ -737,7 +778,7 @@ fn instructions<'tcx>(
                 if pair.0.projection.is_empty()
                     && b.local_decls[dst].ty.is_ref()
                     && !installed.insert(dst)
-                    && !(copying_to_caller && dst == mir::RETURN_PLACE && !cleanup)
+                    && !(copying_to_caller.contains(&dst) && !cleanup)
                     && second.replace((dst, s.source_info.span)).is_some()
                 {
                     return Err((SecondReference, s.source_info.span));
@@ -1024,18 +1065,62 @@ mod tests {
             let program = read(tcx, &file, def).map_err(|e| e.0).unwrap();
             let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
             let b = &facts.body;
-            assert!(shared_returns(b, &program.normal));
+            assert_eq!(
+                shared_returns(b, &program.normal),
+                BTreeSet::from([mir::RETURN_PLACE])
+            );
             let twice = program
                 .normal
                 .try_map::<_, ()>(|p| Ok(p.value.repeat(2)))
                 .unwrap();
-            assert!(!shared_returns(b, &twice));
+            assert!(shared_returns(b, &twice).is_empty());
             let mut missing = program
                 .normal
                 .try_map::<_, ()>(|p| Ok(p.value.clone()))
                 .unwrap();
             missing.values_mut().next().unwrap().clear();
-            assert!(!shared_returns(b, &missing));
+            assert!(shared_returns(b, &missing).is_empty());
+        });
+    }
+
+    #[test]
+    fn the_selected_arm_supplies_the_last_reborrow_once() {
+        use crate::steps::compiler_test::with_compiler;
+        with_compiler("62/choose_title", |tcx, file| {
+            let def = tcx
+                .hir_body_owners()
+                .find(|&d| tcx.def_path_str(d).ends_with("title"))
+                .unwrap();
+            let program = read(tcx, &file, def).map_err(|e| e.0).unwrap();
+            let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+            let b = &facts.body;
+            assert_eq!(program.normal.len(), 3);
+            let mut common = shared_returns(b, &program.normal);
+            assert!(common.remove(&mir::RETURN_PLACE));
+            assert_eq!(common.len(), 1);
+            let helper = common.pop_first().unwrap();
+            let mut paths = program
+                .normal
+                .try_map::<_, ()>(|p| Ok(p.value.clone()))
+                .unwrap();
+            let path = paths.values_mut().next().unwrap();
+            let i = path
+                .iter()
+                .position(|&k| {
+                    b[mir::BasicBlock::from_usize(k)]
+                        .statements
+                        .iter()
+                        .any(|s| matches!(&s.kind,S::Assign(a) if a.0.local==helper))
+                })
+                .unwrap();
+            let block = path[i];
+            path.insert(i, block);
+            assert!(shared_returns(b, &paths).is_empty());
+            let path = paths.values_mut().next().unwrap();
+            path.drain(i..i + 2);
+            assert!(shared_returns(b, &paths).is_empty());
+            paths.values_mut().next().unwrap().push(block);
+            assert!(shared_returns(b, &paths).is_empty());
         });
     }
 
@@ -1145,7 +1230,7 @@ mod tests {
                     &Formats::default(),
                     &Vectors::default(),
                     &BTreeSet::new(),
-                    false,
+                    BTreeSet::new(),
                 )
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()

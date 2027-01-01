@@ -275,6 +275,7 @@ impl Contract {
             };
             let claim = Claim::ReferenceResult {
                 form,
+                brackets: self.subscripts.contains(&i),
                 call: call.clone(),
                 to,
                 owners,

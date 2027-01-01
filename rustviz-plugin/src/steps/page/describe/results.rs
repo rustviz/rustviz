@@ -79,6 +79,7 @@ impl Book<'_> {
         let (to, target) = self.receipt_of(call);
         let claim = Claim::ReferenceResult {
             call: self.body.calls[&call].0.clone(),
+            brackets: self.file.snippet(*path).starts_with('['),
             form: if result.is_mutable_reference() {
                 ResultForm::Mutable
             } else if self.h.shared.slices.contains(&call) {

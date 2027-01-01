@@ -589,6 +589,8 @@ pub enum Claim {
     },
     ReferenceResult {
         call: String,
+        /// The method is implicit in a subscript.
+        brackets: bool,
         to: Receipt,
         owners: Vec<String>,
         form: ResultForm,
@@ -966,7 +968,15 @@ impl Line {
                 let through = restriction.through;
                 let what = subject(owner, through);
                 if !holders.is_empty() {
-                    let names = conjunction(holders);
+                    let annotated = holders.iter().filter(|x| x.contains(" (from ")).count();
+                    let names = if annotated > 0 && annotated < holders.len() {
+                        // Give each holder its own preposition so the source
+                        // in parentheses attaches to just that name.
+                        let (last, rest) = holders.split_last().unwrap();
+                        format!("{}, and by {last}", rest.join(", by "))
+                    } else {
+                        conjunction(holders)
+                    };
                     loan.push(format!("{what} is borrowed immutably by {names}."));
                 }
                 let mut reservation = None;
@@ -1316,6 +1326,7 @@ impl Claim {
             }
             ReferenceResult {
                 call,
+                brackets,
                 to,
                 owners,
                 form,
@@ -1370,7 +1381,10 @@ impl Claim {
                 };
                 if !owners.is_empty() {
                     match to {
-                        Receipt::Binding(name) => text.push_str(&format!(
+Receipt::Binding(name) if *brackets => text.push_str(&format!(
+                    " Using {name} keeps {} borrowed.", conjunction(owners)
+                )),
+                Receipt::Binding(name) => text.push_str(&format!(
                             " By {call}’s signature, using {name} keeps {} borrowed.",
                             conjunction(owners)
                         )),

@@ -94,18 +94,29 @@ impl Evidence {
             return None;
         };
         let [dest, output] = self.promise?;
-        let flow = self.flows.get(&0)?;
-        match self.reborrows.get(&0) {
-            None if flow[..] == [from, dest] => Some((input, output)),
-            Some(r)
-                if r.source == slot + 1
-                    && r.field.is_none()
-                    && matches!(flow[..], [a, _, b] if (a,b)==(from, dest)) =>
-            {
-                Some((input, output))
-            }
-            _ => None,
+        if !self.reborrows.contains_key(&0) {
+            return (self.flows.get(&0)?[..] == [from, dest]).then_some((input, output));
         }
+        // The result may itself be a reborrow of a reborrow. Match
+        // each intermediate *local* as well as its region. The two
+        // edges of each step were checked at its assignment.
+        let mut local = 0;
+        let mut wanted = dest;
+        for _ in 0..self.reborrows.len() {
+            let step = self.reborrows.get(&local)?;
+            let [base, _, to] = self.flows.get(&local)?[..] else {
+                return None;
+            };
+            if step.field.is_some() || to != wanted {
+                return None;
+            }
+            if step.source == slot + 1 {
+                return (base == from).then_some((input, output));
+            }
+            local = step.source;
+            wanted = base;
+        }
+        None
     }
 
     // From _0, follow the actual assignments backwards. Each
@@ -2100,6 +2111,64 @@ fn each_parameter_needs_its_own_return_edge_at_the_copy() {
                     ..
                 })
             ));
+        }
+    });
+}
+
+#[test]
+fn both_reborrows_need_their_constraints_on_the_chosen_way() {
+    use crate::steps::{compiler_test::with_compiler, lowered, replay::runtime::Runtime};
+    with_compiler("62/choose_title", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d).ends_with("title"))
+            .unwrap();
+        let program = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let runtime = Runtime::new(tcx, &facts.body).unwrap();
+        for path in program.normal.iter() {
+            let mut m = Machine::for_path(tcx, &file, def, &program, &path.via, &runtime).unwrap();
+            let mut h = m.trace().unwrap();
+            let raw = m.facts.input_facts.as_deref().unwrap();
+            let mut proof = prove(&m, raw, &mut h).unwrap();
+            let slot = usize::from(path.via[0].arm == 2);
+            assert_eq!(proof.copied_regions(slot), Some((2 - slot, 1)));
+            assert_eq!(proof.copied_regions(1 - slot), None);
+            let helper = proof.reborrows[&0].source;
+            assert_eq!(proof.reborrows[&helper].source, slot + 1);
+            let table = m.facts.location_table.as_ref().unwrap();
+            for dst in [helper, 0] {
+                let step = &proof.reborrows[&dst];
+                let here = table.mid_index(
+                    *m.path
+                        .iter()
+                        .find(|&&loc| position(loc) == step.at)
+                        .unwrap(),
+                );
+                for edge in proof.flows[&dst].windows(2) {
+                    let mut changed = raw.clone();
+                    let mut found = false;
+                    for (x, y, p) in &mut changed.subset_base {
+                        if *p == here && edge == [x.as_usize(), y.as_usize()] {
+                            *p = table.mid_index(m.path[0]);
+                            assert_ne!(*p, here);
+                            found = true;
+                        }
+                    }
+                    assert!(found);
+                    h.shared = Shared::default();
+                    assert!(matches!(
+                        prove(&m, &changed, &mut h),
+                        Err(Error::Loan {
+                            reason: "reborrow constraints",
+                            ..
+                        })
+                    ));
+                }
+            }
+            // The name of the helper alone cannot bridge two paths.
+            proof.flows.get_mut(&helper).unwrap()[2] = usize::MAX;
+            assert_eq!(proof.copied_regions(slot), None);
         }
     });
 }

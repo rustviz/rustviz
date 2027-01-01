@@ -428,6 +428,73 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    // A selected parameter can reach _0 through a reborrow of
+    // the whole match. The public return still belongs to the arm.
+    // Keep the physical join and the location of every assignment.
+    pub(super) fn return_from_arm(&mut self, id: Id, leaf: Site) -> Check<()> {
+        let Return {
+            input: Input::From(read),
+        } = self.events[id].action
+        else {
+            return Ok(());
+        };
+        let Read {
+            source,
+            mode: Mode::Copy,
+            ..
+        } = self.events[read].action
+        else {
+            return Ok(());
+        };
+        for (turn, visit) in self.turns.iter_mut().zip(&self.visits) {
+            if turn.end != id
+                || turn.start > read
+                || !turn.fork.arms[turn.arm]
+                    .body
+                    .is_some_and(|s| s.start <= leaf.start && leaf.end <= s.end)
+            {
+                continue;
+            }
+            if read + 1 != id
+                || self.points[read] <= visit.first
+                || self.points[read] > visit.after
+                || visit.after >= self.points[id]
+                || source.slot >= self.body.arg_count
+            {
+                return Err(Error::Order);
+            }
+            let mut from = Local::from_usize(source.slot + 1);
+            for &loc in &self.path[self.points[read] - 1..self.points[id]] {
+                let block = &self.body[loc.block];
+                let Some(stmt) = block.statements.get(loc.statement_index) else {
+                    if matches!(block.terminator().kind, T::Goto { .. }) {
+                        continue;
+                    }
+                    return Err(Error::Order);
+                };
+                let S::Assign(a) = &stmt.kind else {
+                    return Err(Error::Destination);
+                };
+                let Rvalue::Ref(_, mir::BorrowKind::Shared, p) = a.1 else {
+                    return Err(Error::Destination);
+                };
+                if p.local != from || !matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref])
+                {
+                    return Err(Error::Destination);
+                }
+                from = a.0.as_local().ok_or(Error::Destination)?;
+                if self.outline.named(from).is_some() {
+                    return Err(Error::Destination);
+                }
+            }
+            if from != mir::RETURN_PLACE {
+                return Err(Error::Destination);
+            }
+            turn.end = id + 1;
+        }
+        Ok(())
+    }
+
     // Between the previous public effect and the next one there
     // can be private work, or a change of arm with no public event.
     // An index n means just after n MIR operations on this visit.

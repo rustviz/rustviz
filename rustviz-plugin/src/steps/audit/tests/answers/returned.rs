@@ -327,9 +327,6 @@ fn a_holder_needs_the_call_that_returned_this_reference() {
     );
 }
 
-// Change every copy of the sentence and print the new words from
-// that very claim. The grammar must still accept them. Ask separately
-// whether the delivered reference could have justified that sentence.
 fn wrong_delivery(
     example: &str,
     name: &str,
@@ -338,37 +335,7 @@ fn wrong_delivery(
     text: &str,
     why: &str,
 ) {
-    with_compiler(example, |tcx, mut file| {
-        let mut records = read(tcx, &mut file);
-        evidence(tcx, &file, &mut records, Trace::Page);
-        let r = records.iter().find(|r| r.name == name).unwrap();
-        let mut m = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
-        let [c] = m.contracts.as_mut_slice() else {
-            panic!()
-        };
-        let words = c
-            .columns
-            .iter_mut()
-            .flat_map(|c| &mut c.changes)
-            .flat_map(|c| &mut c.words)
-            .chain(c.free.values_mut().map(|s| &mut s.word))
-            .chain(
-                c.transfers
-                    .values_mut()
-                    .flat_map(|t| t.sign.iter_mut().chain([&mut t.word])),
-            );
-        let mut found = false;
-        for word in words.filter(|w| matches!(w.fact,Fact::Event(k)|Fact::Direct(k,_) if k==id)) {
-            edit(word);
-            let shown = word.claim.say();
-            assert!(shown.contains(text), "{shown}");
-            speech::check(&word.claim, &shown).unwrap();
-            found = true;
-        }
-        assert!(found, "missing event {id} in {name} of {example}");
-        let err = c.result_claims(&file, m.f, &m.visits[0]).unwrap_err();
-        assert!(format!("{err:#}").contains(why), "{err:#}");
-    });
+    super::sentences::altered(example, name, Fact::Event(id), edit, text, why);
 }
 
 #[test]

@@ -3,11 +3,19 @@
 //! owe a sentence. Check the claims actually assigned to the marks,
 //! after the choice of a sign and the combination of a borrow and end.
 use super::*;
+mod basic;
+mod ends;
+mod places;
 
 struct Application<'a> {
     file: &'a File,
     f: &'a Function,
     h: &'a Facts<'a>,
+    columns: &'a [Column],
+    transfers: &'a BTreeMap<Id, Transfer>,
+    reads_through: &'a [usize],
+    stores: BTreeMap<Id, Id>,
+    finish: BTreeMap<Id, (Id, usize)>,
 }
 
 impl Application<'_> {
@@ -47,6 +55,7 @@ impl Application<'_> {
     fn result(&self, k: Id, word: &Sentence) -> Result<()> {
         let Claim::ReferenceResult {
             to,
+            brackets,
             form,
             call,
             owners,
@@ -66,7 +75,7 @@ impl Application<'_> {
         };
         let h = self.h;
         ensure!(
-            *call == self.name(*path)?,
+            *call == self.name(*path)? && *brackets == self.file.snippet(*path).starts_with('['),
             "wrong function returning a reference"
         );
         let target = self.target(k, to)?;
@@ -116,25 +125,18 @@ impl Application<'_> {
             .arguments
             .get(&k)
             .context("missing saved operand")?;
-        let Some(issues) = h.shared.results.get(&saved.call) else {
-            ensure!(
-                !matches!(
-                    word.claim,
-                    Claim::CallBorrow {
-                        result: Some(_),
-                        ..
-                    }
-                ),
-                "no reference result"
-            );
-            return Ok(());
-        };
+        let issues = h.shared.results.get(&saved.call);
         let Claim::CallBorrow {
             owner,
             call,
             access,
             as_slice,
             result,
+            weakened,
+            closes,
+            joined,
+            readers,
+            still,
             ..
         } = &word.claim
         else {
@@ -152,21 +154,31 @@ impl Application<'_> {
             bail!("not a borrow")
         };
         ensure!(
-            self.f
-                .bindings
+            self.columns
                 .get(source.slot)
                 .is_some_and(|b| *owner == b.label)
                 && *call == self.name(path)?
                 && *access == kind
-                && *as_slice == h.shared.slices.contains(&k),
+                && *as_slice == h.shared.slices.contains(&k)
+                && *weakened == h.shared.weakens(k)
+                && *closes
+                    == h.shared.ends.iter().any(|e| e.issue == k
+                        && e.last().is_some_and(
+                            |u| u.after < saved.call && matches!(u.by, Holder::Storage { .. })
+                        )),
             "wrong borrow for call"
         );
         // A fresh issue can reach the result only through this
         // operand. Every argument must last through the call itself.
         ensure!(
-            result.is_some() == issues.contains(&k),
+            result.is_some() == issues.is_some_and(|v| v.contains(&k)),
             "wrong continuation of argument"
         );
+        self.readers(k, readers)?;
+        match word.fact {
+            Fact::Direct(_, i) => self.ending(i, word)?,
+            _ => ensure!(!joined && still.is_none(), "end without release"),
+        }
         if let Some(c) = result {
             let to = self.target(saved.call, &c.to)?;
             let holder = Holder::Argument {
@@ -230,35 +242,61 @@ impl Application<'_> {
         else {
             bail!("missing release by call")
         };
-        let Some(user) = h.recipients.get(&call) else {
-            ensure!(!unused, "no result to discard");
-            return Ok(());
-        };
+
         ensure!(
             matches!(h.events[after].action,Action::Complete{call:k} if k==call)
                 && *name == self.name(path)?
                 && self
-                    .f
-                    .bindings
+                    .columns
                     .get(source.slot)
                     .is_some_and(|b| *owner == b.label)
                 && *access == kind,
             "wrong release by call"
         );
-        let discarded = user.is_none() && h.shared.results[&call].contains(&end.issue);
+        let discarded = h.recipients.get(&call) == Some(&None)
+            && h.shared
+                .results
+                .get(&call)
+                .is_some_and(|v| v.contains(&end.issue));
         ensure!(*unused == discarded, "wrong reason for release");
         Ok(())
     }
 }
 
 impl Contract {
-    pub(in crate::steps::audit) fn result_claims(
+    pub(in crate::steps::audit) fn check_sentences(
         &self,
         file: &File,
         f: &Function,
         h: &Facts<'_>,
+        reads_through: &[usize],
     ) -> Result<()> {
-        let check = Application { file, f, h };
+        let check = Application {
+            file,
+            f,
+            h,
+            columns: &self.columns,
+            transfers: &self.transfers,
+            reads_through,
+            stores: h
+                .events
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| match e.action {
+                    Action::Store {
+                        input: Input::From(k),
+                        ..
+                    } => Some((k, i)),
+                    _ => None,
+                })
+                .collect(),
+            finish: h
+                .shared
+                .ends
+                .iter()
+                .map(|e| (e.issue, completion(h, e)))
+                .collect(),
+        };
         let mut shown = BTreeSet::new();
         let words = self
             .transfers
@@ -268,10 +306,17 @@ impl Contract {
             .chain(
                 self.columns
                     .iter()
+                    .filter_map(|c| c.scope.as_ref().map(|(_, s)| s)),
+            )
+            .chain(
+                self.columns
+                    .iter()
                     .flat_map(|c| &c.changes)
                     .flat_map(|c| &c.words),
             );
         for word in words {
+            check.basic(word)?;
+            check.indirect(word)?;
             match (word.fact, &word.claim) {
                 (Fact::Event(k), _) if h.recipients.contains_key(&k) => {
                     check.result(k, word)?;
@@ -286,7 +331,8 @@ impl Contract {
                     shown.insert(k);
                 }
                 (Fact::Event(k) | Fact::Direct(k, _), claim)
-                    if matches!(claim, Claim::CallBorrow { .. })
+                    if matches!(word.fact, Fact::Direct(..))
+                        || matches!(claim, Claim::CallBorrow { .. })
                         || h.shared.loans.contains_key(&k)
                             && h.shared
                                 .arguments
@@ -295,7 +341,7 @@ impl Contract {
                 {
                     check.argument(k, word)?;
                 }
-                (Fact::Release(i), Claim::Returned { .. }) => check.release(i, &word.claim)?,
+                (Fact::Release(i), _) => check.ending(i, word)?,
                 (
                     _,
                     Claim::ReferenceResult { .. }

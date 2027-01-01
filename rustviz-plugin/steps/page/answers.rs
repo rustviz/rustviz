@@ -11,6 +11,46 @@ fn answer(doc: &Document<'_>, kind: &str, row: &str, who: &str) -> Value {
 }
 
 #[test]
+fn the_owner_on_the_end_is_distinct_from_the_object_of_the_store() {
+    let page = draw("62/write_through");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let end = answer(&doc, "arrow", "10", "c");
+    assert_eq!(
+        end["items"][0]["text"],
+        "c isn’t used after L10, so this mutable borrow of a ends here."
+    );
+    let store = marks(&doc, "dot")
+        .find(|&m| {
+            at(m, "10", "c")
+                && m.attribute("data-tooltip-text")
+                    == Some("This value goes into what c points to.")
+        })
+        .unwrap();
+    assert_eq!(details(store)["pieces"], json!([[[10, 5, 6]]]));
+}
+
+#[test]
+fn only_the_second_reader_was_returned_by_trim() {
+    let page = draw("62/two_readers");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let both = answer(&doc, "line", "6", "a");
+    assert!(both["items"][0]["text"].as_str().unwrap().starts_with(
+        "a is borrowed immutably by d, and by e (from trim). The last of these borrows ends on L8."
+    ));
+}
+
+#[test]
+fn a_subscript_can_keep_its_receiver_borrowed() {
+    let page = draw("62/keep_first");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (kind, name) in [("arrow", "Index::index"), ("dot", "first")] {
+        let result = answer(&doc, kind, "4", name);
+        let text = result["items"][0]["text"].as_str().unwrap();
+        assert!(text.ends_with(". Using first keeps v borrowed.") && !text.contains("signature"));
+    }
+}
+
+#[test]
 fn the_result_needs_both_whole_inputs_even_with_one_owner() {
     let example = "56/two_positions";
     let page = draw(example);

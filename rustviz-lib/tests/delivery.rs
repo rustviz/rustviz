@@ -3281,6 +3281,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "two_readers",
+            include_str!("../../rustviz-plugin/steps/62/two_readers.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "write_through",
+            include_str!("../../rustviz-plugin/steps/62/write_through.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "keep_first",
+            include_str!("../../rustviz-plugin/steps/62/keep_first.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "choose_title",
+            include_str!("../../rustviz-plugin/steps/62/choose_title.rs"),
+            (1, 0, 0),
+        ),
+        (
             "two_positions",
             include_str!("../../rustviz-plugin/steps/56/two_positions.rs"),
             (2, 0, 0),
