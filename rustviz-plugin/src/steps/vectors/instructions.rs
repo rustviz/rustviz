@@ -301,6 +301,10 @@ impl Program {
                 }
                 match bb.statements.get(statement_index).map(|s| &s.kind) {
                     Some(S::StorageLive(_) | S::StorageDead(_)) => (),
+                    // An autoref of the completed vector inherits
+                    // its generated span. The ordinary loan and
+                    // storage readers must still claim it.
+                    Some(S::Assign(pair)) if matches!(pair.1, mir::Rvalue::Ref(..)) => (),
                     None if matches!(bb.terminator().kind, T::Drop { .. }) => (),
                     _ => ops.push(loc),
                 }

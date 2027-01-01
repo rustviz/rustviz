@@ -517,3 +517,89 @@ fn printing_two_lists_requires_two_owners_and_both_loans() {
         "println! borrows the temporary Vec&lt;&amp;String&gt;₂ immutably until it returns."
     ));
 }
+
+#[test]
+fn borrowing_a_temporary_list_leaves_the_contents_independent() {
+    let rows = inside("20/receiving_books");
+    for name in ["later_use", "last_title"] {
+        let h = history(&rows, name);
+        let events = &h["events"];
+        assert_eq!(events[5]["access"]["kind"], "Reserved");
+        assert_eq!(events[5]["value"], 4);
+        assert_eq!(events[6]["call"], 7);
+        assert_eq!(events[10]["op"], "EndTemporary");
+        assert_eq!(events[10]["value"], 4);
+        assert_eq!(h["shared"]["enclosed"]["8"]["issues"], json!([2, 3]));
+        for i in 0..2 {
+            assert_eq!(h["shared"]["ends"][i]["after"], 12);
+        }
+        assert_eq!(events[12]["call"], 13);
+    }
+    let a = history(&rows, "another_title");
+    let proof =
+        &rows.iter().find(|r| r["name"] == "another_title").unwrap()["proof"]["Ok"]["loans"];
+    let index = proof["temporaries"]["4"]["index"]
+        .as_u64()
+        .unwrap()
+        .to_string();
+    assert!(proof["activations"][index].is_array());
+    let src = include_str!("20/receiving_books.rs");
+    check_edit(src, a, 29, 0, "exclusive", "&mut a;", &[("E0502", 29, 28)]);
+    check_edit(src, a, 29, 1, "exclusive", "&mut b;", &[]);
+    check_edit(src, a, 32, 0, "exclusive", "&mut a;", &[]);
+    let text = panel("20/receiving_books");
+    for line in [
+        "pop reserves a mutable borrow of the temporary Vec&lt;&amp;String&gt;.",
+        "pop borrows the temporary Vec&lt;&amp;String&gt; mutably for the call. That borrow ends when pop returns.",
+        "choice keeps a borrowed immutably.",
+        "choice keeps b borrowed immutably.",
+        "len borrows the temporary String immutably until it returns.",
+        "The temporary Option&lt;usize&gt; goes out of scope.",
+    ] {
+        assert!(text.contains(line),"{line}");
+    }
+}
+
+#[test]
+fn a_nested_owner_ends_in_order_of_storage_or_destruction() {
+    let rows = inside("20/receiving_books");
+    for (name, expected) in [
+        ("last_name", vec![(4, true), (7, false)]),
+        ("last_book", vec![(5, true), (2, true)]),
+        ("remaining", vec![(8, false), (3, true)]),
+        ("two_calls", vec![(6, true), (2, true)]),
+    ] {
+        let e = history(&rows, name)["events"].as_array().unwrap();
+        let closes: Vec<_> = e
+            .iter()
+            .filter(|v| v["op"] == "EndTemporary")
+            .map(|v| {
+                (
+                    v["value"].as_u64().unwrap(),
+                    v["dropped"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(closes, expected, "{name}");
+    }
+    for (name, order) in [
+        ("discarding", ["Drop", "EndTemporary"]),
+        ("no_name", ["EndTemporary", "Unused"]),
+        ("compact", ["EndTemporary", "Write"]),
+        ("explicit", ["Return", "EndTemporary"]),
+        ("implicit", ["EndTemporary", "Write"]),
+    ] {
+        let e = history(&rows, name)["events"].as_array().unwrap();
+        let end = &e[e.len() - 2..];
+        assert_eq!(end[0]["op"], order[0], "{name}");
+        assert_eq!(end[1]["op"], order[1], "{name}");
+    }
+    let e = &history(&rows, "next_pages")["events"];
+    for (k, row) in [(4, 44), (5, 44), (6, 45), (8, 45), (9, 46)] {
+        assert_eq!(e[k]["row"], row);
+    }
+    let tail = history(&rows, "next_chapter");
+    assert_eq!(tail["events"][8]["row"], 71);
+    assert_eq!(tail["events"][9]["row"], 72);
+    assert_eq!(tail["gaps"][2]["cut"], 9);
+}

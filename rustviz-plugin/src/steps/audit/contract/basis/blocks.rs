@@ -25,6 +25,7 @@ struct Scan<'a> {
     basis: &'a Basis<'a>,
     margins: Vec<(usize, usize)>,
     producers: VecDeque<Id>,
+    owners: Vec<(Id, bool, Site)>,
     result: Syntax,
 }
 
@@ -44,6 +45,7 @@ impl Basis<'_> {
             basis: self,
             margins: vec![],
             producers,
+            owners: vec![],
             result: Syntax::default(),
         };
         scan.scope(&self.f.body, true)?;
@@ -121,10 +123,40 @@ impl Scan<'_> {
                 written::Action::Evaluate(e) => Some(e),
             };
             if let Some(e) = expr {
-                self.expression(e)?;
-                if matches!(s.action, written::Action::Evaluate(_))
-                    && (whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)))
-                {
+                let base = self.owners.len();
+                let input = self.expression(e)?;
+                let discard = matches!(s.action, written::Action::Evaluate(_))
+                    && (whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)));
+                let count = self.owners.len() - base;
+                if let Some(after) = self.ends(base, s.site)? {
+                    let before = after - count - 1;
+                    match &s.action {
+                        written::Action::Let { slot, .. } => {
+                            ensure!(
+                                matches!(self.basis.events[before].action,
+                                Action::Write{target,..} if target.slot==*slot)
+                                    || matches!(self.basis.events[before].action,Action::Inspect{slot:s,..} if s==*slot),
+                                "early temporary end"
+                            );
+                        }
+                        _ if discard && drops(&e.ty) => {
+                            ensure!(
+                                matches!(self.basis.events[before].action,Action::Drop{value,cause:history::Cause::Discard}
+                                 if input==Input::From(value)),
+                                "wrong drop order"
+                            );
+                        }
+                        _ if discard => {
+                            ensure!(
+                                matches!(self.basis.events.get(after).map(|e|&e.action),Some(Action::Unused{value})
+                                if input==Input::From(*value)),
+                                "wrong unused result order"
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+                if discard {
                     self.result.discards.push(s.site);
                 }
             }
@@ -142,7 +174,30 @@ impl Scan<'_> {
             self.margins.push((from, site.start));
             statements.push(site);
             from = site.end;
+            let base = self.owners.len();
             result = self.expression(e)?;
+            if let Some(after) = self.ends(base, site)? {
+                // Equal bytes can also belong to the closing brace.
+                // A delayed unit can still arrive there.
+                for event in self.basis.events[after..].iter().take(
+                    self.basis.positions[after..]
+                        .iter()
+                        .take_while(|&&p| p == site.end)
+                        .count(),
+                ) {
+                    ensure!(
+                        matches!(
+                            event.action,
+                            Action::Drop {
+                                cause: history::Cause::Exit(_),
+                                ..
+                            } | Action::Retire { .. }
+                        ) || e.ty == Kind::UNIT
+                            && matches!(event.action, Action::Write { .. } | Action::Return { .. }),
+                        "early tail destruction"
+                    );
+                }
+            }
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.

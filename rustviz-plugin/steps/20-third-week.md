@@ -36,3 +36,12 @@ That branch already reads a borrowed element and a number
 assigned from an index. A calculation that uses an index
 needs the same returned reference to reach the load. The
 String range is a separate case on the indexing branch.
+
+## After unnamed receivers
+
+[Giving the receiver a column](20-receivers.md) adds
+count_colors and copy_length. Eleven of the original
+twenty now draw. The four remaining programs that do
+not use brackets all need a conversion. In two of them
+the receiver becomes a slice of elements. In the other
+two a borrowed String supplies a str.

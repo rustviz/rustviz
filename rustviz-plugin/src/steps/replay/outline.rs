@@ -72,6 +72,7 @@ pub(super) struct Outline {
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
     pub tail: Option<usize>,
+    pub unit_at_brace: bool,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
@@ -318,9 +319,10 @@ impl Outline {
                     b.return_ty().is_unit(),
                     returned.is_none().then_some(outer),
                 )
-                .map(|p| p.0)
             })
             .transpose()?;
+        let unit_at_brace = b.return_ty().is_unit() && tail.is_some_and(|(_, b)| b.is_some());
+        let tail = tail.map(|(p, _)| p);
 
         let mut intervals = vec![];
         let mut discards = vec![];
@@ -478,6 +480,11 @@ impl Outline {
                 syntax.addresses.push(e);
             }
         }
+        let named_place = |e: &hir::Expr<'tcx>| match e.kind {
+            E::Path(ref q) => matches!(types.qpath_res(q, e.hir_id), hir::def::Res::Local(_)),
+            E::Unary(hir::UnOp::Deref, _) => true,
+            _ => false,
+        };
         let mut operators = BTreeMap::new();
         for &(e, _) in &syntax.calculations {
             if let E::Binary(op, left, right) = e.kind {
@@ -491,9 +498,7 @@ impl Outline {
                     }
                     syntax.calls.push(e);
                     for part in [left, right] {
-                        if types.expr_ty_adjusted(part).is_ref()
-                            && !matches!(part.kind, E::AddrOf(..))
-                        {
+                        if types.expr_ty_adjusted(part).is_ref() && named_place(part) {
                             syntax.addresses.push(part);
                         }
                     }
@@ -504,9 +509,7 @@ impl Outline {
         // (*p).take() a value receiver still needs a separate load.
         for call in &syntax.calls {
             if let E::MethodCall(_, receiver, _, _) = call.kind {
-                if types.expr_ty_adjusted(receiver).is_ref()
-                    && !matches!(receiver.kind, E::AddrOf(..))
-                {
+                if types.expr_ty_adjusted(receiver).is_ref() && named_place(receiver) {
                     syntax.addresses.push(receiver);
                 }
             }
@@ -739,6 +742,7 @@ impl Outline {
             blocks,
             intervals,
             tail,
+            unit_at_brace,
             vars,
             slot,
             borrows,

@@ -181,6 +181,10 @@ pub(super) enum FormatInput {
 
 #[derive(Serialize)]
 pub(super) enum Form {
+    Lend {
+        value: Box<Expr>,
+        access: Access,
+    },
     Build {
         shape: Shape,
         fields: Vec<Ingredient>,
@@ -565,6 +569,8 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 enum Use {
     Finish,
     Argument,
+    // The receiver checker already consumed the autoref.
+    Receiver,
     Arithmetic,
 }
 
@@ -1177,6 +1183,9 @@ impl<'tcx> Reader<'_, 'tcx> {
 
     fn operand(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
         if e.span.from_expansion() {
+            if usage != Use::Receiver && !self.types.expr_adjustments(e).is_empty() {
+                return Err((Adjustment, e.span));
+            }
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
                 Invocation::Vector(inv) => self.vector(e, inv),
@@ -1192,7 +1201,12 @@ impl<'tcx> Reader<'_, 'tcx> {
         if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
             return self.reference(e, ty, usage);
         }
-        let site = self.plain(e)?;
+        let site = if usage == Use::Receiver {
+            source(self.cx, e.hir_id, e.span)?;
+            self.file.written(e.span)?
+        } else {
+            self.plain(e)?
+        };
         let ungrouped = self.file.ungrouped(e)?;
         let form = match e.kind {
             E::Path(ref q)

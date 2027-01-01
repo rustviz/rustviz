@@ -2260,7 +2260,7 @@ fn compatibility_hints_only_stop_the_body_that_needs_them() {
             fn see(x: &i32) {}
             fn tail(x: i32) { see(&x) }
             fn semi(x: i32) { see(&x); }
-            fn outside() -> usize { String::new().len() }
+            fn temporary() -> usize { String::new().len() }
             fn after() -> i32 { 1 }
             fn nested() { let _f = || { let x = 5; see(&x) }; }
         "#
@@ -2276,7 +2276,7 @@ fn compatibility_hints_only_stop_the_body_that_needs_them() {
             }
             if edition == EDITION {
                 assert_eq!(rows[1]["drawn"], true);
-                assert_eq!(rows[3]["notice"], "Outside");
+                assert_eq!(rows[3]["drawn"], true, "{rows:?}");
             } else {
                 assert_eq!(rows[1]["notice"], "DropHint", "{rows:?}");
                 assert_eq!(rows[3]["notice"], "DropHint", "{rows:?}");

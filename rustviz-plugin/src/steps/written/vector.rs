@@ -13,9 +13,8 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (id, f, args) = self.generated_call(e)?;
         if id.is_local()
             || self.cx.crate_name(id.krate).as_str() != "alloc"
-            || [e, f].iter().any(|x| {
-                x.span.ctxt().outer_expn() != inv.id || !self.types.expr_adjustments(x).is_empty()
-            })
+            || [e, f].iter().any(|x| x.span.ctxt().outer_expn() != inv.id)
+            || !self.types.expr_adjustments(f).is_empty()
             || !matches!(*self.types.expr_ty(f).kind(), ty::FnDef(def, _) if id == def)
         {
             return Err((Call, inv.span));
@@ -55,7 +54,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             || args.len() != 1
             || args[0].as_type() != Some(array_ty)
             || array.span.ctxt().outer_expn() != inv.id
-            || !self.types.expr_adjustments(array).is_empty()
+            || [allocation, write, array]
+                .iter()
+                .any(|x| !self.types.expr_adjustments(x).is_empty())
             || t != element
             || items.is_empty()
             || n.try_to_target_usize(self.cx) != Some(items.len() as u64)

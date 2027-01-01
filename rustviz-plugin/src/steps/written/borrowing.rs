@@ -204,11 +204,50 @@ impl<'tcx> Reader<'_, 'tcx> {
             return self.expr(e, Use::Argument);
         }
 
-        source(self.cx, e.hir_id, e.span)?;
         let (base, mode) = self.autoref(e)?;
         if self_ty != base || mode == BorrowKind::Mutable {
             return Err((Adjustment, e.span));
         }
+        let constructed = match e.kind {
+            E::Call(..) | E::MethodCall(..) | E::Tup(..) | E::Struct(..) => true,
+            E::Path(ref q) => matches!(
+                self.types.qpath_res(q, e.hir_id),
+                Res::Def(DefKind::Ctor(..), _)
+            ),
+            _ => e.span.from_expansion(),
+        };
+        if constructed && !self.types.expr_ty(e).is_ref() {
+            let value = self.expr(e, Use::Receiver)?;
+            if !value.ty.marked_result()
+                || !matches!(
+                    value.form,
+                    Form::Build { .. } | Form::Call { .. } | Form::Format { .. }
+                )
+            {
+                return Err((Adjustment, e.span));
+            }
+            let ty = kind(
+                self.cx,
+                self.file,
+                self.types.hir_owner.def_id,
+                self.types.expr_ty_adjusted(e),
+                e.span,
+            )?;
+            *self.transfers.entry(value.site.last).or_default() += 1;
+            return Ok(Expr {
+                site: value.site,
+                ungrouped: value.ungrouped,
+                ty,
+                form: Form::Lend {
+                    value: Box::new(value),
+                    access: Access {
+                        kind: mode,
+                        through: false,
+                    },
+                },
+            });
+        }
+        source(self.cx, e.hir_id, e.span)?;
         // A written address gets the same inner borrow and outer
         // adjustment as it would in an ordinary argument list.
         if matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {

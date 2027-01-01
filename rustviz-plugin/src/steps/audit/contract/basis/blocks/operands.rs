@@ -27,6 +27,62 @@ impl Scan<'_> {
     fn next(&mut self) -> Result<Id> {
         self.producers.pop_front().context("missing operand")
     }
+    fn owner(&mut self, x: &Expr, access: history::Access, at: Site) -> Result<Input> {
+        ensure!(
+            whole(&x.ty)
+                && matches!(
+                    x.form,
+                    Form::Call { .. } | Form::Build { .. } | Form::Format { .. }
+                )
+                && x.site == at
+                && !access.through,
+            "wrong temporary supplier"
+        );
+        let Input::From(k) = self.expression(x)? else {
+            bail!("missing temporary")
+        };
+        let loan = self.next()?;
+        let event = &self.basis.events[loan];
+        ensure!(
+            loan == k + 1
+                && event.row == at.last
+                && self.basis.positions[loan] == at.end
+                && matches!(event.action,Lend{value,site,access:a} if value==k && site==at && a==access),
+            "temporary loan"
+        );
+        self.owners.push((k, drops(&x.ty), at));
+        Ok(Input::From(loan))
+    }
+
+    pub(super) fn ends(&mut self, base: usize, scope: Site) -> Result<Option<Id>> {
+        let mut after = None;
+        let mut owners = self.owners.split_off(base);
+        // For nested calls the same token may start both places.
+        // Enter the enclosing one first. Charge destruction only
+        // after the end of the initializer.
+        owners.sort_by_key(|&(_, glue, site)| {
+            if glue {
+                (site.end, 1, std::cmp::Reverse(site.start))
+            } else {
+                (site.start, 0, std::cmp::Reverse(site.end))
+            }
+        });
+        for (k, glue, _) in owners.into_iter().rev() {
+            let id = self.next()?;
+            let event = &self.basis.events[id];
+            ensure!(
+                after.is_none_or(|j| j == id)
+                    && event.row == scope.last
+                    && self.basis.positions[id] == scope.end
+                    && matches!(event.action,EndTemporary{value,dropped,end}
+                   if value==k && dropped==glue && end==scope.end),
+                "wrong temporary end"
+            );
+            after = Some(id + 1);
+        }
+        Ok(after)
+    }
+
     // Only a single name, address or further block can supply a
     // mutable pointer. Locate its private reborrows here. The one
     // on the address is immediate, each enclosing one follows its
@@ -34,6 +90,7 @@ impl Scan<'_> {
     pub(super) fn expression(&mut self, e: &Expr) -> Result<Input> {
         match &e.form {
             Form::Block(b) => return self.scope(b, false),
+            Form::Lend { .. } => bail!("loan outside a call"),
             Form::Borrow {
                 source,
                 access,
@@ -163,8 +220,26 @@ impl Scan<'_> {
                     args.windows(2).all(|p| p[0].site.end <= p[1].site.start),
                     "ordinary call argument order"
                 );
-                for arg in args {
-                    inputs.push(self.expression(arg)?);
+                for (index, arg) in args.iter().enumerate() {
+                    if let Form::Lend { value, access } = &arg.form {
+                        let Kind::Value(v) = &value.ty else {
+                            bail!("pointer as temporary")
+                        };
+                        ensure!(
+                            matches!((&arg.ty, access.kind),
+                            (Kind::Shared(t), BorrowKind::Shared) | (Kind::Mutable(t), BorrowKind::Reserved) if t==v)
+                                && (index == 0
+                                    || (index == 1
+                                        && args.len() == 2
+                                        && args[0].site.end <= path.start
+                                        && path.end <= arg.site.start
+                                        && access.kind == BorrowKind::Shared)),
+                            "wrong temporary receiver"
+                        );
+                        inputs.push(self.owner(value, *access, arg.site)?);
+                    } else {
+                        inputs.push(self.expression(arg)?);
+                    }
                 }
                 let borrowed = args.iter().any(|x| x.ty.has_lifetimes());
                 let id = self.call(e, *path, definition, borrowed)?;
@@ -182,7 +257,7 @@ impl Scan<'_> {
                 format,
             } => {
                 let mut fields = Vec::with_capacity(args.len());
-                let mut owners = Vec::new();
+                let base = self.owners.len();
                 for (arg, at) in format_sites(args, e.ungrouped) {
                     let input = match arg {
                         FormatInput::Variable(p) => {
@@ -200,23 +275,10 @@ impl Scan<'_> {
                                     ),
                                 "wrong format result"
                             );
-                            let supplied = self.expression(x)?;
                             if whole(&x.ty) {
-                                let Input::From(k) = supplied else {
-                                    bail!("missing temporary")
-                                };
-                                let loan = self.next()?;
-                                let event = &self.basis.events[loan];
-                                ensure!(
-                                    loan == k + 1
-                                        && event.row == at.last
-                                        && matches!(event.action,Lend{value,site} if value==k && site==at),
-                                    "temporary loan"
-                                );
-                                owners.push((k, drops(&x.ty)));
-                                Input::From(loan)
+                                self.owner(x, history::Access::SHARED, at)?
                             } else {
-                                supplied
+                                self.expression(x)?
                             }
                         }
                     };
@@ -229,20 +291,7 @@ impl Scan<'_> {
                     );
                     fields.push(input);
                 }
-                let mut after = None;
-                for (k, glue) in owners.into_iter().rev() {
-                    let end = self.next()?;
-                    let event = &self.basis.events[end];
-                    ensure!(
-                        after.is_none_or(|j| j == end)
-                            && event.row == e.ungrouped.last
-                            && self.basis.positions[end] == e.ungrouped.end
-                            && matches!(event.action,EndTemporary{value,dropped,scope}
-                            if value==k && dropped==glue && scope==e.ungrouped),
-                        "wrong temporary end"
-                    );
-                    after = Some(end + 1);
-                }
+                let after = self.ends(base, e.ungrouped)?;
                 let id = self.call(e, *path, definition, !args.is_empty())?;
                 ensure!(after.is_none_or(|j| j == id), "event after temporary end");
                 // All operands were taken from the producer queue

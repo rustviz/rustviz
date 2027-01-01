@@ -606,11 +606,8 @@ impl Program {
         normal: &[usize],
         bangs: &mut BTreeSet<rustc_span::BytePos>,
         vectors: &Vectors,
-    ) -> Check<Self> {
+    ) -> Check<(Self, lowered::temporaries::Program)> {
         let mut program = Self::default();
-        if bangs.is_empty() {
-            return Ok(program);
-        }
         let mut macro_results: BTreeMap<_, _> = vectors
             .calls
             .iter()
@@ -724,8 +721,13 @@ impl Program {
             }
             program.calls.push(expansion);
         }
-        program.storage(b, &path, &vectors.support)?;
-        Ok(program)
+        let temps =
+            lowered::temporaries::Program::read(tcx, file, b, &path, &mut program, vectors)?;
+        if !program.calls.is_empty() {
+            let other = vectors.support.union(&temps.support).copied().collect();
+            program.storage(b, &path, &other)?;
+        }
+        Ok((program, temps))
     }
 }
 

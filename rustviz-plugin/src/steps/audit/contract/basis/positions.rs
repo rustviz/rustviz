@@ -98,6 +98,18 @@ impl Basis<'_> {
         let mut consumers = BTreeMap::new();
         for (i, e) in self.events.iter().enumerate() {
             match &e.action {
+                Lend { value, access, .. } => {
+                    let mut invariant = vec![false];
+                    for (n, &cell) in shapes[*value].invariant.iter().enumerate() {
+                        let both = cell || access.kind != BorrowKind::Shared;
+                        graph.connect(Operand(i, n + 1), Operand(*value, n), both);
+                        invariant.push(both);
+                    }
+                    shapes[i] = Shape {
+                        outer: 1,
+                        invariant,
+                    };
+                }
                 Borrow { source, access, .. } => {
                     let slot = source.slot;
                     let base = &types[slot];
@@ -283,14 +295,7 @@ impl Basis<'_> {
             } else {
                 shapes[k].outer
             };
-            let supplied = match self.events[k].action {
-                Lend { value, .. } => value,
-                _ => k,
-            };
-            let issues = graph.collect(
-                s,
-                (first..shapes[supplied].width()).map(|p| Operand(supplied, p)),
-            );
+            let issues = graph.collect(s, (first..shapes[k].width()).map(|p| Operand(k, p)));
             if !issues.is_empty() {
                 ensure!(k < last, "consumption before production");
                 ensure!(

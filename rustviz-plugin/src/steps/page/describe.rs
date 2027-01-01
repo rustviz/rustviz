@@ -698,7 +698,7 @@ pub(super) fn body(file: &File, owner: u32, heading: Site, f: &Function, h: &His
             });
         }
     }
-    book.events(&dropped);
+    book.events(file, &dropped);
     book.group_results();
     book.body
 }
@@ -1430,7 +1430,7 @@ impl Book<'_> {
         })
     }
 
-    fn events(&mut self, dropped: &[Option<Id>]) {
+    fn events(&mut self, file: &File, dropped: &[Option<Id>]) {
         let f = self.f;
         let h = self.h;
         let mut discarded = f.discards.iter().map(|&s| last_byte(s));
@@ -1515,8 +1515,50 @@ impl Book<'_> {
                     let word = Word::new(fact, Claim::Empty(var.label.clone()), var.token);
                     self.named(*slot, word, Brush::Missing)
                 }
-                Inspect { .. } | Retire { .. } | Complete { .. } => continue,
-                Lend { value, site } => {
+                Inspect { .. } | Retire { .. } => continue,
+                Complete { call } => {
+                    let Call { args, .. } = &h.events[*call].action else {
+                        unreachable!()
+                    };
+                    if let Some(Input::From(k)) = args.first() {
+                        if let Lend {
+                            value,
+                            site,
+                            access,
+                        } = h.events[*k].action
+                        {
+                            if access.kind == BorrowKind::Reserved {
+                                let Destination::Temporary(slot) = self.to[value] else {
+                                    unreachable!()
+                                };
+                                let (name, path) = &self.body.calls[call];
+                                let claim = Claim::Returned {
+                                    access,
+                                    still: None,
+                                    call: name.clone(),
+                                    owner: self.body.columns[slot].label.clone(),
+                                };
+                                let word = Word::new(fact, claim, *path).also(site);
+                                let mut dot = self.named(slot, word.clone(), Brush::Double);
+                                dot.separate = true;
+                                self.transfer(
+                                    row,
+                                    Port::Function(*call),
+                                    Port::Column(slot),
+                                    false,
+                                    word,
+                                    vec![dot],
+                                );
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Lend {
+                    value,
+                    site,
+                    access,
+                } => {
                     let Destination::Temporary(slot) = self.to[*value] else {
                         unreachable!()
                     };
@@ -1525,7 +1567,7 @@ impl Book<'_> {
                     };
                     let (name, path) = &self.body.calls[&call];
                     let claim = Claim::CallBorrow {
-                        access: history::Access::SHARED,
+                        access: *access,
                         owner: self.body.columns[slot].label.clone(),
                         call: name.clone(),
                         readers: None,
@@ -1668,7 +1710,34 @@ impl Book<'_> {
                     );
                     continue;
                 }
+                Write {
+                    target,
+                    input: Input::From(k),
+                } if *k + 1 < id
+                    && f.bindings[target.slot].ty == Kind::UNIT
+                    && matches!(h.events[*k].action, Call { .. }) =>
+                {
+                    let (_, path) = &self.body.calls[k];
+                    let name = f.bindings[target.slot].label.clone();
+                    let word = Word::new(fact, Claim::Assigned(name, Kind::UNIT), *path)
+                        .also(target.token);
+                    let dot = self.receipt(id, *target, word.clone());
+                    self.transfer(
+                        row,
+                        Port::Function(*k),
+                        Port::Column(target.slot),
+                        false,
+                        word,
+                        vec![dot],
+                    );
+                    continue;
+                }
                 Call { path, result, .. } => {
+                    if *result == Kind::UNIT
+                        && matches!(self.to[id],Destination::Store(w,_) if id+1<w)
+                    {
+                        continue;
+                    }
                     self.supply(id, Port::Function(id), *path, result);
                     continue;
                 }
@@ -1707,8 +1776,9 @@ impl Book<'_> {
                         slot - f.bindings.len() + 1,
                     );
                     let (token, drop) = match e.action {
-                        EndTemporary { scope, dropped, .. } => {
-                            (last_byte(scope), dropped.then_some(id))
+                        EndTemporary { end, dropped, .. } => {
+                            let (start, _) = file.text[..end].char_indices().next_back().unwrap();
+                            (file.range(start, end).unwrap(), dropped.then_some(id))
                         }
                         _ => (
                             discarded

@@ -120,3 +120,14 @@ fn show_last(a: String, b: String) {
 fn next_edition(book: String) -> String {
     format!("{} {}", book.clone(), book.len() + 1)
 }
+
+fn temporary_list(a: String, b: String) {
+    let last = vec![&a, &b].pop();
+    let present = last.is_some();
+    let books = vec![a, b];
+}
+
+fn count_colors() {
+    let n = vec!["red", "blue", "green"].len();
+    println!("{n}");
+}

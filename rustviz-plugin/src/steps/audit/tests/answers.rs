@@ -424,3 +424,41 @@ fn two_temporary_lists_keep_their_own_arguments() {
         Some("println! borrows the temporary Vec&lt;&amp;String&gt;₂ immutably"),
     );
 }
+
+#[test]
+fn a_temporary_list_cannot_lend_a_shared_address_to_pop() {
+    reject(
+        "20/receiving_books",
+        "later_use",
+        |h| {
+            let history::Action::Lend { access, .. } = &mut h.events[5].action else {
+                panic!()
+            };
+            *access = history::Access::SHARED;
+        },
+        "temporary loan",
+        Some("pop borrows the temporary Vec&lt;&amp;String&gt; immutably until it returns."),
+    );
+}
+
+#[test]
+fn the_discarded_option_drops_before_its_vector() {
+    reject(
+        "20/receiving_books",
+        "discarding",
+        |h| h.events.swap(6, 7),
+        "wrong drop order",
+        None,
+    );
+}
+
+#[test]
+fn the_storage_of_a_borrowed_option_ends_after_its_vector() {
+    reject(
+        "20/receiving_books",
+        "last_name",
+        |h| h.events.swap(10, 11),
+        "wrong temporary end",
+        Some("The temporary Option&lt;&amp;String&gt;₂ goes out of scope."),
+    );
+}

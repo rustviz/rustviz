@@ -36,6 +36,9 @@ pub(super) struct Evidence {
     reborrows: BTreeMap<usize, Reborrow>,
     /// Public issue -> compiler index and reserve location.
     issues: BTreeMap<Id, Witness>,
+    /// A temporary has a real issue but no named slot.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    temporaries: BTreeMap<Id, Witness>,
     /// Each borrow of *scratch is a loan in its own right.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     forwarded: BTreeMap<Id, Vec<Witness>>,
@@ -57,6 +60,7 @@ pub(super) struct Evidence {
 impl Evidence {
     pub(super) fn empty(&self) -> bool {
         self.issues.is_empty()
+            && self.temporaries.is_empty()
             && self.activations.is_empty()
             && self.forwarded.is_empty()
             && self.flows.is_empty()
@@ -161,7 +165,8 @@ struct Carrier {
     /// flight. Moving r can preserve its old origin while starting
     /// a new series of private reborrows for this operand.
     operand: Option<Id>,
-    origin: Origin,
+    // None only for a loan of a fresh whole temporary.
+    origin: Option<Origin>,
     region: usize,
     /// The definition itself is excluded. The last use is included.
     first: usize,
@@ -391,6 +396,25 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if !access.direct_shared() {
                     return Err(bad(i, "private format borrow"));
                 }
+            } else if !access.through && self.outline.named(place.local).is_none() {
+                let k = self.events(i).find(|&k|
+                    matches!(h.events[k].action,Lend{access:actual,value,..} if actual==access && value+1==k)
+                ).ok_or(bad(i,"temporary receiver"))?;
+                if self
+                    .evidence
+                    .temporaries
+                    .insert(
+                        k,
+                        Witness {
+                            index,
+                            reserve: position(loc),
+                        },
+                    )
+                    .is_some()
+                {
+                    return Err(bad(i, "repeated receiver"));
+                }
+                return Ok((index, vid.as_usize(), Some(k)));
             } else if access.through && self.outline.named(place.local).is_none() {
                 let c = self
                     .carriers
@@ -586,7 +610,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     trail: vec![],
                     receipt: Some(receipt),
                     operand: None,
-                    origin,
+                    origin: Some(origin),
                     region,
                     first: 0,
                     last: None,
@@ -667,7 +691,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                         }
                         trail.push(index);
                         (
-                            public.map_or(parent, Origin::Issue),
+                            public.map(Origin::Issue).or(parent),
                             via,
                             root,
                             public.or(pending),
@@ -685,15 +709,15 @@ impl<'tcx> Walk<'_, 'tcx> {
                     }
                 }
                 Rvalue::Ref(_, _, p) => {
-                    let owner = self
-                        .outline
-                        .named(p.as_local().ok_or(Error::Operand)?)
-                        .ok_or(Error::Binding)?;
+                    let owner = self.outline.named(p.as_local().ok_or(Error::Operand)?);
                     let (index, region, Some(k)) = self.reserve(h, i, &issues)? else {
-                        return Err(bad(i, "missing public issue"));
+                        return Err(bad(i, "missing address"));
                     };
+                    if owner.is_none() != self.evidence.temporaries.contains_key(&k) {
+                        return Err(bad(i, "different receiver"));
+                    }
                     trail.push(index);
-                    (Origin::Issue(k), region, Some(owner), Some(k))
+                    (owner.map(|_| Origin::Issue(k)), region, owner, Some(k))
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
@@ -705,7 +729,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if !t.is_str() {
                         return Err(bad(i, "literal type"));
                     }
-                    (Origin::Literal, v.as_usize(), None, None)
+                    (Some(Origin::Literal), v.as_usize(), None, None)
                 }
                 Rvalue::Use(o @ (Operand::Copy(p) | Operand::Move(p))) => {
                     if !p.projection.is_empty() {
@@ -753,7 +777,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                 if *input != operand.map_or(Input::Constant, Input::From) {
                     return Err(bad(i, "wrong operand at installation"));
                 }
-                h.shared.references.insert(id, Reference::new(slot, origin));
+                let source = origin.ok_or(bad(i, "temporary escaped into a binding"))?;
+                h.shared.references.insert(id, Reference::new(slot, source));
                 Some(id)
             } else {
                 None
@@ -781,7 +806,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         let hidden = self.formatting(tcx, h, input, &regions, &issues)?;
         let forwarded: usize = self.evidence.forwarded.values().map(Vec::len).sum();
-        if map.len() != self.issued.len() + hidden + forwarded
+        if map.len() != self.issued.len() + hidden + forwarded + self.evidence.temporaries.len()
             || issues.len() != map.len()
             || self.evidence.issues.len() != self.issued.len()
             || h.shared.loans.len() != self.issued.len()
@@ -790,7 +815,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         self.interior = relations::origins(self, tcx, input, &regions)?;
         for c in self.carriers.values() {
-            if let Origin::Issue(k) = c.origin {
+            if let Some(Origin::Issue(k)) = c.origin {
                 let public = c
                     .trail
                     .iter()
@@ -1165,7 +1190,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 Ok(())
             };
             for (&local, c) in &self.carriers {
-                if !matches!(c.origin, Origin::Issue(_)) {
+                if !matches!(c.origin, Some(Origin::Issue(_))) {
                     continue;
                 }
                 if c.first > hi || c.last.is_none_or(|last| last < lo) {

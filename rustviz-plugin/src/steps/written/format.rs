@@ -246,7 +246,7 @@ impl<'tcx> Reader<'_, 'tcx> {
     pub(super) fn format(&mut self, e: &hir::Expr<'tcx>, inv: Invocation) -> Check<Expr> {
         let site = self.file.written(inv.span)?;
         let tokens = Tokens::read(self.file, inv)?;
-        if !self.bangs.remove(&tokens.bang) || !self.types.expr_adjustments(e).is_empty() {
+        if !self.bangs.remove(&tokens.bang) {
             return Err((Expansion, inv.span));
         }
         let ty = kind(

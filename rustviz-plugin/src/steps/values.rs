@@ -58,6 +58,7 @@ struct Frame<'a> {
     events: Vec<Event>,
     forwarded: std::collections::BTreeMap<Id, Vec<Forward>>,
     cuts: Vec<Cut>,
+    temporaries: Vec<(Id, bool)>,
 }
 
 impl Frame<'_> {
@@ -341,6 +342,46 @@ impl Frame<'_> {
         })
     }
 
+    fn lend(&mut self, e: &Expr, access: Access) -> Check<Pending> {
+        let entry = self.temporaries.len();
+        let Input::From(value) = self.eval(e)?.input else {
+            return Err(Error::MissingResult);
+        };
+        // Storage death is scheduled on entry. Only a completed
+        // value can schedule its destructor on top of inner ends.
+        if e.ty.needs_drop() {
+            self.temporaries.push((value, true));
+        } else {
+            self.temporaries.insert(entry, (value, false));
+        }
+        let id = self.emit(
+            e.site.last,
+            Lend {
+                value,
+                site: e.site,
+                access,
+            },
+        );
+        Ok(Pending {
+            input: Input::From(id),
+            row: Some(e.site.last),
+        })
+    }
+
+    fn finish_temporaries(&mut self, base: usize, site: super::file::Site) {
+        while self.temporaries.len() > base {
+            let (value, dropped) = self.temporaries.pop().unwrap();
+            self.emit(
+                site.last,
+                EndTemporary {
+                    value,
+                    dropped,
+                    end: site.end,
+                },
+            );
+        }
+    }
+
     fn eval(&mut self, e: &Expr) -> Check<Pending> {
         self.expression(e, None)
     }
@@ -360,6 +401,7 @@ impl Frame<'_> {
                 let mode = if e.ty.moves() { Mode::Move } else { Mode::Copy };
                 self.read(*place, mode)
             }
+            Form::Lend { value, access } => self.lend(value, *access),
             Form::Share(place) => self.read(*place, Mode::Share),
             Form::Load(place) => {
                 // In *(r) the base is still being supplied until ')'.
@@ -417,7 +459,7 @@ impl Frame<'_> {
             } => {
                 let finish = e.ungrouped.last;
                 let mut inputs = vec![];
-                let mut temporary = vec![];
+                let base = self.temporaries.len();
                 for (arg, row) in FormatInput::scheduled(args, finish) {
                     let input = match arg {
                         FormatInput::Variable(source) => {
@@ -431,24 +473,10 @@ impl Frame<'_> {
                                 },
                             ))
                         }
-                        FormatInput::Produced(expr) => {
-                            let input = self.eval(expr)?.input;
-                            if expr.ty.marked_result() {
-                                let Input::From(value) = input else {
-                                    return Err(Error::MissingResult);
-                                };
-                                temporary.push((value, expr.ty.needs_drop()));
-                                Input::From(self.emit(
-                                    row,
-                                    Lend {
-                                        value,
-                                        site: expr.site,
-                                    },
-                                ))
-                            } else {
-                                input
-                            }
+                        FormatInput::Produced(expr) if expr.ty.marked_result() => {
+                            self.lend(expr, Access::SHARED)?.input
                         }
+                        FormatInput::Produced(expr) => self.eval(expr)?.input,
                     };
                     inputs.push(input);
                 }
@@ -456,20 +484,11 @@ impl Frame<'_> {
                     self.emit(
                         finish,
                         Complete {
-                            call: self.events.len() + 1 + temporary.len(),
+                            call: self.events.len() + 1 + self.temporaries.len() - base,
                         },
                     );
                 }
-                for (value, dropped) in temporary.into_iter().rev() {
-                    self.emit(
-                        finish,
-                        EndTemporary {
-                            value,
-                            scope: e.ungrouped,
-                            dropped,
-                        },
-                    );
-                }
+                self.finish_temporaries(base, e.ungrouped);
                 let row = unit_end.unwrap_or(finish);
                 let id = self.emit(
                     row,
@@ -530,7 +549,7 @@ impl Frame<'_> {
         }
     }
 
-    fn statement(&mut self, statement: &Statement, last: usize) -> Check<()> {
+    fn statement(&mut self, statement: &Statement, last: usize) -> Check<Option<Id>> {
         match statement {
             Statement::Let { slot, value } => {
                 let slot = *slot;
@@ -572,19 +591,20 @@ impl Frame<'_> {
                     let Input::From(value) = result.input else {
                         return Err(Error::MissingResult);
                     };
-                    let end = if e.ty.needs_drop() {
+                    if !e.ty.needs_drop() {
+                        return Ok(Some(value));
+                    }
+                    self.emit(
+                        last,
                         Drop {
                             value,
                             cause: Cause::Discard,
-                        }
-                    } else {
-                        Unused { value }
-                    };
-                    self.emit(last, end);
+                        },
+                    );
                 }
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     fn forward(&mut self, id: Id, step: super::written::Forwarding) {
@@ -627,7 +647,12 @@ impl Frame<'_> {
         let mut last = body.block.first;
         for s in &body.statements {
             self.gap(last, s.site.first);
-            self.statement(&s.action, s.site.last)?;
+            let owners = self.temporaries.len();
+            let unused = self.statement(&s.action, s.site.last)?;
+            self.finish_temporaries(owners, s.site);
+            if let Some(value) = unused {
+                self.emit(s.site.last, Unused { value });
+            }
             last = s.site.last;
         }
         let end = body.block.last;
@@ -644,6 +669,7 @@ impl Frame<'_> {
         } else {
             dest
         };
+        let owners = self.temporaries.len();
         let mut pending = if let Some(Expr {
             form: Form::Block(child),
             ..
@@ -666,6 +692,9 @@ impl Frame<'_> {
             // For a direct unit tail the edit includes a semicolon. It
             // evaluates the tail but intercepts its outward delivery.
             if after {
+                if let Some(extent) = body.tail_extent() {
+                    self.finish_temporaries(owners, extent);
+                }
                 self.gap(last, end);
             }
             if unit_end.is_some() && result.input == Input::Constant {
@@ -679,6 +708,9 @@ impl Frame<'_> {
             }
             self.deliver(inner, ty, result)?
         };
+        if let Some(extent) = body.tail_extent() {
+            self.finish_temporaries(owners, extent);
+        }
         let slots = self.active.split_off(base);
         for &slot in slots.iter().rev() {
             self.destroy(slot, end, Cause::Exit(slot));
@@ -722,6 +754,7 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
         active: (0..f.parameters).collect(),
         events: vec![],
         cuts: vec![],
+        temporaries: vec![],
         forwarded: Default::default(),
         closes: vec![],
     };

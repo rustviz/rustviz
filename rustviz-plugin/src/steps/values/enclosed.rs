@@ -252,10 +252,19 @@ pub(super) fn requirements(f: &Function, events: &[Event], shared: &mut Shared) 
                     }
                 }
             }
-            Lend { value: k, .. } => {
-                // The anonymous slot keeps the same contents until
-                // the call has finished with them.
-                value = std::mem::take(&mut values[*k]);
+            Lend {
+                value: k, access, ..
+            } => {
+                // This fresh outer address cannot name any earlier
+                // issue. Its referent still supplies the inner cells.
+                value.cells.push(flow.fresh(false));
+                value.skip = 1;
+                for &from in &values[*k].cells {
+                    let both = from.invariant || access.kind != BorrowKind::Shared;
+                    let to = flow.fresh(both);
+                    flow.edge(from, to, both);
+                    value.cells.push(to);
+                }
             }
             Complete { call } => {
                 completions.insert(*call, id);

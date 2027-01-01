@@ -2,6 +2,7 @@
 //! normal chain is ordered by successors, never by block number.
 mod aggregate;
 mod borrowing;
+pub(super) mod temporaries;
 pub(super) use borrowing::access;
 pub(super) mod invocation;
 pub(super) mod types;
@@ -24,6 +25,8 @@ pub(super) struct Chain {
     pub arithmetic: super::arithmetic::Program,
     #[serde(skip)]
     pub formats: Formats,
+    #[serde(skip)]
+    pub temporaries: temporaries::Program,
     #[serde(skip)]
     pub vectors: Vectors,
     pub normal: Paths<Vec<usize>>,
@@ -649,6 +652,7 @@ fn instructions<'tcx>(
     cleanup: &BTreeSet<usize>,
     forms: &Formats,
     vectors: &Vectors,
+    temps: &temporaries::Program,
 ) -> Check<()> {
     let mut installed: BTreeSet<_> = b.args_iter().collect();
     let mut receivers = BTreeMap::new();
@@ -663,7 +667,8 @@ fn instructions<'tcx>(
                 block: bb,
                 statement_index,
             };
-            if forms.steps.contains_key(&loc)
+            if temps.support.contains(&loc)
+                || forms.steps.contains_key(&loc)
                 || forms.support.contains(&loc)
                 || vectors.support.contains(&loc)
                 || vectors.arrays.contains_key(&loc)
@@ -671,7 +676,10 @@ fn instructions<'tcx>(
             {
                 continue;
             }
-            statement(tcx, file, b, s, cleanup)?;
+            let temporary = temps.borrows.contains_key(&loc);
+            if !temporary {
+                statement(tcx, file, b, s, cleanup)?;
+            }
             if let S::Assign(pair) = &s.kind {
                 let dst = pair.0.local;
                 if pair.0.projection.is_empty()
@@ -681,12 +689,22 @@ fn instructions<'tcx>(
                     return Err((SecondReference, s.source_info.span));
                 }
                 if let Rvalue::Ref(_, kind, p) = pair.1 {
-                    borrowing::check(tcx, b, dst, kind, p, s.source_info.span, &mut receivers)?;
+                    borrowing::check(
+                        tcx,
+                        b,
+                        dst,
+                        kind,
+                        p,
+                        s.source_info.span,
+                        temporary,
+                        &mut receivers,
+                    )?;
                 }
             }
         }
         let last = b.terminator_loc(bb);
-        if forms.steps.contains_key(&last)
+        if temps.support.contains(&last)
+            || forms.steps.contains_key(&last)
             || forms.support.contains(&last)
             || vectors.calls.contains_key(&last)
             || vectors.support.contains(&last)
@@ -784,11 +802,20 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
 
     let (normal, cleanup) = blocks(b)?;
     let vectors = Vectors::read(tcx, file, b, &normal, &mut bangs)?;
-    let formats = Formats::read(tcx, file, b, &normal, &mut bangs, &vectors)?;
+    let (formats, temporaries) = Formats::read(tcx, file, b, &normal, &mut bangs, &vectors)?;
     if !bangs.is_empty() {
         return Err((Expansion, b.span));
     }
-    instructions(tcx, file, b, &normal, &cleanup, &formats, &vectors)?;
+    instructions(
+        tcx,
+        file,
+        b,
+        &normal,
+        &cleanup,
+        &formats,
+        &vectors,
+        &temporaries,
+    )?;
     let mut roots = vec![];
     let mut slots = BTreeSet::new();
     for info in &b.var_debug_info {
@@ -829,7 +856,11 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
             continue;
         }
         let at = d.source_info.span;
-        if at.from_expansion() && !formats.results.contains(&l) && !vectors.scratch.contains(&l) {
+        if at.from_expansion()
+            && !formats.results.contains(&l)
+            && !vectors.scratch.contains(&l)
+            && !temporaries.pointers.contains(&l)
+        {
             return Err((Expansion, at));
         }
         let named = d.is_user_variable() || (1..=b.arg_count).contains(&l.index());
@@ -874,6 +905,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
     let (size, counts) = size(facts, snippet.lines().count())?;
     let arithmetic = super::arithmetic::read(tcx, b, &normal, &counts)?;
     Ok(Chain {
+        temporaries,
         formats,
         vectors,
         arithmetic,
@@ -986,6 +1018,7 @@ mod tests {
                     &cleanup,
                     &Formats::default(),
                     &Vectors::default(),
+                    &temporaries::Program::default(),
                 )
                 .is_ok()
                     && arithmetic::read(tcx, body, &normal, &counts(body).1).is_ok()

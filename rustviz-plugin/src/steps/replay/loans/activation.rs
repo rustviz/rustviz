@@ -82,7 +82,7 @@ impl Walk<'_, '_> {
                         .ok_or(bad(i, "unnamed reader at reservation"))?;
                     let receipt = carrier.receipt.ok_or(bad(i, "reader without a value"))?;
                     let issue = *self.issued.get(&k).ok_or(bad(i, "private reader"))?;
-                    if carrier.origin != Origin::Issue(issue)
+                    if carrier.origin != Some(Origin::Issue(issue))
                         || names.insert(slot, receipt).is_some()
                     {
                         return Err(bad(i, "wrong shared carrier"));
@@ -128,6 +128,9 @@ impl Walk<'_, '_> {
             let mut reservation = match h.events[operand].action {
                 Action::Borrow { access, .. } if access.kind == BorrowKind::Reserved => {
                     Some(self.evidence.issues[&operand].index)
+                }
+                Action::Lend { access, .. } if access.kind == BorrowKind::Reserved => {
+                    Some(self.evidence.temporaries[&operand].index)
                 }
                 _ => None,
             };

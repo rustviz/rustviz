@@ -436,7 +436,7 @@ impl Contract {
                 );
                 (Slot(source.slot), source.token, by_move)
             }
-            Action::Lend { value, site } => {
+            Action::Lend { value, site, .. } => {
                 let Slot(s) = self.transfers.get(&value).context("unowned temporary")?.to else {
                     bail!("temporary without a column")
                 };
@@ -500,20 +500,17 @@ impl Contract {
                     let Call(call) = dest else {
                         bail!("temporary lent without consumer")
                     };
+                    let Action::Lend { access, .. } = e.action else {
+                        unreachable!()
+                    };
                     ensure!(
-                        matches!(
-                            h.events[call].action,
-                            Action::Call {
-                                format: Some(_),
-                                ..
-                            }
-                        ),
+                        matches!(h.events[call].action, Action::Call { .. }),
                         "wrong temporary consumer"
                     );
                     Claim::CallBorrow {
                         owner: who,
                         call: self.name(dest).into(),
-                        access: history::Access::SHARED,
+                        access,
                         readers: None,
                         separate_end: false,
                         weakened: false,
@@ -639,7 +636,28 @@ impl Contract {
                 _ => bail!("unexpected producer"),
             }
         };
-        let word = Sentence::event(id, claim, origin)
+        let payment = match to {
+            Destination::Binding(write, _, _)
+                if id + 1 < write
+                    && matches!(
+                        e.action,
+                        Action::Call {
+                            result: Kind::UNIT,
+                            ..
+                        }
+                    ) =>
+            {
+                ensure!(
+                    h.events[id + 1..write]
+                        .iter()
+                        .all(|e| matches!(e.action, Action::EndTemporary { .. })),
+                    "unexpected delay in unit delivery"
+                );
+                write
+            }
+            _ => id,
+        };
+        let word = Sentence::event(payment, claim, origin)
             .to(token)
             .to(source.and_then(|p| p.1))
             .to(indirect.and_then(|p| p.1));
@@ -716,7 +734,7 @@ impl Contract {
             _ => {}
         }
         self.transfers.insert(
-            id,
+            payment,
             Transfer {
                 row,
                 from,
@@ -1118,6 +1136,51 @@ impl Contract {
                     for arg in args {
                         if let Input::From(k) = arg {
                             c.use_input(h, *k, Destination::Argument(i), &mut seen)?;
+                            if let Lend { site, access, .. } = h.events[*k].action {
+                                if access.kind == BorrowKind::Reserved {
+                                    let end = i - 1;
+                                    ensure!(
+                                        matches!(h.events[end].action,Complete{call} if call==i),
+                                        "missing activation"
+                                    );
+                                    let Subject::Slot(slot) = c.transfers[k].from else {
+                                        bail!("missing receiver")
+                                    };
+                                    let col = &mut c.columns[slot];
+                                    let name = c.calls[&i].0.clone();
+                                    let claim = Claim::Returned {
+                                        access,
+                                        owner: col.label.clone(),
+                                        call: name.clone(),
+                                        still: None,
+                                    };
+                                    let word = Sentence::event(end, claim, *path).to(Some(site));
+                                    let row = h.events[end].row;
+                                    col.add(end, row, word.clone(), col.full);
+                                    c.groups.insert(Fact::Event(end), Fact::Event(end));
+                                    let sign = vec![Sentence::at(
+                                        Fact::Function(i),
+                                        Claim::Function(name),
+                                        *path,
+                                    )];
+                                    ensure!(
+                                        c.transfers
+                                            .insert(
+                                                end,
+                                                Transfer {
+                                                    row,
+                                                    from: Subject::Call(i),
+                                                    to: Subject::Slot(slot),
+                                                    moves: false,
+                                                    word,
+                                                    sign
+                                                }
+                                            )
+                                            .is_none(),
+                                        "reused activation"
+                                    );
+                                }
+                            }
                         } else if let Input::Computed(k) = arg {
                             Self::calculated(h, *k, i, &mut seen)?;
                         }
@@ -1260,7 +1323,7 @@ impl Contract {
                 }
                 EndTemporary {
                     value,
-                    scope,
+                    end,
                     dropped,
                 } => {
                     let Subject::Slot(s) = c.transfers.get(value).context("missing owner")?.to
@@ -1269,16 +1332,18 @@ impl Contract {
                     };
                     let n = s + 1 - f.bindings.len();
                     let kind = supply(f, h.events, *value)?;
-                    ensure!(
-                        drops(kind) == *dropped && row == scope.last,
-                        "wrong temporary destruction"
-                    );
+                    let len = file
+                        .text
+                        .get(..*end)
+                        .and_then(|s| s.chars().last())
+                        .context("missing closing character")?
+                        .len_utf8();
                     let token = file
-                        .range(scope.end - 1, scope.end)
-                        .context("missing closing delimiter")?;
+                        .range(*end - len, *end)
+                        .context("temporary scope end")?;
                     ensure!(
-                        matches!(fragment(file, token), Some(")" | "]" | "}")),
-                        "temporary scope end"
+                        drops(kind) == *dropped && row == token.last,
+                        "wrong temporary destruction"
                     );
                     let word = Sentence::event(i, Claim::TemporaryEnd(kind.clone(), n), token);
                     c.columns[s].close(i, row, vec![word], dropped.then_some(i));

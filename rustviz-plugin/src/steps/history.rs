@@ -215,11 +215,13 @@ pub(super) enum Action {
     Lend {
         value: Id,
         site: Site,
+        #[serde(skip_serializing_if = "Access::direct_shared")]
+        access: Access,
     },
     /// Storage can end even when there is no destructor.
     EndTemporary {
         value: Id,
-        scope: Site,
+        end: usize,
         dropped: bool,
     },
     /// The inspection of a completed reference initializer follows

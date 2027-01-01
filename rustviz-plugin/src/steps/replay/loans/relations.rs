@@ -130,8 +130,8 @@ pub(super) fn origins<'tcx>(
         let actual = &reach[component(c.region)?.as_usize()];
         let supplier = c.trail.iter().rev().find_map(|k| w.issued.get(k));
         let expected = match &c.origin {
-            Origin::Issue(k) => Some(k),
-            Origin::Parameter(_) | Origin::Literal => None,
+            Some(Origin::Issue(k)) => Some(k),
+            Some(Origin::Parameter(_) | Origin::Literal) | None => None,
         };
         if supplier != expected
             || actual.len() != c.trail.len()

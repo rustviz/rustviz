@@ -83,3 +83,48 @@ the checked adjustment. The owner and the call come from
 the supplier and consumer. No new sentence template is
 needed. As for named receivers, the English description
 of a reservation and the key have one human reading.
+
+### The unit at the brace
+
+In `let done = { vec![a].push(b) };` the compiler's
+initialization analyses see the write on the successful
+edge of push. An edit after the tail can still intercept
+the delivery to done. Keep both dates. Carry the physical
+point of this exact initialization to the check of every
+named root. Only the visible receipt may pass the temporary
+ends. At its new date require a unit destination, a closing
+brace, no other operation in between, and the original
+transfer from the call. The date of completion and hence
+activation of the reservation remain on push itself.
+
+For a temporary mutable receiver the reservation has no
+prior reader. Give it an outward arrow. On the completion
+operation require the reverse arrow with the usual sentence
+about the active mutable borrow and its end. This is owed
+even when no argument intervenes. The word “reserves”
+alone would leave that part of the call out.
+
+### When is an end scheduled?
+
+“Reverse” above means reverse **scheduling** order. Consider
+`vec![n].pop().is_some()` for an i32 n. The place for the
+Option is reserved before evaluation of the vector. It has
+no destructor. Its storage death is already on the list when
+the temporary vector is built. Rustc drops that vector first.
+With String elements the Option's actual value drop is
+scheduled only after the successful return of pop. The Option
+then drops first. The later end of its empty storage needs
+no further mark.
+
+Use one rule also within a print field and on discard.
+For a place without glue put its end on entry to the
+expression. For a place with glue do so on successful exit.
+The compiler walk has to supply the order through the
+corresponding normal Drop or StorageDead. The page checker
+orders these obligations by their source endpoints. Where
+receiver expressions start together, the outer one enters
+first. Every outer expression finishes after its children.
+For siblings both endpoints come before either endpoint of
+the next child. This is induction on evaluation within one
+scope. A nested block or print package consumes its own
+obligations before the parent resumes.

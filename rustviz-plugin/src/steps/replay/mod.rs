@@ -116,6 +116,9 @@ struct Machine<'a, 'tcx> {
     path: Vec<mir::Location>,
     /// Number of completed MIR operations at each event.
     points: Vec<usize>,
+    /// Real initialization on the call edge for a unit delivered
+    /// to an enclosing let after tail temporaries have gone.
+    unit_inits: BTreeMap<Id, usize>,
     outline: Outline,
     program: &'a lowered::Chain,
     events: Vec<Event>,
@@ -128,7 +131,7 @@ struct Machine<'a, 'tcx> {
     /// the event here even when later arguments make more events.
     format_inputs: BTreeMap<mir::Local, Input>,
     /// A format result is delivered after argument storage ends.
-    format_result: Option<(usize, usize, Action)>,
+    format_result: Option<(usize, usize, Option<Id>, Action)>,
     /// A Drop terminator in front of a store has no new value operand
     /// itself. Wait for the store to identify the replacement row.
     replacement: Option<Replacement>,
@@ -516,6 +519,37 @@ impl<'tcx> Machine<'_, 'tcx> {
         span: Span,
     ) -> Check<Value> {
         let access = lowered::access(kind, place, span).map_err(|_| Error::Operand)?;
+        let here = self.path.last().ok_or(Error::Operand)?;
+        if let Some(&(producer, site)) = self.program.temporaries.borrows.get(here) {
+            let Some(Value {
+                input: Input::From(k),
+                ..
+            }) = &self.scratch[place.local.index()]
+            else {
+                return Err(Error::Operand);
+            };
+            if *k + 1 != self.events.len()
+                || self.parts[*k] != site.end
+                || self.path.get(self.points[*k] - 1) != Some(&producer)
+                || !matches!(self.events[*k].action, Call { .. } | Build { .. })
+            {
+                return Err(Error::Operand);
+            }
+            let id = self.record(
+                site.end,
+                site.last,
+                Lend {
+                    value: *k,
+                    site,
+                    access,
+                },
+            );
+            return Ok(Value {
+                constant: None,
+                input: Input::From(id),
+                row: Some(site.last),
+            });
+        }
         let outer = site(self.file, span)?;
         let mut share = false;
         if access.through {
@@ -705,6 +739,54 @@ impl<'tcx> Machine<'_, 'tcx> {
         Ok(())
     }
 
+    fn end_temporary(&mut self, loc: mir::Location, l: mir::Local, site: Site) -> Check<()> {
+        let temp = self.scratch[l.index()].take().ok_or(Error::Ownership)?;
+        let Input::From(value) = temp.input else {
+            return Err(Error::Operand);
+        };
+        let dropped = self.body.terminator_loc(loc.block) == loc;
+        if dropped && self.retained.pop_front() != Some(loc.block) {
+            return Err(Error::RuntimeDrop);
+        }
+        let id = self.record(
+            site.end,
+            site.last,
+            EndTemporary {
+                value,
+                dropped,
+                end: site.end,
+            },
+        );
+        if id > 0
+            && self.parts[id - 1] >= site.end
+            && self.file.text.as_bytes().get(self.parts[id - 1]) == Some(&b'}')
+        {
+            // Rustc can write unit on the call edge. A semicolon
+            // can intercept it up to the brace. Only an unobservable
+            // unit receipt may wait through this destruction.
+            match self.events[id - 1].action {
+                Return { .. } if self.outline.unit_at_brace => {}
+                Write { target, .. }
+                    if self.outline.vars[target.slot].kind == Kind::UNIT
+                        && target.token == self.outline.vars[target.slot].token
+                        && self.named[target.slot] == Some(id - 1) =>
+                {
+                    self.named[target.slot] = Some(id);
+                    let init = self
+                        .unit_inits
+                        .remove(&(id - 1))
+                        .unwrap_or(self.points[id - 1]);
+                    self.unit_inits.insert(id, init);
+                }
+                _ => return Ok(()),
+            }
+            self.events.swap(id - 1, id);
+            self.parts.swap(id - 1, id);
+            self.points[id - 1] = self.points[id];
+        }
+        Ok(())
+    }
+
     // Materialize only the effects of the direct invocation. Keep
     // all intervening locations on the path for the loan walk.
     fn formatting(&mut self, loc: mir::Location, index: usize, role: Role) -> Check<()> {
@@ -765,6 +847,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                             Lend {
                                 value: k,
                                 site: input.token,
+                                access: Access::SHARED,
                             },
                         ))
                     } else {
@@ -785,26 +868,8 @@ impl<'tcx> Machine<'_, 'tcx> {
                         .ok_or(Error::Operand)?;
                     args.push(k);
                 }
-                let pending = op
-                    .addresses
-                    .iter()
-                    .filter(|a| {
-                        self.program
-                            .formats
-                            .temporaries
-                            .get(&a.source)
-                            .is_some_and(|t| t.whole)
-                    })
-                    .count();
-                if !args.is_empty() {
-                    self.record(
-                        call.point,
-                        call.finish,
-                        Complete {
-                            call: self.events.len() + pending + 1,
-                        },
-                    );
-                }
+                let sink = (!args.is_empty())
+                    .then(|| self.record(call.point, call.finish, Complete { call: usize::MAX }));
                 let action = Call {
                     path: op.path,
                     definition: op.definition.clone(),
@@ -816,33 +881,22 @@ impl<'tcx> Machine<'_, 'tcx> {
                 let row = call.wait.max(call.finish);
                 if self
                     .format_result
-                    .replace((call.point, row, action))
+                    .replace((call.point, row, sink, action))
                     .is_some()
                 {
                     return Err(Error::Order);
                 }
             }
-            Role::EndTemporary(l) => {
-                let temp = self.scratch[l.index()].take().ok_or(Error::Ownership)?;
-                let Input::From(value) = temp.input else {
-                    return Err(Error::Operand);
-                };
-                let dropped = self.body.terminator_loc(loc.block) == loc;
-                if dropped && self.retained.pop_front() != Some(loc.block) {
-                    return Err(Error::RuntimeDrop);
-                }
-                self.record(
-                    op.site.end,
-                    op.site.last,
-                    EndTemporary {
-                        value,
-                        dropped,
-                        scope: op.site,
-                    },
-                );
-            }
+            Role::EndTemporary(l) => self.end_temporary(loc, l, op.site)?,
             Role::Deliver => {
-                let (part, row, action) = self.format_result.take().ok_or(Error::Order)?;
+                let (part, row, sink, action) = self.format_result.take().ok_or(Error::Order)?;
+                if let Some(i) = sink {
+                    let id = self.events.len();
+                    let Complete { call } = &mut self.events[i].action else {
+                        return Err(Error::Order);
+                    };
+                    *call = id;
+                }
                 if !matches!(action,Call{path,..} if path==op.path) {
                     return Err(Error::Order);
                 }
@@ -903,7 +957,9 @@ impl<'tcx> Machine<'_, 'tcx> {
                     statement_index,
                 };
                 self.path.push(loc);
-                if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
+                if let Some(&(owner, end)) = self.program.temporaries.ends.get(&loc) {
+                    self.end_temporary(loc, owner, end)?;
+                } else if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                     self.formatting(loc, index, role)?;
                 } else if let Some(step) = self.program.arithmetic.steps.get(&loc).cloned() {
                     self.arithmetic(loc, step)?;
@@ -931,6 +987,14 @@ impl<'tcx> Machine<'_, 'tcx> {
             self.path.push(body.terminator_loc(bb));
             let t = block.terminator();
             let loc = body.terminator_loc(bb);
+            if let Some(&(owner, end)) = self.program.temporaries.ends.get(&loc) {
+                let T::Drop { target, .. } = t.kind else {
+                    return Err(Error::Order);
+                };
+                self.end_temporary(loc, owner, end)?;
+                bb = target;
+                continue;
+            }
             if let Some(&(index, role)) = self.program.formats.steps.get(&loc) {
                 let next = match (role, &t.kind) {
                     (Role::EndTemporary(_), T::Drop { target, .. }) => *target,
@@ -1205,6 +1269,7 @@ impl<'a, 'tcx: 'a> Machine<'a, 'tcx> {
             body,
             facts,
             points: vec![],
+            unit_inits: BTreeMap::new(),
             path: vec![],
             named: vec![None; outline.vars.len()],
             scratch: (0..body.local_decls.len()).map(|_| None).collect(),

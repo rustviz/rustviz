@@ -78,7 +78,14 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
     if m.points.len() != h.events.len() || !m.points.is_sorted() {
         return Err(Error::Order);
     }
-    let mut events = h.events.iter().enumerate().peekable();
+    // Read installations at their physical points even for unit.
+    // An outward delivery can wait through anonymous destructions.
+    let point = |id: usize| m.unit_inits.get(&id).copied().unwrap_or(m.points[id]);
+    let mut events: Vec<_> = h.events.iter().enumerate().collect();
+    if !m.unit_inits.is_empty() {
+        events.sort_by_key(|&(id, _)| point(id));
+    }
+    let mut events = events.into_iter().peekable();
     for (step, &loc) in m.path.iter().enumerate() {
         let bad = |slot| Error::Initialization { step, slot };
         uninit.seek_before_primary_effect(loc);
@@ -101,7 +108,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 }
             }
         }
-        while let Some((id, e)) = events.next_if(|&(id, _)| m.points[id] == step) {
+        while let Some((id, e)) = events.next_if(|&(id, _)| point(id) == step) {
             match e.action {
                 Enter { slot }
                 | Write {

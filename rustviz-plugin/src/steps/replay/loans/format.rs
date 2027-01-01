@@ -441,7 +441,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             return Err(bad(start, "format receipt"));
                         }
 
-                        if let Origin::Issue(inner) = c.origin {
+                        if let Some(Origin::Issue(inner)) = c.origin {
                             self.packed.extend(c.trail.iter().map(|&index| Held {
                                 start,
                                 until,

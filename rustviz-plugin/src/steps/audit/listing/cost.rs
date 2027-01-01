@@ -59,6 +59,10 @@ impl Rows {
                     self.exposed.insert(source.slot);
                 }
             }
+            Form::Lend { value, .. } => {
+                self.term(value, false);
+                self.add(value.site.last, 1);
+            }
             Form::Read(_) | Form::Literal(_) => {}
             Form::Block(b) => self.block(b, arithmetic),
             Form::Assign { target, value } | Form::Update { target, value, .. } => {
