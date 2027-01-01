@@ -1659,7 +1659,6 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::MutableReceiver if several => "each takes `self` by mutable reference",
         Notice::MutableReceiver => "it takes `self` by mutable reference",
         Notice::Receiver => "this version needs a shared receiver like `&self`",
-        Notice::ResultPlace => "this version can’t tell which value a returned reference points to",
         Notice::MutableSupplier => {
             "a call returns a reference tied to a borrow through a mutable reference"
         }

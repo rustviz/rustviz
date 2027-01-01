@@ -1523,6 +1523,48 @@ fn index_range_endpoints_cannot_exchange_places() {
 }
 
 #[test]
+fn copying_through_a_result_tracks_the_pointer_without_guessing_an_owner() {
+    for slot in [0, 1] {
+        // Each argument has the right type. Neither is known to be
+        // the place that the copy reads.
+        alter_both("65/a_score", "play", "wrong current contents", move |h| {
+            let (_, c) = h.shared.contents.iter_mut().next().unwrap();
+            assert_eq!(c.root, 3);
+            c.root = slot;
+            c.since = slot;
+        });
+    }
+    // A new pointer is initialized at q. The thing it refers to
+    // was already available to p.
+    alter_both("65/saved_reader", "show", "wrong current contents", |h| {
+        let (&later, _) = h
+            .shared
+            .references
+            .iter()
+            .find(|(_, r)| r.slot == 2)
+            .unwrap();
+        let (_, c) = h.shared.contents.iter_mut().next().unwrap();
+        assert_eq!(c.root, 1);
+        assert!(later > c.since);
+        c.since = later;
+    });
+}
+
+#[test]
+fn copying_an_integer_need_not_identify_the_argument() {
+    reject_word_change(
+        "65/a_score",
+        "What m points to is copied into n.",
+        "a is copied through m into n.",
+    );
+    reject_word_change(
+        "65/saved_reader",
+        "What q points to is copied for this calculation.",
+        "card is copied through q for this calculation.",
+    );
+}
+
+#[test]
 fn index_result_keeps_its_loan_until_the_element_copy() {
     with_compiler("55/copied_number", |tcx, mut file| {
         let mut records = read(tcx, &mut file);

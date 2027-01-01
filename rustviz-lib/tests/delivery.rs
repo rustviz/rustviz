@@ -3395,6 +3395,26 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "a_score",
+            include_str!("../../rustviz-plugin/steps/65/a_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "saved_reader",
+            include_str!("../../rustviz-plugin/steps/65/saved_reader.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "first_copy",
+            include_str!("../../rustviz-plugin/steps/65/first_copy.rs"),
+            (1, 0, 0),
+        ),
+        (
+            "maybe_read",
+            include_str!("../../rustviz-plugin/steps/65/maybe_read.rs"),
+            (2, 0, 0),
+        ),
+        (
             "optional_print",
             include_str!("../../rustviz-plugin/steps/63/optional_print.rs"),
             (2, 0, 1),

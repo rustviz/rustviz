@@ -1011,7 +1011,6 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 .ok_or(bad(i, "missing mutable argument"))?,
                         );
                         c.trail.clone_from(&self.carriers[&argument].trail);
-                        c.root = self.outline.named(dest);
                     } else {
                         c.trail = h.shared.results[&call]
                             .iter()
@@ -1332,6 +1331,12 @@ impl<'tcx> Walk<'_, 'tcx> {
             };
             if *input != carrier.operand.map_or(Input::Constant, Input::From) {
                 return Err(bad(i, "wrong operand at installation"));
+            }
+            // A call supplies a pointer even when no operand can
+            // identify its target. Follow compiler copies and moves
+            // from the first name, including through temporaries.
+            if matches!(origin, Origin::Result(_)) && carrier.root.is_none() {
+                carrier.root = Some(slot);
             }
             h.shared.references.insert(id, Reference::new(slot, origin));
             Some(id)

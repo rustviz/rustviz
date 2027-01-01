@@ -335,6 +335,8 @@ If only one arm uses the result, [follow the two ends](rustviz-plugin/steps/63-r
 of the borrow of `s` in `optional_print`.
 If an arm uses a slice or blocks a later use of a pointer,
 look at [which operation matters](rustviz-plugin/steps/64-repairs.md).
+In `a_score`, try changing either score before and after
+[the copy through `m`](rustviz-plugin/steps/65-copy.md).
 
 [Formatting](rustviz-plugin/steps/12-formatting.md) supports direct
 calls to `print!`, `println!`, `eprint!`, `eprintln!` and `format!` with

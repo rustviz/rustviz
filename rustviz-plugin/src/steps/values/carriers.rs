@@ -390,8 +390,8 @@ fn referent(shared: &Shared, mut receipt: Id) -> Check<usize> {
         let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
         match r.origin {
             Origin::Parameter(s) => return Ok(s),
-            // The first name receiving this address gives the place a
-            // distinct history. A move changes its name, not its contents.
+            // The first binding of the result names this history.
+            // A copy or move of the pointer keeps that identity.
             Origin::Result(call) => {
                 return shared
                     .references

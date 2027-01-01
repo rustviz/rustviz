@@ -554,7 +554,7 @@ pub enum Notice {
     MutableReceiver,
     /// The method uses another unsupported form of self.
     Receiver,
-    /// A read through a returned reference would need its referent.
+    /// Older pages omitted a copy through a returned reference.
     ResultPlace,
     /// A result could extend a reborrow through a mutable pointer.
     MutableSupplier,

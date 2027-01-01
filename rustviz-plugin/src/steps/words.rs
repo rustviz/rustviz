@@ -1751,7 +1751,6 @@ pub enum Notice {
     Impl,
     MutableReceiver,
     Receiver,
-    ResultPlace,
     MutableSupplier,
     DropCall,
     VectorElements,
@@ -1821,9 +1820,6 @@ Self::ChosenResult => "an arm of the choice supplies a reference returned by a c
             Self::MutableReceiver if one => "it takes `self` by mutable reference",
             Self::MutableReceiver => "each takes `self` by mutable reference",
             Self::Receiver => "this version needs a shared receiver like `&self`",
-            Self::ResultPlace => {
-                "this version can’t tell which value a returned reference points to"
-            }
             Self::MutableSupplier => {
                 "a call returns a reference tied to a borrow through a mutable reference"
             }

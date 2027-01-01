@@ -16,7 +16,7 @@ impl Sources {
     // The lifetime relation identifies obligations, never the
     // actual place behind a returned pointer. Give the result its
     // own contents starting at the first installation, and follow
-    // that identity across moves and later reborrows.
+    // that identity across copies, moves and later reborrows.
     fn address(&self, receipt: Id, places: &BTreeMap<Id, Slot>) -> Result<Slot> {
         let r = self
             .references

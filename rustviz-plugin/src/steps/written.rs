@@ -513,15 +513,13 @@ enum Use {
     Arithmetic,
 }
 
-// A shared result can carry obligations on several owners without
-// naming the place to read. A shared borrow through a mutable pointer
-// instead carries a reborrow chain. Preserve these distinctions when
-// the address is copied, sliced, or delivered across a block close.
+// Keep track of an outstanding reborrow through a mutable pointer
+// across copies, slice adjustments and block exits. Reading a shared
+// result does not require a choice among its possible input places.
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Supplier {
     Direct,
     ThroughMutable,
-    Result,
 }
 
 impl Reader<'_, '_> {
@@ -542,7 +540,6 @@ impl Reader<'_, '_> {
                 } if access.through || forward.is_some() || access.kind != BorrowKind::Shared => {
                     return Supplier::ThroughMutable;
                 }
-                Form::Call { .. } => return Supplier::Result,
                 _ => break,
             }
         }
@@ -1371,9 +1368,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             }
             E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
                 let place = self.dereference(e, false)?;
-                if self.suppliers[place.slot] == Supplier::Result {
-                    return Err((ResultPlace, e.span));
-                }
                 self.charge(place.token);
                 Form::Load(place)
             }

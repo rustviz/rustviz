@@ -176,7 +176,7 @@ fn distinct(p: &mut String, name: String) {
         ledger(&rows),
         [
             ("pick", "Inside"),
-            ("first", "Outside"),
+            ("first", "Inside"),
             ("saved", "Inside"),
             ("forward", "Inside"),
             ("through", "Outside"),
@@ -185,10 +185,9 @@ fn distinct(p: &mut String, name: String) {
         ]
     );
     let page = output("page", "choose", &file);
-    for (i, reason) in [(1, "ResultPlace"), (4, "MutableSupplier")] {
-        assert_eq!(rows[i]["written"]["Err"]["reason"], reason);
-        assert_eq!(page["inventory"][i]["notice"], reason);
-    }
+    assert_eq!(page["inventory"][1]["drawn"], true);
+    assert_eq!(rows[4]["written"]["Err"]["reason"], "MutableSupplier");
+    assert_eq!(page["inventory"][4]["notice"], "MutableSupplier");
 }
 
 #[test]

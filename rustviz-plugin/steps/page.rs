@@ -12,6 +12,7 @@ mod inside;
 mod key;
 mod notices;
 mod pointer_losses;
+mod result_copies;
 mod results_at_choices;
 mod stops;
 

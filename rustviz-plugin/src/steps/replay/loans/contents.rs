@@ -21,8 +21,10 @@ impl Walk<'_, '_> {
                 Write { target, .. } => {
                     let v = &self.outline.vars[target.slot];
                     if !v.kind.is_reference()
-                        || (v.kind.is_mutable_reference()
-                            && self.carriers[&v.local].root == Some(target.slot))
+                        || self
+                            .carriers
+                            .get(&v.local)
+                            .is_some_and(|p| p.root == Some(target.slot))
                     {
                         live.insert(target.slot, id);
                     }

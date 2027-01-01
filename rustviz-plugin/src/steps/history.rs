@@ -501,12 +501,13 @@ pub(super) struct Shared {
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
 }
 
-/// A local object, an incoming pointer's referent, or the unknown
-/// place reached through a mutable result. The first recipient of
-/// the result names that place even when the pointer later moves.
+/// A local object, an incoming pointer's referent, or an unknown
+/// place reached through a result. Its first receiving slot names
+/// this last history across copies and moves. Two such results can
+/// point to the same value. Their slots do not imply disjointness.
 /// The last known description is an Enter, Write, Store or opaque
-/// Call. The caller's argument stays unknown from that call on,
-/// even after stores through the result. It may be a different place.
+/// Call. Stores through a returned pointer need not change the
+/// caller's original argument.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Contents {
     pub root: Slot,
