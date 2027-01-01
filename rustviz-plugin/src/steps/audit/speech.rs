@@ -297,21 +297,15 @@ impl Reader<'_> {
     }
 
     fn permission(&mut self, x: &str, limit: &Restriction) -> Result<()> {
-        if let Some((call, BorrowKind::Reserved)) = &limit.mutable {
-            if !limit.replace {
-                self.take(". Until ")?;
-                self.list(call)?;
-                self.take(" begins, you can only read ")?;
-                return if limit.through {
-                    self.take(format!("through {x} or borrow what it points to immutably"))
-                } else {
-                    self.take(format!("{x} or borrow it immutably"))
-                };
-            }
-        }
         let exclusive = matches!(limit.mutable, Some((_, BorrowKind::Mutable)));
         if !limit.through {
-            if limit.mutable.is_none() {
+            if let Some((call, BorrowKind::Reserved)) = &limit.mutable {
+                self.take(". Until ")?;
+                self.list(call)?;
+                self.take(format!(
+                    " begins, you can only read {x} or borrow it immutably"
+                ))?;
+            } else if limit.mutable.is_none() {
                 self.take(format!(
                     ". While it’s borrowed, you can only read {x} or borrow it immutably"
                 ))?;
