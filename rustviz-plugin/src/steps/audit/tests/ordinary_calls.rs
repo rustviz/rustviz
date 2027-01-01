@@ -134,3 +134,37 @@ fn a_different_name_is_a_different_input_even_of_the_same_type() {
         assert!(format!("{err:#}").contains("written read"), "{err:#}");
     });
 }
+
+#[test]
+fn both_characters_of_a_comparison_and_both_borrows_are_owed() {
+    with_compiler("20/compare_titles", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draw = || page::render(&file, &records);
+        let page = draw();
+        assert!(page.inventory.iter().all(|r| r.drawn));
+        publish(tcx, &file, &records, page).unwrap();
+        let mut p = draw();
+        // Discard the second link, keeping both characters.
+        let start = p.code_panel.find(">=</tspan>").unwrap() + ">=</tspan>".len();
+        let end = start + p.code_panel[start..].find(">=</tspan>").unwrap() + ">=</tspan>".len();
+        p.code_panel.replace_range(start..end, "=");
+        Document::parse(&p.code_panel).unwrap();
+        assert!(publish(tcx, &file, &records, p).is_err());
+        for (before, after) in [
+            ("== borrows first immutably", "== borrows second immutably"),
+            ("== borrows a immutably", "== borrows a mutably"),
+            (
+                "== has returned, so this immutable borrow of first",
+                "== has returned, so this immutable borrow of second",
+            ),
+            ("The result of == goes into", "The result of != goes into"),
+        ] {
+            let mut p = draw();
+            assert!(p.timeline_panel.contains(before));
+            p.timeline_panel = p.timeline_panel.replace(before, after);
+            Document::parse(&p.timeline_panel).unwrap();
+            assert!(publish(tcx, &file, &records, p).is_err(), "{after}");
+        }
+    });
+}

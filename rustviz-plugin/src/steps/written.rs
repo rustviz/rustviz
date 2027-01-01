@@ -3,6 +3,7 @@
 mod borrowing;
 mod construction;
 mod format;
+mod operators;
 mod parameters;
 mod vector;
 
@@ -1074,8 +1075,8 @@ impl<'tcx> Reader<'_, 'tcx> {
     fn calculation(&mut self, e: &hir::Expr<'tcx>, ty: Kind) -> Check<Form> {
         use hir::BinOpKind as B;
         use Operator as O;
-        if self.types.type_dependent_def_id(e.hir_id).is_some() {
-            return Err((Expression, e.span));
+        if let Some(id) = self.types.type_dependent_def_id(e.hir_id) {
+            return self.operator(e, id);
         }
         let (op, left, right, compound) = match e.kind {
             E::Unary(hir::UnOp::Neg, arg) => {

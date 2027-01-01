@@ -74,6 +74,16 @@ pub(super) fn check<'tcx>(
     Ok(())
 }
 
+// PartialEq and PartialOrd take Rhs in addition to Self. The
+// interface check still requires both actual arguments, the binder
+// of each shared address and the result of the resolved item.
+pub(super) fn relation(tcx: TyCtxt<'_>, parent: DefId, params: ty::GenericArgsRef<'_>) -> bool {
+    params.len() == 2
+        && params[1].as_type().is_some()
+        && (tcx.is_lang_item(parent, rustc_hir::LangItem::PartialEq)
+            || tcx.is_lang_item(parent, rustc_hir::LangItem::PartialOrd))
+}
+
 pub(super) fn method<'tcx>(
     tcx: TyCtxt<'tcx>,
     file: &File,
@@ -110,7 +120,8 @@ pub(super) fn method<'tcx>(
                     base,
                 ) => {}
         DefKind::Trait
-            if params.len() == 1 && params[0].as_type().is_some_and(|t| same(tcx, t, base)) => {}
+            if (params.len() == 1 || relation(tcx, parent, params))
+                && params[0].as_type().is_some_and(|t| same(tcx, t, base)) => {}
         _ => return false,
     }
     let bound = tcx.fn_sig(id).instantiate(tcx, params).skip_norm_wip();

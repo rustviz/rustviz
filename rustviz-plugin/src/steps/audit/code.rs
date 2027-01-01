@@ -250,11 +250,13 @@ impl Links {
                             .or_insert(Subject::Call(id).color());
                         let mut at = path.start;
                         let mut count = 0;
+                        let raw = fragment(file, path).context("call token")?;
+                        let operator = matches!(raw, "==" | "!=" | "<" | ">" | "<=" | ">=");
                         for token in tokenize(
                             fragment(file, path).context("call name")?,
                             FrontmatterAllowed::No,
                         ) {
-                            if matches!(token.kind, K::Ident | K::RawIdent) {
+                            if operator || matches!(token.kind, K::Ident | K::RawIdent) {
                                 add(at, Subject::Call(id));
                                 count += 1;
                             }
@@ -282,6 +284,13 @@ fn tokens(file: &File, grid: &mut Grid, mut links: Links, mut spans: Spans<'_>) 
         }
         let subjects = links.by_start.remove(&offset);
         let class = match token.kind {
+            K::Eq | K::Bang | K::Lt | K::Gt
+                if subjects
+                    .as_ref()
+                    .is_some_and(|v| v.iter().all(|(_, s)| matches!(s, Subject::Call(_)))) =>
+            {
+                "fn"
+            }
             K::Ident | K::RawIdent if subjects.is_some() => {
                 if matches!(subjects.as_ref().unwrap()[0].1, Subject::Call(_)) {
                     "fn"

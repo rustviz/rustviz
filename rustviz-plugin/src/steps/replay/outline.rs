@@ -81,6 +81,9 @@ pub(super) struct Outline {
     pub loads: BTreeMap<usize, (Place, usize)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
+    // A resolved operator has the extent of its entire expression
+    // as the constant operand of its call instruction.
+    operators: BTreeMap<(usize, usize), Site>,
     pub discards: VecDeque<Site>,
 }
 
@@ -475,6 +478,28 @@ impl Outline {
                 syntax.addresses.push(e);
             }
         }
+        let mut operators = BTreeMap::new();
+        for &(e, _) in &syntax.calculations {
+            if let E::Binary(op, left, right) = e.kind {
+                if types.type_dependent_def_id(e.hir_id).is_some() {
+                    let at = site(file, e.span)?;
+                    if operators
+                        .insert((at.start, at.end), site(file, op.span)?)
+                        .is_some()
+                    {
+                        return Err(Error::Source);
+                    }
+                    syntax.calls.push(e);
+                    for part in [left, right] {
+                        if types.expr_ty_adjusted(part).is_ref()
+                            && !matches!(part.kind, E::AddrOf(..))
+                        {
+                            syntax.addresses.push(part);
+                        }
+                    }
+                }
+            }
+        }
         // Only a borrowed receiver contributes a place here. For
         // (*p).take() a value receiver still needs a separate load.
         for call in &syntax.calls {
@@ -566,6 +591,9 @@ impl Outline {
         stores.sort_by_key(|s| (s.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
+            if matches!(e.kind, E::Binary(..)) && types.type_dependent_def_id(e.hir_id).is_some() {
+                continue;
+            }
             // A block forces its consumer to wait. An immediate literal
             // contributes its own row, even if no instruction reads it.
             let last = match rhs.kind {
@@ -626,6 +654,14 @@ impl Outline {
                 continue;
             }
             let (callee, args, finish, definition) = match e.kind {
+                E::Binary(op, _, right) => (
+                    op.span,
+                    std::slice::from_ref(right),
+                    site(file, right.span.source_callsite())?.last,
+                    types
+                        .type_dependent_def_id(e.hir_id)
+                        .ok_or(Error::Operand)?,
+                ),
                 E::Call(f, args) => {
                     let rustc_middle::ty::FnDef(id, _) = *types.expr_ty(f).kind() else {
                         return Err(Error::Operand);
@@ -710,8 +746,25 @@ impl Outline {
             stores: stores.into(),
             calculations: calculations.into(),
             calls,
+            operators,
             discards: discards.into(),
         })
+    }
+
+    pub fn callee(
+        &mut self,
+        file: &File,
+        span: Span,
+        source: rustc_middle::mir::CallSource,
+    ) -> Check<Site> {
+        let expression = site(file, span)?;
+        match self.operators.remove(&(expression.start, expression.end)) {
+            Some(operator) if source == rustc_middle::mir::CallSource::OverloadedOperator => {
+                Ok(operator)
+            }
+            None if source == rustc_middle::mir::CallSource::Normal => token(file, span, true),
+            _ => Err(Error::Operand),
+        }
     }
 
     // A printed name alone cannot identify a trait item. Check the

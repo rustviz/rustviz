@@ -365,3 +365,36 @@ fn moves_at_both_ends_of_a_list_borrow() {
     assert!(xml.contains("Using old here would keep a borrowed across the move on L103."));
     assert!(xml.contains("◇1 is complete, so this immutable borrow of a ends here."));
 }
+
+#[test]
+fn comparisons_borrow_both_values_even_if_they_have_the_same_name() {
+    let rows = inside("20/compare_titles");
+    let h = history(&rows, "same_name");
+    let e = &h["events"];
+    for issue in 1..=2 {
+        assert_eq!(e[issue]["op"], "Borrow");
+        assert_eq!(e[issue]["receipt"], 0);
+        let end = &h["shared"]["ends"][issue - 1];
+        assert_eq!(end["issue"], issue);
+        assert_eq!(end["after"], 3);
+    }
+    assert_eq!(e[3]["op"], "Complete");
+    assert_eq!(e[4]["result"], "Bool");
+    assert_eq!(e[6]["mode"], "Move");
+    let before = &history(&rows, "before")["events"];
+    assert_eq!(
+        (before[2]["row"].as_u64(), before[4]["row"].as_u64()),
+        (Some(28), Some(30))
+    );
+    let events = &history(&rows, "both_ways")["events"];
+    for (i, method) in ["eq", "ne", "lt", "le", "gt", "ge"].iter().enumerate() {
+        let call = 5 + 4 * i;
+        assert_eq!(events[call]["op"], "Call");
+        assert!(events[call]["definition"]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("::{method}")));
+        assert_eq!(events[26]["fields"][i]["element"]["Produced"], call);
+    }
+    assert!(panel("20/compare_titles").contains("== borrows first immutably until it returns."));
+}

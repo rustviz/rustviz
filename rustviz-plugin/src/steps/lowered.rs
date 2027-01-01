@@ -613,7 +613,7 @@ fn blocks(b: &Body<'_>) -> Check<(Vec<usize>, BTreeSet<usize>)> {
                 T::Call {
                     target: Some(target),
                     unwind,
-                    call_source: mir::CallSource::Normal,
+                    call_source: mir::CallSource::Normal | mir::CallSource::OverloadedOperator,
                     ..
                 } if !cleanup => (*target, *unwind),
                 T::Call { .. } => return Err((Call, at)),
@@ -702,6 +702,7 @@ fn instructions<'tcx>(
             func,
             args,
             destination,
+            call_source,
             ..
         } = &term.kind
         {
@@ -711,6 +712,11 @@ fn instructions<'tcx>(
             let ty::FnDef(id, params) = *f.const_.ty().kind() else {
                 return Err((Call, at));
             };
+            if *call_source == mir::CallSource::OverloadedOperator
+                && !borrowing::relation(tcx, tcx.parent(id), params)
+            {
+                return Err((Call, at));
+            }
             place(*destination, at)?;
             let result = b.local_decls[destination.local].ty;
             if (params.is_empty() && signature(tcx, file, id, at).is_ok())

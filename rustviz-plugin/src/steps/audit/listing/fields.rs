@@ -84,7 +84,9 @@ pub(super) fn inspect(
                     bail!("completion without a call")
                 };
                 ensure!(
-                    returns.insert(path.start, (path, event.row)).is_none(),
+                    returns
+                        .insert(path.start, (path, event.row, &call.action))
+                        .is_none(),
                     "two returns from one call"
                 );
                 continue;
@@ -126,10 +128,28 @@ pub(super) fn inspect(
             _ if e.span.from_expansion() => returns.contains_key(&at.start).then_some(at),
             E::Call(f, _) => locate(f.span),
             E::MethodCall(s, ..) => locate(s.ident.span),
+            E::Binary(op, ..) if types.type_dependent_def_id(e.hir_id).is_some() => {
+                let operator = locate(op.span).context("unlocated operator")?;
+                let &(path, _, action) = returns
+                    .get(&operator.start)
+                    .context("operator without completion")?;
+                let def = types
+                    .type_dependent_def_id(e.hir_id)
+                    .context("missing definition")?;
+                ensure!(path == operator, "wrong operator extent");
+                ensure!(
+                    matches!(action,
+                    Action::Call{definition,args,result,format:None,..} if definition==&tcx.def_path_str(def)
+                    && args.len()==2 && *result==crate::steps::Kind::Value(crate::steps::words::Ground::Bool)
+                    && types.expr_ty(e)==tcx.types.bool),
+                    "wrong operator result or definition"
+                );
+                Some(operator)
+            }
             _ => None,
         };
         if let Some(head) = callee {
-            if let Some((_, &(path, row))) = returns.range(head.start..head.end).next() {
+            if let Some((_, &(path, row, _))) = returns.range(head.start..head.end).next() {
                 ensure!(
                     path.end <= head.end && end_row(file, at, path.start)? == row,
                     "wrong call completion"

@@ -1096,7 +1096,7 @@ fn one_operation_consumes_each_materialized_operand_once() {
             ("observe", "Inside"),
             ("guarded", "Outside"),
             ("inverted", "Outside"),
-            ("text", "Outside"),
+            ("text", "Inside"),
             ("bits", "Outside"),
             ("converted", "Outside")
         ]
@@ -1107,6 +1107,12 @@ fn one_operation_consumes_each_materialized_operand_once() {
         .filter_map(|v| v["operator"].as_str())
         .collect::<Vec<_>>();
     assert_eq!(codes, ["Eq", "Ne", "Lt", "Ge", "Gt", "Le"]);
+    let text = &p[4]["values"]["Ok"]["events"];
+    assert_eq!(text[2]["op"], "Borrow");
+    assert_eq!(text[3]["op"], "Borrow");
+    assert_eq!(text[5]["op"], "Call");
+    assert_eq!(text[5]["args"], json!([{"From":2},{"From":3}]));
+    assert_eq!(text[5]["result"], "Bool");
     assert!(e
         .iter()
         .filter(|v| v["op"] == "Compute")

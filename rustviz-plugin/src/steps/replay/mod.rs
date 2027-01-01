@@ -945,6 +945,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                     args,
                     destination,
                     target: Some(target),
+                    call_source,
                     ..
                 } => {
                     let Operand::Constant(c) = func else {
@@ -966,7 +967,7 @@ impl<'tcx> Machine<'_, 'tcx> {
                         });
                     // fn_span can cover the arguments too. The function
                     // operand carries the path itself, possibly grouped.
-                    let path = token(self.file, c.span, true)?;
+                    let path = self.outline.callee(self.file, c.span, *call_source)?;
                     let call = self.outline.take_call(path, Some(id))?;
                     let part = call.point;
                     let mut inputs = Vec::new();

@@ -194,7 +194,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
     }
 
-    fn receiver(&mut self, e: &hir::Expr<'tcx>, self_ty: Ty<'tcx>) -> Check<Expr> {
+    pub(super) fn receiver(&mut self, e: &hir::Expr<'tcx>, self_ty: Ty<'tcx>) -> Check<Expr> {
         // Take a closed Self by value exactly as a first argument.
         // In particular no implicit dereference can supply a copy.
         if self.types.expr_adjustments(e).is_empty() {
