@@ -888,12 +888,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "parts_records",
             include_str!("../../rustviz-plugin/steps/61/records.rs"),
-            (8, 0, 0),
+            (10, 0, 0),
         ),
         (
             "parts_evaluating",
             include_str!("../../rustviz-plugin/steps/61/evaluating.rs"),
-            (13, 0, 2),
+            (16, 0, 2),
         ),
         (
             "parts_operands",
