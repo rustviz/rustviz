@@ -461,7 +461,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "returns",
             include_str!("../../rustviz-plugin/steps/11/returns.rs"),
-            (8, 0, 0),
+            (9, 0, 0),
         ),
         (
             "printing",
@@ -512,6 +512,16 @@ fn moves_and_omissions_reach_the_library() {
             "lines",
             include_str!("../../rustviz-plugin/steps/15/lines.rs"),
             (6, 0, 0),
+        ),
+        (
+            "joins",
+            include_str!("../../rustviz-plugin/steps/15/joins.rs"),
+            (23, 0, 0),
+        ),
+        (
+            "parentheses",
+            include_str!("../../rustviz-plugin/steps/15/parentheses.rs"),
+            (4, 0, 0),
         ),
         (
             "page_order",
@@ -579,6 +589,11 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 7),
         ),
         (
+            "last_pointer",
+            include_str!("../../rustviz-plugin/steps/19/last_pointer.rs"),
+            (3, 0, 0),
+        ),
+        (
             "which_calls",
             include_str!("../../rustviz-plugin/steps/19/which_calls.rs"),
             (5, 0, 2),
@@ -597,6 +612,11 @@ fn moves_and_omissions_reach_the_library() {
             "loan_groups",
             include_str!("../../rustviz-plugin/steps/17/loan_groups.rs"),
             (4, 0, 0),
+        ),
+        (
+            "last_input",
+            include_str!("../../rustviz-plugin/steps/16/last_input.rs"),
+            (5, 0, 0),
         ),
         (
             "unit_tails",
@@ -644,6 +664,11 @@ fn moves_and_omissions_reach_the_library() {
             (7, 0, 0),
         ),
         (
+            "last_loan",
+            include_str!("../../rustviz-plugin/steps/17/last_loan.rs"),
+            (6, 0, 0),
+        ),
+        (
             "updates",
             include_str!("../../rustviz-plugin/steps/17/updates.rs"),
             (4, 0, 0),
@@ -677,6 +702,11 @@ fn moves_and_omissions_reach_the_library() {
             "copy_out",
             include_str!("../../rustviz-plugin/steps/18/copy_out.rs"),
             (7, 0, 0),
+        ),
+        (
+            "last_write",
+            include_str!("../../rustviz-plugin/steps/18/last_write.rs"),
+            (9, 0, 0),
         ),
         (
             "final_return",

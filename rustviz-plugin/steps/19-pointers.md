@@ -429,6 +429,19 @@ ancestors, even for an occurrence inside a string.
 Keep any overlapping reservations and their later
 activations distinct.
 
+### Inside the argument list
+
+In [show](19/last_pointer.rs) the address held by the formatter
+is that of r itself. Extending the mutable loan of `*r` across
+this deep read would conflict. A shared access to the fixed
+pointer remains possible. The interval to the formatting dot is
+therefore faded on `old`, while the double line on r stays full.
+In `append` the last actual demand from `view` ends at `len`
+but the reference can still be used before activation of `push`.
+The extra grouping leaves both dates fixed. In `change` compare
+an old shared reference with no subsequent demand. It too can
+be used until activation.
+
 ### Which expression stopped the drawing?
 
 A notice belongs to the first failure of the written rule.

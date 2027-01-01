@@ -57,6 +57,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         *self.transfers.entry(site.last).or_default() += 1;
         Ok(Expr {
             site,
+            ungrouped: site,
             ty,
             form: Form::Build {
                 shape: Shape {

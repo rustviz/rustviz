@@ -929,8 +929,7 @@ pub(super) fn notice(reason: Notice, names: &[String], text: &str) -> Result<()>
         Notice::MutableBlock => "a block gives a mutable reference",
         Notice::BlockAssignment => "an assignment has a block on the right",
         Notice::Repeated => "this file is used more than once",
-        Notice::Substitution if several => "some characters in their source can’t be shown exactly",
-        Notice::Substitution => "some characters in its source can’t be shown exactly",
+        Notice::Substitution => "some characters in this file can’t be shown exactly",
         Notice::DropHint => {
             "RustViz can’t check the tail-expression drop-order lint on this edition"
         }

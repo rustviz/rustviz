@@ -280,9 +280,11 @@ impl Artist<'_> {
                 let (site, word) = self.fig.body.columns[s.slot].scope.as_ref().unwrap();
                 self.attributes("scope", site.first, site.last, std::slice::from_ref(word))
             }
-            Purpose::Join => r#"data-rv-kind="connector" pointer-events="none""#.into(),
+            Purpose::Settled | Purpose::Unsettled => {
+                r#"data-rv-kind="connector" pointer-events="none""#.into()
+            }
         };
-        let ink = if matches!(s.purpose, Purpose::Answer(_)) {
+        let ink = if matches!(s.purpose, Purpose::Answer(_) | Purpose::Settled) {
             format!(r#"data-rv-state="{state}""#)
         } else {
             r#"opacity="0.32""#.into()
@@ -292,7 +294,7 @@ impl Artist<'_> {
             r#"<g {attrs} {who} {ink} stroke="var(--ink)" fill="none">"#
         )
         .unwrap();
-        if !matches!(s.purpose, Purpose::Join) {
+        if !matches!(s.purpose, Purpose::Settled | Purpose::Unsettled) {
             write!(
                 self.out,
                 r#"<polyline class="hit" stroke-width="13" points="{x},{a} {x},{b}"/>"#

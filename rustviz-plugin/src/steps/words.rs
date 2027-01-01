@@ -1032,8 +1032,7 @@ impl Notice {
             Self::VectorElements if one => "it uses `vec!` with elements",
             Self::VectorElements => "each uses `vec!` with elements",
             Self::Repeated => "this file is used more than once",
-            Self::Substitution if one => "some characters in its source can’t be shown exactly",
-            Self::Substitution => "some characters in their source can’t be shown exactly",
+            Self::Substitution => "some characters in this file can’t be shown exactly",
             Self::DropHint => {
                 "RustViz can’t check the tail-expression drop-order lint on this edition"
             }

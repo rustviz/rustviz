@@ -78,7 +78,12 @@ impl<'tcx> Reader<'_, 'tcx> {
                 forward,
             }
         };
-        Ok(Expr { site, ty, form })
+        Ok(Expr {
+            site,
+            ungrouped: self.file.ungrouped(e)?,
+            ty,
+            form,
+        })
     }
 
     // A Ref taken through a temporary can outlive that temporary.
@@ -125,6 +130,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 block.outgoing = adjustment.map(|k| self.forward(e, k)).transpose()?;
                 Ok(Expr {
                     site: self.file.written(e.span)?,
+                    ungrouped: self.file.ungrouped(e)?,
                     ty: raw,
                     form: Form::Block(Box::new(block)),
                 })
@@ -145,6 +151,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.charge(base.token);
                 Ok(Expr {
                     site: self.file.written(e.span)?,
+                    ungrouped: self.file.ungrouped(e)?,
                     ty: raw,
                     form: Form::Read(base),
                 })
