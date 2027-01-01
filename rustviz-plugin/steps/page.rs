@@ -1824,7 +1824,7 @@ fn a_lowered_block_is_no_evidence_of_a_written_one() {
     assert_eq!(p["notes"],json!([
         "Not drawn, because RustViz doesn't cover everything used here yet: `construct`, `pair`, `ignore`.",
         "Not drawn, because an assignment has a block on the right: `braced`.",
-        "Not drawn, because it’s inside an `impl`: `P::new`."
+        "Not drawn, because a function in an `impl` has no `self` parameter: `P::new`."
     ]));
     let reasons: Vec<_> = p["inventory"]
         .as_array()
@@ -1836,7 +1836,7 @@ fn a_lowered_block_is_no_evidence_of_a_written_one() {
         json!(reasons),
         json!([
             null,
-            "Impl",
+            {"Method":"NoSelf"},
             "Outside",
             "Outside",
             "Outside",

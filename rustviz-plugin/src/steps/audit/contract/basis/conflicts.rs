@@ -141,16 +141,32 @@ impl Basis<'_> {
                     next[slot].record(i, Some(index), Loss::Replace(i), true)?;
                 }
                 Load {
-                    source, implicit, ..
+                    source,
+                    implicit,
+                    ref field,
+                    ..
                 } => {
                     let cause = if implicit {
                         Loss::Update(i + 2)
                     } else {
                         Loss::Read(i)
                     };
-                    next[source.slot].record(i, None, cause, false)?;
+                    next[source.slot].record(i, field.as_ref().map(|f| f.index), cause, false)?;
                 }
-                Write { target, .. } | Store { target, .. } | DropThrough { target, .. } => {
+                Store {
+                    target, ref field, ..
+                }
+                | DropThrough {
+                    target, ref field, ..
+                } => {
+                    next[target.slot].record(
+                        i,
+                        field.as_ref().map(|f| f.index),
+                        Loss::Replace(i),
+                        true,
+                    )?;
+                }
+                Write { target, .. } => {
                     next[target.slot].record(i, None, Loss::Replace(i), true)?;
                 }
                 Drop {

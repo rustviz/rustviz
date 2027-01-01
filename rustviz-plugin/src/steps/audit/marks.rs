@@ -164,9 +164,10 @@ fn dots(
     grid: &mut Grid,
     geo: &mut Geometry,
     slot: Slot,
-    col: &Column,
+    contract: &Contract,
     axis: Vec<Mark<'_>>,
 ) -> Result<BTreeMap<Px, Option<Access>>> {
+    let col = &contract.columns[slot];
     let mut changes = col.changes.as_slice();
     let x = geo.columns[&slot];
     let mut states = BTreeMap::new();
@@ -217,8 +218,12 @@ fn dots(
                 return false;
             };
             match &history.events[c.order].action {
-                history::Action::Load { source, .. } => source.slot == slot,
-                history::Action::Store { target, .. } => target.slot == slot,
+                history::Action::Load { source, field, .. }
+                | history::Action::Store {
+                    target: source,
+                    field,
+                    ..
+                } => contract.places.column(source.subject(field.as_ref())) == slot,
                 _ => false,
             }
         });
@@ -772,15 +777,8 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
     }
     let mut lines = vec![];
     for (slot, axis) in columns {
-        let states = dots(
-            &member.h,
-            grid,
-            &mut geo,
-            slot,
-            &contract.columns[slot],
-            axis.dots,
-        )
-        .with_context(|| format!("dots of column {slot}"))?;
+        let states = dots(&member.h, grid, &mut geo, slot, contract, axis.dots)
+            .with_context(|| format!("dots of column {slot}"))?;
         lines.push((slot, states, axis.strokes));
     }
     for (family, shade, brace) in frames {
@@ -796,7 +794,7 @@ fn body(grid: &mut Grid, member: &Member<'_>, group: Element<'_>, width: Px) -> 
             .shared
             .references
             .values()
-            .find(|r| r.slot == slot)
+            .find(|r| r.slot == contract.places.place(slot).slot)
             .and_then(|r| r.lost.map(|lost| geo.invalid(&member.h, contract, r, lost)))
             .transpose()?;
         strokes(

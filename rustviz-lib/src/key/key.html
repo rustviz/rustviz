@@ -40,14 +40,14 @@
     <dt><svg role="img" aria-label="A bracket over p and p.x" data-sample="family" data-example="61/records" data-label="p" viewBox="0 0 64 36"><rect width="64" height="36" rx="9" fill="var(--ink)" opacity="0.07"/><path d="M 7 11 v -5 H 57 v 5" fill="none" stroke="var(--ink)" stroke-width="1.5"/><g transform="translate(-49 -1698)"><text class="label" x="64" y="1725" text-anchor="middle">p</text></g><g transform="translate(-124 -1698)"><text class="label" x="168" y="1725" text-anchor="middle">p.x</text></g></svg></dt>
     <dd>A group shows the <b>whole variable</b> first, then the fields you use.</dd>
     <dt><svg role="img" aria-label="The field p.x above an arrow" data-sample="field" data-example="60/field_prints" data-label="p" viewBox="35 762 74 32"><g><g><polyline class="shaft arrow-shaft" points="96,784 36,784" stroke-width="2" stroke-dasharray="5 3"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(36 784) rotate(180.000)"/><text class="label" style="font-size:12px;direction:ltr" text-anchor="end" x="91" y="777">p.x</text></g><g><circle cx="102" cy="784" r="6" fill="var(--ink)"/></g></g></svg></dt>
-    <dd>A <b>field name</b> by a mark tells you which part of the variable it refers to.</dd>
+    <dd>A <b>field name</b> by a mark identifies the field in use.</dd>
     <dt><svg role="img" aria-label="Dot with a triangle" data-sample="drop" data-example="15/key" data-label="c" viewBox="260 590 48 28"><g><circle cx="284" cy="604" r="6" fill="var(--ink)"/><polygon class="notch" points="280,602 288,602 284,608"/></g></svg></dt>
     <dd>A value is <b>dropped</b>, for example a <code>String</code>.</dd>
     <dt>
       <svg role="img" aria-label="Star at a dot" data-sample="star" data-example="18/stars" data-label="r" viewBox="160 190 24 28"><g><circle cx="168" cy="208" r="6" fill="var(--ink)"/><path d="M 178 194 v 8 M 175 196 l 7 4 M 175 200 l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/></g></svg>
       <svg role="img" aria-label="Star at a dot with a triangle" data-sample="star-drop" data-example="18/through" data-label="r" viewBox="300 190 24 28"><g><circle cx="308" cy="208" r="6" fill="var(--ink)"/><polygon class="notch" points="304,206 312,206 308,212"/><path d="M 318 194 v 8 M 315 196 l 7 4 M 315 200 l 7 -4" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round"/></g></svg>
     </dt>
-    <dd>The value is read or changed <b>through the reference</b>: <code>*r</code>.</dd>
+    <dd>With a reference <code>r</code>, a star means reading or writing <b>through it</b>, as in <code>*r</code> or <code>r.name</code>.</dd>
     <dt>
       <svg role="img" aria-label="Arrow coming in from above" data-sample="from-caller" viewBox="66 50 36 21"><g><polyline class="shaft arrow-shaft" points="98,55 98,64 70,64" stroke-width="4"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(70 64) rotate(180.000)"/></g></svg>
       <svg role="img" aria-label="Arrow turning up" data-sample="to-caller" viewBox="336 191 36 21"><g><polyline class="shaft arrow-shaft" points="371,208 342,208 342,194" stroke-width="2"/><polygon class="arrow-head" points="0,0 -9,-5 -9,5" transform="translate(342 194) rotate(-90.000)"/></g></svg>

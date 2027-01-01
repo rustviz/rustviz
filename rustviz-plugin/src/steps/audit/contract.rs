@@ -342,7 +342,15 @@ impl Contract {
             _ => bail!("wrong mutable reference source"),
         };
         let var = &f.bindings[p.slot];
-        if loan.is_some_and(|a| !a.through) {
+        let field = h.events[k].action.selection().map(|(_, s)| s);
+        let (col, label, ty) = self.operand(p, field);
+        if field.is_some() {
+            ensure!(
+                loan.is_some_and(|a| a.through == reference(&var.ty))
+                    && ty == Kind::Value(t.clone()),
+                "different borrowed field"
+            );
+        } else if loan.is_some_and(|a| !a.through) {
             ensure!(var.ty == Kind::Value(t.clone()), "wrong local for borrow");
         } else {
             ensure!(var.ty == dest.ty, "different mutable pointer types");
@@ -369,16 +377,17 @@ impl Contract {
         let end = end_token(file, close.block, "}")?;
         let both = |id, claim| {
             Sentence::event(id, claim, p.token)
+                .to(field.map(|s| s.token))
                 .to(Some(target.token))
                 .to(Some(end))
         };
-        let sender = &mut self.columns[p.slot];
+        let sender = &mut self.columns[col];
         let start = both(
             k,
             Claim::OutOfBlock {
-                source: var.label.clone(),
+                source: label,
                 name: dest.label.clone(),
-                loan,
+                loan: loan.map(|a| a.named(field.is_some())),
             },
         );
         sender.add(
@@ -437,7 +446,11 @@ impl Contract {
                 let (col, _, ty) = self.operand(source, field.as_ref());
                 let by_move = *mode == Mode::Move;
                 ensure!(
-                    *mode != Mode::Update && by_move == takes(&ty),
+                    match mode {
+                        Mode::Share => matches!(self.columns[source.slot].kind, Kind::Shared(_)),
+                        Mode::Update => false,
+                        Mode::Move | Mode::Copy => by_move == takes(&ty),
+                    },
                     "wrong read mode"
                 );
                 (Slot(col), source.token, by_move)
@@ -452,8 +465,13 @@ impl Contract {
             Action::Load {
                 source,
                 implicit: false,
+                ref field,
                 ..
-            } => (Slot(source.slot), source.token, false),
+            } => (
+                Slot(self.places.column(source.subject(field.as_ref()))),
+                source.token,
+                false,
+            ),
             Action::Call {
                 path, ref result, ..
             } => (Call(id), path, takes(result)),
@@ -539,7 +557,7 @@ impl Contract {
                             "wrong reference permission"
                         );
                         Claim::Borrow {
-                            access,
+                            access: access.named(field.is_some()),
                             weakened,
                             owner: who,
                             name: self.name(dest).into(),
@@ -586,7 +604,7 @@ impl Contract {
                             weakened: h.shared.forwarded.get(&id).is_some_and(|steps| {
                                 steps.iter().any(|s| s.kind == BorrowKind::Shared)
                             }),
-                            access,
+                            access: access.named(field.is_some()),
                             joined: false,
                             still: None,
                             owner: selection
@@ -605,18 +623,61 @@ impl Contract {
                         }
                     ) =>
                 {
-                    let shared = &self.columns[s].kind;
-                    ensure!(
-                        matches!(shared, Kind::Shared(_)),
-                        "share of non-shared value"
-                    );
-                    match dest {
-                        Slot(q) => {
-                            ensure!(self.columns[q].kind == *shared, "changed shared target");
-                            Claim::SameValue(self.name(dest).into(), who)
+                    if let Some((p, field)) = selection {
+                        let Kind::Value(t) = &field.ty else {
+                            bail!("field of reference type")
+                        };
+                        ensure!(
+                            matches!(self.columns[p.slot].kind, Kind::Shared(_))
+                                && !h.shared.loans.contains_key(&id),
+                            "wrong shared projection"
+                        );
+                        match dest {
+                            Slot(q) => {
+                                ensure!(
+                                    self.columns[q].kind == Kind::Shared(t.clone()),
+                                    "changed shared field type"
+                                );
+                                Claim::Borrow {
+                                    access: history::Access::SHARED,
+                                    weakened: false,
+                                    owner: who,
+                                    name: self.name(dest).into(),
+                                }
+                            }
+                            Call(i) => {
+                                ensure!(
+                                    matches!(&h.events[i].action, Action::Call{args,..} if args.contains(&Input::From(id))),
+                                    "wrong field argument"
+                                );
+                                Claim::CallBorrow {
+                                    access: history::Access::SHARED,
+                                    readers: None,
+                                    field: Some(who),
+                                    closes: false,
+                                    weakened: false,
+                                    joined: false,
+                                    still: None,
+                                    call: self.name(dest).into(),
+                                    owner: self.columns[p.slot].label.clone(),
+                                }
+                            }
+                            _ => bail!("missing shared field destination"),
                         }
-                        Call(_) => Claim::Copy(who, target),
-                        _ => bail!("missing shared destination"),
+                    } else {
+                        let shared = &self.columns[s].kind;
+                        ensure!(
+                            matches!(shared, Kind::Shared(_)),
+                            "share of non-shared value"
+                        );
+                        match dest {
+                            Slot(q) => {
+                                ensure!(self.columns[q].kind == *shared, "changed shared target");
+                                Claim::SameValue(self.name(dest).into(), who)
+                            }
+                            Call(_) => Claim::Copy(who, target),
+                            _ => bail!("missing shared destination"),
+                        }
                     }
                 }
                 (Slot(_), false) => Claim::Copy(who, target),
@@ -696,7 +757,7 @@ impl Contract {
             Destination::Binding(write, p, drop) => {
                 ensure!(row == h.events[write].row, "transfer dates differ");
                 if h.indirect.contains_key(&write) {
-                    let col = &mut self.columns[p.slot];
+                    let col = &mut self.columns[self.places.column(p.subject(written))];
                     col.changes.push(Change {
                         order: write,
                         row,
@@ -830,7 +891,7 @@ impl Contract {
                 cause: Cause::Field { slot, index },
                 ..
             } => (history::Subject::member(*slot, *index), true),
-            Action::DropThrough { target, .. } => (history::Subject::root(target.slot), true),
+            Action::DropThrough { target, field, .. } => (target.subject(field.as_ref()), true),
             Action::Write { target, .. }
             | Action::WriteField { target, .. }
             | Action::Store { target, .. } => {
@@ -903,6 +964,27 @@ impl Contract {
         let dead = end.map(|row| (row, body.block.last));
         for (slot, b) in f.bindings.iter().enumerate() {
             let mut rows = Vec::from_iter(dead);
+            for r in h.shared.references.values().filter(|r| r.slot == slot) {
+                match r.lost {
+                    Some(Loss::SharedBorrow(k)) => {
+                        let Action::Borrow { source, .. } = h.events[k].action else {
+                            bail!("missing shared address")
+                        };
+                        let column = self.places.column(h.shared.loans[&k].place());
+                        let dot = self.columns[column]
+                            .changes
+                            .iter()
+                            .find(|c| c.order == k)
+                            .context("missing shared borrow dot")?;
+                        rows.push((source.token.first, dot.row));
+                    }
+                    Some(Loss::Replace(k) | Loss::Update(k)) => {
+                        let (row, target, _) = self.assignment(h, k)?;
+                        rows.push((row, finish(target.token)?));
+                    }
+                    _ => (),
+                }
+            }
             if let Some(family) = self.places.families.get(&slot) {
                 // These dates belong to the one lexical binding. An
                 // initializer may keep a field address until its final
@@ -934,7 +1016,10 @@ impl Contract {
                             mode: Mode::Move,
                             ..
                         } if source.slot == slot => installed = None,
-                        Action::Borrow { source, .. } if source.slot == slot && b.mutable => {
+                        Action::Borrow { source, .. }
+                            if source.slot == slot
+                                && (b.mutable || matches!(b.ty, Kind::Mutable(_))) =>
+                        {
                             rows.push((source.token.first, e.row))
                         }
                         _ => {}
@@ -945,6 +1030,7 @@ impl Contract {
                         continue;
                     }
                     if !b.mutable
+                        && !matches!(b.ty, Kind::Mutable(_))
                         && !matches!(h.events[end.issue].action,
                         Action::Borrow{access,..} if access.kind==BorrowKind::Mutable)
                     {
@@ -1004,27 +1090,6 @@ impl Contract {
                     if source.slot == slot && b.mutable {
                         rows.push((source.token.first, e.row));
                     }
-                }
-            }
-            for r in h.shared.references.values().filter(|r| r.slot == slot) {
-                match r.lost {
-                    Some(Loss::SharedBorrow(k)) => {
-                        let Action::Borrow { source, .. } = h.events[k].action else {
-                            bail!("missing shared address")
-                        };
-                        let column = self.places.column(h.shared.loans[&k].place());
-                        let dot = self.columns[column]
-                            .changes
-                            .iter()
-                            .find(|c| c.order == k)
-                            .context("missing shared borrow dot")?;
-                        rows.push((source.token.first, dot.row));
-                    }
-                    Some(Loss::Replace(k) | Loss::Update(k)) => {
-                        let (row, target, _) = self.assignment(h, k)?;
-                        rows.push((row, finish(target.token)?));
-                    }
-                    _ => (),
                 }
             }
             self.columns[slot].unsettled = rows;
@@ -1152,7 +1217,8 @@ impl Contract {
                                                 pos == 0
                                                     && k + 1 == i
                                                     && matches!(h.events.get(i+1).map(|e|&e.action),
-                                             Some(Store{target,input:Input::Computed(by),..}) if *by==i && *target==source),
+                                             Some(Store{target,input:Input::Computed(by),field,..}) if *by==i && *target==source
+                                             && field.as_ref()==h.events[k].action.selection().map(|(_,s)|s)),
                                                 "wrong indirect update"
                                             )
                                         }
@@ -1202,14 +1268,17 @@ impl Contract {
                     } else {
                         None
                     };
-                    if let Store { receipt, .. } = e.action {
+                    if let Store {
+                        receipt, ref field, ..
+                    } = e.action
+                    {
                         ensure!(
                             drops(&c.receives(h, i, slot)?) == dropped.is_some(),
                             "wrong projected destruction"
                         );
                         if let Some(old) = dropped {
                             ensure!(
-                                matches!(h.events[old].action,DropThrough{target:p,receipt:r} if p==*target&&r==receipt),
+                                matches!(h.events[old].action,DropThrough{target:p,receipt:r,field:ref f} if p==*target&&r==receipt && f==field),
                                 "different replaced object"
                             )
                         }
@@ -1233,9 +1302,10 @@ impl Contract {
                             "destruction at a different address"
                         )
                     }
-                    if let WriteField { field, .. } = &e.action {
+                    if let Some(field) = e.action.destination_field() {
                         ensure!(
-                            f.bindings[slot].mutable && !reference(&field.ty),
+                            (f.bindings[slot].mutable || matches!(e.action, Store { .. }))
+                                && !reference(&field.ty),
                             "invalid field assignment"
                         );
                         if let Input::From(k) = *input {
@@ -1264,7 +1334,8 @@ impl Contract {
                         Input::Constant | Input::Computed(_) if h.indirect.contains_key(&i) => {
                             let (p, site) = &h.indirect[&i];
                             let ty = c.receives(h, i, slot)?;
-                            let col = &mut c.columns[slot];
+                            let field = e.action.destination_field();
+                            let col = &mut c.columns[c.places.column(target.subject(field))];
                             ensure!(scalar(&ty) && dropped.is_none(), "not a scalar assignment");
                             let origin = if let Input::Computed(k) = *input {
                                 ensure!(
@@ -1280,6 +1351,7 @@ impl Contract {
                                 Claim::IndirectWrite(p.clone(), ty, origin),
                                 target.token,
                             )
+                            .to(field.map(|s| s.token))
                             .to(*site);
                             col.add(i, row, word, col.full)
                         }

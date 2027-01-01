@@ -75,6 +75,7 @@ impl Book<'_> {
             let mut holders = vec![];
             let mut sent = std::collections::BTreeSet::new();
             for who in by {
+                indirect |= access.kind == BorrowKind::Shared && self.narrower(issue, who);
                 let (label, direct) = match who {
                     Holder::Named { slot, receipt } => {
                         let v = &self.f.bindings[slot];
@@ -106,7 +107,7 @@ impl Book<'_> {
             links.push(last_use(self.f, self.h, end));
             text.loans.push(HeldPlace {
                 place,
-                kind: access.kind,
+                access: access.named(field.is_some()),
                 holders,
                 indirect,
                 until: self.h.events[end].row,
@@ -130,9 +131,18 @@ impl Body {
             };
             let mut heading = vec![title(
                 Fact::Heading(col),
-                Claim::Heading(label.clone(), field.ty.clone()),
+                if b.ty.is_reference() && field.ty.moves() {
+                    Claim::ReferencedField(label.clone(), field.ty.clone(), b.label.clone())
+                } else {
+                    Claim::Heading(label.clone(), field.ty.clone())
+                },
             )];
-            if !b.mutable {
+            if matches!(b.ty, Kind::Shared(_)) {
+                heading.push(title(
+                    Fact::Fixed(col),
+                    Claim::SharedField(b.label.clone(), label.clone()),
+                ));
+            } else if !b.fields_mutable() {
                 heading.push(title(
                     Fact::Fixed(col),
                     Claim::FixedField(b.label.clone(), label.clone()),
@@ -143,7 +153,7 @@ impl Body {
                 label,
                 heading,
                 scope: parent.scope.clone(),
-                invalid: None,
+                invalid: parent.invalid,
                 hidden: parent.hidden.clone(),
                 unsettled: parent.unsettled.clone(),
             });
@@ -190,6 +200,8 @@ impl Book<'_> {
                     moved,
                     hidden,
                 }
+            } else if answer.invalid.is_some() {
+                self.invalid(answer, name, hidden, &mut links)
             } else if !answer.demands.is_empty() {
                 self.record(slot, name, answer, hidden, &mut links)
             } else {
@@ -360,7 +372,7 @@ impl Book<'_> {
                             .also(s.token),
                         None => word(claim),
                     };
-                    (installation(self.h, id, p, input), balance)
+                    (installation(self.f, self.h, id, p, input), balance)
                 }
                 _ => unreachable!(),
             };

@@ -68,10 +68,14 @@ impl<'tcx> Reader<'_, 'tcx> {
         // no new issue. Its value still has the same supplier.
         let base = &self.bindings[source.slot].ty;
         let form = if access.through && matches!(base, Kind::Shared(_)) {
-            if access.kind != BorrowKind::Shared || &ty != base || forward.is_some() {
+            let correct = match &field {
+                Some(sel) => matches!(&ty,Kind::Shared(t) if Kind::Value(t.clone())==sel.ty),
+                None => &ty == base,
+            };
+            if access.kind != BorrowKind::Shared || !correct || forward.is_some() {
                 return Err((Adjustment, e.span));
             }
-            Form::Share(source)
+            Form::Share { source, field }
         } else {
             Form::Borrow {
                 source,
@@ -180,7 +184,11 @@ impl<'tcx> Reader<'_, 'tcx> {
                 let (base, field, through) = match target.kind {
                     E::Field(..) => {
                         let (base, field) = self.selection(target, FieldRole::Address(kind))?;
-                        (base, Some(field), false)
+                        (
+                            base,
+                            Some(field),
+                            self.bindings[base.slot].ty.is_reference(),
+                        )
                     }
                     E::Unary(hir::UnOp::Deref, _) => {
                         self.plain(target)?;

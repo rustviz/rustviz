@@ -148,9 +148,9 @@ fn main() {
     .map(|(name, src)| (name.to_owned(), src.to_owned(), ()));
     common::run("borrow", &cases, "RV_JOBS", |case, _, page, report| {
         assert_eq!(report.author, 0);
-        use rustviz_lib::Notice::{Impl, Outside};
+        use rustviz_lib::Notice::Outside;
         let (drawn, notice): (&[&str], _) = match case {
-            "method" => (&["print_area", "main"], Some(Impl)),
+            "method" => (&["Rectangle::area", "print_area", "main"], None),
             "parameter" | "field_reference" => (&["main"], Some(Outside)),
             "shared" | "two_shared" | "print_scalars" | "mutable" => (&["main"], None),
             "structure" | "fields" | "dimensions" => (&["main"], None),
@@ -173,7 +173,7 @@ fn main() {
         if case == "method" {
             let functions = page.inventory();
             assert_eq!(functions[0].name, "Rectangle::area");
-            assert_eq!(functions[0].notice, Some(rustviz_lib::Notice::Impl));
+            assert!(functions[0].drawn && functions[0].notice.is_none());
             assert_eq!(functions[1].name, "print_area");
             assert!(functions[1].drawn);
             assert!(panel.contains("rect is copied into area."));

@@ -41,6 +41,14 @@ pub(super) struct Var {
     pub initializer_close: Option<usize>,
 }
 
+impl Var {
+    pub fn owned(&self) -> &[crate::steps::history::Member] {
+        match self.kind {
+            Kind::Value(_) => &self.members,
+            Kind::Shared(_) | Kind::Mutable(_) => &[],
+        }
+    }
+}
 pub(super) struct Between {
     pub start: usize,
     pub row: usize,
@@ -148,6 +156,12 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             return;
         }
         match e.kind {
+            // A star inside a selection belongs to the projection,
+            // never to a separate value load.
+            E::Field(base, _) if matches!(base.kind, E::Unary(hir::UnOp::Deref, _)) => {
+                intravisit::walk_expr(self, base);
+                return;
+            }
             E::Unary(hir::UnOp::Deref, _) => {
                 self.stars.push(e);
             }
@@ -325,7 +339,10 @@ impl Outline {
         let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
-            let name = token(file, param.pat.span, false)?;
+            let hir::PatKind::Binding(_, _, ident, None) = param.pat.kind else {
+                return Err(Error::Binding);
+            };
+            let name = site(file, ident.span)?;
             declarations.insert(
                 name.start,
                 (param.pat, site(file, param.span)?, outer, None),
@@ -397,7 +414,9 @@ impl Outline {
             if formats.bindings.contains(&p.local) {
                 continue;
             }
-            let name = token(file, debug.source_info.span, false)?;
+            let name = file
+                .binding_token(debug.source_info.span, debug.name)
+                .map_err(|_| Error::Binding)?;
             roots.push((name, debug.name, p.local));
         }
         roots.sort_by_key(|(s, _, _)| s.start);
@@ -476,7 +495,10 @@ impl Outline {
                     types.expr_ty(e).kind(),
                     rustc_middle::ty::Ref(_, _, hir::Mutability::Mut)
                 )
-                && !types.expr_adjustments(e).is_empty()
+                && matches!(
+                    types.expr_adjustments(e).last().map(|a| &a.kind),
+                    Some(rustc_middle::ty::adjustment::Adjust::Borrow(_))
+                )
             {
                 syntax.addresses.push(e);
             }
@@ -500,8 +522,17 @@ impl Outline {
         // must each be reached by a distinct copy instruction.
         let place = |e: &hir::Expr<'tcx>| -> Check<Target> {
             let (expression, path) = match e.kind {
-                E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through),
-                E::Field(base, ident) => (base, TargetPath::Field(token(file, ident.span, false)?)),
+                E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through(None)),
+                E::Field(base, ident) => {
+                    let mark = token(file, ident.span, false)?;
+                    match base.kind {
+                        E::Unary(hir::UnOp::Deref, ptr) => (ptr, TargetPath::Through(Some(mark))),
+                        _ if types.expr_ty(base).is_ref() => {
+                            (base, TargetPath::Through(Some(mark)))
+                        }
+                        _ => (base, TargetPath::Field(mark)),
+                    }
+                }
                 _ => (e, TargetPath::Binding),
             };
             let E::Path(hir::QPath::Resolved(_, p)) = expression.kind else {
@@ -520,11 +551,7 @@ impl Outline {
         let mut places = HashSet::new();
         for address in syntax.addresses {
             places.insert(address.hir_id);
-            let base = match address.kind {
-                E::Field(base, _) => base,
-                _ => address,
-            };
-            borrows.push_back(place(base)?.place);
+            borrows.push_back(place(address)?.place);
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();

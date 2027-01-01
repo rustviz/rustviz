@@ -361,6 +361,88 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if program.steps.get(&at) != Some(&(id, Role::Address(j))) || start >= until {
                         return Err(bad(start, "format address"));
                     }
+                    // A field through &T has an edge but no new
+                    // issue. Through &mut T add just one issue, with
+                    // the original trail as its parent. In either
+                    // case the tuple contains a single region for
+                    // this argument, unlike formatting r itself.
+                    let base = b.local_decls[input.source].ty;
+                    if input.field.is_some() && base.is_ref() {
+                        let S::Assign(a) = &b[at.block].statements[at.statement_index].kind else {
+                            return Err(bad(start, "projected format address"));
+                        };
+                        let Rvalue::Ref(r, mir::BorrowKind::Shared, place) = a.1 else {
+                            return Err(bad(start, "projected format Ref"));
+                        };
+                        let outer = vid(r)?;
+                        let ty::Ref(_, _, m) = *base.kind() else {
+                            unreachable!()
+                        };
+                        let c = self
+                            .carriers
+                            .get(&input.source)
+                            .ok_or(bad(start, "no format base"))?;
+                        if !self.events(start).contains(&k)
+                            || place.local != input.source
+                            || !place.is_indirect()
+                            || c.first > start
+                        {
+                            return Err(bad(start, "format reborrow source"));
+                        }
+                        slots.link(&mut proof, input.local, c.region, outer)?;
+                        slots.copy(&mut proof, input.local, &[outer])?;
+                        let mut trail = c.trail.clone();
+                        let issue = if m.is_mut() {
+                            let (index, via, event) = self.reserve(h, start, issues)?;
+                            if event != Some(k) || via != outer {
+                                return Err(bad(start, "projected format issue"));
+                            }
+                            trail.push(index);
+                            Some(k)
+                        } else {
+                            if self.facts.borrow_set.location_map().contains_key(&at)
+                                || self.pointer_read(
+                                    h,
+                                    start,
+                                    input.source,
+                                    Mode::Share,
+                                    input.field.as_ref().map(|s| s.index),
+                                )? != Some(k)
+                            {
+                                return Err(bad(start, "unexpected issue through shared base"));
+                            }
+                            match c.origin {
+                                Origin::Issue(head) => Some(head),
+                                _ => None,
+                            }
+                        };
+                        if let Some(issue) = issue {
+                            let by = Some(Holder::Argument { operand: k, call });
+                            self.packed.extend(trail.iter().map(|&index| Held {
+                                start,
+                                until,
+                                index,
+                                by,
+                            }));
+                            self.last_operand.record(call, k, &trail);
+                            if h.shared
+                                .arguments
+                                .insert(
+                                    k,
+                                    Waiting {
+                                        issue,
+                                        call,
+                                        through: None,
+                                    },
+                                )
+                                .is_some()
+                            {
+                                return Err(bad(start, "duplicate projected operand"));
+                            }
+                        }
+                        self.evidence.arguments.insert(k, input.local.index());
+                        continue;
+                    }
                     let (index, outer, event) = self.reserve(h, start, issues)?;
                     let by = event.map(|operand| Holder::Argument { operand, call });
                     self.packed.push(Held {

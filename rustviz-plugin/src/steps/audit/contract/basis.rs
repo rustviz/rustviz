@@ -49,7 +49,7 @@ pub(in crate::steps::audit) struct Facts<'a> {
     /// A keeper gets one date across *all* its columns.
     pub through_use: BTreeMap<Holder, Id>,
     pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
-    pub targets: BTreeMap<Id, history::Subject>,
+    pub referents: BTreeMap<Id, (Referent, Vec<Site>)>,
     last: BTreeMap<Id, Id>,
 }
 
@@ -93,6 +93,8 @@ impl<'a> Facts<'a> {
                 "wrong last demand"
             } else if got.at_reservation != shared.at_reservation {
                 "incomplete group of readers at reservation"
+            } else if got.targets != shared.targets {
+                "wrong address reached by a pointer"
             } else if got.contents != shared.contents {
                 "wrong current contents"
             } else {
@@ -153,6 +155,7 @@ impl<'a> Basis<'a> {
             contents,
             writable,
             indirect,
+            referents,
             targets,
         } = self.objects(&sources, &forwarded, &children)?;
         self.conflicts(&mut sources, &closes)?;
@@ -189,8 +192,9 @@ impl<'a> Basis<'a> {
             through_use,
             last,
             indirect,
-            targets,
+            referents,
             shared: Shared {
+                targets,
                 references,
                 loans,
                 forwarded,

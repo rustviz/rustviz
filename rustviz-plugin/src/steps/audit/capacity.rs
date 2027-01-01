@@ -17,6 +17,9 @@ impl std::error::Error for DoesNotFit {}
 type Limits = BTreeMap<u32, Decision>;
 
 // Work units are occurrences, gap answers and the demands in them.
+// A pointer can inherit a path of field names from earlier
+// selections. Pay for each additional component at its receipt,
+// each active root answer and each observation of the contents.
 // This is a separate resource from both MIR size and wire length.
 // Reserve the page for the lighter drawings first, independent of
 // the order in which the functions were discovered.
@@ -32,13 +35,28 @@ fn reserve(file: &File, records: &[Record], limit: usize) -> Limits {
                 continue;
             };
             let h = &walk.observed;
+            let extra = |p: &history::Object| p.path.len().saturating_sub(1);
+            let address_work = h
+                .shared
+                .targets
+                .values()
+                .chain(h.shared.contents.values().map(|c| &c.object))
+                .map(extra)
+                .fold(h.events.len(), usize::saturating_add);
             let cost = h
                 .gaps
                 .iter()
                 .flat_map(|g| &g.slots)
-                .flat_map(|a| std::iter::once(a).chain(&a.fields))
-                .fold(h.events.len(), |n, answer| {
-                    n.saturating_add(1).saturating_add(answer.demands.len())
+                .fold(address_work, |n, a| {
+                    let route = match a.state {
+                        history::State::Full(k) => h.shared.targets.get(&k).map_or(0, extra),
+                        _ => 0,
+                    };
+                    std::iter::once(a)
+                        .chain(&a.fields)
+                        .fold(n.saturating_add(route), |m, answer| {
+                            m.saturating_add(1).saturating_add(answer.demands.len())
+                        })
                 });
             work.push((cost, r.owner));
         }
@@ -85,10 +103,19 @@ fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) 
         };
         let h = h.single().context("page charge needs a straight history")?;
         let mut price = h.events.len();
+        for observed in h.shared.contents.values() {
+            price = price.saturating_add(observed.object.path.iter().skip(1).count());
+        }
+        // Count the appearances of each pointer installation first.
+        let mut appearances = BTreeMap::<Id, usize>::new();
         for g in &h.gaps {
             ensure!(g.active.len() == g.slots.len(), "missing gap answer");
             price = price.saturating_add(g.active.len());
             for a in &g.slots {
+                if let history::State::Full(receipt) = a.state {
+                    let count = appearances.entry(receipt).or_default();
+                    *count = count.saturating_add(1);
+                }
                 price = price
                     .saturating_add(a.demands.len())
                     .saturating_add(a.fields.len());
@@ -97,6 +124,14 @@ fn verify_work(file: &File, records: &[Record], limits: &Limits, budget: usize) 
                     price = price.saturating_add(member.demands.len());
                 }
             }
+        }
+        for (receipt, address) in &h.shared.targets {
+            let count = appearances
+                .get(receipt)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            price = price.saturating_add(count.saturating_mul(address.path.iter().skip(1).count()));
         }
         let rank = (price, r.owner);
         if let Some(&why) = limits.get(&r.owner) {
@@ -329,5 +364,23 @@ fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
         altered.group_bytes[0].0 += 1;
         let err = publish(tcx, &file, &records, altered).unwrap_err();
         assert!(err.to_string().contains("group sizes"), "{err:#}");
+    });
+}
+
+#[test]
+fn field_paths_are_charged_at_each_observation_and_break() {
+    use crate::steps::{compiler_test::with_compiler, evidence, read, Trace};
+    with_compiler("73/scores", |tcx, mut file| {
+        let mut rows = read(tcx, &mut file);
+        rows.retain(|r| r.name == "change");
+        evidence(tcx, &file, &mut rows, Trace::Page);
+        // 23 operations and 84 answers and demands. Two second
+        // selectors, repeated on eleven lines and five accesses.
+        let price = 23 + 84 + 2 + 11 + 5;
+        let low = reserve(&file, &rows, price - 1);
+        assert_eq!(low.len(), 1);
+        verify_work(&file, &rows, &low, price - 1).unwrap();
+        assert!(reserve(&file, &rows, price).is_empty());
+        assert!(verify_work(&file, &rows, &low, price).is_err());
     });
 }

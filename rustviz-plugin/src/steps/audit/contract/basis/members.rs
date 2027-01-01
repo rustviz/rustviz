@@ -30,7 +30,7 @@ impl Basis<'_> {
         let mut children = Vec::new();
         for (slot, binding) in self.f.bindings.iter().enumerate() {
             let mut family = vec![];
-            for (index, member) in binding.members.iter().enumerate() {
+            for (index, member) in binding.owned().iter().enumerate() {
                 let mut child = Child::default();
                 let mut state = State::Empty;
                 let mut paid = None;

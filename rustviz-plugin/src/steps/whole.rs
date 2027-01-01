@@ -333,7 +333,7 @@ pub(super) fn members<'tcx>(
     at: Span,
 ) -> Check<Vec<super::history::Member>> {
     use super::history::Member;
-    let ty::Adt(d, args) = *t.kind() else {
+    let ty::Adt(d, args) = *t.peel_refs().kind() else {
         return Ok(Vec::new());
     };
     if !d.did().is_local()

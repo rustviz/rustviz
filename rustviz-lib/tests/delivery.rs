@@ -290,10 +290,19 @@ fn accounting(
                 .iter()
                 .filter_map(|row| row.notice.as_ref())
                 .collect::<Vec<_>>();
-            use rustviz_lib::Notice::{BlockAssignment, Impl, Outside};
+            use rustviz_lib::{
+                MethodLimit::NoSelf,
+                Notice::{BlockAssignment, Method, Outside},
+            };
             assert_eq!(
                 rows,
-                [&Impl, &Outside, &Outside, &Outside, &BlockAssignment]
+                [
+                    &Method(NoSelf),
+                    &Outside,
+                    &Outside,
+                    &Outside,
+                    &BlockAssignment
+                ]
             );
             assert_eq!(rv.notes().len(), 3);
         }
@@ -868,12 +877,62 @@ fn moves_and_omissions_reach_the_library() {
         (
             "field_inputs",
             include_str!("../../rustviz-plugin/steps/60/field_inputs.rs"),
-            (6, 0, 1),
+            (7, 0, 0),
         ),
         (
             "field_limits",
             include_str!("../../rustviz-plugin/steps/60/field_limits.rs"),
-            (10, 0, 8),
+            (11, 0, 7),
+        ),
+        (
+            "through_account",
+            include_str!("../../rustviz-plugin/steps/73/account.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_routes",
+            include_str!("../../rustviz-plugin/steps/73/routes.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_inspecting",
+            include_str!("../../rustviz-plugin/steps/73/inspecting.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_queues",
+            include_str!("../../rustviz-plugin/steps/73/queues.rs"),
+            (7, 0, 0),
+        ),
+        (
+            "through_scores",
+            include_str!("../../rustviz-plugin/steps/73/scores.rs"),
+            (6, 0, 0),
+        ),
+        (
+            "through_remaining",
+            include_str!("../../rustviz-plugin/steps/73/remaining.rs"),
+            (3, 0, 0),
+        ),
+        (
+            "through_handing_on",
+            include_str!("../../rustviz-plugin/steps/73/handing_on.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "through_subjects",
+            include_str!("../../rustviz-plugin/steps/73/subjects.rs"),
+            (4, 0, 0),
+        ),
+        (
+            "through_receiving",
+            include_str!("../../rustviz-plugin/steps/73/receiving.rs"),
+            (5, 0, 5),
+        ),
+        (
+            "through_field_routes",
+            include_str!("../../rustviz-plugin/steps/73/field_routes.rs"),
+            (4, 0, 8),
         ),
         (
             "contacts",
@@ -908,12 +967,12 @@ fn moves_and_omissions_reach_the_library() {
         (
             "stores_versions",
             include_str!("../../rustviz-plugin/steps/71/versions.rs"),
-            (11, 0, 2),
+            (12, 0, 1),
         ),
         (
             "stores_limits",
             include_str!("../../rustviz-plugin/steps/71/limits.rs"),
-            (1, 0, 3),
+            (2, 0, 2),
         ),
         (
             "parts_letters",
@@ -938,7 +997,7 @@ fn moves_and_omissions_reach_the_library() {
         (
             "parts_operands",
             include_str!("../../rustviz-plugin/steps/61/operands.rs"),
-            (21, 0, 1),
+            (22, 0, 0),
         ),
         (
             "tokens",

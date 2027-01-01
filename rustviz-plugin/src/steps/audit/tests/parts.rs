@@ -41,6 +41,16 @@ fn record_answers_from_operations_and_definitions_alone() {
         "72/contacts",
         "72/field_calls",
         "72/side_by_side",
+        "73/account",
+        "73/field_routes",
+        "73/inspecting",
+        "73/handing_on",
+        "73/queues",
+        "73/receiving",
+        "73/remaining",
+        "73/routes",
+        "73/scores",
+        "73/subjects",
         "61/letters",
         "61/people",
         "61/records",
@@ -395,4 +405,139 @@ fn two_receipts_on_one_row_are_not_interchangeable_triangles() {
             );
         }
     })
+}
+
+#[test]
+fn identical_routes_from_both_readers_must_still_follow_each_selection() {
+    let reject = |lesson, name: &str, damage: fn(&mut History)| {
+        with_compiler(lesson, |tcx, mut file| {
+            let mut records = read(tcx, &mut file);
+            evidence(tcx, &file, &mut records, Trace::Page);
+            let r = records.iter_mut().find(|r| r.name == name).unwrap();
+            facts(&file, r).unwrap();
+            both(r, damage);
+            assert!(
+                facts(&file, r).is_err(),
+                "accepted a false account of {name}"
+            );
+        })
+    };
+    // Same root and issue, different address.
+    reject("73/inspecting", "viewed", |h| {
+        assert_eq!(h.shared.targets.get_mut(&5).unwrap().path.pop(), Some(1));
+    });
+    // Same shape and type, different sibling. Retiring the
+    // intermediate pointer did not make these interchangeable.
+    reject("73/routes", "saved", |h| {
+        h.shared.writable.get_mut(&10).unwrap()[0].object.path[1] = 0;
+    });
+    // The newer write to the right does not supply the left.
+    reject("73/scores", "change", |h| {
+        let c = h.shared.contents.get_mut(&15).unwrap();
+        assert_eq!(c.since, 11);
+        c.since = 14;
+    });
+    // A child can be free at the intermediate base while
+    // completely unavailable at the root. Check both directions.
+    reject("73/routes", "through", |h| {
+        h.gaps[2].slots[0].fields[0].read = true;
+    });
+    reject("73/routes", "through", |h| {
+        h.gaps[2].slots[1].fields[0].assign = false;
+    });
+    reject("73/routes", "through", |h| {
+        h.gaps[2].slots[1].fields[1].demands.clear();
+    });
+    reject("73/queues", "Inbox::add", |h| {
+        h.shared.at_reservation.get_mut(&7).unwrap().push(2);
+    });
+}
+
+#[test]
+fn a_pointer_field_must_keep_its_adjustment_and_its_written_end_of_the_arrow() {
+    with_compiler("73/scores", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        listing::inspect(tcx, &file, &records).unwrap();
+        let r = records.iter_mut().find(|r| r.name == "update").unwrap();
+        both(r, |h| {
+            // The first line writes r.right. The second reads it.
+            // Same type, same definition, same owner and spelling.
+            let (a, b) = h.events.split_at_mut(4);
+            let history::Action::Store {
+                field: Some(target),
+                ..
+            } = &mut a[3].action
+            else {
+                panic!()
+            };
+            let history::Action::Load {
+                field: Some(source),
+                ..
+            } = &mut b[0].action
+            else {
+                panic!()
+            };
+            assert_eq!(target.definition, source.definition);
+            std::mem::swap(source, target);
+        });
+        assert!(listing::inspect(tcx, &file, &records).is_err());
+    });
+    with_compiler("73/routes", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records.iter_mut().find(|r| r.name == "through").unwrap();
+        both(r, |h| {
+            let history::Action::Borrow { access, .. } = &mut h.events[4].action else {
+                panic!()
+            };
+            assert!(access.through);
+            access.through = false;
+        });
+        assert!(listing::inspect(tcx, &file, &records).is_err());
+    });
+}
+
+#[test]
+fn field_sentences_keep_all_the_surviving_subjects() {
+    with_compiler("73/remaining", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let mut draft = page::render(&file, &records);
+        first(
+            &mut draft.timeline_panel,
+            "*q and q.name stay borrowed",
+            "q.name stays borrowed",
+        );
+        assert!(publish(tcx, &file, &records, draft).is_err());
+    });
+    with_compiler("73/subjects", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        for (phrase, substitute) in [
+            (
+                "r, what r points to, and r.name are still borrowed",
+                "r and r.name are still borrowed",
+            ),
+            (
+                "What r points to is borrowed immutably by s",
+                "r is borrowed immutably by s",
+            ),
+            (
+                "r.name is borrowed immutably by q",
+                "r.count is borrowed immutably by q",
+            ),
+            (
+                "You can read through r, but you can’t write through it or move it here.",
+                "You can read or write through r.",
+            ),
+        ] {
+            let mut draft = page::render(&file, &records);
+            first(&mut draft.timeline_panel, phrase, substitute);
+            assert!(
+                publish(tcx, &file, &records, draft).is_err(),
+                "accepted {substitute}"
+            );
+        }
+    });
 }

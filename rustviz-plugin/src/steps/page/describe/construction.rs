@@ -158,10 +158,12 @@ impl Book<'_> {
             Element::Produced(k) => {
                 let e = &self.h.events[*k];
                 let (origin, from, source, moved) = match &e.action {
-                    Load { source, .. } => (
+                    Load { source, field, .. } => (
                         source.token,
-                        Supply::Through(self.pointed(*k, source.slot)),
-                        Some(Port::Column(source.slot)),
+                        Supply::Through(self.pointed(*k)),
+                        Some(Port::Column(
+                            self.body.groups.column(source.subject(field.as_ref())),
+                        )),
                         false,
                     ),
                     Read {
@@ -285,8 +287,8 @@ impl Book<'_> {
         let from = Port::Build(id, n);
         let named = |s: Slot| self.body.columns[s].label.clone();
         let to = match self.to[id] {
-            Destination::Store(write, p) if matches!(self.h.events[write].action, Store { .. }) => {
-                Delivery::Through(self.pointed(write, p.slot))
+            Destination::Store(write, _) if matches!(self.h.events[write].action, Store { .. }) => {
+                Delivery::Through(self.pointed(write))
             }
             Destination::Store(write, p) => match self.replaced(write) {
                 Some(drop) => match self.old_fields(p.slot, drop) {

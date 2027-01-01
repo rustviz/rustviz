@@ -74,7 +74,10 @@ impl Geometry {
             };
             let owner = c.places.column(p);
             let a = self.axis(owner, k)?.1;
-            let b = if matches!(c.transfers.get(&k).map(|t|t.word.fact),
+            let b = if let history::Holder::Storage { slot: base, .. } = end.by {
+                ensure!(base == slot && access.through, "invalid base at retirement");
+                close
+            } else if matches!(c.transfers.get(&k).map(|t|t.word.fact),
                 Some(Fact::Direct(i,n)) if i==k && n==id)
             {
                 let last = end.after.checked_sub(1).context("missing final argument")?;

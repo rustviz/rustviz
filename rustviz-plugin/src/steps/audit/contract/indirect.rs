@@ -6,7 +6,20 @@ impl Contract {
     // An arrow ending at a star delivers the inner value.
     pub(super) fn receives(&self, h: &Facts<'_>, write: Id, slot: Slot) -> Result<Kind> {
         if let Some(s) = h.events[write].action.destination_field() {
-            ensure!(!h.indirect.contains_key(&write), "indirect field store");
+            ensure!(
+                match h.events[write].action {
+                    Action::Store { target, .. } =>
+                        target.slot == slot
+                            && h.indirect.contains_key(&write)
+                            && matches!(self.columns[slot].kind, Kind::Mutable(_)),
+                    Action::WriteField { target, .. } =>
+                        target.slot == slot
+                            && !h.indirect.contains_key(&write)
+                            && matches!(self.columns[slot].kind, Kind::Value(_)),
+                    _ => false,
+                },
+                "wrong field route"
+            );
             return Ok(s.ty.clone());
         }
         let ty = &self.columns[slot].kind;
@@ -26,15 +39,19 @@ impl Contract {
         usage: ReadFor,
         target: Option<(Site, Option<Site>)>,
     ) -> Result<()> {
-        let Action::Load { source, .. } = h.events[id].action else {
+        let Action::Load {
+            source, ref field, ..
+        } = h.events[id].action
+        else {
             bail!("missing indirect read")
         };
         let (p, link) = h.indirect.get(&id).context("missing pointer")?;
         let word = Sentence::event(id, Claim::IndirectCopy(p.clone(), usage), source.token)
+            .to(field.as_ref().map(|f| f.token))
             .to(target.map(|t| t.0))
             .to(target.and_then(|t| t.1))
             .to(*link);
-        let column = &mut self.columns[source.slot];
+        let column = &mut self.columns[self.places.column(source.subject(field.as_ref()))];
         column.add(id, h.events[id].row, word, column.full);
         Ok(())
     }
@@ -60,7 +77,7 @@ impl Contract {
         let release = h.shared.ends.iter().any(|end| end.after == read);
         let separate = release
             || source.slot == target.slot
-            || (!store && target.slot == h.shared.contents[&read].root);
+            || (!store && target.slot == h.shared.contents[&read].object.root);
         if store || separate {
             ensure!(
                 read + 1 == write && h.events[read].row == h.events[write].row,
@@ -96,6 +113,7 @@ impl Contract {
             )
         };
         let word = Sentence::event(write, claim, source.token)
+            .to(h.events[read].action.selection().map(|(_, s)| s.token))
             .to(Some(target.token))
             .to(field.map(|s| s.token))
             .to(link);

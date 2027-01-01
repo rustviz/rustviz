@@ -318,6 +318,15 @@ impl Borrowing {
         through: false,
     };
 
+    /// A selected name such as r.email already denotes the object.
+    /// Only a bare pointer needs “what r points to” around its name.
+    pub fn named(self, selected: bool) -> Self {
+        Self {
+            through: self.through && !selected,
+            ..self
+        }
+    }
+
     pub fn direct_shared(&self) -> bool {
         *self == Self::SHARED
     }
@@ -411,10 +420,21 @@ pub enum Delivery {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Pointee {
     pub pointer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
     pub owner: Option<String>,
 }
 impl Pointee {
+    fn place(&self) -> Option<String> {
+        self.field.as_ref().map(|field| match &self.owner {
+            Some(owner) => format!("{field} ({owner})"),
+            None => field.clone(),
+        })
+    }
     fn copied(&self, dest: &str) -> String {
+        if let Some(field) = self.place() {
+            return format!("{field} is copied{dest}");
+        }
         let r = &self.pointer;
         match &self.owner {
             Some(x) => format!("{x} is copied{dest} through {r}"),
@@ -423,9 +443,13 @@ impl Pointee {
     }
     fn receive(&self, verb: &str, drop: bool) -> String {
         let r = &self.pointer;
-        let (target, old) = match &self.owner {
-            Some(x) => (format!("{x} through {r}"), format!(" of {x}")),
-            None => (format!("what {r} points to"), String::new()),
+        let (target, old) = if let Some(field) = self.place() {
+            (field, format!(" of {}", self.field.as_ref().unwrap()))
+        } else {
+            match &self.owner {
+                Some(x) => (format!("{x} through {r}"), format!(" of {x}")),
+                None => (format!("what {r} points to"), String::new()),
+            }
         };
         let mut text = format!("{verb} into {target}.");
         if drop {
@@ -453,13 +477,20 @@ pub enum WriteFrom {
     Saved(String),
 }
 
+/// The older loan can be of an ancestor of the holder's target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReaderTarget {
+    pub place: String,
+    pub indirect: bool,
+}
+
 /// The names holding shared references and the number of
 /// distinct borrows they keep. Copies need not add a borrow.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Readers {
     pub holders: Vec<String>,
     /// In holder order when at least one loan selects a field.
-    pub targets: Option<Vec<String>>,
+    pub targets: Option<Vec<ReaderTarget>>,
     pub loans: usize,
 }
 
@@ -468,7 +499,7 @@ pub struct Readers {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HeldPlace {
     pub place: String,
-    pub kind: BorrowKind,
+    pub access: Borrowing,
     pub holders: Vec<String>,
     pub indirect: bool,
     pub until: usize,
@@ -530,6 +561,14 @@ pub enum Line {
     },
 }
 
+/// A single pointer can lend both the whole referent and one of
+/// its fields. Neither can stand in for the other at retirement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum SurvivingPlace {
+    Named(String),
+    Pointee(String),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Claim {
     AtBreak(Line, Permissions),
@@ -578,7 +617,7 @@ pub enum Claim {
         still: Option<BorrowedPlace>,
     },
     Survives {
-        owner: Option<String>,
+        owners: Vec<SurvivingPlace>,
         held: Vec<String>,
         waiting: Vec<String>,
     },
@@ -597,8 +636,10 @@ pub enum Claim {
         owner: String,
     },
     Heading(String, Kind),
+    ReferencedField(String, Kind, String),
     Fixed(String),
     FixedField(String, String),
+    SharedField(String, String),
     FixedReference(String),
     Scope(String, usize),
     Parameter(String, Kind),
@@ -690,7 +731,11 @@ impl RecordLine {
         }
         let whole = !self.missing.is_empty() || !self.readable.is_empty();
         if whole {
-            sentences.push(format!("You can’t use {name} as a whole."));
+            if allowed.through().is_some() {
+                sentences.push(format!("You can’t use *{name} as a whole."));
+            } else {
+                sentences.push(format!("You can’t use {name} as a whole."));
+            }
             if !self.readable.is_empty() {
                 sentences.push(format!("You can still read {}.", names(&self.readable)));
             }
@@ -698,9 +743,20 @@ impl RecordLine {
         for loan in &self.loans {
             let who = names(&loan.holders);
             let HeldPlace {
-                place, kind, until, ..
+                place,
+                access,
+                until,
+                ..
             } = loan;
-            let words = match kind {
+            let place = if access.through && access.kind != BorrowKind::Reserved {
+                format!("What {place} points to")
+            } else {
+                access.target(place)
+            };
+            let words = match access.kind {
+                BorrowKind::Shared if loan.indirect => {
+                    format!("{place} is still borrowed immutably through {who}")
+                }
                 BorrowKind::Shared => format!("{place} is borrowed immutably by {who}"),
                 BorrowKind::Mutable if loan.indirect || loan.holders.len() > 1 => {
                     format!("{place} is still borrowed mutably through {who}")
@@ -711,14 +767,17 @@ impl RecordLine {
             sentences.push(format!("{words}. This borrow ends on L{until}."));
         }
         if !whole && self.hidden.is_none() {
-            let reservation = self
-                .loans
-                .iter()
-                .find(|l| l.kind == BorrowKind::Reserved && &l.place == name);
+            let reservation = self.loans.iter().find(|l| {
+                l.access.kind == BorrowKind::Reserved && !l.access.through && &l.place == name
+            });
             if let Some(loan) = reservation.filter(|_| allowed.read()) {
                 let call = names(&loan.holders);
                 sentences.push(format!(
                     "Until {call} begins, you can only read {name} or borrow it immutably."
+                ));
+            } else if allowed.through().is_some_and(|t| t.read) {
+                sentences.push(format!(
+                    "You can read through {name}, but you can’t assign to *{name} here."
                 ));
             } else if allowed.read() {
                 sentences.push(format!(
@@ -792,7 +851,12 @@ impl Line {
                 let what = subject(owner, through);
                 if !holders.is_empty() {
                     let names = names(holders);
-                    loan.push(format!("{what} is borrowed immutably by {names}."));
+                    let how = if restriction.indirect {
+                        "is still borrowed immutably through"
+                    } else {
+                        "is borrowed immutably by"
+                    };
+                    loan.push(format!("{what} {how} {names}."));
                 }
                 let mut reservation = None;
                 if let Some((keep, kind)) = &restriction.mutable {
@@ -832,9 +896,8 @@ impl Line {
                         loan.join(" ")
                     );
                 }
-                if through {
-                    let read = allowed.through().is_some_and(|t| t.read);
-                    loan.push(match (!read, allowed.offers_assignment()) {
+                if let Some(access) = allowed.through() {
+                    loan.push(match (!access.read, allowed.offers_assignment()) {
                         (true, true) => format!("You can reassign {owner}, but you can’t move it or read or write through it here."),
                         (true, false) => format!("You can’t move {owner} or read or write through it here."),
                         (false, true) => format!("You can reassign {owner} or read through it, but you can’t write through it or move it here."),
@@ -994,6 +1057,7 @@ impl Claim {
                     Delivery::Unused => format!("◇{number} is complete and isn’t kept."),
                 }
             }
+            ReferencedField(x,ty,owner)=> format!("{x}: {}. You can’t move it out through {owner}.",ty.spelling()),
             Heading(x, ty) => {
                 let action = if ty.moves() { "moved" } else { "copied" };
                 let mut title = format!("{x}: {}, which can be {action}.", ty.spelling());
@@ -1012,6 +1076,7 @@ impl Claim {
             }
             Scope(x, row) => format!("{x} comes into scope after the ; on L{row}."),
             Fixed(x) => format!("{x} isn’t mut, so you can’t reassign it or borrow it mutably."),
+            SharedField(owner,place) => format!("{owner} is an immutable reference, so you can’t assign to {place} or borrow it mutably."),
             FixedField(owner,place) => format!("{owner} isn’t mut, so you can’t assign to {place} or borrow it mutably."),
             FixedReference(x) => format!(
                 "{x} isn’t mut, so you can’t reassign it. The mut in &mut is for writing through {x}."
@@ -1071,8 +1136,12 @@ impl Claim {
                             n => format!("all {n} immutable borrows end"),
                         };
                         if let Some(targets)=&earlier.targets {
-                            for (holder,place) in earlier.holders.iter().zip(targets) {
-                                text.push_str(&format!(" {holder} borrows {place} immutably."));
+                            for (holder,ReaderTarget{place,indirect}) in earlier.holders.iter().zip(targets) {
+                                if *indirect{
+                                    text.push_str(&format!(" {holder} keeps the immutable borrow of {place} alive."));
+                                }else{
+                                    text.push_str(&format!(" {holder} borrows {place} immutably."));
+                                }
                             }
                             text.push_str(&format!(" That’s allowed because {finish} before {call} uses its mutable borrow."));
                         } else {
@@ -1101,14 +1170,21 @@ impl Claim {
                     BorrowKind::Reserved => format!("{call} borrows {target} mutably for the call. That borrow ends when {call} returns."),
                 }
             }
-            Survives { owner, held, waiting } => {
-                let what = owner.as_deref().unwrap_or("What it pointed to");
+            Survives { owners, held, waiting } => {
+                let what = match &owners[..] {
+                    [SurvivingPlace::Pointee(_)] => "What it pointed to".to_owned(),
+                    _ => names(&owners.iter().map(|place| match place {
+                        SurvivingPlace::Named(x) => x.clone(),
+                        SurvivingPlace::Pointee(p) => format!("*{p}"),
+                    }).collect::<Vec<_>>()),
+                };
+                let stay=if owners.len()>1{"stay"}else{"stays"};
                 let mut text=if held.is_empty() {
-                    format!("{what} stays borrowed.")
+                    format!("{what} {stay} borrowed.")
                 } else {
                     let verb = if held.len() == 1 { "is" } else { "are" };
                     format!(
-                        "{what} stays borrowed, because {} {verb} still used.",
+                        "{what} {stay} borrowed, because {} {verb} still used.",
                         names(held)
                     )
                 };
@@ -1239,6 +1315,15 @@ pub enum FieldLimit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub enum MethodLimit {
+    Trait,
+    NoSelf,
+    TypedSelf,
+    Parameters,
+    Record,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub enum Notice {
     Outside,
     Field(FieldLimit),
@@ -1246,7 +1331,7 @@ pub enum Notice {
     Match,
     BlockAssignment,
     MutableBlock,
-    Impl,
+    Method(MethodLimit),
     DropCall,
     VectorElements,
     Repeated,
@@ -1272,7 +1357,9 @@ impl Notice {
             Self::Field(FieldLimit::Update) => "an update takes fields from another value",
             Self::Field(FieldLimit::Reference) => "a struct has a reference field",
             Self::Field(FieldLimit::Nested) => "an access goes through two fields",
-            Self::Field(FieldLimit::Through) => "a field access needs a dereference",
+            Self::Field(FieldLimit::Through) => {
+                "a field needs a dereference other than through one reference variable"
+            }
             Self::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
             Self::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
             Self::Field(FieldLimit::Base) => {
@@ -1280,8 +1367,15 @@ impl Notice {
             }
             Self::BlockAssignment => "an assignment has a block on the right",
             Self::MutableBlock => "a block gives a mutable reference",
-            Self::Impl if one => "it’s inside an `impl`",
-            Self::Impl => "each is inside an `impl`",
+            Self::Method(MethodLimit::Trait) => "the function belongs to a trait",
+            Self::Method(MethodLimit::NoSelf) => "a function in an `impl` has no `self` parameter",
+            Self::Method(MethodLimit::TypedSelf) => "`self` has an explicit type",
+            Self::Method(MethodLimit::Parameters) => {
+                "the `impl` or its type has parameters or bounds"
+            }
+            Self::Method(MethodLimit::Record) => {
+                "the `impl` must name a local struct with named fields"
+            }
             Self::DropCall if one => "it calls `drop`",
             Self::DropCall => "each calls `drop`",
             Self::VectorElements if one => "it uses `vec!` with elements",
@@ -1309,19 +1403,23 @@ impl Notice {
 
 #[cfg(test)]
 pub(super) mod examples {
+    use super::super::answer::{Answer, State, Through};
     use super::{Claim, Line};
     pub fn readable(line: Line) -> Claim {
-        example(line, true, false)
+        example(line, true, false, None)
     }
     pub fn unavailable(line: Line) -> Claim {
-        example(line, false, false)
+        example(line, false, false, None)
     }
     pub fn replaceable(line: Line) -> Claim {
-        example(line, false, true)
+        example(line, false, true, None)
     }
 
-    fn example(line: Line, read: bool, assign: bool) -> Claim {
-        use super::super::answer::{Answer, State, Through};
+    pub fn restricted_pointer(line: Line, read: bool, assign: bool) -> Claim {
+        example(line, read, assign, Some(Through { read, write: false }))
+    }
+
+    fn example(line: Line, read: bool, assign: bool, through: Option<Through>) -> Claim {
         let answer = Answer {
             fields: vec![],
             state: State::Full(0),
@@ -1332,7 +1430,7 @@ pub(super) mod examples {
             exclusive: false,
             take: None,
             assign,
-            through: Some(Through { read, write: false }),
+            through,
         };
         Claim::AtBreak(line, answer.permissions(0, 0))
     }
@@ -1889,9 +1987,9 @@ mod tests {
                 "Not drawn, because each uses `vec!` with elements: `a`, `m::b`.",
             ),
             (
-                Notice::Impl,
-                "Not drawn, because it’s inside an `impl`: `a`.",
-                "Not drawn, because each is inside an `impl`: `a`, `m::b`.",
+                Notice::Method(MethodLimit::NoSelf),
+                "Not drawn, because a function in an `impl` has no `self` parameter: `a`.",
+                "Not drawn, because a function in an `impl` has no `self` parameter: `a`, `m::b`.",
             ),
             (
                 Notice::Crowded,

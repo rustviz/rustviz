@@ -59,9 +59,9 @@ fn a_field_loan_covers_one_child_and_the_whole() {
     );
     let h = inside(&cases, "replace");
     let now = &h["shared"]["contents"];
-    assert_eq!(now["9"], json!({"root":0,"field":1,"since":0}));
+    assert_eq!(now["9"], json!({"root":0,"path":[1],"since":0}));
     assert_eq!(now["10"], now["9"]);
-    assert_eq!(now["13"], json!({"root":0,"field":1,"since":10}));
+    assert_eq!(now["13"], json!({"root":0,"path":[1],"since":10}));
     assert!(now["11"].is_null()); // original name
     let last = &h["shared"]["references"]["6"];
     assert_eq!(last["ancestor"], 2);
@@ -78,7 +78,10 @@ fn field_reservations_tell_a_parent_from_a_sibling() {
         assert_eq!(s["references"][receipt]["lost"], json!({"Activation":19}));
     }
     assert!(s["references"]["5"]["lost"].is_null());
-    assert_eq!(s["writable"]["19"], json!([{"root":0,"field":1,"since":0}]));
+    assert_eq!(
+        s["writable"]["19"],
+        json!([{"root":0,"path":[1],"since":0}])
+    );
     let h = inside(&cases, "still");
     assert!(h["shared"]["at_reservation"].is_null());
     let h = inside(&cases, "first");
@@ -101,12 +104,12 @@ fn field_grants_bind_all_arguments_before_changing_any_contents() {
     let direct = inside(&cases, "direct");
     assert_eq!(
         direct["shared"]["writable"]["4"],
-        json!([{"root":0,"field":0,"since":0},{"root":0,"field":1,"since":0}])
+        json!([{"root":0,"path":[0],"since":0},{"root":0,"path":[1],"since":0}])
     );
     let h = inside(&cases, "split");
     let seen = &h["shared"]["contents"];
-    assert_eq!(seen["8"], json!({"root":0,"field":1,"since":7}));
-    assert_eq!(seen["9"], json!({"root":0,"field":0,"since":0}));
-    assert_eq!(seen["12"], json!({"root":0,"field":0,"since":11}));
+    assert_eq!(seen["8"], json!({"root":0,"path":[1],"since":7}));
+    assert_eq!(seen["9"], json!({"root":0,"path":[0],"since":0}));
+    assert_eq!(seen["12"], json!({"root":0,"path":[0],"since":11}));
     assert!(inside(&cases, "weaken")["shared"]["writable"].is_null());
 }

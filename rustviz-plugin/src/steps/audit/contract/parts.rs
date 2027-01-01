@@ -31,9 +31,23 @@ impl Contract {
             };
             let mut title = vec![sentence(
                 Fact::Heading(col),
-                Claim::Heading(label.clone(), field.ty.clone()),
+                if reference(&b.ty) && takes(&field.ty) {
+                    Claim::ReferencedField(label.clone(), field.ty.clone(), parent.label.clone())
+                } else {
+                    Claim::Heading(label.clone(), field.ty.clone())
+                },
             )];
-            if !b.mutable {
+            let writable = match b.ty {
+                Kind::Value(_) => b.mutable,
+                Kind::Mutable(_) => true,
+                Kind::Shared(_) => false,
+            };
+            if matches!(b.ty, Kind::Shared(_)) {
+                title.push(sentence(
+                    Fact::Fixed(col),
+                    Claim::SharedField(parent.label.clone(), label.clone()),
+                ));
+            } else if !writable {
                 title.push(sentence(
                     Fact::Fixed(col),
                     Claim::FixedField(parent.label.clone(), label.clone()),
@@ -48,7 +62,11 @@ impl Contract {
                 intervals: vec![],
                 shadows: parent.shadows.clone(),
                 unsettled: vec![],
-                full: parent.full,
+                full: if writable {
+                    Access::ReadWrite
+                } else {
+                    Access::Read
+                },
             });
         }
         Ok(())

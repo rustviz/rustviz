@@ -251,7 +251,17 @@ impl Scan<'_> {
                         FormatInput::Address { source, field } => {
                             packed |= field.is_some()
                                 && self.basis.f.bindings[source.slot].members.is_empty();
-                            self.address(*source, field.as_ref(), history::Access::SHARED, at.last)?
+                            let through = field.is_some()
+                                && reference(&self.basis.f.bindings[source.slot].ty);
+                            self.address(
+                                *source,
+                                field.as_ref(),
+                                history::Access {
+                                    kind: history::BorrowKind::Shared,
+                                    through,
+                                },
+                                at.last,
+                            )?
                         }
                         FormatInput::Scalar(x) => {
                             ensure!(!packed, "packed field loan before computed input");
@@ -292,7 +302,16 @@ impl Scan<'_> {
                 );
                 return Ok(Some(id));
             }
-            Form::Share(_) | Form::Load(_) | Form::Literal(_) => {}
+            Form::Share { source, field } => {
+                let access = history::Access {
+                    through: true,
+                    kind: history::BorrowKind::Shared,
+                };
+                return self
+                    .address(*source, field.as_ref(), access, source.token.first)
+                    .map(Some);
+            }
+            Form::Load { .. } | Form::Literal(_) => {}
         }
         Ok(None)
     }
@@ -334,14 +353,29 @@ impl Scan<'_> {
             .get(&(name.slot, name.token.start))
             .context("missing address")?;
         let event = &self.basis.events[id];
-        ensure!(
-            matches!(
-                event.action,
-                Action::Borrow { source, ref field, access, .. }
-                    if source == name && field.as_ref() == member && access == kind
-            ) && event.row == dot,
-            "wrong address or borrow dot"
-        );
+        let ignored =
+            kind.through && matches!(self.basis.f.bindings[name.slot].ty, Kind::Shared(_));
+        let correct = match &event.action {
+            Action::Borrow {
+                source,
+                field,
+                access,
+                ..
+            } => !ignored && *source == name && field.as_ref() == member && *access == kind,
+            Action::Read {
+                source,
+                field,
+                mode: history::Mode::Share,
+                ..
+            } => {
+                ignored
+                    && kind.kind == history::BorrowKind::Shared
+                    && *source == name
+                    && field.as_ref() == member
+            }
+            _ => false,
+        };
+        ensure!(correct && event.row == dot, "wrong address or borrow dot");
         Ok(id)
     }
 

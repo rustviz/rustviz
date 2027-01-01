@@ -124,7 +124,13 @@ fn every_exclusion_here_has_its_own_written_witness() {
             }
             "number" => "Number",
             "nested" => "Nested",
-            "through" => "Through",
+            "through" => {
+                assert_eq!(r["decision"], "Inside");
+                let operand = &r["values"]["Ok"]["events"][1];
+                assert_eq!(operand["mode"], "Share");
+                assert_eq!(operand["field"]["spelling"], "y");
+                continue;
+            }
             "unpack" => "Pattern",
             "update" => "Update",
             "holds" => "Reference",
@@ -148,7 +154,7 @@ fn every_exclusion_here_has_its_own_written_witness() {
             .iter()
             .filter(|r| r["drawn"] == true)
             .count(),
-        10
+        11
     );
 }
 

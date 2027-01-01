@@ -512,7 +512,7 @@ pub enum Notice {
     Match,
     BlockAssignment,
     MutableBlock,
-    Impl,
+    Method(MethodLimit),
     DropCall,
     VectorElements,
     Repeated,
@@ -522,6 +522,16 @@ pub enum Notice {
     TooLong,
     PageLimit,
     Unchecked,
+}
+
+/// Reason for setting aside an associated function body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+pub enum MethodLimit {
+    Trait,
+    NoSelf,
+    TypedSelf,
+    Parameters,
+    Record,
 }
 
 /// Written use of a field outside the fragment that can be drawn.

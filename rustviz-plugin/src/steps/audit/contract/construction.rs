@@ -212,7 +212,9 @@ impl Contract {
                             (
                                 source.token,
                                 Supply::Through(p.clone()),
-                                Some(Subject::Slot(source.slot)),
+                                Some(Subject::Slot(self.places.column(
+                                    source.subject(e.action.selection().map(|(_, s)| s)),
+                                ))),
                                 false,
                             )
                         }
@@ -427,7 +429,10 @@ impl Contract {
             ),
             Destination::Return => (Subject::Caller, None, Delivery::Caller),
             Destination::Binding(write, p, _) if h.indirect.contains_key(&write) => (
-                Subject::Slot(p.slot),
+                Subject::Slot(
+                    self.places
+                        .column(p.subject(h.events[write].action.destination_field())),
+                ),
                 Some(p.token),
                 Delivery::Through(h.indirect[&write].0.clone()),
             ),
@@ -448,15 +453,17 @@ impl Contract {
             ty: result.clone(),
             to: delivery,
         };
-        let link = match dest {
-            Destination::Binding(write, ..) => h.events[write]
-                .action
-                .destination_field()
-                .map(|s| s.token)
-                .or_else(|| h.indirect.get(&write).and_then(|p| p.1)),
-            _ => None,
+        let (field, owner) = match dest {
+            Destination::Binding(write, ..) => (
+                h.events[write].action.destination_field().map(|s| s.token),
+                h.indirect.get(&write).and_then(|p| p.1),
+            ),
+            _ => (None, None),
         };
-        let word = Sentence::event(id, claim, shape.head).to(target).to(link);
+        let word = Sentence::event(id, claim, shape.head)
+            .to(target)
+            .to(field)
+            .to(owner);
         match dest {
             Destination::Binding(write, _, drop) => {
                 // The one public transfer says whether anything had

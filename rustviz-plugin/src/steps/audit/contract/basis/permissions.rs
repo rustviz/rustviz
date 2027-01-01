@@ -84,6 +84,7 @@ impl Basis<'_> {
                     };
                     let held = match field {
                         None => Some(receipt) == full,
+                        Some(_) if access.through => Some(receipt) == full,
                         Some(selection) => {
                             children[slot]
                                 .get(selection.index)
@@ -110,11 +111,26 @@ impl Basis<'_> {
                 // issuance itself. An address of a sibling cannot
                 // block this child. A root address always reaches it.
                 let mut fields = Vec::new();
-                for (index, child) in children[slot].iter().enumerate() {
-                    let member = &b.members[index];
-                    let here = child.before(cut)?;
+                let writable = match b.ty {
+                    Kind::Shared(_) => false,
+                    Kind::Mutable(_) => true,
+                    Kind::Value(_) => b.mutable,
+                };
+                for (index, member) in b.members.iter().enumerate() {
+                    let child = children[slot].get(index);
+                    ensure!(
+                        child.is_some() == matches!(b.ty, Kind::Value(_)),
+                        "move path behind a reference"
+                    );
+                    let here = match child {
+                        Some(c) => c.before(cut)?,
+                        None => state,
+                    };
                     let mut relevant = Vec::new();
-                    let mut readable = visible && member.visible && matches!(here, State::Full(_));
+                    let mut readable = visible
+                        && invalid.is_none()
+                        && member.visible
+                        && matches!(here, State::Full(_));
                     for d in &demands {
                         let Action::Borrow {
                             ref field, access, ..
@@ -132,22 +148,23 @@ impl Basis<'_> {
                     }
                     let free = relevant.is_empty();
                     let take = member.moves().then(|| {
-                        readable && free && matches!(here,State::Full(k) if !child.needed(k,cut))
+                        readable && free && matches!(here,State::Full(k) if child.is_some_and(|c| !c.needed(k,cut)))
                     });
                     fields.push(Answer {
                         fields: vec![],
                         state: here,
                         demands: relevant,
                         hidden_by: (!visible).then_some(current),
-                        invalid: None,
+                        invalid,
                         read: readable,
-                        exclusive: readable && b.mutable && free,
+                        exclusive: readable && writable && free,
                         through: None,
                         take,
                         assign: visible
                             && member.visible
                             && free
-                            && b.mutable
+                            && writable
+                            && invalid.is_none()
                             && matches!(state, State::Full(_) | State::Partial(_)),
                     });
                 }
@@ -211,14 +228,14 @@ impl Basis<'_> {
                     continue;
                 }
                 let held = match prior.field {
-                    Some(i) => {
+                    Some(i) if matches!(f.bindings[prior.owner].ty, Kind::Value(_)) => {
                         children[prior.owner]
                             .get(i)
                             .context("missing prior address")?
                             .before(id)?
                             == State::Full(prior.receipt)
                     }
-                    None => {
+                    _ => {
                         let states = &s.changes[prior.owner];
                         let n = states.partition_point(|&(at, _)| at < id);
                         n > 0 && states[n - 1].1 == State::Full(prior.receipt)

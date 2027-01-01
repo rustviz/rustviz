@@ -9,12 +9,12 @@ use super::expansion::Invocation;
 use rustc_hir::def_id::DefId;
 
 use super::history::{Access, BorrowKind, Constant, Field, Member, Selection, Shape, Subject};
-use super::words::{FieldLimit, Ground};
+use super::words::{FieldLimit, Ground, MethodLimit};
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
 use rustc_hir::{
     self as hir,
     def::{DefKind, Res},
-    intravisit::Visitor,
+    intravisit::{Visitor, VisitorExt},
     ExprKind as E, PatKind as P, StmtKind as S,
 };
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -109,6 +109,25 @@ pub(super) struct Binding {
     pub mutable: bool,
 }
 
+impl Binding {
+    /// Selected places behind a reference have edit answers and
+    /// names. Their receipts, move paths and glue belong elsewhere.
+    pub fn owned(&self) -> &[Member] {
+        if self.ty.is_reference() {
+            &[]
+        } else {
+            &self.members
+        }
+    }
+    pub fn fields_mutable(&self) -> bool {
+        match self.ty {
+            Kind::Value(_) => self.mutable,
+            Kind::Mutable(_) => true,
+            Kind::Shared(_) => false,
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Statement {
     pub site: Site,
@@ -150,7 +169,7 @@ pub(super) struct Target<F = Selection> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TargetPath<F> {
     Binding,
-    Through,
+    Through(Option<F>),
     Field(F),
 }
 
@@ -161,7 +180,12 @@ impl<F: Serialize> Serialize for TargetPath<F> {
         let mut map = serializer.serialize_map(None)?;
         match self {
             Self::Binding => {}
-            Self::Through => map.serialize_entry("through", &true)?,
+            Self::Through(field) => {
+                map.serialize_entry("through", &true)?;
+                if let Some(f) = field {
+                    map.serialize_entry("field", f)?;
+                }
+            }
             Self::Field(f) => map.serialize_entry("field", f)?,
         }
         map.end()
@@ -228,8 +252,18 @@ pub(super) enum Form {
         #[serde(skip_serializing_if = "Option::is_none")]
         field: Option<Selection>,
     },
-    Share(Place),
-    Load(Place),
+    Share {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
+    Load {
+        #[serde(flatten)]
+        source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
+    },
     Borrow {
         #[serde(flatten)]
         source: Place,
@@ -319,7 +353,7 @@ fn binding_kind<'tcx>(
 ) -> Check<Kind> {
     kind(tcx, file, owner, t, at).map_err(|err| {
         if matches!(err.0, Type) && !at.from_expansion() {
-            if let ty::Adt(d, args) = *t.kind() {
+            if let ty::Adt(d, args) = *t.peel_refs().kind() {
                 if d.is_struct()
                     && d.did().is_local()
                     && d.non_enum_variant()
@@ -539,25 +573,74 @@ fn signature(
     root: Option<&mut BTreeSet<BytePos>>,
 ) -> Check<Kind> {
     let span = tcx.def_span(d);
-    let item = match tcx.hir_node_by_def_id(d) {
-        hir::Node::Item(item) => item,
-        // A callee's parent says nothing about the caller's.
-        hir::Node::ImplItem(_) if root.is_some() => return Err((ImplItem, span)),
+    let (sig, generics, id, written) = match tcx.hir_node_by_def_id(d) {
+        hir::Node::Item(item) => {
+            let hir::ItemKind::Fn {
+                sig,
+                generics,
+                has_body: true,
+                ..
+            } = item.kind
+            else {
+                return Err((FunctionItem, span));
+            };
+            (sig, generics, item.hir_id(), item.span)
+        }
+        // This is solely the entrance to a body. Selecting a method
+        // at a call site already has its own interface rule.
+        hir::Node::ImplItem(item) if root.is_some() => {
+            let hir::ImplItemKind::Fn(sig, _) = item.kind else {
+                return Err((FunctionItem, span));
+            };
+            let owner = tcx.hir_get_parent_item(item.hir_id()).def_id;
+            let hir::Node::Item(parent) = tcx.hir_node_by_def_id(owner) else {
+                return Err((FunctionItem, span));
+            };
+            let hir::ItemKind::Impl(imp) = parent.kind else {
+                return Err((FunctionItem, span));
+            };
+            let outside = |why| (MethodBody(why), span);
+            if imp.of_trait.is_some() {
+                return Err(outside(MethodLimit::Trait));
+            }
+            if sig.decl.implicit_self() == hir::ImplicitSelfKind::None {
+                return Err(outside(if tcx.associated_item(d.to_def_id()).is_method() {
+                    MethodLimit::TypedSelf
+                } else {
+                    MethodLimit::NoSelf
+                }));
+            }
+            if !imp.generics.params.is_empty() || !imp.generics.predicates.is_empty() {
+                return Err(outside(MethodLimit::Parameters));
+            }
+            source(tcx, parent.hir_id(), parent.span)?;
+            source(tcx, imp.self_ty.hir_id, imp.self_ty.span)?;
+            let hir::TyKind::Path(hir::QPath::Resolved(None, p)) = imp.self_ty.kind else {
+                return Err(outside(MethodLimit::Record));
+            };
+            let Res::Def(DefKind::Struct, adt) = p.res else {
+                return Err(outside(MethodLimit::Record));
+            };
+            if !adt.is_local() || tcx.adt_def(adt).non_enum_variant().ctor.is_some() {
+                return Err(outside(MethodLimit::Record));
+            }
+            if tcx.generics_of(adt).count() != 0 {
+                return Err(outside(MethodLimit::Parameters));
+            }
+            if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_ty_unambig(imp.self_ty) {
+                return Err((Type, at));
+            }
+            (sig, item.generics, item.hir_id(), item.span)
+        }
+        hir::Node::TraitItem(_) if root.is_some() => {
+            return Err((MethodBody(MethodLimit::Trait), span))
+        }
         _ => return Err((FunctionItem, span)),
     };
-    let hir::ItemKind::Fn {
-        sig,
-        generics,
-        has_body: true,
-        ..
-    } = item.kind
-    else {
-        return Err((FunctionItem, span));
-    };
-    source(tcx, item.hir_id(), span)?;
+    source(tcx, id, span)?;
     let own = root.is_some();
     if let Some(bangs) = root {
-        syntax(tcx, item.span, bangs)?;
+        syntax(tcx, written, bangs)?;
     }
     if sig.decl.opt_delegation_sig_id().is_some()
         || !sig.header.is_safe()
@@ -810,13 +893,36 @@ impl<'tcx> Reader<'_, 'tcx> {
         if !matches!(role, FieldRole::Receiver(_)) {
             self.plain(e)?;
         }
-        if !self.types.expr_adjustments(base).is_empty()
-            || !matches!(base.kind, E::Path(hir::QPath::Resolved(_, p)) if matches!(p.res, Res::Local(_)))
-        {
-            return Err(why());
-        }
-        let source = self.place(base)?;
-        let ty::Adt(def, args) = *self.types.expr_ty(base).kind() else {
+        use ty::adjustment::{Adjust, Adjustment as Step, DerefAdjustKind};
+        // The base has its own adjustments, distinct from an
+        // autoref of the selected field. Check every dereference.
+        let (source, record) = match (base.kind, self.types.expr_adjustments(base)) {
+            (E::Path(hir::QPath::Resolved(_, p)), steps) if matches!(p.res, Res::Local(_)) => {
+                let raw = self.types.expr_ty(base);
+                match (*raw.kind(), steps) {
+                    (ty::Adt(..), []) => (self.place(base)?, raw),
+                    (
+                        ty::Ref(_, inner, m),
+                        [Step {
+                            kind: Adjust::Deref(DerefAdjustKind::Builtin),
+                            target,
+                        }],
+                    ) if inner == *target && (!role.writable() || m.is_mut()) => {
+                        source(self.cx, base.hir_id, base.span)?;
+                        (self.local(base)?, inner)
+                    }
+                    _ => return Err(why()),
+                }
+            }
+            (E::Unary(hir::UnOp::Deref, ptr), []) if matches!(ptr.kind, E::Path(hir::QPath::Resolved(_,p)) if matches!(p.res,Res::Local(_))) =>
+            {
+                self.plain(base)?;
+                let p = self.dereference(base, role.writable()).map_err(|_| why())?;
+                (p, self.types.expr_ty(base))
+            }
+            _ => return Err(why()),
+        };
+        let ty::Adt(def, args) = *record.kind() else {
             return Err(why());
         };
         if !def.is_struct()
@@ -828,10 +934,10 @@ impl<'tcx> Reader<'_, 'tcx> {
         let binding = &self.bindings[source.slot];
         // A final group of format addresses needs no separate
         // permissions at a later break.
-        if role != FieldRole::Format && binding.members.is_empty() {
+        if binding.members.is_empty() && (role != FieldRole::Format || binding.ty.is_reference()) {
             return Err((FieldUse(FieldLimit::Packed), e.span));
         }
-        if role.writable() && !binding.mutable {
+        if role.writable() && !binding.fields_mutable() {
             return Err((Projection, e.span));
         }
         let index = self.types.field_index(e.hir_id);
@@ -908,16 +1014,18 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.charge(place.token);
             Ok(Target {
                 place,
-                path: TargetPath::Through,
+                path: TargetPath::Through(None),
             })
         } else if matches!(e.kind, E::Field(..)) {
             let (place, field) = self.selection(e, FieldRole::Target)?;
             self.charge(place.token);
-            self.changes[place.slot].write(Some(field.index));
-            Ok(Target {
-                place,
-                path: TargetPath::Field(field),
-            })
+            let path = if self.bindings[place.slot].ty.is_reference() {
+                TargetPath::Through(Some(field))
+            } else {
+                self.changes[place.slot].write(Some(field.index));
+                TargetPath::Field(field)
+            };
+            Ok(Target { place, path })
         } else {
             let place = self.place(e)?;
             self.installation(place.slot, e.span)?;
@@ -1198,7 +1306,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow { .. } | Form::Share(_)) {
+                        if matches!(leaf.form, Form::Borrow { .. } | Form::Share { .. }) {
                             return Err((Expression, e.span));
                         }
                     }
@@ -1438,28 +1546,42 @@ impl<'tcx> Reader<'_, 'tcx> {
                 } else {
                     (self.place(e)?, None)
                 };
-                if usage == Use::Arithmetic {
-                    if field.is_some() || self.exposed.contains(&place.slot) {
+                if field.is_some() && self.bindings[place.slot].ty.is_reference() {
+                    if ty.moves() || ty.is_reference() {
+                        return Err((Projection, e.span));
+                    }
+                    self.charge(place.token);
+                    Form::Load {
+                        source: place,
+                        field,
+                    }
+                } else {
+                    if usage == Use::Arithmetic {
+                        if field.is_some() || self.exposed.contains(&place.slot) {
+                            self.charge(place.token);
+                        }
+                        let subject = place.subject(field.as_ref());
+                        self.pending.push((
+                            subject,
+                            self.changes[place.slot].at(subject.field),
+                            e.span,
+                        ));
+                    } else {
                         self.charge(place.token);
                     }
-                    let subject = place.subject(field.as_ref());
-                    self.pending.push((
-                        subject,
-                        self.changes[place.slot].at(subject.field),
-                        e.span,
-                    ));
-                } else {
-                    self.charge(place.token);
-                }
-                Form::Read {
-                    source: place,
-                    field,
+                    Form::Read {
+                        source: place,
+                        field,
+                    }
                 }
             }
             E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
                 let place = self.dereference(e, false)?;
                 self.charge(place.token);
-                Form::Load(place)
+                Form::Load {
+                    source: place,
+                    field: None,
+                }
             }
             E::Lit(lit) => Form::Literal(self.file.written(lit.span)?),
             E::Tup([]) => Form::Literal(ungrouped),

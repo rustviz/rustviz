@@ -675,7 +675,7 @@ fn an_indirect_access_has_a_pointer_a_target_and_a_reaching_value() {
         );
         refuse(
             |h| {
-                h.shared.contents.get_mut(&8).unwrap().root = 1;
+                h.shared.contents.get_mut(&8).unwrap().object.root = 1;
             },
             "shared",
         );

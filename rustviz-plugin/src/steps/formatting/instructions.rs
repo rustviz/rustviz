@@ -25,6 +25,7 @@ pub(crate) enum Role {
 }
 
 pub(crate) struct Address {
+    operand: Site,
     pub source: Local,
     pub token: Site,
     pub field: Option<Selection>,
@@ -346,13 +347,17 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             let operand = self.file.original_site(self.body.source_info(loc).span)?;
             let (token, field, target) = match place.projection.as_ref() {
                 [] => (operand, None, self.ty(source)),
-                [P::Field(..)] if named => {
+                [P::Field(..)] | [P::Deref, P::Field(..)] if named => {
                     if before_call
-                        && !matches!(self.ty(source).kind(),ty::Adt(d,_) if d.is_struct() && !d.repr().packed())
+                        && !matches!(self.ty(source).peel_refs().kind(),ty::Adt(d,_) if d.is_struct() && !d.repr().packed())
                     {
                         return None;
                     }
-                    let (root, token) = self.tokens.selection(operand)?;
+                    let (root, token) = self.file.projected(
+                        self.body.source_info(loc).span,
+                        None,
+                        place.is_indirect(),
+                    )?;
                     let field = lowered::selection(
                         self.tcx,
                         self.body,
@@ -373,6 +378,7 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
             inputs.push((
                 position,
                 Address {
+                    operand,
                     local,
                     source,
                     token,
@@ -536,20 +542,12 @@ impl<'a, 'tcx> Reader<'a, 'tcx> {
         }
         let (inputs, pack, format) = self.package(moved(packed)?)?;
         let (to, result) = self.delivery(output.dest, deliver)?;
-        if !self
-            .tokens
-            .accepts(inputs.iter().map(|(_, a)| match &a.field {
-                None => (a.token, self.scalars.contains_key(&a.source)),
-                Some(f) => (
-                    Site {
-                        end: f.token.end,
-                        last: f.token.last,
-                        ..a.token
-                    },
-                    true,
-                ),
-            }))
-        {
+        if !self.tokens.accepts(inputs.iter().map(|(_, a)| {
+            (
+                a.operand,
+                a.field.is_some() || self.scalars.contains_key(&a.source),
+            )
+        })) {
             return None;
         }
         let (issues, addresses) = inputs.into_iter().unzip();

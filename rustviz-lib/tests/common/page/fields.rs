@@ -14,6 +14,9 @@ pub(super) struct Field<'a> {
 
 pub(super) struct Places<'a> {
     pub fields: BTreeMap<&'a str, Field<'a>>,
+    declarations: BTreeMap<Token, &'a str>,
+    pointees: BTreeMap<Token, String>,
+    pub pointers: BTreeSet<&'a str>,
     pub selected: BTreeMap<Token, (Token, String)>,
 }
 
@@ -36,6 +39,8 @@ impl<'a> Places<'a> {
             assert!(frames.insert(frame.attribute("data-rv-family").unwrap()));
         }
         let mut roots = BTreeMap::new();
+        let mut pointers = BTreeSet::new();
+        let mut pointees = BTreeMap::new();
         let mut owner = None;
         for h in group
             .children()
@@ -74,6 +79,12 @@ impl<'a> Places<'a> {
             } else {
                 assert_eq!(caption.pieces.len(), 1);
                 assert!(roots.insert(slot, (name, decl)).is_none());
+                if let Some(ty) = caption.items[0].text.strip_prefix(&format!("{name}: &")) {
+                    let pointee = ty.split_once(", which can be ").unwrap().0;
+                    let pointee = pointee.strip_prefix("mut ").unwrap_or(pointee);
+                    assert!(pointers.insert(slot));
+                    assert!(pointees.insert(decl, pointee.to_owned()).is_none());
+                }
                 owner = Some((slot, name, decl));
             }
         }
@@ -211,19 +222,65 @@ impl<'a> Places<'a> {
             }
         }
         assert!(arrivals.is_empty(), "missing field receipt {arrivals:?}");
-        Self { fields, selected }
+        let declarations = roots.values().map(|&(name, token)| (token, name)).collect();
+        Self {
+            fields,
+            selected,
+            declarations,
+            pointers,
+            pointees,
+        }
     }
 
     pub fn referent(&self, details: &Details, sentence: &str) {
-        // A parameter links to itself. A local can also cite the
-        // original owner and both words of its selected field.
-        if details.pieces.len() == 4 {
-            let (key, place) = &self.selected[&details.pieces[2][0]];
-            assert_eq!(details.pieces[3], [*key]);
-            assert!(sentence.contains(&format!("reference to {place}.")));
-        } else {
-            assert!(matches!(details.pieces.len(), 1 | 2));
+        // Reconstruct the entire path, including each selection
+        // reached through a new pointer and each declaration number.
+        if details.pieces.len() <= 2 {
+            return;
         }
+        let links = &details.pieces;
+        let (who, what) = sentence.split_once("reference to ").unwrap();
+        let what = if let Some(label) = who.strip_suffix(" is a mutable ") {
+            what.strip_suffix(&format!(". You can read or write through {label}."))
+                .unwrap()
+        } else {
+            assert!(who.ends_with(" is an immutable "));
+            what.strip_suffix('.').unwrap()
+        };
+        let root = self.declarations[&links[1][0]];
+        let mut path = links[2..].chunks_exact(2);
+        let mut route = Vec::new();
+        for leg in &mut path {
+            let (key, place) = &self.selected[&leg[0][0]];
+            assert_eq!(leg[1], [*key]);
+            route.push(place.split_once('.').unwrap());
+        }
+        assert!(path.remainder().is_empty());
+        // A pointer from the caller can have moved before the
+        // first selection. Check the type of the final reference
+        // against its heading in place of a fictitious path.
+        if self.pointees.contains_key(&links[1][0]) && route[0].0 != root {
+            let ty = &self.pointees[&links[0][0]];
+            let expected = match ty.as_str() {
+                "()" => "unit value",
+                "str" => "string slice",
+                t => t,
+            };
+            let (article, noun) = what.split_once(' ').unwrap();
+            assert!(matches!(article, "a" | "an"));
+            assert_eq!(noun, expected);
+        } else {
+            let mut names = what.split('.');
+            assert_eq!(names.next(), Some(root));
+            for (_, member) in route {
+                same(names.next().unwrap(), member);
+            }
+            assert!(names.next().is_none());
+        }
+    }
+
+    pub fn base(&self, from: &'a str) -> &'a str {
+        self.fields.get(from).map_or(from, |f| f.root)
     }
 
     // Which columns have this operation as a possible obstacle?
@@ -313,12 +370,21 @@ fn labels<'a>(mark: Node<'a, '_>, same_column: bool) -> [Option<&'a str>; 2] {
 fn selection(evidence: &Details, item: &Item, receiving: bool) -> (Token, Token) {
     let keys = &item.pieces;
     assert!(keys.len() >= 2);
-    let i = if receiving { keys.len() - 2 } else { 0 };
     let token = |at: usize| {
         let [site] = evidence.pieces[keys[at] - 1][..] else {
             panic!("split field token")
         };
         site
+    };
+    // A declaration of the object behind either operand can
+    // follow the two selections. Read the first pair on the left
+    // of the supplier, before looking at those extra witnesses.
+    let i = if receiving {
+        (1..keys.len() - 1)
+            .find(|&i| token(i) < token(i + 1) && token(i + 1) < token(0))
+            .unwrap_or_else(|| panic!("missing target in {}", item.text))
+    } else {
+        0
     };
     let pair = (token(i), token(i + 1));
     if receiving {

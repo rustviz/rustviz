@@ -146,14 +146,14 @@ fn a_receipt_and_the_latest_possible_change_to_it() {
     assert_eq!(h["events"][14]["receipt"], 4);
     assert_eq!(
         h["shared"]["contents"]["14"],
-        json!({"root":0,"field":0,"since":13})
+        json!({"root":0,"path":[0],"since":13})
     );
 
     let h = history(&cases, "erase");
     assert_eq!(h["events"][15]["receipt"], 5);
     assert_eq!(
         h["shared"]["contents"]["15"],
-        json!({"root":0,"field":1,"since":14})
+        json!({"root":0,"path":[1],"since":14})
     );
     let h = history(&cases, "old_grant");
     assert!(gap(h, 65)[3]["invalid"].is_null());
@@ -167,14 +167,14 @@ fn a_receipt_and_the_latest_possible_change_to_it() {
 }
 
 #[test]
-fn an_indirect_target_and_a_block_rhs_keep_their_own_notices() {
+fn a_pointer_can_write_the_field_but_a_block_rhs_is_still_excluded() {
     let cases = checked("71/limits");
     for row in &cases[..2] {
         assert_eq!(row["written"]["Err"]["reason"], "BlockAssignment");
     }
-    assert_eq!(
-        cases[2]["written"]["Err"]["reason"],
-        json!({"FieldUse":"Through"})
-    );
+    let h = history(&cases, "pointer");
+    assert_eq!(h["events"][1]["op"], "Store");
+    assert_eq!(h["events"][1]["field"]["spelling"], "age");
+    assert_eq!(h["events"][1]["receipt"], 0);
     history(&cases, "adjacent");
 }

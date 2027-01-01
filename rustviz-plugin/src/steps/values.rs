@@ -113,6 +113,7 @@ impl Frame<'_> {
     fn present(&self, place: Subject) -> Check<Id> {
         let state = match place.field {
             None => self.slots[place.slot],
+            Some(_) if self.f.bindings[place.slot].ty.is_reference() => self.slots[place.slot],
             Some(index) => *self.fields[place.slot]
                 .get(index)
                 .ok_or(Error::MissingReceipt(place.slot))?,
@@ -175,7 +176,7 @@ impl Frame<'_> {
         let (State::Full(value) | State::Partial(value)) = self.slots[slot] else {
             return;
         };
-        if b.members.is_empty() {
+        if b.owned().is_empty() {
             if b.ty.needs_drop() {
                 self.emit(row, Drop { value, cause });
             }
@@ -231,13 +232,23 @@ impl Frame<'_> {
                     }
                 }
             }
-            TargetPath::Through => {
+            TargetPath::Through(field) => {
                 let Kind::Mutable(t) = &self.f.bindings[target.slot].ty else {
                     return Err(Error::Carrier);
                 };
-                if Kind::Value(t.clone()).needs_drop() {
+                if field.as_ref().map_or_else(
+                    || Kind::Value(t.clone()).needs_drop(),
+                    |f| f.ty.needs_drop(),
+                ) {
                     let receipt = self.receipt(target.slot)?;
-                    self.emit(row, DropThrough { target, receipt });
+                    self.emit(
+                        row,
+                        DropThrough {
+                            target,
+                            field: field.clone(),
+                            receipt,
+                        },
+                    );
                 }
             }
         }
@@ -270,12 +281,13 @@ impl Frame<'_> {
                     State::Partial(root)
                 };
             }
-            TargetPath::Through => {
+            TargetPath::Through(field) => {
                 let receipt = self.receipt(target.slot)?;
                 self.emit(
                     row,
                     Store {
                         target,
+                        field: field.clone(),
                         receipt,
                         input,
                     },
@@ -299,12 +311,20 @@ impl Frame<'_> {
         Ok(())
     }
 
-    fn load(&mut self, source: Place, result: Kind, row: usize, implicit: bool) -> Check<Id> {
+    fn load(
+        &mut self,
+        source: Place,
+        field: Option<Selection>,
+        result: Kind,
+        row: usize,
+        implicit: bool,
+    ) -> Check<Id> {
         let receipt = self.receipt(source.slot)?;
         Ok(self.emit(
             row,
             Load {
                 source,
+                field,
                 receipt,
                 result,
                 implicit,
@@ -416,8 +436,8 @@ impl Frame<'_> {
         // A builtin compound assignment evaluates its right operand
         // before reading the current value of the target.
         let (right, row) = self.argument(value)?;
-        let left = if matches!(target.path, TargetPath::Through) {
-            self.load(target.place, value.ty.clone(), row, true)?
+        let left = if let TargetPath::Through(field) = &target.path {
+            self.load(target.place, field.clone(), value.ty.clone(), row, true)?
         } else {
             let field = match &target.path {
                 TargetPath::Field(f) => Some(f.clone()),
@@ -479,12 +499,12 @@ impl Frame<'_> {
                 let mode = if e.ty.moves() { Mode::Move } else { Mode::Copy };
                 self.read(*place, field.as_ref(), mode)
             }
-            Form::Share(place) => self.read(*place, None, Mode::Share),
-            Form::Load(place) => {
+            Form::Share { source, field } => self.read(*source, field.as_ref(), Mode::Share),
+            Form::Load { source, field } => {
                 // In *(r) the base is still being supplied until ')'.
                 // A surrounding pair in (*r) encloses a finished copy.
                 let row = e.ungrouped.last;
-                let k = self.load(*place, e.ty.clone(), row, false)?;
+                let k = self.load(*source, field.clone(), e.ty.clone(), row, false)?;
                 Ok(Pending {
                     input: Input::From(k),
                     row: Some(row),
@@ -544,15 +564,27 @@ impl Frame<'_> {
                             } else {
                                 self.present(source.subject(field.as_ref()))?
                             };
-                            Input::From(self.emit(
-                                row,
+                            let base = &self.f.bindings[source.slot].ty;
+                            let through = field.is_some() && base.is_reference();
+                            let address = if through && matches!(base, Kind::Shared(_)) {
+                                Read {
+                                    source: *source,
+                                    field: field.clone(),
+                                    receipt,
+                                    mode: Mode::Share,
+                                }
+                            } else {
                                 Borrow {
                                     source: *source,
                                     field: field.clone(),
                                     receipt,
-                                    access: Access::SHARED,
-                                },
-                            ))
+                                    access: Access {
+                                        through,
+                                        kind: BorrowKind::Shared,
+                                    },
+                                }
+                            };
+                            Input::From(self.emit(row, address))
                         }
                         FormatInput::Scalar(expr) => self.eval(expr)?.input,
                     };
@@ -815,7 +847,7 @@ pub(super) fn evaluate(f: &Function) -> Check<Paths<History>> {
         fields: f
             .bindings
             .iter()
-            .map(|b| vec![State::Empty; b.members.len()])
+            .map(|b| vec![State::Empty; b.owned().len()])
             .collect(),
         parts: Parts::default(),
         active: (0..f.parameters).collect(),
@@ -861,7 +893,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
     let mut later: Vec<_> = f
         .bindings
         .iter()
-        .map(|b| vec![None; b.members.len()])
+        .map(|b| vec![None; b.owned().len()])
         .collect();
     let mut end = events.len();
     let mut gaps = Vec::with_capacity(cuts.len());
@@ -1024,11 +1056,16 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                 // A missing parent prevents a field assignment even
                 // if every other answer is the same as at a partial root.
                 let installed = matches!(state, State::Full(_) | State::Partial(_));
-                let fields = children
-                    .into_iter()
+                let indirect = binding.ty.is_reference();
+                let writable = binding.fields_mutable();
+                let fields = binding
+                    .members
+                    .iter()
                     .enumerate()
-                    .map(|(i, child)| {
-                        let member = &binding.members[i];
+                    .map(|(i, member)| {
+                        // Reaching a child through r needs r's own
+                        // receipt, even when a sibling is lent out.
+                        let child = if indirect { state } else { children[i] };
                         let usable = visible && member.visible;
                         let place = Subject::member(slot, i);
                         let held: Vec<_> = demands
@@ -1037,6 +1074,7 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                             .filter(|d| shared.loans[&d.issue].place().overlaps(place))
                             .collect();
                         let read = usable
+                            && invalid.is_none()
                             && matches!(child, State::Full(_))
                             && held.iter().all(|d| access(d).kind != BorrowKind::Mutable);
                         let free = held.is_empty();
@@ -1045,14 +1083,14 @@ fn answer(f: &Function, events: &[Event], cuts: Vec<Cut>, shared: &mut Shared) -
                             fields: vec![],
                             hidden_by: (!visible).then_some(current),
                             demands: held,
-                            invalid: None,
+                            invalid,
                             read,
-                            exclusive: read && free && binding.mutable,
+                            exclusive: read && free && writable,
                             through: None,
-                            take: member
-                                .moves()
-                                .then_some(read && free && later[slot][i] != Some(Next::Demand)),
-                            assign: installed && usable && free && binding.mutable,
+                            take: member.moves().then_some(
+                                !indirect && read && free && later[slot][i] != Some(Next::Demand),
+                            ),
+                            assign: installed && usable && free && writable && invalid.is_none(),
                         }
                     })
                     .collect();

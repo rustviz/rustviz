@@ -47,7 +47,9 @@ impl Rows {
             {
                 self.add(p.token.first, 1)
             }
-            Form::Load(p) | Form::Share(p) => self.add(p.token.first, 1),
+            Form::Load { source: p, .. } | Form::Share { source: p, .. } => {
+                self.add(p.token.first, 1)
+            }
             Form::Borrow {
                 source,
                 access,
@@ -198,6 +200,7 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
             .get(local)
             .context("missing root")?
             .ty
+            .peel_refs()
             .kind()
         {
             if d.did().is_local()
@@ -212,7 +215,7 @@ fn machine(tcx: TyCtxt<'_>, record: &Record, chain: &Chain) -> Result<Decision> 
     let ancestry_cells = locations
         .max(rows)
         .saturating_mul(carriers)
-        .saturating_mul(bases.saturating_add(middle));
+        .saturating_mul(fields.saturating_add(bases).saturating_add(middle));
     ensure!(
         chain.size
             == lowered::Size {
@@ -289,16 +292,21 @@ impl<'tcx> Witness<'_, 'tcx> {
 
     fn signature(&mut self, id: rustc_hir::def_id::DefId, call: Option<Span>) {
         if !id.is_local()
-            || self.tcx.def_kind(id) != DefKind::Fn
+            || !matches!(self.tcx.def_kind(id), DefKind::Fn | DefKind::AssocFn)
             || self.tcx.generics_of(id).count() != 0
         {
             return;
         }
-        let rustc_hir::Node::Item(item) = self.tcx.hir_node_by_def_id(id.expect_local()) else {
-            return;
-        };
-        let ItemKind::Fn { sig, .. } = item.kind else {
-            return;
+        let sig = match self.tcx.hir_node_by_def_id(id.expect_local()) {
+            rustc_hir::Node::Item(rustc_hir::Item {
+                kind: ItemKind::Fn { sig, .. },
+                ..
+            }) => sig,
+            rustc_hir::Node::ImplItem(rustc_hir::ImplItem {
+                kind: rustc_hir::ImplItemKind::Fn(sig, _),
+                ..
+            }) => sig,
+            _ => return,
         };
         let bound = self
             .tcx

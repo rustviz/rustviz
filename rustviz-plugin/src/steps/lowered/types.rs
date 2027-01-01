@@ -258,7 +258,12 @@ pub(super) fn members<'tcx>(
 ) -> Check<Vec<crate::steps::history::Member>> {
     use crate::steps::history::Member;
     let mut result = vec![];
-    if let ty::Adt(d, args) = *t.kind() {
+    let record = if let ty::Ref(_, inner, _) = *t.kind() {
+        inner
+    } else {
+        t
+    };
+    if let ty::Adt(d, args) = *record.kind() {
         if d.is_struct()
             && d.did().is_local()
             && !d.repr().packed()

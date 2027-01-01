@@ -91,8 +91,11 @@ impl<'tcx> Walk<'_, 'tcx> {
                     [mir::ProjectionElem::Deref] => {
                         loan.field.is_none() && base.kind.is_reference()
                     }
-                    [mir::ProjectionElem::Field(i, _)] => {
-                        loan.field == Some(i.index()) && base.members.get(i.index()).is_some()
+                    [mir::ProjectionElem::Field(i, _)]
+                    | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(i, _)] => {
+                        place.is_indirect() == base.kind.is_reference()
+                            && loan.field == Some(i.index())
+                            && base.members.get(i.index()).is_some()
                     }
                     _ => false,
                 }
@@ -140,7 +143,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             let Some((at, count)) = at else {
                 // Return invalidates every direct loan of a local.
                 // A loan through a pointer can have no later conflict.
-                if !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref]) {
+                if !place.is_indirect() {
                     return Err(bad(issue, "no invalidation through return"));
                 }
                 continue;
@@ -173,7 +176,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         if self.dead.get(&var.local).is_some_and(|&end| step >= end) {
             return Err(bad(step, "invalidation after storage end"));
         }
-        let direct = !matches!(place.projection.as_ref(), [mir::PlaceElem::Deref]);
+        let direct = !place.is_indirect();
         let mut drop = None;
         if let Some(s) = block.statements.get(loc.statement_index) {
             if let StatementKind::StorageDead(local) = s.kind {
@@ -331,22 +334,32 @@ impl<'tcx> Walk<'_, 'tcx> {
                     source,
                     receipt,
                     implicit,
+                    ref field,
                     ..
-                } if !direct && exclusive && source.slot == owner && receipt == loan.receipt => {
+                } if !direct
+                    && exclusive
+                    && receipt == loan.receipt
+                    && touches(source.subject(field.as_ref()), receipt) =>
+                {
                     if !implicit {
                         Loss::Read(j)
                     } else {
                         if !matches!(h.events.get(j+2).map(|e| &e.action),
-                        Some(Action::Store{target,receipt:r,input:Input::Computed(c),..})
-                            if *c==j+1 && *target==source && *r==receipt)
+                        Some(Action::Store{target,receipt:r,input:Input::Computed(c),field:f})
+                            if *c==j+1 && *target==source && *r==receipt && field==f)
                         {
                             return Err(bad(step, "unpaired indirect update"));
                         }
                         Loss::Update(j + 2)
                     }
                 }
-                Action::DropThrough { target, receipt }
-                    if !direct && target.slot == owner && receipt == loan.receipt =>
+                Action::DropThrough {
+                    target,
+                    receipt,
+                    ref field,
+                } if !direct
+                    && receipt == loan.receipt
+                    && touches(target.subject(field.as_ref()), receipt) =>
                 {
                     if replacing != Some(true) {
                         return Err(bad(step, "wrong indirect replacement"));
@@ -354,14 +367,23 @@ impl<'tcx> Walk<'_, 'tcx> {
                     Loss::Replace(j)
                 }
                 Action::Store {
-                    target, receipt, ..
-                } if !direct && target.slot == owner && receipt == loan.receipt => {
+                    target,
+                    receipt,
+                    ref field,
+                    ..
+                } if !direct
+                    && receipt == loan.receipt
+                    && touches(target.subject(field.as_ref()), receipt) =>
+                {
                     // A replacing drop, when required, must already
                     // have appeared at a strictly earlier point.
                     let Kind::Mutable(t) = &var.kind else {
                         return Err(bad(step, "store without mutable pointer"));
                     };
-                    if Kind::Value(t.clone()).needs_drop() {
+                    if field.as_ref().map_or_else(
+                        || Kind::Value(t.clone()).needs_drop(),
+                        |s| s.ty.needs_drop(),
+                    ) {
                         return Err(bad(step, "missing conflict at replacing drop"));
                     }
                     Loss::Replace(j)

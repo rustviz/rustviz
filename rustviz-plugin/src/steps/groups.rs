@@ -15,11 +15,12 @@ fn open(f: &Function, events: &[Event], gaps: &[Gap], parts: &Parts) -> BTreeSet
     let mut split = BTreeSet::new();
     for gap in gaps {
         for (&slot, whole) in gap.active.iter().zip(&gap.slots) {
-            if whole
-                .fields
-                .iter()
-                .any(|a| (a.read, a.exclusive) != (whole.read, whole.exclusive))
-            {
+            let base = if f.bindings[slot].ty.is_reference() {
+                (whole.read, whole.through.as_ref().is_some_and(|t| t.write))
+            } else {
+                (whole.read, whole.exclusive)
+            };
+            if whole.fields.iter().any(|a| (a.read, a.exclusive) != base) {
                 split.insert(slot);
             }
         }

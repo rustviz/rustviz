@@ -62,7 +62,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
             .rev_lookup
             .find_local(var.local)
             .ok_or(Error::Binding)?;
-        let mut children: Vec<_> = var.members.iter().map(|_| Child::default()).collect();
+        let mut children: Vec<_> = var.owned().iter().map(|_| Child::default()).collect();
         let mut child = data.move_paths[path].first_child;
         while let Some(k) = child {
             let node = &data.move_paths[k];
@@ -265,6 +265,7 @@ pub(super) fn check(m: &Machine<'_, '_>, h: &History) -> Check<()> {
                 | DropThrough {
                     target: source,
                     receipt,
+                    ..
                 } => {
                     if roots[source.slot].installation != Some(receipt) {
                         return Err(bad(source.slot));

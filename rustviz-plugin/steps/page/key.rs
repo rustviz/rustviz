@@ -49,8 +49,17 @@ fn dot(mark: Node<'_, '_>) -> &'static str {
         .filter(Node::is_element)
         .map(|n| n.tag_name().name())
         .collect();
-    match (mark.attribute("data-rv-drop"), parts.as_slice()) {
-        (None, ["circle"] | ["circle", "text"]) => "dot",
+    // A label identifies the selected field independently of
+    // the dot, the triangle and the star. Check all four signs.
+    let shape = if let [shapes @ .., "text"] = parts.as_slice() {
+        let label = mark.last_element_child().unwrap().text().unwrap();
+        assert!(label.contains('.'), "missing field name in {label}");
+        shapes
+    } else {
+        parts.as_slice()
+    };
+    match (mark.attribute("data-rv-drop"), shape) {
+        (None, ["circle"]) => "dot",
         (Some("true"), ["circle", "polygon"]) => "drop",
         (None, ["circle", "path"]) => "star",
         (Some("true"), ["circle", "polygon", "path"]) => "star-drop",
@@ -335,6 +344,15 @@ pub(super) fn check_coverage(timeline: &Document<'_>) {
         .filter(|m| m.has_attribute("data-rv-kind") || m.has_attribute("data-rv-family"))
     {
         let name = kind(mark);
+        if matches!(mark.attribute("data-rv-kind"), Some("dot" | "arrow"))
+            && mark.children().any(|n| n.has_tag_name("text"))
+        {
+            assert!(
+                key.descendants()
+                    .any(|n| n.attribute("data-sample") == Some("field")),
+                "no key for the field label"
+            );
+        }
         assert!(
             key.descendants()
                 .any(|n| n.has_tag_name("svg") && n.attribute("data-sample") == Some(name)),
@@ -558,9 +576,9 @@ fn each_kind_has_its_own_visible_explanation() {
         ("borrow", "A variable, a field or what a reference points to is borrowed immutably. The arrow leads away from it."),
         ("end_borrow_mut end_borrow", "That borrow ends. The arrow leads back to what was borrowed. If a call's borrow has no arrow back, it ends by the time the call returns."),
         ("family", "A group shows the whole variable first, then the fields you use."),
-        ("field", "A field name by a mark tells you which part of the variable it refers to."),
+        ("field", "A field name by a mark identifies the field in use."),
         ("drop", "A value is dropped, for example a String."),
-        ("star star-drop", "The value is read or changed through the reference: *r."),
+        ("star star-drop", "With a reference r, a star means reading or writing through it, as in *r or r.name."),
         ("from-caller to-caller", "A value comes from the caller or goes back to it."),
         ("fn", "A function call. One call can have several."),
         ("build", "A value that's being put together, for example a struct or a tuple."),

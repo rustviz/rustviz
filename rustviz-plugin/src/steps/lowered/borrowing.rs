@@ -16,7 +16,8 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
     };
     let through = match p.projection.as_ref() {
         [] | [mir::ProjectionElem::Field(..)] => false,
-        [mir::ProjectionElem::Deref] => true,
+        [mir::ProjectionElem::Deref]
+        | [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(..)] => true,
         _ => return Err((Projection, at)),
     };
     Ok(Access { kind, through })
@@ -53,7 +54,12 @@ pub(super) fn check<'tcx>(
         let ty::Ref(_, inner, pointer) = *decl.ty.kind() else {
             return Err((Projection, at));
         };
-        if inner != target || (mutable.is_mut() && !pointer.is_mut()) {
+        let selected = if p.projection.len() == 1 {
+            inner
+        } else {
+            member(tcx, b, p).ok_or((Projection, at))?.2
+        };
+        if selected != target || (mutable.is_mut() && !pointer.is_mut()) {
             return Err((Projection, at));
         }
     } else if !p.projection.is_empty() {

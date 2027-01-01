@@ -213,7 +213,10 @@ impl Action {
 
     pub fn destination_field(&self) -> Option<&Selection> {
         match self {
-            Self::WriteField { field, .. } => Some(field),
+            Self::WriteField { field, .. }
+            | Self::Store {
+                field: Some(field), ..
+            } => Some(field),
             _ => None,
         }
     }
@@ -222,7 +225,12 @@ impl Action {
     /// first occurrence. An implicit read shares the write's tokens.
     pub fn occurrence(&self) -> Option<(Place, &Selection)> {
         match self {
-            Self::WriteField { target, field, .. } => Some((*target, field)),
+            Self::WriteField { target, field, .. }
+            | Self::Store {
+                target,
+                field: Some(field),
+                ..
+            } => Some((*target, field)),
             _ => self.selection(),
         }
     }
@@ -231,6 +239,11 @@ impl Action {
     pub fn selection(&self) -> Option<(Place, &Selection)> {
         match self {
             Self::Read {
+                source,
+                field: Some(f),
+                ..
+            }
+            | Self::Load {
                 source,
                 field: Some(f),
                 ..
@@ -335,10 +348,12 @@ pub(super) enum Action {
         receipt: Id,
         mode: Mode,
     },
-    /// Copy the whole value behind this pointer. An implicit
+    /// Copy a value reached through this pointer. An implicit
     /// read belongs to one built-in compound update.
     Load {
         source: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         result: Kind,
         implicit: bool,
@@ -353,11 +368,15 @@ pub(super) enum Action {
     /// identifies the pointer, never the departing contents.
     DropThrough {
         target: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
     },
     /// Install new contents without installing a pointer.
     Store {
         target: Place,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        field: Option<Selection>,
         receipt: Id,
         input: Input,
     },
@@ -488,6 +507,10 @@ fn prefix(slots: &[Slot]) -> bool {
 pub(super) struct Shared {
     /// Keyed by the Enter or Write supplying the reference.
     pub references: std::collections::BTreeMap<Id, Reference>,
+    /// The loan of a shared pointer can stay the same even as a
+    /// selection changes what a copy of its address points at.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub targets: std::collections::BTreeMap<Id, Object>,
     /// Keyed by the Borrow event, separately for each occurrence of &x.
     pub loans: std::collections::BTreeMap<Id, Loan>,
     /// Reborrows through private temporaries in derivation order.
@@ -517,13 +540,38 @@ pub(super) struct Shared {
     pub writable: std::collections::BTreeMap<Id, Vec<Contents>>,
 }
 
-/// A local object or the referent of an incoming pointer. Its
-/// latest description can be an Enter, Write, WriteField, Store or opaque Call.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize)]
-pub(super) struct Contents {
+/// Absolute identity for contents. Each component is a declaration
+/// index in the type reached by its prefix. The indices can come
+/// from different expressions and survive a change of pointer name.
+/// A root is local storage or the referent of an incoming pointer.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(super) struct Object {
     pub root: Slot,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub field: Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub path: Vec<usize>,
+}
+impl Object {
+    pub fn root(root: Slot) -> Self {
+        Self { root, path: vec![] }
+    }
+
+    pub fn select(mut self, index: Option<usize>) -> Self {
+        self.path.extend(index);
+        self
+    }
+
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.root == other.root
+            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
+    }
+}
+
+/// Latest description of that object, at an Enter, Write,
+/// WriteField, Store or opaque Call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Contents {
+    #[serde(flatten)]
+    pub object: Object,
     pub since: Id,
 }
 
@@ -554,6 +602,7 @@ impl Shared {
 
     fn empty(&self) -> bool {
         self.references.is_empty()
+            && self.targets.is_empty()
             && self.loans.is_empty()
             && self.forwarded.is_empty()
             && self.ends.is_empty()

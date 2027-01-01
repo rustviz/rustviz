@@ -2,7 +2,7 @@
 //! outstanding issue. The line assertion checks each offered edit
 //! separately, on the appropriate child.
 use super::*;
-use crate::steps::words::{HeldPlace, RecordLine};
+use crate::steps::words::{Borrowing, HeldPlace, RecordLine};
 
 impl Loans<'_> {
     pub(super) fn record(
@@ -90,7 +90,7 @@ impl Loans<'_> {
                 bail!("missing loan")
             };
             ensure!(
-                source.slot == slot && !access.through,
+                source.slot == slot && (!access.through || matches!(b.ty, Kind::Mutable(_))),
                 "loan of another object"
             );
             links.push(source.token);
@@ -113,6 +113,9 @@ impl Loans<'_> {
             for d in a.demands.iter().filter(|d| d.issue == issue) {
                 let end = h.through_use.get(&d.by).context("undated loan")?;
                 last = last.max(Some(*end));
+                if access.kind == BorrowKind::Shared && self.indirect_reader(d)? {
+                    indirect = true;
+                }
                 let label = match d.by {
                     Holder::Named { slot, receipt } => {
                         let r = &h.shared.references[&receipt];
@@ -155,13 +158,19 @@ impl Loans<'_> {
                 };
                 holders.push(label);
             }
-            let end = ends[&issue].after;
+            let end = match ends[&issue].by {
+                Holder::Storage { last, .. } => last,
+                _ => ends[&issue].after,
+            };
             ensure!(last == Some(end), "wrong last use on a field");
             links.push(self.last_token(end)?);
             loans.push(HeldPlace {
                 place,
                 holders,
-                kind: access.kind,
+                access: Borrowing {
+                    kind: access.kind,
+                    through: field.is_none() && access.through,
+                },
                 indirect,
                 until: h.events[end].row,
             });
@@ -258,6 +267,12 @@ impl Loans<'_> {
                     moved: lost,
                     hidden,
                 }
+            } else if a.invalid.is_some() {
+                ensure!(
+                    a.invalid == root.invalid && a.state == root.state,
+                    "different pointer obstruction"
+                );
+                self.invalid(c, gap, a, name, hidden, &mut links)?
             } else if let Some((spelling, by)) = hidden {
                 let value = match lost {
                     Some(k) => Hidden::Moved(k),
@@ -279,7 +294,7 @@ impl Loans<'_> {
             for site in links {
                 word = word.to(Some(site));
             }
-            let state = if blocked || !matches!(a.state, State::Full(_)) {
+            let state = if a.invalid.is_some() || blocked || !matches!(a.state, State::Full(_)) {
                 Access::None
             } else if a.hidden_by.is_some() {
                 Access::Hidden

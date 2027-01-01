@@ -42,8 +42,12 @@ impl Book<'_> {
                 Enter { slot } => mark(
                     Subject::root(*slot),
                     fact,
-                    Bend::Occupancy(held(self.f, *slot)),
-                    None,
+                    Bend::Occupancy(if self.f.bindings[*slot].fields_mutable() {
+                        Brush::Full
+                    } else {
+                        Brush::Double
+                    }),
+                    Some(held(self.f, *slot)),
                 ),
                 Empty { slot } => mark(
                     Subject::root(*slot),
@@ -62,9 +66,17 @@ impl Book<'_> {
                             == self.f.bindings[target.slot].members.len();
                     mark(
                         target.subject(field),
-                        installation(self.h, i, *target, input),
-                        Bend::Occupancy(held(self.f, target.slot)),
-                        (!full).then_some(Brush::Missing),
+                        installation(self.f, self.h, i, *target, input),
+                        Bend::Occupancy(if self.f.bindings[target.slot].fields_mutable() {
+                            Brush::Full
+                        } else {
+                            Brush::Double
+                        }),
+                        Some(if full {
+                            held(self.f, target.slot)
+                        } else {
+                            Brush::Missing
+                        }),
                     );
                 }
                 Read {
@@ -105,7 +117,9 @@ impl Book<'_> {
                 };
                 // A joined loan lasts through the last input, even
                 // if it has its own arrow on an earlier track.
-                let at = if joined.contains(&id) {
+                let at = if let Holder::Storage { slot, .. } = self.h.shared.ends[id].by {
+                    Fact::End(slot)
+                } else if joined.contains(&id) {
                     Fact::Event(i - 1)
                 } else {
                     Fact::Release(id)

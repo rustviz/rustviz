@@ -116,7 +116,11 @@ impl Geometry {
                     // or follow the read as a separate dot. Derive the
                     // two ends independently of the wording on either.
                     match e.action {
-                        history::Action::WriteField {
+                        history::Action::Store {
+                            input: history::Input::From(i),
+                            ..
+                        }
+                        | history::Action::WriteField {
                             input: history::Input::From(i),
                             ..
                         } if c.transfers.contains_key(&i) => {
@@ -125,6 +129,9 @@ impl Geometry {
                                 "two destinations on one arrow"
                             );
                         }
+                        // A load through a pointer has a separate star
+                        // even for +=. Its label and the store's label
+                        // must both identify the one written field.
                         history::Action::Read {
                             mode: history::Mode::Update,
                             ..

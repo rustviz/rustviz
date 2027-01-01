@@ -51,27 +51,26 @@ fn points_to(f: &Function, h: &Facts<'_>, a: &Answer, target: &Referent) -> bool
     let State::Full(receipt) = a.state else {
         return false;
     };
-    let root = h.targets.get(&receipt).map(|&s| (s, &f.bindings[s.slot]));
+    let Some((expected, _)) = h.referents.get(&receipt) else {
+        return false;
+    };
+    if expected != target {
+        return false;
+    }
+    let root = h.shared.targets.get(&receipt);
     match (target, root) {
         (Referent::Literal, None) => h
             .shared
             .references
             .get(&receipt)
             .is_some_and(|r| r.origin == Origin::Literal),
-        (Referent::Local(name), Some((place, b))) => {
-            !reference(&b.ty)
-                && match place.field {
-                    None => &b.label == name,
-                    Some(i) => b
-                        .members
-                        .get(i)
-                        .is_some_and(|m| name == &format!("{}.{}", b.label, m.name)),
-                }
-        }
-        (Referent::External(t), Some((s, b))) => {
-            s.slot < f.parameters
-                && s.field.is_none()
-                && matches!(&b.ty, Kind::Mutable(u) | Kind::Shared(u) if t == u)
+        (Referent::Local(_), Some(p)) => !reference(&f.bindings[p.root].ty) || !p.path.is_empty(),
+        (Referent::External(t), Some(p)) => {
+            p.root < f.parameters
+                && reference(&f.bindings[p.root].ty)
+                && h.shared.references.get(&receipt).is_some_and(
+                    |r| matches!(&f.bindings[r.slot].ty,Kind::Mutable(u)|Kind::Shared(u) if t==u),
+                )
         }
         _ => false,
     }
@@ -95,7 +94,8 @@ impl Interval {
         let b = &f.bindings[s];
         // Do not use Answer::permissions here. Even a genuine grant
         // could have been borrowed from a different slot or break.
-        let offer = a.assign && !(s < f.parameters && matches!(b.ty, Kind::Mutable(_)));
+        let offer = a.assign
+            && !(p.field.is_none() && s < f.parameters && matches!(b.ty, Kind::Mutable(_)));
         ensure!(
             rights.offers_assignment() == offer,
             "wrong offer of reassignment"
@@ -179,8 +179,13 @@ impl Interval {
                     }
                 }
                 let due: BTreeSet<_> = a.demands.iter().map(|d| d.issue).collect();
+                let mut all_through = true;
                 for (&issue, loan) in due.iter().zip(&r.loans) {
                     let p = h.shared.loans[&issue].place();
+                    let history::Action::Borrow { access, .. } = h.events[issue].action else {
+                        bail!("missing loan")
+                    };
+                    all_through &= access.through;
                     let subject = match p.field {
                         None => b.label.clone(),
                         Some(i) => format!("{}.{}", b.label, b.members[i].name),
@@ -195,18 +200,24 @@ impl Interval {
                     ensure!(
                         p.slot == s
                             && loan.place == subject
+                            && loan.access.kind == access.kind
+                            && loan.access.through == (p.field.is_none() && access.through)
                             && !loan.holders.is_empty()
                             && h.events[date].row == loan.until,
                         "loan on another place"
                     );
                 }
+                // Writes to the binding are shallow. A loan on *r
+                // or r.x can coexist with that write. A loan on r
+                // itself, e.g. a pending format argument, cannot.
+                let shallow = p.field.is_none() && a.through.is_some() && all_through;
                 r.name == *label
                     && selected(&r.hidden)
                     && a.invalid.is_none()
                     && !a.exclusive
                     && a.take != Some(true)
                     && partial == !r.missing.is_empty()
-                    && (partial || full && !due.is_empty() && !a.assign)
+                    && (partial || full && !due.is_empty() && (!a.assign || shallow))
                     && due.len() == r.loans.len()
                     && missing.next().is_none()
                     && readable.next().is_none()
@@ -304,10 +315,13 @@ impl Interval {
                     (Why::Move(member), Some(Loss::Move(k)))
                     | (Why::Read(member), Some(Loss::Read(k))) => {
                         let token = h.events[k].action.selection().map(|(_, s)| s);
+                        let (source,indirect)=match h.events[k].action{
+                            Action::Read{source,..}=>(source,false),
+                            Action::Load{source,..}=>(source,true),
+                            _=>bail!("missing read or move")
+                        };
                         member.as_deref() == token.map(|s| s.spelling.as_str())
-                            && token.is_none_or(|s| {
-                                h.shared.loans[&issue].field.is_none_or(|n| n == s.index)
-                            })
+                            && *through==indirect && source.subject(token).overlaps(h.shared.loans[&issue].place())
                     }
                     (Why::Assignment(member), Some(Loss::Replace(k)))
                     | (Why::Update(member), Some(Loss::Update(k))) => {
@@ -379,15 +393,16 @@ impl Interval {
                 let active = matches!(restriction.mutable, Some((_, BorrowKind::Mutable)));
                 let permission = if hidden.is_some() {
                     no_use
-                } else if restriction.through {
-                    a.through
-                        == Some(Through {
-                            read: !active,
-                            write: false,
-                        })
+                } else if p.field.is_none() && matches!(b.ty, Kind::Mutable(_)) {
+                    (restriction.through || !a.assign)
+                        && a.through
+                            == Some(Through {
+                                read: !active,
+                                write: false,
+                            })
                         && a.take == Some(false)
                 } else {
-                    !a.assign && if active { no_use } else { available }
+                    !restriction.through && !a.assign && if active { no_use } else { available }
                 };
                 owner == label
                     && selected(hidden)

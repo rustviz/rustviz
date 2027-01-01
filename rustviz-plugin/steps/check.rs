@@ -2105,6 +2105,7 @@ mod parts;
 mod pointers;
 mod reborrows;
 mod stores;
+mod through_fields;
 mod vectors;
 mod wholes;
 

@@ -42,6 +42,24 @@ fn book_corpus() {
                 .timeline_panel_string()
                 .contains("some_string moves to the caller."));
         }
+        let newly_complete = match id {
+            "c5_06_method_mut_self" => Some("The result of this calculation goes into self.n."),
+            "c5_07_method_self_consume" => Some("self.name moves to the caller."),
+            "c5_10_one_field_getter" => Some("self.n is copied to the caller."),
+            "x02_mut_self_field_assign_plain" => Some("This value goes into self.n."),
+            "x03_free_fn_mut_ref_field_compound" => {
+                Some("The result of this calculation goes into c.n.")
+            }
+            "m_15_struct_vec_field_method" => Some("push reserves a mutable borrow of self.items."),
+            _ => None,
+        };
+        if let Some(phrase) = newly_complete {
+            assert_eq!((report.bodies, report.drawn), (2, 2), "{id}");
+            assert!(
+                page.notes().is_empty() && page.timeline_panel_string().contains(phrase),
+                "{id} needs {phrase}"
+            );
+        }
         let expected = match id {
             "c4_14_partial_move_field" => Some((
                 "p.name moves into n.",
@@ -100,6 +118,10 @@ fn book_corpus() {
             "c9_03_expect_string" => {
                 Some(("maybe moves into expect.", "expect moves a String into s."))
             }
+            "m_15_struct_vec_field_method" => Some((
+                "push borrows s mutably until it returns.",
+                "len borrows s.items immutably until it returns.",
+            )),
             "m_01_shadow_type_change" => Some((
                 "spaces₁ is copied into len.",
                 "spaces₂ is assigned a usize.",

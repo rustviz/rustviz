@@ -28,12 +28,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 /// Either end can be the parent. A projection through a pointer
 /// lives in a different object from the pointer itself.
 fn overlaps<'tcx>(a: mir::Place<'tcx>, b: mir::Place<'tcx>) -> bool {
-    use mir::ProjectionElem::Field;
+    use mir::ProjectionElem::{Deref, Field};
     a == b
         || (a.local == b.local
             && matches!(
                 (a.projection.as_ref(), b.projection.as_ref()),
-                ([], [Field(..)]) | ([Field(..)], [])
+                ([], [Field(..)])
+                    | ([Field(..)], [])
+                    | ([Deref], [Deref, Field(..)])
+                    | ([Deref, Field(..)], [Deref])
             ))
 }
 
@@ -163,7 +166,7 @@ impl Regions {
 struct Carrier {
     /// Origin of the contents, propagated only along actual MIR
     /// places. Literal strings have no named place.
-    root: Option<Subject>,
+    root: Option<Object>,
     /// Every tracked ancestor in issuance order, including private
     /// reborrows. Origin names the most recent public supplier.
     trail: Vec<usize>,
@@ -216,7 +219,7 @@ struct Walk<'a, 'tcx> {
     points: &'a [usize],
     carriers: BTreeMap<Local, Carrier>,
     saved: BTreeMap<Local, Holder>,
-    writes: BTreeMap<Id, Vec<Subject>>,
+    writes: BTreeMap<Id, Vec<Object>>,
     last_operand: LastOperand,
     file: &'a super::File,
     /// For a loan of *r only the lifetime of that base matters to a
@@ -293,6 +296,7 @@ impl<'tcx> Walk<'_, 'tcx> {
         step: usize,
         local: Local,
         mode: Mode,
+        member: Option<usize>,
     ) -> Check<Option<Id>> {
         let c = self.carriers.get(&local).ok_or(bad(step, "pointer read"))?;
         let Some(slot) = self.outline.named(local) else {
@@ -300,8 +304,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         };
         let mut ids = self.events(step).filter(|&id| {
             matches!(h.events[id].action,
-                Read{source,field:None,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
-                && (*m==mode || (mode==Mode::Share && *m==Mode::Copy)))
+                Read{source,ref field,receipt,mode:ref m} if source.slot == slot && Some(receipt)==c.receipt
+                && field.as_ref().map(|f|f.index)==member
+                && (*m==mode || (member.is_none() && mode==Mode::Share && *m==Mode::Copy)))
         });
         let k = ids.next().ok_or(bad(step, "pointer transfer"))?;
         if ids.next().is_some() {
@@ -366,8 +371,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         let access = crate::steps::lowered::access(*actual, *place, b.source_info(loc).span)
             .map_err(|_| bad(i, "borrowed place"))?;
         let selected = match place.projection.as_ref() {
-            [mir::PlaceElem::Field(field, _)] => {
-                let ty::Adt(def, _) = *b.local_decls[place.local].ty.kind() else {
+            [mir::PlaceElem::Field(field, _)]
+            | [mir::PlaceElem::Deref, mir::PlaceElem::Field(field, _)] => {
+                let ty::Adt(def, _) = *b.local_decls[place.local].ty.peel_refs().kind() else {
                     return Err(bad(i, "field owner"));
                 };
                 if !def.is_struct() || !def.did().is_local() {
@@ -575,7 +581,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 let Rvalue::Ref(r, _, p) = a.1 else {
                     return None;
                 };
-                if !matches!(p.projection.as_ref(), [mir::PlaceElem::Deref]) {
+                if !p.is_indirect() {
                     return None;
                 }
                 let ty::ReVar(v) = r.kind() else {
@@ -620,7 +626,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             self.carriers.insert(
                 l,
                 Carrier {
-                    root: Some(Subject::root(slot)),
+                    root: Some(Object::root(slot)),
                     trail: vec![],
                     receipt: Some(receipt),
                     operand: None,
@@ -665,9 +671,7 @@ impl<'tcx> Walk<'_, 'tcx> {
             let mut base = None;
             let mut trail = Vec::new();
             let (origin, from, root, operand) = match &a.1 {
-                Rvalue::Ref(r, kind, p)
-                    if matches!(p.projection.as_ref(), [mir::ProjectionElem::Deref]) =>
-                {
+                Rvalue::Ref(r, kind, p) if p.is_indirect() => {
                     // Every reborrow needs its particular pointer and
                     // edge. BorrowSet ignores only the shared base.
                     let source = self
@@ -692,7 +696,19 @@ impl<'tcx> Walk<'_, 'tcx> {
                     base = Some(source.region);
                     let parent = source.origin;
                     let pending = source.operand;
-                    let root = source.root;
+                    let member = match p.projection.as_ref() {
+                        [mir::ProjectionElem::Deref] => None,
+                        [mir::ProjectionElem::Deref, mir::ProjectionElem::Field(k, _)] => {
+                            Some(k.index())
+                        }
+                        _ => return Err(bad(i, "unexpected reborrow projection")),
+                    };
+                    if member.is_some()
+                        && (self.outline.named(p.local).is_none() || source.root.is_none())
+                    {
+                        return Err(bad(i, "anonymous projected address"));
+                    }
+                    let root = source.root.clone().map(|p| p.select(member));
                     let ty::Ref(_, _, mutability) = *b.local_decls[p.local].ty.kind() else {
                         return Err(bad(i, "reborrow base"));
                     };
@@ -718,7 +734,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                             parent,
                             via,
                             root,
-                            self.pointer_read(h, i, p.local, Mode::Share)?,
+                            self.pointer_read(h, i, p.local, Mode::Share, member)?,
                         )
                     }
                 }
@@ -736,7 +752,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                     if h.shared.loans[&k].place() != target {
                         return Err(bad(i, "wrong referent"));
                     }
-                    (Origin::Issue(k), region, Some(target), Some(k))
+                    (
+                        Origin::Issue(k),
+                        region,
+                        Some(Object::root(owner).select(target.field)),
+                        Some(k),
+                    )
                 }
                 Rvalue::Use(Operand::Constant(c)) => {
                     let ty::Ref(r, t, mir::Mutability::Not) = *c.const_.ty().kind() else {
@@ -773,8 +794,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                     (
                         source.origin,
                         source.region,
-                        source.root,
-                        self.pointer_read(h, i, p.local, mode)?,
+                        source.root.clone(),
+                        self.pointer_read(h, i, p.local, mode, None)?,
                     )
                 }
                 _ => return Err(bad(i, "unsupported supplier")),
@@ -833,6 +854,9 @@ impl<'tcx> Walk<'_, 'tcx> {
         }
         relations::origins(self, input, &regions)?;
         for c in self.carriers.values() {
+            if let (Some(r), Some(p)) = (c.receipt, &c.root) {
+                h.shared.targets.insert(r, p.clone());
+            }
             if let Origin::Issue(k) = c.origin {
                 let public = c
                     .trail
@@ -1035,6 +1059,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                     | DropThrough {
                         target: source,
                         receipt,
+                        ..
                     } => (source.slot, receipt),
                     Inspect { slot, receipt } => (slot, receipt),
                     _ => return None,
@@ -1203,7 +1228,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                             .ok_or(bad(lo, "loan at gap"))?;
                         let component = match loan.borrowed_place().projection.as_ref() {
                             [] => None,
-                            [mir::PlaceElem::Field(i, _)] => {
+                            [mir::PlaceElem::Field(i, _)]
+                            | [mir::PlaceElem::Deref, mir::PlaceElem::Field(i, _)] => {
                                 if let Some(&(call, role)) =
                                     self.formats.steps.get(&loan.reserve_location())
                                 {
@@ -1230,12 +1256,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                                 }
                                 Some(i.index())
                             }
-                            [mir::PlaceElem::Deref] if a.fields.is_empty() => None,
+                            [mir::PlaceElem::Deref] => None,
                             _ => return Err(bad(lo, "invalid borrowed path at break")),
                         };
                         if !matches!(
                             loan.borrowed_place().projection.as_ref(),
-                            [mir::PlaceElem::Deref]
+                            [mir::PlaceElem::Deref, ..]
                         ) {
                             a.assign = false;
                         }
@@ -1303,6 +1329,12 @@ impl<'tcx> Walk<'_, 'tcx> {
                         };
                         if past {
                             a.invalid = Some(lost);
+                            for f in &mut a.fields {
+                                f.invalid = Some(lost);
+                                f.read = false;
+                                f.exclusive = false;
+                                f.assign = false;
+                            }
                             a.read = false;
                             a.exclusive = false;
                             if let Some(t) = &mut a.take {

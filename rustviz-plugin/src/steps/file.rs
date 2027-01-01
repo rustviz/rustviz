@@ -273,11 +273,12 @@ impl File {
         &self,
         span: Span,
         address: Option<history::BorrowKind>,
+        through: bool,
     ) -> Option<(Site, Site)> {
         use history::BorrowKind::*;
-        if span.from_expansion() {
-            return None;
-        }
+        // The instruction of an expanded format carries the macro
+        // context. Its caller separately checks the original tokens
+        // against exactly one argument of the invocation.
         let text = self.original_text(self.original_site(span)?)?;
         let mut at = span.lo();
         let mut tokens = vec![];
@@ -293,10 +294,11 @@ impl File {
                 K::And if address.is_some() && tokens.is_empty() => {
                     tokens.push((K::And, self.original_site(here)?))
                 }
+                K::Star if through => tokens.push((t.kind, self.original_site(here)?)),
                 K::Ident | K::RawIdent | K::Dot => tokens.push((t.kind, self.original_site(here)?)),
                 _ => return None,
             }
-            if tokens.len() > 5 {
+            if tokens.len() > 6 {
                 return None;
             }
         }
@@ -310,6 +312,10 @@ impl File {
             (None | Some(Shared | Reserved), tail) => tail,
             _ => return None,
         };
+        let tail = match tail {
+            [(K::Star, _), more @ ..] => more,
+            _ => tail,
+        };
         match tail {
             [(K::Ident | K::RawIdent, base), (K::Dot, _), (K::Ident | K::RawIdent, member)] => {
                 Some((*base, *member))
@@ -318,10 +324,28 @@ impl File {
         }
     }
 
+    // A debug location for an implicit receiver covers the entire
+    // parameter, including its reference type. The declaration and
+    // the local both have to identify this one token.
+    pub fn binding_token(&self, span: Span, name: rustc_span::Symbol) -> Check<Site> {
+        if name.as_str() != "self" {
+            return self.token(span, false);
+        }
+        let word = self.operand_token(span, false, true)?;
+        if self.original_text(word) != Some("self") {
+            return Err((Reason::Pattern, span));
+        }
+        Ok(word)
+    }
+
     // Read the actual MIR operand. Its enclosing parentheses have been
     // kept in the span. For an identifier or a literal we need just the
     // first meaningful token. For a callee retain the whole path.
     pub fn token(&self, span: Span, path: bool) -> Check<Site> {
+        self.operand_token(span, path, false)
+    }
+
+    fn operand_token(&self, span: Span, path: bool, receiver: bool) -> Check<Site> {
         if span.from_expansion() {
             return Err((Reason::Expansion, span));
         }
@@ -343,7 +367,9 @@ impl File {
             ) {
                 continue;
             }
-            if t.kind == K::Ident && self.original_text(exact(here)?) == Some("mut") {
+            if (receiver && t.kind == K::And)
+                || (t.kind == K::Ident && self.original_text(exact(here)?) == Some("mut"))
+            {
                 continue;
             }
             if !path {

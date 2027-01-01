@@ -212,6 +212,16 @@ impl Links {
                     let lit = shape.template.context("missing format string")?;
                     let source = match &m.h.events[id].action {
                         history::Action::Borrow { source, .. } => source,
+                        history::Action::Read {
+                            source,
+                            mode: history::Mode::Share,
+                            field: Some(field),
+                            ..
+                        } if source.token.start >= lit.end
+                            && field.token.start > source.token.end =>
+                        {
+                            source
+                        }
                         history::Action::Call {
                             path,
                             format: None,
@@ -233,9 +243,12 @@ impl Links {
             for (id, e) in m.h.events.iter().enumerate() {
                 use history::Action::*;
                 match e.action {
-                    Write { target, .. } | Store { target, .. }
-                        if target.token != m.f.bindings[target.slot].token =>
-                    {
+                    Write { target, .. }
+                    | Store {
+                        target,
+                        field: None,
+                        ..
+                    } if target.token != m.f.bindings[target.slot].token => {
                         add(target.token.start, Subject::Slot(target.slot))
                     }
                     Read {
@@ -246,6 +259,16 @@ impl Links {
                     Borrow { .. } if captures.contains(&id) => {}
                     Read {
                         source,
+                        field: Some(ref field),
+                        ..
+                    }
+                    | Load {
+                        source,
+                        field: Some(ref field),
+                        ..
+                    }
+                    | Store {
+                        target: source,
                         field: Some(ref field),
                         ..
                     }

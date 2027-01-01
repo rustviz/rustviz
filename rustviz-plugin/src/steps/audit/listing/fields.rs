@@ -116,7 +116,7 @@ fn families<'tcx>(
         let (at, pat) = declarations.remove(&b.token.start).context("no binding")?;
         ensure!(at == b.token, "wrong binding");
         let mut expected = vec![];
-        if let ty::Adt(d, args) = *types.pat_ty(pat).kind() {
+        if let ty::Adt(d, args) = *types.pat_ty(pat).peel_refs().kind() {
             if d.did().is_local()
                 && d.is_struct()
                 && !d.repr().packed()
@@ -196,9 +196,30 @@ fn selections(
                 field: Some(field),
                 access,
                 ..
+            } => (source, field, Role::Address(access.kind)),
+            Action::Read {
+                source,
+                field: Some(field),
+                mode: history::Mode::Share,
+                ..
+            } => (source, field, Role::Address(BorrowKind::Shared)),
+            Action::Load {
+                source,
+                field: Some(field),
+                implicit,
+                result,
+                ..
             } => {
-                ensure!(!access.through, "indirect field address");
-                (source, field, Role::Address(access.kind))
+                ensure!(
+                    *result == field.ty && !field.ty.moves(),
+                    "wrong selected load"
+                );
+                if *implicit {
+                    updates.insert(issue + 2, (source, field));
+                    continue;
+                }
+                ensure!(event.row == field.token.last, "wrong projected load date");
+                (source, field, Role::Value)
             }
             Action::Read {
                 source,
@@ -218,7 +239,13 @@ fn selections(
                 );
                 (source, field, Role::Value)
             }
-            Action::WriteField {
+            Action::Store {
+                target,
+                field: Some(field),
+                input,
+                ..
+            }
+            | Action::WriteField {
                 target,
                 field,
                 input,
@@ -339,7 +366,52 @@ fn selections(
                 "wrong source use of field"
             );
         }
-        let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
+        let (place, through) = match (base.kind, types.expr_adjustments(base)) {
+            (E::Unary(hir::UnOp::Deref, ptr), []) => {
+                ensure!(
+                    types.type_dependent_def_id(base.hir_id).is_none()
+                        && types.expr_adjustments(ptr).is_empty(),
+                    "overloaded star"
+                );
+                (ptr, true)
+            }
+            (_, []) => (base, false),
+            (
+                _,
+                [Adjustment {
+                    kind: Adjust::Deref(ty::adjustment::DerefAdjustKind::Builtin),
+                    ..
+                }],
+            ) => (base, true),
+            _ => bail!("multiple field adjustments"),
+        };
+        let record_ty = types.expr_ty_adjusted(base);
+        let writable = if through {
+            let ty::Ref(_, inner, m) = *types.expr_ty(place).kind() else {
+                bail!("not a reference")
+            };
+            ensure!(inner == record_ty, "wrong dereference result");
+            m.is_mut()
+        } else {
+            f.bindings.get(source.slot).context("no owner")?.mutable
+        };
+        let correct = match &events[issue].action {
+            Action::Borrow { access, .. } => {
+                access.through == through
+                    && (writable || (!through && access.kind == BorrowKind::Shared))
+            }
+            Action::Read {
+                mode: history::Mode::Share,
+                ..
+            } => through && !writable,
+            Action::Read { .. } => !through,
+            Action::Load { .. } => through,
+            Action::Store { .. } => through && writable,
+            Action::WriteField { .. } => !through && writable,
+            _ => false,
+        };
+        ensure!(correct, "wrong selected operation or indirection");
+        let E::Path(hir::QPath::Resolved(None, path)) = place.kind else {
             bail!("no field base")
         };
         // The expression span may include parentheses around the
@@ -357,11 +429,11 @@ fn selections(
         else {
             bail!("missing owner's binding")
         };
-        let ty::Adt(def, args) = *types.expr_ty(base).kind() else {
+        let ty::Adt(def, args) = *record_ty.kind() else {
             bail!("indirect field")
         };
         ensure!(
-            def.is_struct() && def.did().is_local() && types.expr_adjustments(base).is_empty(),
+            def.is_struct() && def.did().is_local() && (!through || !def.repr().packed()),
             "adjusted or non-struct field"
         );
         // Look up by the resolved symbol first. Two Strings of the
@@ -427,6 +499,7 @@ pub(super) fn inspect(
             Action::Compute { site, .. } => *site,
             Action::Load {
                 source,
+                field: None,
                 implicit: false,
                 ..
             } => {

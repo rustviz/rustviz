@@ -56,7 +56,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     let mut fields: Vec<_> = f
         .bindings
         .iter()
-        .map(|b| vec![None; b.members.len()])
+        .map(|b| vec![None; b.owned().len()])
         .collect();
     let mut due = vec![0usize; f.bindings.len()];
     let mut pending: Vec<Conflicts> = (0..latest.len()).map(|_| Conflicts::default()).collect();
@@ -141,13 +141,25 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                                 Loss::Activation(*call),
                             );
                         }
-                        if format.is_some() && f.bindings[source.slot].ty.is_reference() {
+                        if format.is_some()
+                            && !access.through
+                            && f.bindings[source.slot].ty.is_reference()
+                        {
                             let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
                             if let Origin::Issue(inner) = r.origin {
                                 through = Some(inner)
                             }
                         }
-                    } else if format.is_some() {
+                    } else if format.is_some()
+                        && !matches!(
+                            events[operand].action,
+                            Read {
+                                field: Some(_),
+                                mode: Mode::Share,
+                                ..
+                            }
+                        )
+                    {
                         return Err(Error::Carrier);
                     }
                     let waiting = Waiting {
@@ -212,7 +224,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 }
                 let b = &f.bindings[slot];
                 fields[slot].fill(Some(id));
-                due[slot] = if b.members.is_empty() {
+                due[slot] = if b.owned().is_empty() {
                     usize::from(b.ty.needs_drop())
                 } else {
                     b.members.iter().filter(|m| m.drops()).count()
@@ -270,6 +282,7 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 source,
                 receipt,
                 implicit,
+                field,
                 ..
             } => {
                 let loss = if *implicit {
@@ -277,14 +290,26 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
                 } else {
                     Loss::Read(id)
                 };
-                pending[source.slot].access(&mut losses, id, loss);
+                pending[source.slot].touch(field.as_ref().map(|f| f.index), &mut losses, id, loss);
                 (source.slot, *receipt)
             }
             Store {
-                target, receipt, ..
+                target,
+                receipt,
+                field,
+                ..
             }
-            | DropThrough { target, receipt } => {
-                pending[target.slot].access(&mut losses, id, Loss::Replace(id));
+            | DropThrough {
+                target,
+                field,
+                receipt,
+            } => {
+                pending[target.slot].touch(
+                    field.as_ref().map(|f| f.index),
+                    &mut losses,
+                    id,
+                    Loss::Replace(id),
+                );
                 (target.slot, *receipt)
             }
             Inspect { slot, receipt } => (*slot, *receipt),
@@ -365,156 +390,134 @@ pub(super) fn predict(f: &Function, events: &[Event], closes: &[Close]) -> Check
     Ok(shared)
 }
 
-// Follow suppliers even when an intermediate pointer was moved
-// or its name is no longer in scope. Shared inputs need not be
-// distinct. No mutable target can alias another input in use.
-fn referent(shared: &Shared, mut receipt: Id) -> Check<Subject> {
-    loop {
-        let r = shared.references.get(&receipt).ok_or(Error::Carrier)?;
-        match r.origin {
-            Origin::Parameter(s) => return Ok(Subject::root(s)),
-            Origin::Literal => return Err(Error::Carrier),
-            Origin::Issue(k) => {
-                let loan = &shared.loans[&k];
-                if !shared.references.contains_key(&loan.receipt) {
-                    return Ok(loan.place());
-                }
-                if loan.receipt >= receipt {
-                    return Err(Error::Carrier);
-                }
-                receipt = loan.receipt
-            }
-        }
-    }
+// Origin tracks the issue to keep alive. An address can change
+// without changing that origin, as when p: &Pair supplies &p.left.
+fn supplied(shared: &Shared, action: &Action) -> Check<Object> {
+    let (source, receipt, field, through) = match action {
+        Borrow {
+            source,
+            receipt,
+            field,
+            access,
+        } => (source, receipt, field, access.through),
+        Read {
+            source,
+            receipt,
+            field,
+            ..
+        } => (source, receipt, field, true),
+        _ => return Err(Error::Carrier),
+    };
+    let base = if through {
+        shared.targets.get(receipt).cloned().ok_or(Error::Carrier)?
+    } else {
+        Object::root(source.slot)
+    };
+    Ok(base.select(field.as_ref().map(|s| s.index)))
 }
 
-// A slot receipt answers "is it initialized?". A different history
-// answers "what is there now?". Only an ordinary write starts both
-// at once. Dereferences and opaque calls leave both slots occupied.
+// A receipt answers "is it installed?". A different log answers
+// "what is there now?". Search backwards for the newest change to
+// an ancestor or descendant of the object, including itself.
 pub(super) fn contents(f: &Function, events: &[Event], shared: &mut Shared) -> Check<()> {
-    // A field assignment changes our last description of the whole
-    // and of that field, leaving other descriptions untouched.
-    let mut versions = vec![None; f.bindings.len()];
-    let mut children: Vec<_> = f
-        .bindings
-        .iter()
-        .map(|b| vec![None; b.members.len()])
-        .collect();
+    let mut versions = Vec::<(Object, Id)>::new();
     for (id, e) in events.iter().enumerate() {
-        let at = |place: Subject| -> Check<Contents> {
-            Ok(Contents {
-                root: place.slot,
-                field: place.field,
-                since: match place.field {
-                    Some(i) if !children[place.slot].is_empty() => children[place.slot][i],
-                    _ => versions[place.slot],
-                }
-                .ok_or(Error::Carrier)?,
-            })
+        let at = |object: Object| -> Check<Contents> {
+            let since = versions
+                .iter()
+                .rev()
+                .find(|(p, _)| object.overlaps(p))
+                .ok_or(Error::Carrier)?
+                .1;
+            Ok(Contents { object, since })
         };
         match &e.action {
-            Enter { slot }
-            | Write {
-                target: Place { slot, .. },
-                ..
-            } => {
-                versions[*slot] = Some(id);
-                children[*slot].fill(Some(id));
+            Enter { slot } => {
+                if f.bindings[*slot].ty.is_reference() {
+                    shared.targets.insert(id, Object::root(*slot));
+                }
+                versions.push((Object::root(*slot), id));
+            }
+            Write { target, input } => {
+                if !f.bindings[target.slot].ty.is_reference() {
+                    versions.push((Object::root(target.slot), id));
+                } else if shared.references.get(&id).ok_or(Error::Carrier)?.origin
+                    != Origin::Literal
+                {
+                    let Input::From(k) = *input else {
+                        return Err(Error::Carrier);
+                    };
+                    let p = supplied(shared, &events[k].action)?;
+                    shared.targets.insert(id, p);
+                }
             }
             WriteField { target, field, .. } => {
-                versions[target.slot] = Some(id);
-                children[target.slot][field.index] = Some(id);
+                versions.push((Object::root(target.slot).select(Some(field.index)), id));
             }
-            Load { receipt, .. } | DropThrough { receipt, .. } | Store { receipt, .. } => {
-                let root = referent(shared, *receipt)?;
-                shared.contents.insert(id, at(root)?);
+            Load { receipt, field, .. }
+            | DropThrough { receipt, field, .. }
+            | Store { receipt, field, .. } => {
+                let object = shared
+                    .targets
+                    .get(receipt)
+                    .cloned()
+                    .ok_or(Error::Carrier)?
+                    .select(field.as_ref().map(|x| x.index));
+                shared.contents.insert(id, at(object.clone())?);
                 if matches!(e.action, Store { .. }) {
-                    versions[root.slot] = Some(id);
-                    match root.field {
-                        Some(i) => children[root.slot][i] = Some(id),
-                        None => children[root.slot].fill(Some(id)),
-                    }
+                    versions.push((object, id));
                 }
             }
             Call { args, .. } => {
                 let mut granted = vec![];
                 for input in args {
                     let Input::From(k) = *input else { continue };
-                    let root = match events[k].action {
-                        Borrow {
-                            source,
-                            receipt,
-                            access,
-                            ref field,
-                        } if access.kind != BorrowKind::Shared && !shared.weakens(k) => {
-                            if access.through {
-                                referent(shared, receipt)?
-                            } else {
-                                source.subject(field.as_ref())
-                            }
-                        }
+                    match &events[k].action {
+                        Borrow { access, .. }
+                            if access.kind != BorrowKind::Shared && !shared.weakens(k) => {}
                         Read {
                             source,
-                            field: None,
-                            receipt,
                             mode: Mode::Move,
-                        } if f.bindings[source.slot].ty.is_mutable_reference() => {
-                            referent(shared, receipt)?
-                        }
+                            field: None,
+                            ..
+                        } if f.bindings[source.slot].ty.is_mutable_reference() => {}
                         _ => continue,
-                    };
-                    if granted.iter().any(|c: &Contents| {
-                        root.overlaps(Subject {
-                            slot: c.root,
-                            field: c.field,
-                        })
-                    }) {
+                    }
+                    let p = supplied(shared, &events[k].action)?;
+                    if granted.iter().any(|c: &Contents| c.object.overlaps(&p)) {
                         return Err(Error::Carrier);
                     }
-                    granted.push(at(root)?)
+                    granted.push(at(p)?);
                 }
                 if !granted.is_empty() {
-                    for c in &granted {
-                        versions[c.root] = Some(id);
-                        match c.field {
-                            Some(i) => children[c.root][i] = Some(id),
-                            None => children[c.root].fill(Some(id)),
-                        }
-                    }
+                    versions.extend(granted.iter().map(|c| (c.object.clone(), id)));
                     shared.writable.insert(id, granted);
                 }
             }
             Read {
-                source: Place { slot, .. },
+                source,
+                field,
                 receipt,
                 ..
-            }
-            | Drop {
-                value: receipt,
-                cause: Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. },
-            } if !f.bindings[*slot].ty.is_reference() => {
-                let place = match &e.action {
-                    Read { source, field, .. } => source.subject(field.as_ref()),
-                    Drop {
-                        cause: Cause::Field { index, .. },
-                        ..
-                    } => Subject::member(*slot, *index),
-                    _ => Subject::root(*slot),
-                };
-                let c = at(place)?;
+            } if !f.bindings[source.slot].ty.is_reference() => {
+                let c = at(Object::root(source.slot).select(field.as_ref().map(|s| s.index)))?;
                 if c.since != *receipt {
                     shared.contents.insert(id, c);
                 }
-                if place.field.is_none()
-                    && !matches!(
-                        e.action,
-                        Read {
-                            mode: Mode::Copy | Mode::Update,
-                            ..
-                        }
-                    )
-                {
-                    versions[*slot] = None
+            }
+            Drop {
+                value,
+                cause:
+                    cause @ (Cause::Exit(slot) | Cause::Replace(slot) | Cause::Field { slot, .. }),
+            } => {
+                let index = if let Cause::Field { index, .. } = cause {
+                    Some(*index)
+                } else {
+                    None
+                };
+                let c = at(Object::root(*slot).select(index))?;
+                if c.since != *value {
+                    shared.contents.insert(id, c);
                 }
             }
             _ => {}

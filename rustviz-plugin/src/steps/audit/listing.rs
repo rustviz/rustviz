@@ -150,7 +150,23 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
         expression(tcx, file, r, &locate)?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
-            for b in &f.bindings {
+            let associated = tcx.def_kind(def) == DefKind::AssocFn;
+            if associated {
+                ensure!(
+                    method_limit(tcx, def)?.is_none() && f.parameters != 0,
+                    "not an ordinary inherent method"
+                );
+            }
+            for (position, b) in f.bindings.iter().enumerate() {
+                if associated && position == 0 {
+                    ensure!(
+                        b.name == "self"
+                            && b.spelling == b.name
+                            && fragment(file, b.token) == Some("self"),
+                        "missing receiver token"
+                    );
+                    continue;
+                }
                 // Debug names and symbols are NFC. A leading r# is
                 // required in the display only for a reserved word.
                 let sym = rustc_span::Symbol::intern(&b.name);
@@ -257,11 +273,67 @@ pub(super) fn notice(r: &Record) -> Result<Notice> {
         Reason::Match => Notice::Match,
         Reason::BlockAssignment => Notice::BlockAssignment,
         Reason::MutableBlock => Notice::MutableBlock,
-        Reason::ImplItem => Notice::Impl,
+        Reason::MethodBody(why) => Notice::Method(why),
         Reason::DropCall => Notice::DropCall,
         Reason::VectorElements => Notice::VectorElements,
         _ => Notice::Outside,
     })
+}
+
+// Use the associated item's kind and the parent's actual header.
+// This check also covers a method whose body has no field access.
+fn method_limit(
+    tcx: TyCtxt<'_>,
+    def: rustc_hir::def_id::LocalDefId,
+) -> Result<Option<crate::steps::words::MethodLimit>> {
+    use crate::steps::words::MethodLimit::*;
+    use rustc_hir as hir;
+    let id = def.to_def_id();
+    ensure!(
+        tcx.def_kind(id) == DefKind::AssocFn,
+        "free function in an impl"
+    );
+    let Some(owner) = tcx.inherent_impl_of_assoc(id) else {
+        return Ok(Some(Trait));
+    };
+    if !tcx.associated_item(id).is_method() {
+        return Ok(Some(NoSelf));
+    }
+    let hir::Node::ImplItem(item) = tcx.hir_node_by_def_id(def) else {
+        bail!("missing method");
+    };
+    let hir::ImplItemKind::Fn(sig, _) = item.kind else {
+        bail!("expected a function");
+    };
+    if sig.decl.implicit_self() == hir::ImplicitSelfKind::None {
+        return Ok(Some(TypedSelf));
+    }
+    let hir::Node::Item(hir::Item {
+        kind: ItemKind::Impl(imp),
+        ..
+    }) = tcx.hir_node_by_def_id(owner.expect_local())
+    else {
+        bail!("missing implementation");
+    };
+    if !imp.generics.params.is_empty() || !imp.generics.predicates.is_empty() {
+        return Ok(Some(Parameters));
+    }
+    if let hir::TyKind::Path(hir::QPath::Resolved(None, path)) = imp.self_ty.kind {
+        if let hir::def::Res::Def(DefKind::Struct, d) = path.res {
+            if let Some(local) = d.as_local() {
+                if matches!(
+                    tcx.hir_node_by_def_id(local),
+                    hir::Node::Item(hir::Item {
+                        kind: ItemKind::Struct(_, _, hir::VariantData::Struct { .. }),
+                        ..
+                    })
+                ) {
+                    return Ok((tcx.generics_of(d).count() > 0).then_some(Parameters));
+                }
+            }
+        }
+    }
+    Ok(Some(Record))
 }
 
 // A construct-specific notice must have a witness at the exact
@@ -280,9 +352,9 @@ fn expression(
     };
     use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
     let Err(e) = &r.written else { return Ok(()) };
-    if e.reason == Reason::ImplItem {
+    if let Reason::MethodBody(why) = e.reason {
         ensure!(
-            matches!(tcx.hir_node_by_def_id(r.def), hir::Node::ImplItem(_)),
+            e.site == Some(r.heading) && method_limit(tcx, r.def)? == Some(why),
             "wrong enclosing item"
         );
         return Ok(());
@@ -333,13 +405,33 @@ fn expression(
                     Number => ident.name.as_str().parse::<usize>().is_ok(),
                     Nested => matches!(base.kind, E::Field(..)),
                     Packed => {
-                        matches!(self.types.expr_ty(base).kind(), rustc_middle::ty::Adt(d,_) if d.repr().packed())
+                        matches!(self.types.expr_ty_adjusted(base).kind(), rustc_middle::ty::Adt(d,_) if d.repr().packed())
                     }
                     Through => {
-                        matches!(base.kind, E::Unary(hir::UnOp::Deref, _))
-                            || self.types.expr_adjustments(base).iter().any(|a| {
-                                matches!(a.kind, rustc_middle::ty::adjustment::Adjust::Deref(_))
-                            })
+                        use rustc_middle::ty::{
+                            self,
+                            adjustment::{Adjust, Adjustment, DerefAdjustKind},
+                        };
+                        let reference = |p: &hir::Expr<'_>| {
+                            matches!(p.kind,E::Path(hir::QPath::Resolved(None,path)) if matches!(path.res, hir::def::Res::Local(_)))
+                                && matches!(self.types.expr_ty(p).kind(), ty::Ref(..))
+                        };
+                        match (base.kind, self.types.expr_adjustments(base)) {
+                            (E::Unary(hir::UnOp::Deref, ptr), []) => {
+                                !reference(ptr)
+                                    || self.types.type_dependent_def_id(base.hir_id).is_some()
+                                    || !self.types.expr_adjustments(ptr).is_empty()
+                            }
+                            (
+                                _,
+                                [Adjustment {
+                                    kind: Adjust::Deref(DerefAdjustKind::Builtin),
+                                    ..
+                                }],
+                            ) => !reference(base),
+                            (E::Unary(hir::UnOp::Deref, _), _) => true,
+                            (_, steps) => steps.iter().any(|a| matches!(a.kind, Adjust::Deref(_))),
+                        }
                     }
                     Temporary => {
                         matches!(base.kind, E::Call(..) | E::MethodCall(..) | E::Struct(..))
@@ -456,7 +548,7 @@ fn expression(
                         let hir::PatKind::Binding(_, _, ident, _) = p.kind else {
                             return;
                         };
-                        let ty::Adt(d, _) = *self.types.pat_ty(p).kind() else {
+                        let ty::Adt(d, _) = *self.types.pat_ty(p).peel_refs().kind() else {
                             return;
                         };
                         d.is_struct()
@@ -476,7 +568,7 @@ fn expression(
                     Reason::FieldUse(FieldLimit::Reference) => {
                         use rustc_middle::ty;
                         matches!(
-                            *self.types.pat_ty(p).kind(),
+                            *self.types.pat_ty(p).peel_refs().kind(),
                             ty::Adt(def, args) if def.is_struct() && def.did().is_local()
                                 && def.all_fields().take(crate::steps::whole::GRAPH)
                                     .any(|f| matches!(f.ty(self.tcx, args).kind(), ty::Ref(..)))
@@ -498,6 +590,10 @@ fn expression(
                 (Reason::VectorElements, _) => self.vector_elements(e),
                 (Reason::FieldUse(why), _) => self.field(why, e),
                 (Reason::SelectionLimit(n), E::Field(base, field)) if self.at(e) => {
+                    let base = match base.kind {
+                        E::Unary(hir::UnOp::Deref, ptr) => ptr,
+                        _ => base,
+                    };
                     let E::Path(hir::QPath::Resolved(None, path)) = base.kind else {
                         return;
                     };

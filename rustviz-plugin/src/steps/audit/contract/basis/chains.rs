@@ -138,6 +138,13 @@ impl Basis<'_> {
                     ref field,
                 } => {
                     let root = require(source.slot, receipt, field.is_some())?;
+                    if field.is_some() && reference(&f.bindings[source.slot].ty) {
+                        ensure!(
+                            matches!(f.bindings[source.slot].ty, Kind::Shared(_))
+                                && *mode == Mode::Share,
+                            "moving a field through a reference"
+                        );
+                    }
                     if *mode != Mode::Move {
                         continue;
                     }
@@ -154,16 +161,19 @@ impl Basis<'_> {
                     source,
                     receipt,
                     result: _,
+                    field: _,
                     implicit: _,
                     direct: _,
                 }
                 | Store {
                     target: source,
+                    field: _,
                     receipt,
                     input: _,
                 }
                 | DropThrough {
                     target: source,
+                    field: _,
                     receipt,
                 } => {
                     require(source.slot, receipt, false)?;
@@ -177,9 +187,9 @@ impl Basis<'_> {
                 } => {
                     ensure!(
                         field.is_none()
-                            || (!access.through
-                                && !f.bindings[source.slot].ty.is_reference()
+                            || (access.through == reference(&f.bindings[source.slot].ty)
                                 && (access.kind == history::BorrowKind::Shared
+                                    || access.through
                                     || f.bindings[source.slot].mutable)),
                         "wrong field access"
                     );
@@ -451,7 +461,14 @@ impl Basis<'_> {
                 // Only formatting takes the address of a slot and
                 // needs the pointer in it on a second, distinct path.
                 let (issue, through) = if address {
-                    (operand, format.as_ref().and(inner))
+                    (
+                        operand,
+                        if s.loans[&operand].field.is_some() {
+                            None
+                        } else {
+                            format.as_ref().and(inner)
+                        },
+                    )
                 } else if let Some(head) = inner {
                     (head, None)
                 } else {

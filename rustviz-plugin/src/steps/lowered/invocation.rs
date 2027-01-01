@@ -267,20 +267,6 @@ impl Tokens {
         Self::parse(file, span, true)
     }
 
-    // Split the original interval of a projected Ref. No HIR selector,
-    // capture, grouping or temporary can supply either end.
-    pub fn selection(&self, operand: Site) -> Option<(Site, Site)> {
-        let k = self
-            .operands
-            .partition_point(|(_, s)| s.start < operand.start);
-        let [(K::Ident | K::RawIdent, base), (K::Dot, _), (K::Ident | K::RawIdent, field)] =
-            self.operands.get(k..k + 3)?
-        else {
-            return None;
-        };
-        (base.start == operand.start && field.end == operand.end).then_some((*base, *field))
-    }
-
     pub fn accepts(&self, sites: impl DoubleEndedIterator<Item = (Site, bool)>) -> bool {
         let mut written = self.operands.as_slice();
         let mut explicit = false;

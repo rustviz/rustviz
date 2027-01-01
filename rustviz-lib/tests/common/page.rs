@@ -4,7 +4,7 @@
 mod fields;
 use super::rustc::diagnostics;
 use roxmltree::{Document, Node};
-use rustviz_lib::{Decision, FieldLimit, Function, Notice, Rustviz};
+use rustviz_lib::{Decision, FieldLimit, Function, MethodLimit, Notice, Rustviz};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -392,11 +392,14 @@ impl Question<'_> {
                     .any(|s| s["is_primary"] == false && covers(s, site))
             };
             if let ("E0282", Some(base)) = (code, &self.empty_base) {
-                // In `let p; ... p = other;`, looking up `p.x` can
+                // In `let p; ... p = other;` both `p.x` and `*p` can
                 // need the type of p before rustc checks initialization.
-                // Require both the empty declaration and the new base.
-                let dot = name.find('.').unwrap();
-                let use_site = inserted.start..inserted.start + dot;
+                // Require the empty declaration and the attempted access.
+                let use_site = if pointed {
+                    inserted.start - 1..inserted.end
+                } else {
+                    inserted.start..inserted.start + name.find('.').unwrap()
+                };
                 assert!(
                     !self.read && !self.exclusive && primary(base),
                     "{}",
@@ -517,16 +520,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
     // transfer is unique even when the same slot has several outgoing
     // transfers, or the source has already closed.
     let mut suppliers = BTreeMap::new();
-    let pointers: BTreeSet<_> = group
-        .children()
-        .filter(|n| n.attribute("data-rv-kind") == Some("header"))
-        .filter(|n| {
-            caption(*n, source).items[0]
-                .text
-                .starts_with(&format!("{}: &", n.attribute("data-rv-label").unwrap()))
-        })
-        .map(|n| n.attribute("data-rv-var").unwrap())
-        .collect();
+    let pointers = &places.pointers;
     // A transfer ending at a star delivers a value through
     // the pointer. Match the actual receiving dot by occurrence,
     // even on a row with several transfers to the same name.
@@ -535,7 +529,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         n.attribute("data-rv-kind") == Some("dot") && n.children().any(|m| m.has_tag_name("path"))
     }) {
         let slot = dot.attribute("data-rv-var").unwrap();
-        assert!(pointers.contains(slot));
+        assert!(pointers.contains(places.base(slot)));
         let d = caption(dot, source);
         let id = d.items[0].fact["Event"].as_u64().unwrap();
         assert!(stars.insert((slot, id)));
@@ -558,7 +552,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 .is_some_and(|id| stars.contains(&(to, id)))
         {
             assert!(suppliers
-                .insert(to, (from, (event == "borrow").then_some(site)))
+                .insert(to, (places.base(from), (event == "borrow").then_some(site)))
                 .is_none());
         }
         if event != "borrow" {
@@ -596,8 +590,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         }
         let d = caption(dot, source);
         let links = d.pieces.as_slice();
-        let [start, end, brace] = links else {
-            panic!("incomplete transfer across a close")
+        let (start, end, brace) = match links {
+            [start, end, brace] => (start, end, brace),
+            [start, key, end, brace] => {
+                assert_eq!(places.selected[&start[0]].0, key[0]);
+                (start, end, brace)
+            }
+            _ => panic!("incomplete transfer across a close"),
         };
         let key = [start[0], end[0], brace[0]];
         assert!(links.iter().all(|l| l.len() == 1));
@@ -632,6 +631,8 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
         let expected = if !loan {
             assert!(pointers.contains(from));
             format!("{x} moves out of the block.")
+        } else if let Some((_, field)) = places.selected.get(&key[0]) {
+            format!("Rust borrows {field} mutably for {y}.")
         } else if pointers.contains(from) {
             format!("Rust borrows through {x} for {y}.")
         } else {
@@ -643,11 +644,13 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
             format!("{y} gets the mutable reference from L{}.", key[0][0])
         );
         assert!(suppliers
-            .insert(to, (from, loan.then_some(key[0])))
+            .insert(to, (places.base(from), loan.then_some(key[0])))
             .is_none());
         if loan {
             exclusive_issues.insert(key[0]);
-            issues.entry(from).or_default().push(key[0]);
+            for col in places.affected(from) {
+                issues.entry(col).or_default().push(key[0]);
+            }
         }
     }
     assert!(arrivals.is_empty(), "receipt without a transfer");
@@ -842,7 +845,12 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 // The whole can be unavailable at the very same time
                 // that a surviving field has a live borrower.
                 let mut missing = vec![];
-                let incomplete = sentence.contains(&format!("You can’t use {name} as a whole."));
+                let whole = if pointer {
+                    format!("*{name}")
+                } else {
+                    name.to_owned()
+                };
+                let incomplete = sentence.contains(&format!("You can’t use {whole} as a whole."));
                 if incomplete {
                     for (site, (part, subject)) in &places.selected {
                         if sentence.contains(&format!("{subject} moved on L"))
@@ -875,9 +883,11 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     && sentence.starts_with(&format!("{label} moved on L"))
                     && details.pieces.len() == 1;
                 let mut path = vec![];
-                if reference {
+                let root = places.base(slot);
+                let indirect = field.is_some() && pointers.contains(root);
+                if reference || indirect {
                     let mut seen = BTreeSet::new();
-                    let mut holder = slot;
+                    let mut holder = root;
                     while let Some(&(from, origin)) = suppliers.get(holder) {
                         assert!(seen.insert(holder));
                         if let Some(at) = origin {
@@ -889,6 +899,7 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                 let active_mut = sentence.contains(" is borrowed mutably by ")
                     || sentence.contains(" is still borrowed mutably through ");
                 if sentence.contains(" is borrowed immutably by ")
+                    || sentence.contains(" is still borrowed immutably through ")
                     || sentence.contains(" has reserved a mutable borrow of ")
                     || active_mut
                 {
@@ -901,8 +912,16 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                         mark.attribute("data-rv-state"),
                         Some("full_privilege_uninit")
                     );
-                } else if reference && sentence.contains(", so you can’t use ") {
-                    let base = 2 + usize::from(other.is_some());
+                } else if (reference
+                    || (indirect
+                        && !sentence.starts_with(&format!("{whole} moved on L"))
+                        && !sentence.starts_with(&format!(
+                            "{} moved on L",
+                            name.split('.').next().unwrap()
+                        ))))
+                    && sentence.contains(", so you can’t use ")
+                {
+                    let base = prefix + 1 + usize::from(other.is_some());
                     let issue = &details.pieces[base];
                     let mut offset = base + 1;
                     if let Some((field, _)) = places.selected.get(&issue[0]) {
@@ -997,8 +1016,9 @@ fn figure(group: Node<'_, '_>, f: &Function, source: &Source<'_>, oracle: bool, 
                     moved_pointer,
                     missing,
                     empty_base: (field.is_some()
-                        && sentence.contains(" has no value yet, so you can’t use "))
-                    .then(|| source.bytes(token)),
+                        && sentence.contains(" has no value yet, so you can’t use ")
+                        || pointer && sentence == &format!("{label} has no value yet."))
+                        .then(|| source.bytes(token)),
                 };
                 // Check every break offered by the line.
                 for row in a..b {
@@ -1150,9 +1170,14 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
                     assert!(normalized[f.heading.end..].contains('{'));
                     Some(Notice::MutableBlock)
                 }
-                Some(Notice::Impl) => {
-                    assert!(normalized[..f.heading.start].contains("impl"));
-                    Some(Notice::Impl)
+                Some(Notice::Method(reason)) => {
+                    let before = &normalized[..f.heading.start];
+                    if reason == MethodLimit::Trait {
+                        assert!(before.contains("trait") || before.contains("impl"));
+                    } else {
+                        assert!(before.contains("impl"));
+                    }
+                    Some(Notice::Method(reason))
                 }
                 Some(Notice::DropCall) => {
                     assert!(normalized[f.heading.end..].contains("drop"));
@@ -1190,7 +1215,9 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Field(FieldLimit::Update) => "an update takes fields from another value",
             Notice::Field(FieldLimit::Reference) => "a struct has a reference field",
             Notice::Field(FieldLimit::Nested) => "an access goes through two fields",
-            Notice::Field(FieldLimit::Through) => "a field access needs a dereference",
+            Notice::Field(FieldLimit::Through) => {
+                "a field needs a dereference other than through one reference variable"
+            }
             Notice::Field(FieldLimit::Temporary) => "a field belongs to a temporary",
             Notice::Field(FieldLimit::Packed) => "a field belongs to a packed struct",
             Notice::Field(FieldLimit::Base) => {
@@ -1202,8 +1229,17 @@ pub fn verify(src: &str, rv: &Rustviz, oracle: bool) -> Report {
             Notice::Match => "each has a `match`",
             Notice::BlockAssignment => "an assignment has a block on the right",
             Notice::MutableBlock => "a block gives a mutable reference",
-            Notice::Impl if names.len() == 1 => "it’s inside an `impl`",
-            Notice::Impl => "each is inside an `impl`",
+            Notice::Method(MethodLimit::Trait) => "the function belongs to a trait",
+            Notice::Method(MethodLimit::NoSelf) => {
+                "a function in an `impl` has no `self` parameter"
+            }
+            Notice::Method(MethodLimit::TypedSelf) => "`self` has an explicit type",
+            Notice::Method(MethodLimit::Parameters) => {
+                "the `impl` or its type has parameters or bounds"
+            }
+            Notice::Method(MethodLimit::Record) => {
+                "the `impl` must name a local struct with named fields"
+            }
             Notice::DropCall if names.len() == 1 => "it calls `drop`",
             Notice::DropCall => "each calls `drop`",
             Notice::VectorElements if names.len() == 1 => "it uses `vec!` with elements",

@@ -321,7 +321,8 @@ impl<'tcx> Machine<'_, 'tcx> {
             {
                 return Err(Error::Destination);
             }
-            self.replace(target, dst, site.end, row)?;
+            let field = self.destination(dst, target, span)?;
+            self.replace(target, dst, field.as_ref(), site.end, row)?;
         } else if at != site || self.replacement.is_some() {
             return Err(Error::Order);
         }

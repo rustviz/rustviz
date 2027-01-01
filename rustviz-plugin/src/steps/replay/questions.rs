@@ -326,7 +326,7 @@ pub(super) fn finish(
                 if !matches!(v.parent, State::Full(r) | State::Partial(r) if r==*value) {
                     return Err(Error::Ownership);
                 }
-                if !var.members.is_empty() {
+                if !var.owned().is_empty() {
                     let fields: Vec<_> =
                         v.kept().filter(|p| var.members[p.index].drops()).collect();
                     if fields.is_empty() {
@@ -347,7 +347,7 @@ pub(super) fn finish(
         if matches!(state, State::Full(_)) {
             installed[slot] = true;
         }
-        let children = vec![state; outline.vars[slot].members.len()];
+        let children = vec![state; outline.vars[slot].owned().len()];
         revisions[slot].push(Revision {
             at: id,
             parent: state,
@@ -383,8 +383,16 @@ pub(super) fn finish(
                         if last_use.get(&(id,None)).is_none_or(|&k|k<cut))
                 });
                 let mut fields = vec![];
-                for (i, &child) in current.children.iter().enumerate() {
-                    let member = &var.members[i];
+                let writable = match var.kind {
+                    Kind::Value(_) => var.mutable,
+                    Kind::Mutable(_) => true,
+                    Kind::Shared(_) => false,
+                };
+                for (i, member) in var.members.iter().enumerate() {
+                    let child = match var.kind {
+                        Kind::Value(_) => current.children[i],
+                        _ => state,
+                    };
                     let visible = hidden_by.is_none() && member.visible;
                     let read = visible && matches!(child, State::Full(_));
                     fields.push(Answer {
@@ -394,14 +402,16 @@ pub(super) fn finish(
                         demands: vec![],
                         invalid: None,
                         read,
-                        exclusive: var.mutable && read,
+                        exclusive: writable && read,
                         through: None,
                         take: member.moves().then(|| {
-                            read && matches!(child, State::Full(id)
+                            matches!(var.kind, Kind::Value(_))
+                                && read
+                                && matches!(child, State::Full(id)
                             if last_use.get(&(id,Some(i))).is_none_or(|&k|k<cut))
                         }),
                         assign: visible
-                            && var.mutable
+                            && writable
                             && matches!(state, State::Full(_) | State::Partial(_)),
                     });
                 }

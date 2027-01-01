@@ -580,8 +580,8 @@ fn an_opaque_write_can_change_a_field_without_a_new_local_receipt() {
         "erase",
         |h| {
             let c = h.shared.contents.get_mut(&15).unwrap();
-            assert_eq!(c.field, Some(1));
-            c.field = Some(0);
+            assert_eq!(c.object.path, vec![1]);
+            c.object.path = vec![0];
         },
         "wrong current contents",
         None,
@@ -604,7 +604,7 @@ fn a_sibling_cannot_discharge_an_obligation_on_a_field() {
     reject(
         "72/side_by_side",
         "direct",
-        |h| h.shared.writable.get_mut(&4).unwrap()[1].field = Some(0),
+        |h| h.shared.writable.get_mut(&4).unwrap()[1].object.path = vec![0],
         "wrong mutable arguments",
         None,
     );

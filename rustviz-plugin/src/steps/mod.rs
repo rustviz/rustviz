@@ -49,7 +49,7 @@ use words::Kind;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub(super) enum Reason {
     FunctionItem,
-    ImplItem,
+    MethodBody(words::MethodLimit),
     DropCall,
     VectorElements,
     Header,
@@ -150,7 +150,7 @@ impl Record {
             Some(Reason::Match) => Notice::Match,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
             Some(Reason::MutableBlock) => Notice::MutableBlock,
-            Some(Reason::ImplItem) => Notice::Impl,
+            Some(Reason::MethodBody(why)) => Notice::Method(why),
             Some(Reason::DropCall) => Notice::DropCall,
             Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,

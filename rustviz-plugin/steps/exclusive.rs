@@ -224,7 +224,7 @@ fn free(n: u8) -> P { P(n) }
         .collect();
     assert_eq!(
         json!(reasons),
-        json!(["FunctionItem", "ImplItem", "ImplItem", "Call", null])
+        json!([{"MethodBody":"Trait"}, {"MethodBody":"Trait"}, {"MethodBody":"NoSelf"}, "Call", null])
     );
     assert_eq!(cases[4]["decision"], "Inside");
 }

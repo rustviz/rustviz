@@ -165,6 +165,8 @@ fn size(
     // A local mutable pointer has one installation. At each row
     // or instruction a carrier can visit each such base at most
     // once. Charge even private pointers for the carrier count.
+    // A demand can also be copied to every field of each
+    // visited base. No path visits a named installation twice.
     let mut bases = 0usize;
     let mut carriers = 0usize;
     // A final return leaves a destination of type ! in the table.
@@ -212,6 +214,7 @@ fn size(
             path_cells,
             ancestry_cells: bases
                 .saturating_add(middle)
+                .saturating_add(fields)
                 .saturating_mul(carriers)
                 .saturating_mul(locations.max(rows)),
             loan_cells: facts
@@ -281,12 +284,36 @@ pub(super) fn classify<'tcx>(tcx: TyCtxt<'tcx>, file: &File, t: Ty<'tcx>, at: Sp
     Err((Type, at))
 }
 
-fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span) -> Check<()> {
-    if !id.is_local() || tcx.def_kind(id) != DefKind::Fn {
+fn signature(tcx: TyCtxt<'_>, file: &File, id: DefId, at: Span, body: bool) -> Check<()> {
+    if !id.is_local() {
         return Err((FunctionItem, at));
     }
     if tcx.generics_of(id).count() != 0 {
         return Err((Generic, at));
+    }
+    if body && tcx.def_kind(id) == DefKind::AssocFn {
+        let imp = tcx.inherent_impl_of_assoc(id).ok_or((FunctionItem, at))?;
+        let self_ty = tcx.type_of(imp).instantiate_identity().skip_norm_wip();
+        let ty::Adt(d, args) = *self_ty.kind() else {
+            return Err((FunctionItem, at));
+        };
+        if !d.is_struct()
+            || !d.did().is_local()
+            || d.non_enum_variant().ctor.is_some()
+            || !args.is_empty()
+            || !tcx.associated_item(id).is_method()
+        {
+            return Err((FunctionItem, at));
+        }
+        let bound = tcx.fn_sig(id).instantiate_identity().skip_norm_wip();
+        let Some(&first) = bound.skip_binder().inputs().first() else {
+            return Err((Header, at));
+        };
+        if first != self_ty && !matches!(*first.kind(), ty::Ref(_, base, _) if base == self_ty) {
+            return Err((Header, at));
+        }
+    } else if tcx.def_kind(id) != DefKind::Fn {
+        return Err((FunctionItem, at));
     }
     if tcx.is_const_fn(id) {
         return Err((Header, at));
@@ -349,24 +376,36 @@ fn place(p: Place<'_>, at: Span) -> Check<()> {
     }
 }
 
-/// Require one projection of a public binding. An overflow pair
+/// Require one named field, optionally after a built-in dereference. An overflow pair
 /// and a generated format tuple have private fields of their own.
 pub(super) fn member<'tcx>(
     tcx: TyCtxt<'tcx>,
     b: &Body<'tcx>,
     p: Place<'tcx>,
 ) -> Option<(usize, DefId, Ty<'tcx>)> {
-    let [mir::PlaceElem::Field(i, projected)] = p.projection.as_ref() else {
-        return None;
-    };
     let d = b.local_decls.get(p.local)?;
     if !d.is_user_variable() && !(1..=b.arg_count).contains(&p.local.index()) {
         return None;
     }
-    let ty::Adt(def, args) = *d.ty.kind() else {
+    use mir::ProjectionElem::{Deref, Field};
+    let (record, i, projected) = match p.projection.as_ref() {
+        [Field(i, t)] => (d.ty, i, t),
+        [Deref, Field(i, t)] => {
+            let ty::Ref(_, inner, _) = *d.ty.kind() else {
+                return None;
+            };
+            (inner, i, t)
+        }
+        _ => return None,
+    };
+    let ty::Adt(def, args) = *record.kind() else {
         return None;
     };
-    if !def.is_struct() || !def.did().is_local() || def.non_enum_variant().ctor.is_some() {
+    if !def.is_struct()
+        || !def.did().is_local()
+        || def.non_enum_variant().ctor.is_some()
+        || (d.ty.is_ref() && def.repr().packed())
+    {
         return None;
     }
     let field = def.non_enum_variant().fields.get(*i)?;
@@ -400,10 +439,14 @@ pub(super) fn place_type<'tcx>(
     p: Place<'tcx>,
     write: bool,
 ) -> Option<Ty<'tcx>> {
-    if let Some((_, _, ty)) = member(tcx, b, p) {
-        return Some(ty);
-    }
     let d = &b.local_decls[p.local];
+    if let Some((_, _, ty)) = member(tcx, b, p) {
+        let mutable = match *d.ty.kind() {
+            ty::Ref(_, _, m) => m.is_mut(),
+            _ => d.mutability.is_mut(),
+        };
+        return (!write || mutable).then_some(ty);
+    }
     if p.projection.is_empty() {
         return Some(d.ty);
     }
@@ -428,7 +471,9 @@ fn operand<'tcx>(
     match o {
         Operand::Copy(p) | Operand::Move(p) if member(tcx, b, *p).is_some() => {
             let (_, _, t) = member(tcx, b, *p).ok_or((Projection, at))?;
-            if classify(tcx, file, t, at)?.moves() != matches!(o, Operand::Move(_)) {
+            if classify(tcx, file, t, at)?.moves() != matches!(o, Operand::Move(_))
+                || (matches!(o, Operand::Move(_)) && p.is_indirect())
+            {
                 return Err((UnsupportedOperand, at));
             }
             Ok(())
@@ -763,14 +808,8 @@ fn instructions<'tcx>(
             let ty::FnDef(id, params) = *f.const_.ty().kind() else {
                 return Err((Call, at));
             };
-            let result = match member(tcx, b, *destination) {
-                Some((_, _, ty)) => ty,
-                None => {
-                    place(*destination, at)?;
-                    b.local_decls[destination.local].ty
-                }
-            };
-            if (params.is_empty() && signature(tcx, file, id, at).is_ok())
+            let result = place_type(tcx, b, *destination, true).ok_or((Projection, at))?;
+            if (params.is_empty() && signature(tcx, file, id, at, false).is_ok())
                 || container(tcx, b, id, params, args, result)
                 || borrowing::method(tcx, file, b, id, params, args, result, &mut receivers)
             {
@@ -786,7 +825,7 @@ fn instructions<'tcx>(
 }
 
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain> {
-    signature(tcx, file, id.to_def_id(), tcx.def_span(id))?;
+    signature(tcx, file, id.to_def_id(), tcx.def_span(id), true)?;
     let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, id);
     let b = &facts.body;
     if b.span.from_expansion() {
@@ -861,7 +900,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         let d = &b.local_decls[p.local];
         let root = Root {
             name: info.name.to_string(),
-            token: file.token(at, false)?,
+            token: file.binding_token(at, info.name)?,
             local: p.local.index(),
             ty: classify(tcx, file, d.ty, at)?,
             members: types::members(tcx, id, d.ty, info.name, at)?,
@@ -888,8 +927,22 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
         if slots.contains(&l) != named {
             return Err((Pattern, at));
         }
-        if named {
-            if let mir::LocalInfo::User(form) = d.local_info() {
+        let receiver = l.index() == 1 && tcx.def_kind(id) == DefKind::AssocFn;
+        match d.local_info() {
+            mir::LocalInfo::User(mir::BindingForm::ImplicitSelf(kind)) if receiver => {
+                use rustc_hir::ImplicitSelfKind::*;
+                let expected = match *d.ty.kind() {
+                    ty::Ref(_, _, m) if m.is_mut() => RefMut,
+                    ty::Ref(..) => RefImm,
+                    _ if d.mutability.is_mut() => Mut,
+                    _ => Imm,
+                };
+                if *kind != expected || d.mutability.is_mut() != (expected == Mut) {
+                    return Err((Pattern, at));
+                }
+            }
+            _ if receiver => return Err((Pattern, at)),
+            mir::LocalInfo::User(form) if named => {
                 if !matches!(
                     form,
                     mir::BindingForm::Var(mir::VarBindingForm {
@@ -900,6 +953,7 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, id: LocalDefId) -> Check<Chain>
                     return Err((Pattern, at));
                 }
             }
+            _ => (),
         }
         // An (integer, bool) temporary is also a perfectly good public
         // value. Only the complete checked arithmetic sequence may
