@@ -813,7 +813,7 @@ fn instructions<'tcx>(
                     && !b.local_decls[dst].is_user_variable()
                     && pair.0.projection.is_empty()
                 {
-                    receivers.insert(dst, borrowing::Receiver::literal());
+                    receivers.insert(dst, borrowing::Receiver::Literal);
                 }
                 if matches!(pair.1,Rvalue::Ref(_,_,p) if borrowed_temporaries.contains(&p.local))
                     || matches!(&pair.1,Rvalue::Use(arg) if from_temporary(&borrowed_temporaries,arg))
@@ -866,6 +866,11 @@ fn instructions<'tcx>(
                 if let [receiver, key] = &args[..] {
                     indexing::check(tcx, b, id, params, &receiver.node, &key.node, result, at)?;
                     operand(tcx, file, b, &key.node, key.span)?;
+                    if let Some(local) = destination.as_local().filter(|&l| {
+                        l.index() > b.arg_count && !b.local_decls[l].is_user_variable()
+                    }) {
+                        receivers.insert(local, borrowing::Receiver::Selected);
+                    }
                     continue;
                 }
                 let [arg] = &args[..] else {
@@ -887,7 +892,10 @@ fn instructions<'tcx>(
                 if from_temporary(&borrowed_temporaries, &arg.node) {
                     borrowed_temporaries.insert(destination.local);
                 }
-                receivers.insert(destination.local, borrowing::Receiver::slice());
+                receivers.insert(
+                    destination.local,
+                    borrowing::Receiver::Address(super::history::BorrowKind::Shared),
+                );
             } else if declared.is_some()
                 || container(tcx, b, id, params, args, result)
                 || borrowing::str_call(tcx, b, id, params, args, result)

@@ -24,29 +24,29 @@ pub(in crate::steps) fn access(kind: mir::BorrowKind, p: Place<'_>, at: Span) ->
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) struct Receiver {
-    mode: BorrowKind,
-    direct: bool,
-    literal: bool,
+pub(super) enum Receiver {
+    // A selected place needs its own borrow before it is a receiver.
+    Selected,
+    // A stored literal permits an adjustment. The address proof
+    // still needs the constant and both region edges.
+    Literal,
+    Address(BorrowKind),
+    Adjusted(BorrowKind),
 }
 
 impl Receiver {
-    pub(super) fn slice() -> Self {
-        Self {
-            mode: BorrowKind::Shared,
-            direct: true,
-            literal: false,
+    fn reborrow(self, mode: BorrowKind) -> Option<Self> {
+        match self {
+            Self::Selected if mode == BorrowKind::Shared => Some(Self::Address(mode)),
+            Self::Address(BorrowKind::Shared | BorrowKind::Mutable) | Self::Literal => {
+                Some(Self::Adjusted(mode))
+            }
+            _ => None,
         }
     }
 
-    // A stored literal can supply a reborrow of str. The address
-    // proof still needs that constant and both region edges.
-    pub(super) fn literal() -> Self {
-        Self {
-            mode: BorrowKind::Shared,
-            direct: true,
-            literal: true,
-        }
+    fn accepts(self, expected: BorrowKind) -> bool {
+        matches!(self, Self::Address(mode) | Self::Adjusted(mode) if mode == expected)
     }
 }
 
@@ -191,21 +191,15 @@ pub(super) fn check<'tcx>(
     {
         return Err((UnsupportedValue, at));
     }
-    let address = receivers
-        .get(&p.local)
-        .is_some_and(|r| r.direct && r.mode != BorrowKind::Reserved);
-    if (named || address || temporary)
-        && dst.index() > b.arg_count
-        && !b.local_decls[dst].is_user_variable()
-    {
-        receivers.insert(
-            dst,
-            Receiver {
-                mode: mode.kind,
-                direct: named || temporary,
-                literal: false,
-            },
-        );
+    if dst.index() > b.arg_count && !b.local_decls[dst].is_user_variable() {
+        let receiver = if named || temporary {
+            Some(Receiver::Address(mode.kind))
+        } else {
+            receivers.get(&p.local).and_then(|r| r.reborrow(mode.kind))
+        };
+        if let Some(r) = receiver {
+            receivers.insert(dst, r);
+        }
     }
     Ok(())
 }
@@ -336,7 +330,7 @@ pub(super) fn method<'tcx>(
                     (ty::Ref(a,_,_),ty::Ref(b,t,mir::Mutability::Not)) if a==b && t.is_str()))
             && same(tcx, shape.output(), dest)
             && matches!(first.node, Operand::Move(p) if p.as_local().and_then(|l|receivers.remove(&l))
-                    .is_some_and(|r|r.mode==BorrowKind::Shared && !r.literal));
+                    .is_some_and(|r|r.accepts(BorrowKind::Shared)));
     }
     if interface(tcx, file, bound, first.span, true).is_err() {
         return false;
@@ -370,5 +364,5 @@ pub(super) fn method<'tcx>(
     };
     receivers
         .remove(&local)
-        .is_some_and(|r| !r.literal && r.mode == expected)
+        .is_some_and(|r| r.accepts(expected))
 }

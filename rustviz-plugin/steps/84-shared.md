@@ -217,3 +217,10 @@ states the argument. The changes to shared files are as follows.
 | audit/contract/references.rs and references/claims.rs | Date the result on the input and the transfer from the same reconstructed restriction end. |
 | audit/tests.rs and rustviz-lib/tests/delivery/short_circuit.rs | Check the two files, their neighbours and changed words or links. |
 | rustviz-lib/tests/common/page/loans.rs and loans/edits.rs | Check the original later use after a linked conflict when the inserted line closes a lifetime gap. |
+
+## Borrowing a selected element for a method
+
+| Shared file | Reason |
+| --- | --- |
+| lowered.rs and lowered/borrowing.rs | Track the result of a checked index operation as the start of a fresh shared address for a method. |
+| audit/tests/list_inputs.rs and rustviz-lib/tests/delivery/short_circuit.rs | Reject a claim of a copy in place of a borrow. Exercise the public result on six functions. |

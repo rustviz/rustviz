@@ -65,3 +65,12 @@ fn storing_the_result_continues_the_borrow_until_the_list_is_used() {
         }
     })
 }
+
+#[test]
+fn an_address_passed_to_a_method_keeps_the_list_borrowed_until_return() {
+    reject_word_change(
+        "84/first_title",
+        "len has returned, so this immutable borrow of books ends here.",
+        "The element has been copied, so this immutable borrow of books ends here.",
+    );
+}
