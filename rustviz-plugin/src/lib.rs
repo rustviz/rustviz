@@ -220,12 +220,12 @@ fn location(at: &std::panic::Location<'_>) -> String {
     format!("{file}:{}", at.line())
 }
 
-fn panic_detail(payload: &(dyn std::any::Any + Send)) -> String {
+fn panic_detail(cause: &(dyn std::any::Any + Send)) -> String {
     let detail = LAST_PANIC.take().unwrap_or_else(|| {
-        payload
+        cause
             .downcast_ref::<String>()
             .cloned()
-            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+            .or_else(|| cause.downcast_ref::<&str>().map(|s| s.to_string()))
             .unwrap_or_else(|| "unknown panic".to_string())
     });
     one_line(&detail)
@@ -270,8 +270,8 @@ fn catch_plugin_panic(f: impl FnOnce()) -> Result<(), String> {
     let result = panic::catch_unwind(panic::AssertUnwindSafe(f));
     panic::set_hook(Box::new(move |info| prev(info)));
 
-    result.map_err(|payload| {
-        let detail = panic_detail(&*payload);
+    result.map_err(|cause| {
+        let detail = panic_detail(&*cause);
         format!(
             "{}RustViz can't visualize this program yet (internal error at {}). \
        Please report it at {} with your snippet.",

@@ -8,27 +8,39 @@ use written::Place;
 pub(super) struct Objects {
     pub contents: BTreeMap<Id, Contents>,
     pub writable: BTreeMap<Id, Vec<Contents>>,
-    pub indirect: BTreeMap<Id, (Pointee, Option<Site>)>,
     pub targets: BTreeMap<Id, Slot>,
 }
 
+// For an unknown result the first *receipt* distinguishes successive
+// deliveries to one name. A move preserves that receipt.
+type Address = (Slot, Option<Id>);
+
 impl Sources {
-    // A root issue can itself be through an incoming pointer.
-    // Follow any moves of that pointer back to the parameter.
-    fn address(&self, receipt: Id) -> Result<Slot> {
-        let origin = self
+    // The lifetime relation identifies obligations, never the
+    // actual place behind a returned pointer. Give the result its
+    // own contents starting at the first installation, and follow
+    // that identity across copies, moves and later reborrows.
+    fn address(&self, receipt: Id, places: &BTreeMap<Id, Address>) -> Result<Address> {
+        let r = self
             .references
             .get(&receipt)
-            .context("untraceable pointer")?
-            .origin;
-        match origin {
-            Origin::Parameter(slot) => Ok(slot),
+            .context("untraceable pointer")?;
+        match r.origin {
+            Origin::Parameter(slot) => Ok((slot, None)),
             Origin::Literal => bail!("no object for a literal"),
+            Origin::Result(call) => places.get(&call).copied().context("no result place"),
             Origin::Issue(head) => {
+                if let Some(call) = self.paths[&head]
+                    .iter()
+                    .rev()
+                    .find_map(|k| self.returned_by.get(k))
+                {
+                    return places.get(call).copied().context("no reborrowed place");
+                }
                 let root = &self.loans[&self.paths[&head][0]];
                 match self.references.get(&root.receipt).map(|r| r.origin) {
-                    None => Ok(root.owner),
-                    Some(Origin::Parameter(slot)) => Ok(slot),
+                    None => Ok((root.owner, None)),
+                    Some(Origin::Parameter(slot)) => Ok((slot, None)),
                     _ => bail!("missing root of pointer"),
                 }
             }
@@ -44,29 +56,43 @@ impl Basis<'_> {
     ) -> Result<Objects> {
         let f = self.f;
         use Action::*;
-        let mut latest = vec![None; f.bindings.len()];
+        let mut latest = BTreeMap::new();
         let mut contents = BTreeMap::new();
         let mut writable = BTreeMap::new();
-        let mut indirect = BTreeMap::new();
         // The object named beside a reference and the one reached
         // through it in a later operation must be the same.
         let mut targets = BTreeMap::new();
+        let mut places = BTreeMap::new();
         for (&receipt, r) in &sources.references {
+            if let Origin::Result(call) = r.origin {
+                places.entry(call).or_insert((r.slot, Some(receipt)));
+            }
             if r.origin != Origin::Literal {
-                targets.insert(receipt, sources.address(receipt)?);
+                targets.insert(receipt, sources.address(receipt, &places)?);
             }
         }
         let address = |receipt| targets.get(&receipt).copied().context("missing object");
         for (id, e) in self.events.iter().enumerate() {
-            let current = |root: Slot| -> Result<Contents> {
-                let since = latest[root].context("no current contents")?;
-                Ok(Contents { root, since })
+            let current = |place: Address| -> Result<Contents> {
+                let since = *latest.get(&place).context("no current contents")?;
+                Ok(Contents {
+                    root: place.0,
+                    since,
+                })
             };
             let mut need = None;
             match &e.action {
-                Enter { slot } => latest[*slot] = Some(id),
-                Write { target, .. } if !reference(&f.bindings[target.slot].ty) => {
-                    latest[target.slot] = Some(id);
+                Enter { slot } => {
+                    latest.insert((*slot, None), id);
+                }
+                Write { target, .. } => {
+                    if !reference(&f.bindings[target.slot].ty) {
+                        latest.insert((target.slot, None), id);
+                    } else if let Some(&place @ (_, Some(first))) = targets.get(&id) {
+                        if first == id {
+                            latest.insert(place, id);
+                        }
+                    }
                 }
                 Read { source, .. } if reference(&f.bindings[source.slot].ty) => {}
                 Load {
@@ -82,7 +108,8 @@ impl Basis<'_> {
                     receipt,
                 } => {
                     let v = &f.bindings[source.slot];
-                    let root = address(*receipt)?;
+                    let place = address(*receipt)?;
+                    let root = place.0;
                     let owner = &f.bindings[root];
                     let ty = match &v.ty {
                         Kind::Mutable(t) => Kind::Value(t.clone()),
@@ -91,14 +118,14 @@ impl Basis<'_> {
                         }
                         _ => bail!("access without permission"),
                     };
-                    let label = if reference(&owner.ty) {
-                        // A path can reach a pointer slot as its
-                        // root only at an external input above.
-                        None
-                    } else {
+                    if !reference(&owner.ty) {
                         ensure!(ty == owner.ty, "different referent types");
-                        Some(owner.label.clone())
-                    };
+                    } else {
+                        ensure!(
+                            root < f.parameters || places.values().any(|&v| v == place),
+                            "unidentified external input"
+                        );
+                    }
                     match &e.action {
                         Load { result, direct, .. } => {
                             ensure!(!takes(&ty) && *result == ty, "indirect move");
@@ -119,25 +146,18 @@ impl Basis<'_> {
                             input: Input::From(k),
                             ..
                         } => ensure!(
-                            supply(f, self.events, *k)? == &ty,
+                            match &self.events.get(*k).context("unknown store input")?.action {
+                                Save { result, .. } => *result == ty,
+                                _ => supply(f, self.events, *k)? == &ty,
+                            },
                             "wrong contents delivered"
                         ),
                         DropThrough { .. } => ensure!(drops(&ty), "unnecessary indirect drop"),
                         _ => {}
                     }
-                    indirect.insert(
-                        id,
-                        (
-                            Pointee {
-                                pointer: v.label.clone(),
-                                owner: label,
-                            },
-                            (!reference(&owner.ty)).then_some(owner.token),
-                        ),
-                    );
-                    need = Some(current(root)?);
+                    need = Some(current(place)?);
                     if matches!(e.action, Store { .. }) {
-                        latest[root] = Some(id)
+                        latest.insert(place, id);
                     }
                 }
                 Read {
@@ -149,24 +169,26 @@ impl Basis<'_> {
                     value: receipt,
                     cause: Cause::Exit(slot) | Cause::Replace(slot),
                 } => {
-                    let from = current(*slot)?;
+                    let from = current((*slot, None))?;
                     if from.since != *receipt {
                         need = Some(from)
                     }
                     if !matches!(
                         e.action,
                         Read {
-                            mode: Mode::Copy | Mode::Update,
+                            mode: Mode::Copy | Mode::Update | Mode::Discriminant,
                             ..
                         }
                     ) {
-                        latest[*slot] = None
+                        latest.remove(&(*slot, None));
                     }
                 }
                 Call { args, .. } => {
                     let mut grants = Vec::new();
                     for input in args {
-                        let Input::From(k) = *input else { continue };
+                        let Input::From(k) = *input.address(self.events) else {
+                            continue;
+                        };
                         let root = match self.events[k].action {
                             Borrow {
                                 source,
@@ -183,7 +205,7 @@ impl Basis<'_> {
                                 if access.through {
                                     address(receipt)?
                                 } else {
-                                    source.slot
+                                    (source.slot, None)
                                 }
                             }
                             Read {
@@ -195,16 +217,16 @@ impl Basis<'_> {
                             }
                             _ => continue,
                         };
-                        grants.push(current(root)?);
+                        grants.push((root, current(root)?));
                     }
                     if !grants.is_empty() {
-                        for old in &grants {
+                        for &(place, old) in &grants {
                             ensure!(
-                                latest[old.root].replace(id) == Some(old.since),
+                                latest.insert(place, id) == Some(old.since),
                                 "two mutable arguments overlap"
                             )
                         }
-                        writable.insert(id, grants);
+                        writable.insert(id, grants.into_iter().map(|(_, c)| c).collect());
                     }
                 }
                 _ => {}
@@ -216,8 +238,145 @@ impl Basis<'_> {
         Ok(Objects {
             contents,
             writable,
-            indirect,
-            targets,
+            targets: targets.into_iter().map(|(k, (s, _))| (k, s)).collect(),
         })
     }
+}
+
+// A written dereference has one set of possible objects, even when
+// the address received depends on the route. Retain the individual
+// objects up to the point where their evidence has been checked.
+pub(super) fn joint(file: &File, f: &Function, visits: &mut [Facts<'_>]) -> Result<()> {
+    use Action::*;
+    let key = |p: Place| (p.token.start, p.token.end, p.slot);
+    let mut owners = BTreeMap::<_, BTreeMap<_, _>>::new();
+    let mut intervening = BTreeSet::new();
+    let mut separate = BTreeSet::new();
+    for v in &*visits {
+        for end in &v.shared.ends {
+            if let Some(last) = end.last() {
+                if let Read { source, .. } | Load { source, .. } | Borrow { source, .. } =
+                    v.events[last.after].action
+                {
+                    intervening.insert(key(source));
+                }
+            }
+        }
+        for (i, e) in v.events.iter().enumerate() {
+            if let Load {
+                source, receipt, ..
+            }
+            | Store {
+                target: source,
+                receipt,
+                ..
+            }
+            | DropThrough {
+                target: source,
+                receipt,
+            } = e.action
+            {
+                let root = v.targets[&receipt];
+                ensure!(
+                    v.shared.contents[&i].root == root,
+                    "different object on this visit"
+                );
+                let call = match v.shared.references[&receipt].origin {
+                    Origin::Result(k) => Some(k),
+                    Origin::Issue(k) => v.returned_by.get(&k).copied(),
+                    _ => None,
+                };
+                let result = if let Some(k) = call {
+                    let Call { path, .. } = v.events[k].action else {
+                        bail!("missing result origin")
+                    };
+                    Some((path, callee(file, f, v, k)?))
+                } else {
+                    None
+                };
+                owners.entry(key(source)).or_default().insert(
+                    (root, result.as_ref().map(|(path, _)| path.bounds())),
+                    result,
+                );
+            }
+            if let Store {
+                target,
+                input: Input::From(k),
+                ..
+            }
+            | Write {
+                target,
+                input: Input::From(k),
+                ..
+            } = e.action
+            {
+                if let Load {
+                    source,
+                    receipt,
+                    direct: None,
+                    ..
+                } = v.events[k].action
+                {
+                    let same = match e.action {
+                        Store { .. } => source.slot == target.slot,
+                        _ => v.targets[&receipt] == target.slot,
+                    };
+                    if same {
+                        separate.insert(key(source));
+                    }
+                }
+            }
+        }
+    }
+    for v in visits {
+        for (i, e) in v.events.iter().enumerate() {
+            if let Read { source, .. } | Load { source, .. } | Borrow { source, .. } = e.action {
+                if intervening.contains(&key(source)) {
+                    v.barriers.insert(i);
+                }
+            }
+            let (Load { source, .. }
+            | Store { target: source, .. }
+            | DropThrough { target: source, .. }) = e.action
+            else {
+                continue;
+            };
+            if matches!(e.action, Load { direct: None, .. })
+                && (v.barriers.contains(&i) || separate.contains(&key(source)))
+            {
+                v.saved.insert(i);
+            }
+            let mut links = vec![];
+            let roots = &owners[&key(source)];
+            let mut object = Pointee {
+                pointer: f.bindings[source.slot].label.clone(),
+                owner: None,
+                alternatives: vec![],
+            };
+            for (&(s, _), result) in roots {
+                use crate::steps::words::Referent;
+                let b = &f.bindings[s];
+                if roots.len() > 1 {
+                    if let Some((path, name)) = result {
+                        links.push(*path);
+                        object.alternatives.push(Referent::Result(name.clone()));
+                    } else {
+                        links.push(b.token);
+                        object.alternatives.push(match &b.ty {
+                            Kind::Value(_) => Referent::Local(b.label.clone()),
+                            Kind::Shared(t) | Kind::Mutable(t) if s < f.parameters => {
+                                Referent::External(t.clone(), b.label.clone())
+                            }
+                            _ => bail!("missing call at an indirect access"),
+                        });
+                    }
+                } else if !reference(&b.ty) {
+                    links.push(b.token);
+                    object.owner = Some(b.label.clone());
+                }
+            }
+            v.indirect.insert(i, (object, links));
+        }
+    }
+    Ok(())
 }

@@ -27,18 +27,20 @@ fn reserve(file: &Listing, records: &[Record], limit: usize) -> Limits {
             continue;
         }
         if let (Decision::Inside, Some(Ok(proof))) = (r.decision, &r.proof) {
-            let Some(walk) = proof.single() else {
-                // members() requires the one straight-line witness.
-                continue;
-            };
-            let h = &walk.observed;
-            let cost = h
-                .gaps
-                .iter()
-                .flat_map(|g| &g.slots)
-                .fold(h.events.len(), |n, answer| {
-                    n.saturating_add(1).saturating_add(answer.demands.len())
-                });
+            // Charge every occurrence before the fold. Even a
+            // constant test with no variables still owes two legs.
+            let cost = proof.iter().fold(0usize, |spent, walk| {
+                let h = &walk.value.observed;
+                let start = spent
+                    .saturating_add(h.events.len())
+                    .saturating_add(h.turns.len());
+                h.gaps
+                    .iter()
+                    .flat_map(|g| &g.slots)
+                    .fold(start, |n, answer| {
+                        n.saturating_add(1).saturating_add(answer.demands.len())
+                    })
+            });
             work.push((cost, r.owner));
         }
     }
@@ -82,13 +84,23 @@ fn verify_work(file: &Listing, records: &[Record], limits: &Limits, budget: usiz
         let Some(Ok(h)) = &r.values else {
             bail!("work without a history")
         };
-        let h = h.single().context("page charge needs a straight history")?;
-        let mut price = h.events.len();
-        for g in &h.gaps {
-            ensure!(g.active.len() == g.slots.len(), "missing gap answer");
-            price = price.saturating_add(g.active.len());
-            for a in &g.slots {
-                price = price.saturating_add(a.demands.len());
+        ensure!(
+            r.written.as_ref().is_ok_and(|f| f.ways == h.len()),
+            "missing page visits"
+        );
+        let mut price = 0usize;
+        for visit in h.iter() {
+            let path = &visit.value;
+            ensure!(visit.via.len() == path.turns.len(), "missing turn");
+            price = price
+                .saturating_add(visit.via.len())
+                .saturating_add(path.events.len());
+            for g in &path.gaps {
+                ensure!(g.active.len() == g.slots.len(), "missing gap answer");
+                price = price.saturating_add(g.active.len());
+                for a in &g.slots {
+                    price = price.saturating_add(a.demands.len());
+                }
             }
         }
         let rank = (price, r.owner);
@@ -178,17 +190,22 @@ pub(in crate::steps) fn deliver(
 ) -> Result<String> {
     listing::inspect(tcx, file, records)?;
     drawing::recover(file, records, diagnostics, |records| {
-        fit(file, records, byte_limit)
+        fit(tcx, file, records, byte_limit)
     })
 }
 
-fn fit(file: &Listing, records: &[Record], byte_limit: Option<usize>) -> Result<String> {
+fn fit(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    records: &[Record],
+    byte_limit: Option<usize>,
+) -> Result<String> {
     let budget = if byte_limit.is_some() { 16_384 } else { 65_536 };
     let limits = reserve(file, records, budget);
     verify_work(file, records, &limits, budget)?;
     let attempt = |limits: &Limits| {
         let page = page::offer(file, records, limits)?;
-        inspect(file, records, page, limits)
+        inspect(tcx, file, records, page, limits)
     };
     let full = attempt(&limits)?;
     let Some(limit) = byte_limit.filter(|&v| full.bytes() > v) else {
@@ -293,7 +310,7 @@ fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
     with_compiler("15/page_order", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        let full = fit(&file, &records, None).unwrap();
+        let full = fit(tcx, &file, &records, None).unwrap();
         let reply: serde_json::Value = serde_json::from_str(&full).unwrap();
         let timeline = reply["timeline_panel"].as_str().unwrap();
         let doc = Document::parse(timeline).unwrap();
@@ -313,8 +330,8 @@ fn one_byte_over_keeps_the_smaller_of_two_near_ties() {
         );
         assert!(records[0].owner < records[1].owner);
         let fits = full.len() + 1;
-        assert_eq!(fit(&file, &records, Some(fits)).unwrap(), full);
-        let reduced = fit(&file, &records, Some(fits - 1)).unwrap();
+        assert_eq!(fit(tcx, &file, &records, Some(fits)).unwrap(), full);
+        let reduced = fit(tcx, &file, &records, Some(fits - 1)).unwrap();
         assert!(reduced.len() + 1 < fits);
         let result: serde_json::Value = serde_json::from_str(&reduced).unwrap();
         let list = &result["inventory"];
@@ -338,7 +355,7 @@ fn a_failed_drawing_gives_back_its_tracks_columns_and_page_budget() {
     with_compiler("4/tracks", |tcx, mut file| {
         let mut records = read(tcx, &mut file);
         evidence(tcx, &file, &mut records, Trace::Page);
-        let full = fit(&file, &records, None).unwrap();
+        let full = fit(tcx, &file, &records, None).unwrap();
         let limit = Some(full.len()); // one byte too small with the LF
         let mut expected = read(tcx, &mut file);
         evidence(tcx, &file, &mut expected, Trace::Page);
@@ -347,7 +364,7 @@ fn a_failed_drawing_gives_back_its_tracks_columns_and_page_budget() {
                 r.decision = Decision::InternalError;
             }
         }
-        let wanted = fit(&file, &expected, limit).unwrap();
+        let wanted = fit(tcx, &file, &expected, limit).unwrap();
 
         // 'left' shares its row with 'right'. The builder has already
         // changed the row table when it runs off the end of the file.

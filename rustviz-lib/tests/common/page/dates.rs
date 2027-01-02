@@ -6,12 +6,27 @@ use syn::{spanned::Spanned, visit::Visit, Expr};
 #[derive(Default)]
 pub(super) struct Ends {
     operations: BTreeMap<usize, usize>,
-    assignments: BTreeMap<usize, usize>,
+    subscripts: BTreeMap<usize, (Bytes, usize)>,
+    // A waiting reference can be attributed to the whole choice
+    // supplying a private argument. Index its extent and callee.
+    saved: BTreeMap<usize, (usize, Bytes)>,
+    entries: BTreeMap<usize, usize>,
+    assignments: BTreeMap<usize, Assignment>,
+    choices: Vec<(Bytes, Vec<Bytes>, bool)>,
     bindings: BTreeMap<usize, usize>,
+    initializers: BTreeMap<usize, Bytes>,
+    dereferences: BTreeMap<usize, Bytes>,
     macros: Vec<(Bytes, usize)>,
     fields: BTreeMap<usize, Vec<(Bytes, usize)>>,
+    receivers: BTreeMap<usize, Bytes>,
     calculations: BTreeMap<(usize, usize), usize>,
     tails: BTreeMap<usize, Tail>,
+}
+
+struct Assignment {
+    right: Bytes,
+    end: usize,
+    choice: bool,
 }
 
 // A call that is itself a block tail delivers () at the brace.
@@ -47,6 +62,15 @@ fn ungroup(mut e: &Expr) -> &Expr {
     e
 }
 
+// syn retains each surrounding pair of parentheses. The link to
+// a pattern in the drawing starts at the pattern inside them.
+fn inner_pattern(mut p: &syn::Pat) -> &syn::Pat {
+    while let syn::Pat::Paren(inner) = p {
+        p = &inner.pat;
+    }
+    p
+}
+
 fn operand(mut e: &Expr) -> &Expr {
     loop {
         e = match e {
@@ -55,6 +79,43 @@ fn operand(mut e: &Expr) -> &Expr {
             _ => return e,
         };
     }
+}
+
+// When a scalar is copied directly by a switch, rustc can put
+// E0503 on the pattern. Recover just that test's named operand
+// from the edited file. A nested computation has its own read.
+pub(super) fn scalar_operand(text: &str, pattern: Bytes) -> Option<Bytes> {
+    use syn::Pat;
+    struct Test {
+        pattern: Bytes,
+        found: Option<Bytes>,
+    }
+    impl Visit<'_> for Test {
+        fn visit_expr_let(&mut self, t: &syn::ExprLet) {
+            // rustc also points inside the grouping for E0503.
+            let pat = inner_pattern(&t.pat);
+            if pat.span().byte_range() == self.pattern {
+                if !matches!(pat, Pat::Lit(_)) {
+                    return;
+                }
+                if let Expr::Path(path) = operand(&t.expr) {
+                    if path.qself.is_none() && path.path.get_ident().is_some() {
+                        assert!(self.found.replace(path.span().byte_range()).is_none());
+                    }
+                }
+                return;
+            }
+            syn::visit::visit_expr_let(self, t);
+        }
+    }
+    let file = syn::parse_file(text).ok()?;
+    let prefix = file.shebang.as_deref().map_or(0, str::len);
+    let mut test = Test {
+        pattern: pattern.start.checked_sub(prefix)?..pattern.end.checked_sub(prefix)?,
+        found: None,
+    };
+    test.visit_file(&file);
+    test.found.map(|r| prefix + r.start..prefix + r.end)
 }
 
 fn assignment(e: &Expr) -> Option<(&Expr, &Expr)> {
@@ -118,11 +179,21 @@ impl Ends {
     // The value goes into the aggregate when the field is complete.
     fn inputs<'a>(&mut self, head: impl Spanned, e: &Expr, fields: impl Iterator<Item = &'a Expr>) {
         let at = head.span().byte_range().start;
+        let callee = head.span().byte_range();
         self.add(head, e);
         self.fields.insert(
             at,
             fields
-                .map(|v| (v.span().byte_range(), ungroup(v).span().end().line))
+                .map(|v| {
+                    let bytes = v.span().byte_range();
+                    let inner = ungroup(v);
+                    if matches!(e, Expr::Call(_) | Expr::MethodCall(_))
+                        && matches!(inner, Expr::If(_) | Expr::Match(_))
+                    {
+                        self.saved.insert(bytes.start, (bytes.end, callee.clone()));
+                    }
+                    (bytes, inner.span().end().line)
+                })
                 .collect(),
         );
     }
@@ -130,8 +201,14 @@ impl Ends {
     fn write(&mut self, left: &Expr, right: &Expr) {
         let place = operand(left);
         self.add(place, right);
-        self.assignments
-            .insert(place.span().byte_range().start, right.span().end().line);
+        self.assignments.insert(
+            place.span().byte_range().start,
+            Assignment {
+                right: right.span().byte_range(),
+                end: right.span().end().line,
+                choice: matches!(ungroup(right), Expr::If(_) | Expr::Match(_)),
+            },
+        );
     }
 }
 
@@ -145,7 +222,12 @@ impl<'a> Visit<'a> for Ends {
             return;
         }
         let inner = ungroup(e);
-        if matches!(inner, Expr::Binary(_) | Expr::Unary(_)) {
+        // A whole call can deliver a number on another line
+        // than its receiver. Look it up with both endpoints.
+        if matches!(
+            inner,
+            Expr::Binary(_) | Expr::Unary(_) | Expr::Lit(_) | Expr::Call(_) | Expr::MethodCall(_)
+        ) {
             let bytes = e.span().byte_range();
             let row = if scalar(inner) {
                 inner.span().start().line
@@ -178,8 +260,18 @@ impl<'a> Visit<'a> for Ends {
                     );
                 }
             }
-            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => self.add(operand(e), &u.expr),
+            Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => {
+                self.add(operand(e), &u.expr);
+                self.dereferences.insert(
+                    operand(e).span().byte_range().start,
+                    u.expr.span().byte_range(),
+                );
+            }
             Expr::Reference(r) => {
+                // A temporary can be linked as one complete borrow expression.
+                let bytes = e.span().byte_range();
+                self.calculations
+                    .insert((bytes.start, bytes.end), e.span().end().line);
                 // Taking the address of *p uses p without a load.
                 self.operations
                     .remove(&operand(&r.expr).span().byte_range().start);
@@ -188,7 +280,70 @@ impl<'a> Visit<'a> for Ends {
             Expr::Struct(s) => self.inputs(&s.path, e, s.fields.iter().map(|f| &f.expr)),
             Expr::Tuple(t) => self.inputs(e, e, t.elems.iter()),
             Expr::Path(_) => self.add(e, e),
-            Expr::MethodCall(m) => self.add(&m.method, e),
+            Expr::If(choice) => {
+                self.add(e, e);
+                let mut arms = vec![choice.then_branch.span().byte_range()];
+                arms.push(
+                    choice
+                        .else_branch
+                        .as_ref()
+                        .map_or(0..0, |(_, b)| b.span().byte_range()),
+                );
+                self.choices
+                    .push((choice.cond.span().byte_range(), arms, false));
+                // A release on entry links to the arm label. On a
+                // bypass the label is the if and only the test ran.
+                if let Expr::Let(test) = choice.cond.as_ref() {
+                    self.entries.insert(
+                        inner_pattern(&test.pat).span().byte_range().start,
+                        choice.then_branch.span().start().line,
+                    );
+                }
+                if let Some((label, body)) = &choice.else_branch {
+                    self.entries
+                        .insert(label.span.byte_range().start, body.span().start().line);
+                } else {
+                    self.entries.insert(
+                        choice.if_token.span.byte_range().start,
+                        choice.cond.span().end().line,
+                    );
+                }
+            }
+            Expr::Match(choice) => {
+                self.add(e, e);
+                self.choices.push((
+                    choice.expr.span().byte_range(),
+                    choice
+                        .arms
+                        .iter()
+                        .map(|arm| arm.body.span().byte_range())
+                        .collect(),
+                    true,
+                ));
+                for arm in &choice.arms {
+                    self.entries.insert(
+                        inner_pattern(&arm.pat).span().byte_range().start,
+                        arm.body.span().start().line,
+                    );
+                }
+            }
+            Expr::MethodCall(m) => {
+                self.inputs(&m.method, e, m.args.iter());
+                self.receivers.insert(
+                    m.method.span().byte_range().start,
+                    m.receiver.span().byte_range(),
+                );
+            }
+            Expr::Index(i) => {
+                let delimiters = i.bracket_token.span;
+                self.add(delimiters.open(), e);
+                let open = delimiters.open().byte_range().start;
+                let close = delimiters.close().byte_range().end;
+                assert!(self
+                    .subscripts
+                    .insert(open, (i.expr.span().byte_range(), close))
+                    .is_none());
+            }
             _ => {}
         }
     }
@@ -208,9 +363,16 @@ impl<'a> Visit<'a> for Ends {
             other => other,
         };
         if let (syn::Pat::Ident(id), Some(init)) = (pat, &l.init) {
-            self.add(&id.ident, &init.expr);
-            self.bindings
-                .insert(id.ident.span().byte_range().start, supplied(&init.expr));
+            // A copied element ends the receiver loan at the closing
+            // bracket. A reference inspection includes outer parentheses.
+            let value = match ungroup(&init.expr) {
+                index @ Expr::Index(_) => index,
+                _ => &init.expr,
+            };
+            self.add(&id.ident, value);
+            let start = id.ident.span().byte_range().start;
+            self.bindings.insert(start, supplied(&init.expr));
+            self.initializers.insert(start, value.span().byte_range());
         }
     }
 }
@@ -224,9 +386,103 @@ fn index<'a>(source: &'a Source<'_>) -> &'a (usize, Ends) {
     })
 }
 
-pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
+// A subscript can borrow its base over several lines. A choice
+// waiting for its call can also span rows. Check every piece against
+// the parsed expression and return the base in the subscript case.
+pub(super) fn linked_expression(
+    source: &Source<'_>,
+    pieces: &[[usize; 3]],
+    mut links: impl Iterator<Item = [usize; 3]>,
+) -> Option<Bytes> {
     let (prefix, ends) = index(source);
-    let key = source.bytes(at).start - prefix;
+    let open = source.bytes(pieces[0]).start;
+    let (base, end) = if let Some((base, close)) = ends.subscripts.get(&(open - prefix)) {
+        (Some(prefix + base.start..prefix + base.end), prefix + close)
+    } else {
+        let (close, call) = &ends.saved[&(open - prefix)];
+        let callee = prefix + call.start..prefix + call.end;
+        assert!(
+            links.any(|site| source.bytes(site) == callee),
+            "missing call for saved choice"
+        );
+        (None, prefix + close)
+    };
+    assert_eq!(source.bytes(*pieces.last().unwrap()).end, end);
+    let mut parts = pieces.iter().map(|&p| source.bytes(p)).peekable();
+    for row in pieces[0][0]..=pieces.last().unwrap()[0] {
+        let start = source.physical[row - 1];
+        let lo = start.max(open);
+        let units = source.visible[row - 1].encode_utf16().count();
+        let hi = source.bytes([row, 0, units]).end.min(end);
+        if lo >= hi {
+            continue;
+        }
+        let next = if parts.peek().is_some_and(|p| p.start < hi) {
+            let piece = parts.next().unwrap();
+            assert!(lo <= piece.start && piece.end == hi);
+            piece.start
+        } else {
+            hi
+        };
+        assert!(
+            source.text[lo..next].trim().is_empty(),
+            "missing part of linked expression"
+        );
+    }
+    assert!(parts.next().is_none());
+    base
+}
+
+// A sign can be printed below a join. Read the branch from the
+// innermost body at the actual source of the value.
+pub(super) fn supply(source: &Source<'_>, at: [usize; 3]) -> &'static str {
+    let (prefix, ends) = index(source);
+    let start = source.bytes(at).start - prefix;
+    let (_, matched, arm) = ends
+        .choices
+        .iter()
+        .flat_map(|(_, arms, matched)| {
+            arms.iter()
+                .enumerate()
+                .map(move |(i, body)| (body, *matched, i))
+        })
+        .filter(|(body, ..)| body.contains(&start))
+        .min_by_key(|(body, ..)| body.len())
+        .expect("no branch for this supply");
+    match (matched, arm) {
+        (true, _) => "This arm",
+        (false, 0) => "The if block",
+        (false, 1) => "The else branch",
+        _ => unreachable!(),
+    }
+}
+
+// The fork key names a byte in the test, even when the test
+// has grouping parentheses. Recover the body from the source.
+pub(super) fn arm(source: &Source<'_>, test: usize, leg: usize) -> (Bytes, bool) {
+    let (prefix, ends) = index(source);
+    let (_, arms, matched) = ends
+        .choices
+        .iter()
+        .filter(|(expr, ..)| expr.contains(&(test - prefix)))
+        .min_by_key(|(expr, ..)| expr.len())
+        .expect("leg without a choice");
+    let range = &arms[leg];
+    (prefix + range.start..prefix + range.end, *matched)
+}
+
+pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
+    completion(source, source.bytes(at).start)
+}
+
+pub(super) fn assignment_end(source: &Source<'_>, target: [usize; 3]) -> usize {
+    let (prefix, ends) = index(source);
+    ends.assignments[&(source.bytes(target).start - prefix)].end
+}
+
+pub(super) fn completion(source: &Source<'_>, byte: usize) -> usize {
+    let (prefix, ends) = index(source);
+    let key = byte - prefix;
     ends.operations
         .get(&key)
         .copied()
@@ -236,36 +492,105 @@ pub(super) fn end(source: &Source<'_>, at: [usize; 3]) -> usize {
                 .find(|(span, _)| span.contains(&key))
                 .map(|&(_, row)| row)
         })
-        .unwrap_or(at[0])
+        .unwrap_or_else(|| source.file_line(byte))
+}
+
+// Every part of a charge to storage has the date of this
+// particular close. Its other links can be much earlier.
+fn close(mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize, at: usize) {
+    let slot = d.items[at].fact["End"].as_u64().unwrap();
+    assert_eq!(mark.attribute("data-rv-kind"), Some("dot"));
+    let links = links(source, d, &d.items[at]);
+    let brace = links[0];
+    assert_eq!(source.token(brace), "}");
+    assert_eq!(row, brace[0]);
+    let Some(primary) = d.items.get(at + 1) else {
+        return;
+    };
+    // A storage charge reserves a track even on one source line.
+    assert_eq!(at, 0);
+    assert!(!mark.has_attribute("data-rv-drop"));
+    #[derive(serde::Deserialize)]
+    enum Payment {
+        Storage(usize, usize),
+        StorageAt(u64, usize),
+        StorageOn(u64, usize, u64),
+        StorageAcross(u64, usize, u64, u64),
+        StorageFor(u64, u64),
+    }
+    let read = |item: &Item| serde_json::from_value::<Payment>(item.fact.clone()).unwrap();
+    if !mark.has_attribute("data-rv-ways") {
+        let Payment::Storage(first, count) = read(primary) else {
+            panic!("missing storage run")
+        };
+        assert!(count != 0 && first.checked_add(count).is_some());
+        assert_eq!(d.items.len(), 2);
+        return;
+    }
+    let all = mask(mark, "data-rv-ways");
+    let (column, required) = match read(primary) {
+        Payment::StorageAt(s, n) if n > 0 => (s, all),
+        Payment::StorageOn(s, n, paid) if n >= paid.count_ones() as usize => (s, paid),
+        Payment::StorageAcross(s, n, paid, required) => {
+            assert!(paid != 0 && n >= paid.count_ones() as usize);
+            assert!(paid != required && paid & !required == 0);
+            (s, required)
+        }
+        _ => panic!("missing storage charge"),
+    };
+    assert_eq!(column, slot);
+    assert!(required != 0 && required & !all == 0);
+    let mut reasons = BTreeSet::new();
+    for item in &d.items[2..] {
+        let Payment::StorageFor(s, users) = read(item) else {
+            panic!("an additional reason cannot charge a second run")
+        };
+        assert_eq!(s, slot);
+        assert!(users != 0 && users != required && users & !required == 0);
+        assert!(reasons.insert(users));
+    }
 }
 
 // A saved input and its receipt have the same two links. Distinguish
 // them in evaluation order before looking at any row or coordinate.
 #[derive(Default)]
-pub(super) struct Transfers(BTreeMap<([usize; 3], [usize; 3]), u64>);
+pub(super) struct Transfers {
+    last: BTreeMap<([usize; 3], [usize; 3]), u64>,
+    separate: BTreeSet<([usize; 3], [usize; 3])>,
+}
 
 impl Transfers {
     pub(super) fn record(&mut self, d: &Details) {
         for item in &d.items {
-            if let (Some(id), &[a, b, ..]) = (item.fact["Event"].as_u64(), item.pieces.as_slice()) {
-                let last = self
-                    .0
-                    .entry((d.pieces[a - 1][0], d.pieces[b - 1][0]))
-                    .or_default();
+            let &[a, b, ..] = item.pieces.as_slice() else {
+                continue;
+            };
+            let pair = (d.pieces[a - 1][0], d.pieces[b - 1][0]);
+            if let Some(id) = item.fact["Event"].as_u64() {
+                let last = self.last.entry(pair).or_default();
                 *last = (*last).max(id);
+            } else if item.fact["StoreAt"].is_number() {
+                self.separate.insert(pair);
             }
         }
     }
 
-    pub(super) fn check(&self, source: &Source<'_>, d: &Details, row: usize) {
+    pub(super) fn check(&self, mark: Node<'_, '_>, source: &Source<'_>, d: &Details, row: usize) {
+        // A plain close may follow another act on the same dot.
+        // Account for the whole prefix independently.
+        let stop = d.items.iter().position(|item| item.fact["End"].is_number());
+        if let Some(at) = stop {
+            close(mark, source, d, row, at);
+        }
         let (prefix, ends) = index(source);
         let key = |at| source.bytes(at).start - prefix;
-        for item in &d.items {
+        for item in &d.items[..stop.unwrap_or(d.items.len())] {
             let links: Vec<_> = item.pieces.iter().map(|&i| &d.pieces[i - 1]).collect();
             let first = links[0];
             let at = first[0];
             let fact = &item.fact;
-            let expected = if let Some(id) = fact["Event"].as_u64() {
+            let event = fact["Event"].as_u64();
+            let expected = if event.is_some() || fact["At"].is_array() {
                 let start = key(at);
                 let stop = source.bytes(*first.last().unwrap()).end - prefix;
                 let mut date = ends
@@ -281,18 +606,45 @@ impl Transfers {
                 }
                 if let [_, second, rest @ ..] = links.as_slice() {
                     let to = second[0];
-                    if self.0[&(at, to)] == id {
-                        if let Some(&write) = ends.assignments.get(&key(to)) {
-                            date = write;
+                    // Event numbers distinguish the two stops on a
+                    // straight page. In a family the second stop has
+                    // its own StoreAt. A reference supplied in
+                    // an arm links the target on the arm itself.
+                    // An ordinary single transfer into an assignment
+                    // gives the delivery date to both ends.
+                    let receipt = match event {
+                        Some(id) => self.last.get(&(at, to)) == Some(&id),
+                        None => !self.separate.contains(&(at, to)),
+                    };
+                    if receipt {
+                        if let Some(write) = ends.assignments.get(&key(to)) {
+                            if event.is_some() || write.right.contains(&start) && !write.choice {
+                                date = write.end;
+                            }
                         } else if let [close] = rest {
-                            if source.token(close[0]) == "}" {
+                            if event.is_some() && source.token(close[0]) == "}" {
                                 date = close[0][0];
                             }
                         }
                     }
                 }
                 date
-            } else if fact["Release"].is_number() || fact["Direct"].is_array() {
+            } else if let Some(id) = fact["StoreAt"].as_u64().or_else(|| fact["Prior"].as_u64()) {
+                // On a branching drawing a separate installation
+                // names its destination, even if its first link goes
+                // back to an earlier move on the chosen arm.
+                ends.operations[&(id as usize - prefix)]
+            } else if fact["TestEnd"].is_array() {
+                links[1][0][0]
+            } else if fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array() {
+                ends.entries
+                    .get(&key(at))
+                    .copied()
+                    .unwrap_or_else(|| end(source, at))
+            } else if fact["Release"].is_number()
+                || fact["Direct"].is_array()
+                || fact["DirectAt"].is_number()
+            {
                 end(source, at)
             } else if fact["Element"].is_array() {
                 ends.fields[&key(links[1][0])]
@@ -300,15 +652,11 @@ impl Transfers {
                     .find(|(span, _)| span.contains(&key(at)))
                     .expect("missing field")
                     .1
-            } else if fact["End"].is_number() {
-                at[0]
             } else {
-                // The column close already covers Storage. A construction's
-                // type accompanies its result. A paired sign follows its arrow.
+                // The type accompanies its result. A paired sign follows its arrow.
                 assert!(
-                    fact["Storage"].is_array()
-                        || fact["ResultType"].is_number()
-                        || fact["Function"].is_number()
+                    fact["ResultType"].is_number() || fact["Function"].is_number(),
+                    "{fact}"
                 );
                 continue;
             };
@@ -354,7 +702,8 @@ fn moved(mark: Node<'_, '_>, source: &Source<'_>, line: usize) -> Bytes {
         if height <= y {
             let d = caption(dot, source);
             for item in d.items {
-                if item.fact.get("Event").is_some() {
+                // A wildcard can mention an already moved value.
+                if item.fact.get("Event").is_some() && !item.text.starts_with("This pattern ") {
                     last = last.max(Some((height, d.pieces[item.pieces[0] - 1][0])));
                 }
             }
@@ -375,7 +724,229 @@ pub(super) fn links(source: &Source<'_>, d: &Details, i: &Item) -> Vec<[usize; 3
     sites
 }
 
+// A format string can repeat a capture or use explicit names
+// in a different order. The linked sites are the actual inputs.
+fn formatted(source: &Source<'_>, d: &Details, item: &Item) {
+    let Some((_, rest)) = item.text.split_once(" used to format ") else {
+        return;
+    };
+    let printed = rest.split_once(" ends here").unwrap().0;
+    let parts = &item.pieces;
+    for links in parts[1..].split(|p| *p == parts[0]) {
+        let mut names = vec![];
+        for &k in &links[1..] {
+            let input = source.token(d.pieces[k - 1][0]);
+            let input = input.trim_start_matches("r#").to_owned();
+            if !names.contains(&input) {
+                names.push(input);
+            }
+        }
+        assert!(!names.is_empty());
+        let mut rest = printed;
+        for (i, name) in names.iter().enumerate() {
+            if i > 0 {
+                if names.len() > 2 {
+                    rest = rest.strip_prefix(',').unwrap();
+                }
+                if i + 1 == names.len() {
+                    rest = rest.strip_prefix(" and").unwrap();
+                }
+                rest = rest.strip_prefix(' ').unwrap();
+            }
+            let Some(after) = rest.trim_start_matches("r#").strip_prefix(name) else {
+                panic!("wrong formatting input in {}", item.text)
+            };
+            rest = after.trim_start_matches(|c| ('₀'..='₉').contains(&c));
+        }
+        assert!(rest.is_empty());
+    }
+}
+
+// The number is a position in this particular invocation.
+// On each visit read every saved operand, in order. A direct
+// loan needs only one token for both the issue and the input.
+fn numbered(source: &Source<'_>, d: &Details, item: &Item) {
+    #[derive(Debug, PartialEq)]
+    enum Input {
+        Receiver,
+        Only,
+        Number(usize),
+    }
+    let fact = &item.fact;
+    let release =
+        fact["Release"].is_number() || fact["ReleaseAt"].is_array() || fact["ReleaseOn"].is_array();
+    let mut printed = vec![];
+    if release {
+        let Some((_, rest)) = item.text.split_once(" used for ") else {
+            return;
+        };
+        let mut text = rest.split_once(" ends here").unwrap().0;
+        if let Some(args) = text.strip_prefix("the receiver") {
+            printed.push(Input::Receiver);
+            text = if args.is_empty() {
+                ""
+            } else {
+                args.strip_prefix(" and ").unwrap()
+            };
+        }
+        if text == "the argument" {
+            printed.push(Input::Only);
+        } else if !text.is_empty() {
+            let rest = text.strip_prefix("argument").unwrap();
+            let plural = rest.starts_with("s ");
+            let numbers = rest
+                .trim_start_matches('s')
+                .split_whitespace()
+                .filter(|&s| s != "and")
+                .map(|s| Input::Number(s.trim_end_matches(',').parse().unwrap()))
+                .collect::<Vec<_>>();
+            assert_eq!(plural, numbers.len() > 1);
+            printed.extend(numbers);
+        }
+    } else {
+        let next = if let Some((_, rest)) = item.text.split_once(" for argument ") {
+            let (n, next) = rest.split_at(rest.find(|c: char| !c.is_ascii_digit()).unwrap());
+            printed.push(Input::Number(n.parse().unwrap()));
+            next
+        } else if let Some((_, next)) = item.text.split_once(" as its receiver") {
+            printed.push(Input::Receiver);
+            next
+        } else if let Some((_, next)) = item.text.split_once(" for its argument") {
+            printed.push(Input::Only);
+            next
+        } else {
+            return;
+        };
+        assert!(
+            fact["Direct"].is_array()
+                || fact["DirectAt"].is_number()
+                || fact["At"].is_array()
+                || fact["Event"].is_number()
+        );
+        assert!(
+            next.starts_with(" until it returns.")
+                || next.starts_with(". Its result ")
+                || next.starts_with(". Rust takes a slice through the returned reference.")
+                || next == ". This borrow stays active through the return.",
+            "missing result or return in {}",
+            item.text
+        );
+    }
+    // syn separates the receiver from the parenthesized arguments
+    // even if the same place supplies both of them.
+    let (prefix, ends) = index(source);
+    let parts = item.pieces.as_slice();
+    let byte = |i: usize| source.bytes(d.pieces[i - 1][0]).start - prefix;
+    let position = |call, operand| {
+        let head = byte(call);
+        let at = byte(operand);
+        if ends.receivers.get(&head).is_some_and(|r| r.contains(&at)) {
+            return Input::Receiver;
+        }
+        let args = &ends.fields[&head];
+        let i = args.iter().position(|(s, _)| s.contains(&at)).unwrap();
+        if args.len() == 1 {
+            Input::Only
+        } else {
+            Input::Number(i + 1)
+        }
+    };
+    assert!(!printed.is_empty());
+    if release {
+        for links in parts[1..].split(|p| *p == parts[0]) {
+            let operands = if links.len() == 1 { links } else { &links[1..] };
+            let actual = operands
+                .iter()
+                .map(|&p| position(parts[0], p))
+                .collect::<Vec<_>>();
+            assert_eq!(printed, actual, "wrong call argument in {}", item.text);
+        }
+    } else {
+        assert_eq!(
+            printed,
+            [position(parts[1], parts[0])],
+            "wrong call argument in {}",
+            item.text
+        );
+    }
+}
+
 pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> Option<Bytes> {
+    // Read the operand anew, even for the first contact of
+    // a payment with different issues on different visits.
+    for item in &d.items {
+        if let Some((name, _)) = item.text.split_once(" supplies ") {
+            assert_eq!(
+                name,
+                supply(source, d.pieces[item.pieces[0] - 1][0]),
+                "{}",
+                item.text
+            );
+        }
+        numbered(source, d, item);
+        formatted(source, d, item);
+        let fact = &item.fact;
+        if fact["Release"].is_number()
+            || fact["ReleaseAt"].is_array()
+            || fact["ReleaseOn"].is_array()
+        {
+            let parts = item.pieces.as_slice();
+            let first = d.pieces[parts[0] - 1][0];
+            let (prefix, ends) = index(source);
+            let anchor = source.bytes(first).start - prefix;
+            if let Some(right) = ends
+                .initializers
+                .get(&anchor)
+                .or_else(|| ends.assignments.get(&anchor).map(|write| &write.right))
+                .or_else(|| ends.dereferences.get(&anchor))
+            {
+                let end = right.end + prefix;
+                let row = source.file_line(end - 1);
+                assert_eq!(row, number(mark, "data-rv-line"), "{}", item.text);
+                if row != first[0] {
+                    for links in parts[1..].split(|p| *p == parts[0]) {
+                        assert!(
+                            links.iter().any(|&i| {
+                                let last = *d.pieces[i - 1].last().unwrap();
+                                last[0] == row && source.bytes(last).end == end
+                            }),
+                            "missing end of operand in {}",
+                            item.text
+                        );
+                    }
+                }
+            }
+        }
+    }
+    // A promise about the next receipt links the place. On
+    // every visit the date must be the end of its right side.
+    for item in &d.items {
+        if let Some((_, promise)) = item.text.split_once(" before it gets a new value") {
+            let date = number_in(promise).unwrap();
+            let parts = item.pieces.as_slice();
+            for payment in parts[1..].split(|p| *p == parts[0]) {
+                let target = d.pieces[*payment.last().unwrap() - 1][0];
+                assert_eq!(date, assignment_end(source, target), "{}", item.text);
+                if date != target[0] {
+                    let (prefix, ends) = index(source);
+                    let write = &ends.assignments[&(source.bytes(target).start - prefix)];
+                    let last = d.pieces[payment[payment.len() - 2] - 1][0];
+                    assert_eq!(last[0], date, "{}", item.text);
+                    assert_eq!(
+                        source.bytes(last).end,
+                        write.right.end + prefix,
+                        "{}",
+                        item.text
+                    );
+                }
+            }
+        }
+    }
+    // The simple clauses below describe one way. The family check
+    // compares grouped dates and their supports on the whole page.
+    if mark.has_attribute("data-rv-ways") {
+        return None;
+    }
     let mut transfer = None;
     for i in &d.items {
         let text = &i.text;
@@ -384,7 +955,39 @@ pub(super) fn inspect(mark: Node<'_, '_>, source: &Source<'_>, d: &Details) -> O
         };
         let links = links(source, d, i);
         let name = mark.attribute("data-rv-label").unwrap();
-        let expected = if text.contains(" ends on L") {
+        let expected = if text.contains(" would make the ") {
+            let (_, conflict) = text.split_once(" conflict with the ").unwrap();
+            let last = end(source, links[3]);
+            assert_eq!(number_in(conflict), Some(last), "{text}");
+            links[2][0]
+        } else if text.contains(" From the assignment on L") {
+            // The borrowing call cites the assignment. A later row
+            // needs the final token of that particular right operand.
+            let (prefix, ends) = index(source);
+            let assignment = |site| ends.assignments.get(&(source.bytes(site).start - prefix));
+            let (&last, earlier) = links.split_last().unwrap();
+            if let Some(write) = assignment(last) {
+                assert_eq!(last[0], write.end, "missing assignment end in {text}");
+                write.end
+            } else {
+                let &place = earlier.last().unwrap();
+                let write = assignment(place).expect("missing assignment site");
+                assert_ne!(place[0], write.end, "{text}");
+                assert_eq!(last[0], write.end, "{text}");
+                assert_eq!(source.bytes(last).end, write.right.end + prefix, "{text}");
+                write.end
+            }
+        } else if text.contains(" no longer restricts ") {
+            // The replacement cites the earlier loan.
+            links[1][0]
+        } else if text.contains(" until it copies ") {
+            let [_, index, target] = links.as_slice() else {
+                panic!("missing indexed copy links")
+            };
+            assert!(source.token(*index).starts_with('['));
+            assert_eq!(end(source, *index), end(source, *target));
+            end(source, *index)
+        } else if text.contains(" ends on L") {
             // Repeated borrowers can have a shared final call. Its
             // link occurs only once among the participating holders.
             links[1..].iter().map(|&at| end(source, at)).max().unwrap()

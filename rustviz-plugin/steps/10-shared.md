@@ -2,6 +2,7 @@
 
 This step treats named holders. [Calls](11-calls.md) add waiting
 arguments and a separate end for a direct borrow by a function.
+[Checking the holders](44-holders.md) includes copies of a call result.
 
 **One reference binding has one supplier.** Follow `r`, `q` and
 `s` in [copies](10/copies.rs). They are separate variables. They

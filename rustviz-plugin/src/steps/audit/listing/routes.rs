@@ -1,0 +1,107 @@
+//! Independently re-count the ordinary visits, without constructing
+//! them. An early size notice can have no completed source or MIR tree.
+use super::*;
+use rustc_hir::{
+    self as hir,
+    intravisit::{self, Visitor},
+    ExprKind as E,
+};
+use rustc_middle::mir::{self, TerminatorKind as T};
+
+#[derive(Default)]
+pub(super) struct Extent {
+    pub ways: usize,
+    lanes: usize,
+}
+
+impl Extent {
+    const ONE: Self = Self { ways: 1, lanes: 1 };
+    pub(super) fn of(tcx: TyCtxt<'_>, r: &Record) -> Self {
+        let mut total = Self::ONE;
+        total.visit_body(tcx.hir_body_owned_by(r.def));
+        total
+    }
+
+    pub(super) fn excess(&self) -> Option<Reason> {
+        [("ways", self.ways, 64), ("lanes", self.lanes, 8)]
+            .into_iter()
+            .find(|&(_, n, b)| n > b)
+            .map(|(dimension, measured, limit)| Reason::Budget {
+                ways: self.ways,
+                dimension,
+                measured,
+                limit,
+            })
+    }
+
+    fn branch<'tcx>(&mut self, arm: Option<&'tcx hir::Expr<'tcx>>) {
+        let mut here = Self::ONE;
+        if let Some(e) = arm {
+            here.visit_expr(e)
+        }
+        self.ways = self.ways.saturating_add(here.ways);
+        self.lanes = self.lanes.saturating_add(here.lanes);
+    }
+}
+
+impl<'tcx> Visitor<'tcx> for Extent {
+    fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
+        // A checked expansion contributes one continuation.
+        if e.span.from_expansion() {
+            return;
+        }
+        let mut split = Self::default();
+        match e.kind {
+            E::If(test, yes, no) => {
+                self.visit_expr(test);
+                split.branch(Some(yes));
+                split.branch(no);
+            }
+            E::Match(subject, arms, hir::MatchSource::Normal) => {
+                self.visit_expr(subject);
+                for a in arms {
+                    split.branch(Some(a.body))
+                }
+            }
+            _ => return intravisit::walk_expr(self, e),
+        }
+        self.ways = self.ways.saturating_mul(split.ways);
+        self.lanes = self.lanes.max(split.lanes);
+    }
+}
+
+// Count arrivals forward. Count each table entry once even when
+// targets coincide. An impossible default has no edge to a return.
+pub(super) fn arrivals(b: &mir::Body<'_>) -> Result<usize> {
+    let mut counts = vec![0usize; b.basic_blocks.len()];
+    let mut done = BTreeSet::new();
+    counts[mir::START_BLOCK.index()] = 1;
+    let mut total = 0usize;
+    for &id in b.basic_blocks.reverse_postorder() {
+        if b[id].is_cleanup {
+            continue;
+        }
+        ensure!(done.insert(id), "repeated block");
+        let count = counts[id.index()];
+        let term = b[id].terminator();
+        if let T::Return = term.kind {
+            total = total.saturating_add(count);
+        }
+        for next in term
+            .successors()
+            .take(if matches!(term.kind, T::FalseEdge { .. }) {
+                1
+            } else {
+                usize::MAX
+            })
+        {
+            if b[next].is_cleanup {
+                continue;
+            }
+            ensure!(!done.contains(&next), "cycle while counting routes");
+            let dest = &mut counts[next.index()];
+            *dest = dest.saturating_add(count);
+        }
+    }
+    Ok(total)
+}

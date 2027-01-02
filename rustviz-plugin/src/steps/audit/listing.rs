@@ -4,7 +4,9 @@
 mod authors;
 mod cost;
 mod fields;
+pub(super) use fields::expressions;
 mod names;
+mod routes;
 use super::*;
 use crate::steps::{facts, inputs::Identity, Reason};
 use rustc_hir::{def::DefKind, def_id::CRATE_DEF_ID, ItemKind};
@@ -147,15 +149,44 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
             "wrong definition or source interval"
         );
         cost::inspect(tcx, file, r, &locate).with_context(|| format!("limits for {}", r.name))?;
-        expression(tcx, file, r, &locate)?;
+        roles::inspect(tcx, r)?;
+        choices::inspect(tcx, file, r, &locate)?;
         fields::inspect(tcx, file, r, locate).with_context(|| format!("inputs for {}", r.name))?;
         if let Ok(f) = &r.written {
-            for b in &f.bindings {
+            // The receiver is the only binding written with an
+            // unescaped reserved name. Check the actual first pattern,
+            // including the explicit self: &Self form.
+            let receiver = if let rustc_hir::Node::ImplItem(_) = tcx.hir_node_by_def_id(def) {
+                tcx.hir_body_owned_by(def)
+                    .params
+                    .first()
+                    .and_then(|p| match p.pat.kind {
+                        rustc_hir::PatKind::Binding(_, _, name, _)
+                            if name.name == rustc_span::kw::SelfLower =>
+                        {
+                            Some(name.span)
+                        }
+                        _ => None,
+                    })
+            } else {
+                None
+            };
+            ensure!(receiver.is_none() || f.parameters > 0, "missing receiver");
+            for (i, b) in f.bindings.iter().enumerate() {
                 // Debug names and symbols are NFC. A leading r# is
-                // required in the display only for a reserved word.
+                // required in the display only for other reserved words.
                 let sym = rustc_span::Symbol::intern(&b.name);
                 let reserved = rustc_span::Ident::new(sym, tcx.def_span(def)).is_reserved();
-                if reserved {
+                if let (0, Some(span)) = (i, receiver) {
+                    ensure!(
+                        sym == rustc_span::kw::SelfLower
+                            && b.spelling == "self"
+                            && matches!(b.ty, Kind::Shared(_))
+                            && locate(span) == Some(b.token)
+                            && fragment(file, b.token) == Some("self"),
+                        "wrong receiver"
+                    );
+                } else if reserved {
                     ensure!(
                         fragment(file, b.token).is_some_and(|s| s.starts_with("r#"))
                             && b.spelling.strip_prefix("r#") == Some(b.name.as_str()),
@@ -198,6 +229,19 @@ pub(super) fn inspect(tcx: TyCtxt<'_>, file: &File, records: &[Record]) -> Resul
                 None
             }
         };
+        let expected_obstacle =
+            if boundary.is_none() && matches!(r.decision, Decision::Outside | Decision::Inside) {
+                barriers::find(tcx, file, def, &locate)
+            } else {
+                None
+            };
+        ensure!(
+            r.obstacle == expected_obstacle
+                && (r.obstacle.is_none() || r.decision == Decision::Outside),
+            "wrong obstacle for {} (expected {:?})",
+            r.name,
+            expected_obstacle
+        );
         if let Some(why) = boundary {
             ensure!(
                 r.decision == Decision::Outside
@@ -248,208 +292,24 @@ pub(super) fn notices(file: &Listing, records: &[Record]) -> BTreeMap<u32, Strin
 
 pub(super) fn notice(r: &Record) -> Result<Notice> {
     let excluded = r.written.as_ref().err().context("outside with no reason")?;
+    if let Some(obstacle) = r.obstacle {
+        return Ok(obstacle.kind);
+    }
     Ok(match excluded.reason {
         Reason::Repeated => Notice::Repeated,
         Reason::Substitution => Notice::Substitution,
         Reason::DropHint => Notice::DropHint,
-        Reason::If => Notice::If,
-        Reason::Match => Notice::Match,
+        Reason::PatternBinding => Notice::PatternBinding,
+        Reason::PatternFields => Notice::PatternFields,
         Reason::BlockAssignment => Notice::BlockAssignment,
+        Reason::ReassignedReference => Notice::ReassignedReference,
         Reason::MutableBlock => Notice::MutableBlock,
         Reason::ImplItem => Notice::Impl,
+        Reason::MutableReceiver => Notice::MutableReceiver,
+        Reason::Receiver => Notice::Receiver,
+        Reason::MutableSupplier => Notice::MutableSupplier,
         Reason::DropCall => Notice::DropCall,
         Reason::VectorElements => Notice::VectorElements,
         _ => Notice::Outside,
     })
-}
-
-// A construct-specific notice must have a witness at the exact
-// interval where the source reader stopped. Grouping can surround
-// the keyword. Neither a comment nor a generated match will do.
-fn expression(
-    tcx: TyCtxt<'_>,
-    file: &File,
-    r: &Record,
-    locate: &dyn Fn(Span) -> Option<Site>,
-) -> Result<()> {
-    use rustc_hir::{
-        self as hir,
-        intravisit::{self, Visitor},
-        ExprKind as E,
-    };
-    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
-    let Err(e) = &r.written else { return Ok(()) };
-    if e.reason == Reason::ImplItem {
-        ensure!(
-            matches!(tcx.hir_node_by_def_id(r.def), hir::Node::ImplItem(_)),
-            "wrong enclosing item"
-        );
-        return Ok(());
-    }
-    if !matches!(
-        e.reason,
-        Reason::If
-            | Reason::Match
-            | Reason::BlockAssignment
-            | Reason::MutableBlock
-            | Reason::DropCall
-            | Reason::VectorElements
-    ) {
-        return Ok(());
-    }
-    struct Find<'a, 'tcx> {
-        tcx: TyCtxt<'tcx>,
-        types: &'tcx rustc_middle::ty::TypeckResults<'tcx>,
-        file: &'a File,
-        locate: &'a dyn Fn(Span) -> Option<Site>,
-        site: Site,
-        reason: Reason,
-        found: bool,
-    }
-    impl Find<'_, '_> {
-        fn keyword(&self, keyword: &str) -> bool {
-            let Some(text) = fragment(self.file, self.site) else {
-                return false;
-            };
-            let mut i = 0;
-            tokenize(text, FrontmatterAllowed::No).any(|t| {
-                let start = i;
-                i += t.len as usize;
-                t.kind == K::Ident && &text[start..i] == keyword
-            })
-        }
-        fn at(&self, e: &hir::Expr<'_>) -> bool {
-            !e.span.from_expansion() && (self.locate)(e.span) == Some(self.site)
-        }
-        fn drop_call(&self, f: &hir::Expr<'_>) -> bool {
-            use rustc_middle::ty;
-            let E::Path(hir::QPath::Resolved(_, path)) = f.kind else {
-                return false;
-            };
-            if !self.at(f) {
-                return false;
-            }
-            let Some(name) = path.segments.last().map(|s| s.ident) else {
-                return false;
-            };
-            let ty::FnDef(id, _) = *self.types.expr_ty(f).kind() else {
-                return false;
-            };
-            !id.is_local()
-                && self.tcx.crate_name(id.krate).as_str() == "core"
-                && self.tcx.get_diagnostic_item(rustc_span::sym::mem_drop) == Some(id)
-                && matches!(
-                    (self.locate)(name.span).and_then(|s| fragment(self.file, s)),
-                    Some("drop" | "r#drop")
-                )
-        }
-
-        // On the pin only the list arm of the standard macro calls
-        // this function. Its identity distinguishes both an empty
-        // invocation and repetition, even with a zero count.
-        fn vector_elements(&self, e: &hir::Expr<'_>) -> bool {
-            let E::Call(func, [_]) = e.kind else {
-                return false;
-            };
-            let data = e.span.ctxt().outer_expn_data();
-            let Some(id) = data.macro_def_id else {
-                return false;
-            };
-            if id.is_local()
-                || data.parent != rustc_span::ExpnId::root()
-                || data.call_site.from_expansion()
-                || (self.locate)(data.call_site) != Some(self.site)
-                || self.tcx.crate_name(id.krate).as_str() != "alloc"
-                || self
-                    .tcx
-                    .get_diagnostic_item(rustc_span::Symbol::intern("vec_macro"))
-                    != Some(id)
-            {
-                return false;
-            }
-            let rustc_middle::ty::FnDef(call, _) = *self.types.expr_ty(func).kind() else {
-                return false;
-            };
-            let list = rustc_span::Symbol::intern("box_assume_init_into_vec_unsafe");
-            if call.krate != id.krate || self.tcx.get_diagnostic_item(list) != Some(call) {
-                return false;
-            }
-            let Some(text) = fragment(self.file, self.site) else {
-                return false;
-            };
-            let mut i = 0;
-            let mut previous = "";
-            let tokens = tokenize(text, FrontmatterAllowed::No).filter_map(|t| {
-                let start = i;
-                i += t.len as usize;
-                match t.kind {
-                    K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } => None,
-                    _ => Some((t.kind, &text[start..i])),
-                }
-            });
-            for (kind, text) in tokens {
-                if kind == K::Bang {
-                    return matches!(previous, "vec" | "r#vec");
-                }
-                previous = text;
-            }
-            false
-        }
-
-        fn braces(&self, e: &hir::Expr<'_>) -> bool {
-            let E::Block(block, _) = e.kind else {
-                return false;
-            };
-            self.at(e)
-                && !block.span.from_expansion()
-                && (self.locate)(block.span).is_some_and(|at| {
-                    let Some(s) = fragment(self.file, at) else {
-                        return false;
-                    };
-                    at.start >= self.site.start
-                        && at.end <= self.site.end
-                        && s.starts_with('{')
-                        && s.ends_with('}')
-                })
-        }
-    }
-    impl<'tcx> Visitor<'tcx> for Find<'_, 'tcx> {
-        fn visit_expr(&mut self, e: &'tcx hir::Expr<'tcx>) {
-            if self.found {
-                return;
-            }
-            self.found = match (self.reason, e.kind) {
-                (Reason::DropCall, E::Call(f, _)) => self.drop_call(f),
-                (Reason::VectorElements, _) => self.vector_elements(e),
-                (Reason::If, E::If(..)) => self.at(e) && self.keyword("if"),
-                (
-                    Reason::Match,
-                    E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix),
-                ) => self.at(e) && self.keyword("match"),
-                (Reason::BlockAssignment, E::Assign(_, rhs, _) | E::AssignOp(_, _, rhs)) => {
-                    self.braces(rhs)
-                }
-                (Reason::MutableBlock, E::Block(..)) => {
-                    self.braces(e)
-                        && matches!(self.types.expr_ty(e).kind(),rustc_middle::ty::Ref(_,_,m) if m.is_mut())
-                }
-                _ => false,
-            };
-            if !self.found {
-                intravisit::walk_expr(self, e);
-            }
-        }
-    }
-    let mut finder = Find {
-        tcx,
-        file,
-        types: tcx.typeck(r.def),
-        locate,
-        site: e.site.context("no construct site")?,
-        reason: e.reason,
-        found: false,
-    };
-    finder.visit_body(tcx.hir_body_owned_by(r.def));
-    ensure!(finder.found, "no source witness for {:?}", e.reason);
-    Ok(())
 }

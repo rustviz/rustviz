@@ -7,7 +7,7 @@ use super::{
 };
 use crate::steps::{
     file::File,
-    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State},
+    history::{Action, Answer, Close, Event, Gap, History, Id, Input, Mode, State, Turn},
     words::{Ground, Kind},
 };
 
@@ -20,7 +20,7 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
         start,
         mut row,
         next,
-        siblings,
+        ..
     } = *range;
     let between = file.text.get(start..next.start).ok_or(Error::Source)?;
     let mut spans: Vec<(usize, usize)> = vec![];
@@ -52,11 +52,6 @@ fn insertions(file: &File, range: &Between) -> Check<Vec<(usize, usize)>> {
     if row != next.first {
         return Err(Error::Source);
     }
-    // Adjacent compiled items on the same row. The first safe
-    // byte is immediately after the left item, before any trivia.
-    if siblings && row == range.row {
-        spans.push((row, row));
-    }
     Ok(spans)
 }
 
@@ -84,7 +79,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
             return Err(Error::Order);
         };
         for arg in args {
-            if let Input::From(id) = *arg {
+            if let Input::From(id) = *arg.address(events) {
                 if let Action::Borrow { source, access, .. } = events[id].action {
                     if !access.through && access.kind != crate::steps::history::BorrowKind::Shared {
                         opaque[source.slot].push(i);
@@ -111,6 +106,7 @@ fn silent_reads(events: &[Event], revisions: &[Vec<(Id, State)>]) -> Check<()> {
                 },
             ),
             Action::Write { input, .. }
+            | Action::Save { input, .. }
             | Action::Store { input, .. }
             | Action::Return { input } => (std::slice::from_ref(input), i),
             _ => continue,
@@ -153,6 +149,7 @@ pub(super) fn finish(
     outline: &Outline,
     events: Vec<Event>,
     parts: &[usize],
+    turns: Vec<Turn>,
 ) -> Check<History> {
     if parts.len() != events.len() || !parts.is_sorted() {
         return Err(Error::Order);
@@ -160,9 +157,25 @@ pub(super) fn finish(
     // The revisions in a slot are ordered by instruction, including
     // stores and takes with identical source coordinates.
     let mut revisions = vec![vec![]; outline.vars.len()];
-    let mut used = vec![false; events.len()];
+    let mut last_use = vec![None; events.len()];
+    let mut moved = vec![false; events.len()];
     let mut installed = vec![false; outline.vars.len()];
     for (id, e) in events.iter().enumerate() {
+        // A discriminant read needs the receipt and keeps it.
+        // A PlaceMention needs no receipt, even after a move. Its
+        // separate use for loan liveness is checked in loans.
+        if let Action::Read { receipt, .. }
+        | Action::Borrow { receipt, .. }
+        | Action::Load { receipt, .. }
+        | Action::DropThrough { receipt, .. }
+        | Action::Store { receipt, .. }
+        | Action::Inspect { receipt, .. } = e.action
+        {
+            if receipt >= id || moved[receipt] {
+                return Err(Error::Ownership);
+            }
+            last_use[receipt] = Some(id);
+        }
         let (slot, state) = match &e.action {
             Action::Empty { slot } => (*slot, State::Empty),
             Action::Enter { slot } => (*slot, State::Full(id)),
@@ -172,9 +185,7 @@ pub(super) fn finish(
                 mode: Mode::Move,
                 receipt,
             } => {
-                if *receipt >= id || std::mem::replace(&mut used[*receipt], true) {
-                    return Err(Error::Ownership);
-                }
+                moved[*receipt] = true;
                 (source.slot, State::Moved(id))
             }
             _ => continue,
@@ -187,13 +198,20 @@ pub(super) fn finish(
 
     let mut gaps = Vec::new();
     for range in &outline.intervals {
-        let point = range.start;
-        for (first, last) in insertions(file, range)? {
+        let starts = insertions(file, range)?
+            .into_iter()
+            .map(|(first, last)| (first, last, None));
+        let inline = range
+            .left
+            .filter(|s| s.last == range.next.first)
+            .map(|s| (s.last, s.last, Some(s.end)));
+        for (first, last, inline) in starts.chain(inline) {
+            let point = inline.unwrap_or(range.start);
             let cut = parts.partition_point(|&part| part <= point);
             let mut active = Vec::new();
             let mut current = std::collections::HashMap::new();
             for (slot, var) in outline.vars.iter().enumerate() {
-                if var.declared.end <= point && point < var.scope.end {
+                if var.entered && var.declared.end <= point && point < var.scope.end {
                     active.push(slot);
                     current.insert(&var.name, slot);
                 }
@@ -210,12 +228,13 @@ pub(super) fn finish(
                 let take = var
                     .kind
                     .moves()
-                    .then(|| read && matches!(state,State::Full(id) if !used[id]));
+                    .then(|| read && matches!(state,State::Full(id) if last_use[id].is_none_or(|last|last<cut)));
                 slots.push(Answer {
                     state,
                     hidden_by,
                     demands: vec![],
                     invalid: None,
+                    interference: None,
                     read,
                     exclusive: var.mutable && read,
                     through: var
@@ -227,7 +246,7 @@ pub(super) fn finish(
                 });
             }
             gaps.push(Gap {
-                inline: (first == range.row).then_some(point),
+                inline,
                 first,
                 last,
                 cut,
@@ -253,6 +272,12 @@ pub(super) fn finish(
         }
     }
     for (slot, var) in outline.vars.iter().enumerate() {
+        if !var.entered {
+            if !revisions[slot].is_empty() || by_end.contains_key(&var.scope.end) {
+                return Err(Error::Scope);
+            }
+            continue;
+        }
         let frame = by_end.get_mut(&var.scope.end).ok_or(Error::Scope)?;
         if frame.block != var.scope {
             return Err(Error::Scope);
@@ -263,9 +288,15 @@ pub(super) fn finish(
     silent_reads(&events, &revisions)?;
     let exit = revisions
         .into_iter()
-        .map(|changes| changes.last().map(|&(_, state)| state).ok_or(Error::Scope))
+        .zip(&outline.vars)
+        .map(|(changes, var)| match changes.last() {
+            Some(&(_, state)) => Ok(state),
+            None if !var.entered => Ok(State::Empty),
+            _ => Err(Error::Scope),
+        })
         .collect::<Check<Vec<_>>>()?;
     Ok(History {
+        turns,
         shared: Default::default(),
         events,
         gaps,

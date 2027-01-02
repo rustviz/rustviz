@@ -2,9 +2,41 @@
 //! makes it true. The layout knows when that mark has been reached,
 //! but neither a brush nor a neighbouring answer supplies a fact.
 use super::*;
-use crate::steps::words::Stretch;
+use crate::steps::words::{Conflicts, Relative, Stretch};
 
 impl Book<'_> {
+    fn waiting(&mut self, target: Place, k: Id) {
+        let Save { choice, input, .. } = &self.h.events[k].action else {
+            return;
+        };
+        let f = self.f;
+        let r = self.view.names().places[&choice.bounds()];
+        if r.slot == target.slot {
+            // A result in the empty destination's column.
+            // Input transfers and literal supplies are dated
+            // by their own dots, before the common assignment.
+            let event = match input {
+                Input::From(i) => *i,
+                _ => k,
+            };
+            let name = f.bindings[r.slot].label.clone();
+            let saved = Stretch::Waiting {
+                name: name.clone(),
+                keyword: r.keyword,
+            };
+            self.body.columns[r.slot].inside.revisions.push(Revision {
+                event,
+                word: Word::new(
+                    Fact::Between(r.slot, event),
+                    Claim::Between(name, saved),
+                    target.token,
+                )
+                .also(r.token),
+                early: None,
+            });
+        }
+    }
+
     pub(super) fn stretches(&mut self) {
         let (h, f) = (self.h, self.f);
         for (id, e) in h.events.iter().enumerate() {
@@ -19,14 +51,20 @@ impl Book<'_> {
                     )
                 }
                 Empty { slot } => (slot, Stretch::Empty, f.bindings[slot].token, None),
-                Write { target, .. } => {
+                Write {
+                    target, ref input, ..
+                } => {
+                    if let Input::From(k) = input {
+                        self.waiting(target, *k);
+                    }
                     let ty = &f.bindings[target.slot].ty;
                     let last = statement_end(h, target.token);
                     (
                         target.slot,
                         Stretch::Full(ty.clone()),
                         target.token,
-                        (last > e.row).then(|| (last, Stretch::Receiving(ty.clone()))),
+                        (last > self.view.mark_row(self.file, id))
+                            .then(|| (last, Stretch::Receiving(ty.clone()))),
                     )
                 }
                 Read {
@@ -35,13 +73,15 @@ impl Book<'_> {
                     ..
                 } => {
                     let call = match self.to[id] {
-                        Destination::Argument(k) => Some(self.body.calls[&k].0.clone()),
+                        Destination::Argument(k) | Destination::ChosenArgument(k) => {
+                            Some(self.body.calls[&k].0.clone())
+                        }
                         _ => None,
                     };
                     (
                         source.slot,
                         Stretch::Moved {
-                            line: source.token.first,
+                            moves: self.view.movement(id, source.token.first),
                             call,
                         },
                         source.token,
@@ -74,7 +114,9 @@ impl Book<'_> {
                 .also(token)
             };
             let mut current = word(what);
-            if let (Read { .. }, Destination::Argument(call)) = (&e.action, self.to[id]) {
+            if let (Read { .. }, Destination::Argument(call) | Destination::ChosenArgument(call)) =
+                (&e.action, self.to[id])
+            {
                 current = current.also(self.body.calls[&call].1);
             }
             self.body.columns[s].inside.revisions.push(Revision {
@@ -89,8 +131,18 @@ impl Book<'_> {
                 unreachable!()
             };
             let s = source.slot;
-            let name = f.bindings[s].label.clone();
-            let until = demand(f, h, self.until[&k]);
+            let name = self.body.columns[s].label.clone();
+            let (last, until, finish) = match end.requirement() {
+                history::Requirement::Use(id) => {
+                    let last = demand(f, h, id);
+                    (last.site, last.end, last.finish(self.file))
+                }
+                history::Requirement::Entrance { turn } => {
+                    let t = &h.turns[turn];
+                    let at = branch::entrance(self.file, &t.fork, t.arm).1;
+                    (at, at.first, None)
+                }
+            };
             let what = if access.kind == BorrowKind::Reserved {
                 let Destination::Argument(call) = self.to[k] else {
                     unreachable!()
@@ -102,7 +154,7 @@ impl Book<'_> {
             } else {
                 Stretch::Borrow {
                     access,
-                    until: until.end,
+                    until: vec![until],
                 }
             };
             let word = Word::new(
@@ -110,29 +162,62 @@ impl Book<'_> {
                 Claim::Between(name, what),
                 source.token,
             )
-            .also(until.site);
+            .also(last);
+            let word = finish.into_iter().fold(word, Word::also);
             self.body.columns[s].inside.loans.push(Loan {
                 issue: k,
-                end: match end.by {
-                    Holder::Storage { slot, .. } => Fact::End(slot),
+                end: match end.last().map(|u| u.by) {
+                    Some(Holder::Storage { slot, .. }) => Fact::End(slot),
                     _ => Fact::Release(index),
                 },
                 priority: access.kind != BorrowKind::Shared,
                 word,
             });
         }
+        // A reborrow for the caller has no local release. Its
+        // effect lasts along the rest of this parameter's line.
+        if let Some(issue) = h.shared.returned {
+            let Borrow { source, access, .. } = h.events[issue].action else {
+                unreachable!()
+            };
+            let s = source.slot;
+            let mutable = access.kind == BorrowKind::Mutable;
+            let claim = Claim::Between(f.bindings[s].label.clone(), Stretch::ForCaller { mutable });
+            self.body.columns[s].inside.loans.push(Loan {
+                issue,
+                end: Fact::End(s),
+                priority: mutable,
+                word: Word::new(Fact::Between(s, issue), claim, source.token),
+            });
+        }
         for (&id, r) in &h.shared.references {
-            if let Some(loss) = r.lost {
+            if let Some(loss) = self.losses.get(&id) {
                 let s = r.slot;
                 let b = &f.bindings[s];
-                let (_, cause, row, _, sites) = self.conflict(id, loss);
+                let col = &mut self.body.columns[s];
+                let Some(&at) = col.invalid.get(&id) else {
+                    continue;
+                };
+                let visits = self.view.conflict_visits(id);
+                let sites = [
+                    f.bindings[loss.source.slot].token,
+                    loss.source.token,
+                    loss.site,
+                ];
                 let word = Word::new(
                     Fact::Between(s, id),
-                    Claim::Between(b.label.clone(), Stretch::Conflict(cause, row)),
+                    Claim::Between(
+                        b.label.clone(),
+                        Stretch::Conflict(Conflicts {
+                            arrivals: visits,
+                            acts: vec![loss.act(f, visits, Relative::Before)],
+                        }),
+                    ),
                     b.token,
                 );
-                self.body.columns[s].inside.conflict =
-                    Some(sites.into_iter().fold(word, Word::also));
+                col.inside
+                    .conflicts
+                    .insert(id, (at, sites.into_iter().fold(word, Word::also)));
             }
         }
         if let Some(end) = f.body.return_end() {

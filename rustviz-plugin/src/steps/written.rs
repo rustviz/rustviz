@@ -1,20 +1,30 @@
 //! Eliminate everything except the written language of moves.
 //! This walk reads neither the MIR nor the other decision.
+mod application;
+pub(super) use application::Application;
 mod borrowing;
+mod branches;
 mod construction;
 mod format;
+mod indexing;
+mod result_places;
+use result_places::ResultPlaces;
+mod interface;
+use interface::signature;
 mod vector;
 
 use super::expansion::Invocation;
+use super::roles::Entry;
 use rustc_hir::def_id::DefId;
 
-use super::history::{Access, BorrowKind, Constant, Field, Shape};
+use super::history::{Access, BorrowKind, Constant, Field, Shape, SliceRange};
 use super::words::Ground;
 use super::{history::Operator, Check, File, Kind, LocalDefId, Reason::*, Site, Span, TyCtxt};
+use super::{Interfaces, Signature};
 use rustc_hir::{
     self as hir,
     def::{DefKind, Res},
-    intravisit::Visitor,
+    intravisit::{Visitor, VisitorExt},
     ExprKind as E, PatKind as P, StmtKind as S,
 };
 use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
@@ -28,10 +38,20 @@ pub(super) use super::answer::Slot;
 
 #[derive(Serialize)]
 pub(super) struct Function {
+    #[serde(skip)]
+    pub ways: usize,
+    pub interfaces: Interfaces,
+    /// The receiver is an operand, outside the written argument list.
+    #[serde(skip)]
+    pub dot_calls: BTreeSet<usize>,
+    #[serde(skip)]
+    pub result_places: ResultPlaces,
     #[serde(flatten)]
     pub body: Scope,
+    /// All tracked statement results, in order of their semicolons.
+    /// A visit can skip any number of these statements.
     #[serde(skip)]
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
     /// Row boundaries inside a token are not places for statements.
     #[serde(skip)]
     pub in_comment: BTreeSet<usize>,
@@ -50,9 +70,10 @@ pub(super) struct Scope {
     pub block: Site,
     pub statements: Vec<Statement>,
     pub tail: Option<Expr>,
-    /// Reborrow the block's result after its lexical close.
+    /// Reborrow the value of a block. A function's final adjustment
+    /// supplies the return place before its own outer scope closes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub outgoing: Option<Forwarding>,
+    pub outgoing: Option<Outgoing>,
     #[serde(flatten)]
     pub enclosure: Option<Enclosure>,
 }
@@ -114,6 +135,10 @@ pub(super) struct Binding {
 #[derive(Serialize)]
 pub(super) struct Statement {
     pub site: Site,
+    /// Complete extent before the following break. An optional trailing
+    /// semicolon can be on a later row than the closing brace.
+    #[serde(skip)]
+    pub complete: Site,
     pub action: Action,
 }
 
@@ -126,11 +151,84 @@ pub(super) enum Action {
 #[derive(Serialize)]
 pub(super) struct Expr {
     pub site: Site,
-    /// The expression itself, without any surrounding grouping.
+    /// The operation itself, without surrounding grouping. An
+    /// implicit Index call ends inside the enclosing reborrow.
     #[serde(skip)]
     pub ungrouped: Site,
     pub ty: Kind,
     pub form: Form,
+}
+
+impl Expr {
+    // A pure test reads only Copy values. No test or intervening
+    // statement can change the receipt of a returned parameter.
+    fn test_only(&self) -> bool {
+        !self.ty.moves()
+            && !self.ty.is_reference()
+            && match &self.form {
+                Form::Literal(_) | Form::Read(_) | Form::Load(_) => true,
+                Form::Calculate { args, .. } => args.iter().all(Self::test_only),
+                _ => false,
+            }
+    }
+
+    fn parameter_reborrow(&self, parameters: &[Binding]) -> bool {
+        let supplies = |e: &Expr| e.ty == self.ty && e.parameter_reborrow(parameters);
+        match &self.form {
+            Form::Block(b) => {
+                b.statements.is_empty()
+                    && b.return_end().is_none()
+                    && b.tail.as_ref().is_some_and(supplies)
+            }
+            Form::Choose { test, arms, .. } => {
+                test.test_only() && arms.iter().all(|a| a.body.as_ref().is_some_and(supplies))
+            }
+            Form::Borrow { source, access, .. } => {
+                access.through
+                    && access.kind == BorrowKind::Mutable
+                    && parameters.get(source.slot).is_some_and(|b| b.ty == self.ty)
+            }
+            _ => false,
+        }
+    }
+
+    // The exact &String to &str adjustment can sit on braces.
+    // The block delivers its tail, and that expression still owns
+    // the source token, the loan and any written call signature.
+    fn into_slice(mut self, at: Span) -> Check<Self> {
+        if self.ty != Kind::Shared(Ground::String) {
+            return Err((Adjustment, at));
+        }
+        match &mut self.form {
+            Form::Block(block) => {
+                let tail = block.tail.take().ok_or((Adjustment, at))?;
+                block.tail = Some(tail.into_slice(at)?);
+            }
+            // One leaf supplies the block on each visit. The test
+            // and statements on the way keep their own types.
+            Form::Choose { arms, .. } => {
+                for arm in arms {
+                    let tail = arm.body.take().ok_or((Adjustment, at))?;
+                    arm.body = Some(tail.into_slice(at)?);
+                }
+            }
+            Form::Borrow { .. }
+            | Form::BorrowTemporary(_)
+            | Form::Read(_)
+            | Form::Call { .. }
+            | Form::FieldAddress { .. } => {
+                return Ok(Self {
+                    site: self.site,
+                    ungrouped: self.ungrouped,
+                    ty: Kind::STR,
+                    form: Form::Slice(Box::new(self)),
+                });
+            }
+            _ => return Err((Adjustment, at)),
+        }
+        self.ty = Kind::STR;
+        Ok(self)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -172,8 +270,38 @@ pub(super) struct Forwarding {
     pub storage: Option<Site>,
 }
 
+/// A built-in adjustment on the completed arm, choice or block.
+/// A shared base needs a transfer, but borrows no new place.
+#[derive(Serialize, Copy, Clone)]
+#[serde(untagged)]
+pub(super) enum Outgoing {
+    Reborrow(Forwarding),
+    Shared,
+}
+
+#[derive(Serialize)]
+pub(super) struct Alternative {
+    pub label: super::history::Label,
+    pub body: Option<Expr>,
+}
+
 #[derive(Serialize)]
 pub(super) enum Form {
+    Mention {
+        source: Place,
+        pattern: Site,
+        body: Box<Expr>,
+    },
+    Choose {
+        /// The switch can test the inner operand of one or more
+        /// written ! operators. Retain the complete condition too.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        negated: Option<Site>,
+        test: Box<Expr>,
+        arms: Vec<Alternative>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outgoing: Option<Outgoing>,
+    },
     Build {
         shape: Shape,
         fields: Vec<Ingredient>,
@@ -190,8 +318,14 @@ pub(super) enum Form {
     },
     Literal(Site),
     Read(Place),
+    FieldAddress {
+        source: Place,
+        field: super::history::ProjectedField,
+    },
     Share(Place),
     Load(Place),
+    /// A direct let copies through the reference returned by Index.
+    Element(Box<Expr>),
     Borrow {
         #[serde(flatten)]
         source: Place,
@@ -200,6 +334,10 @@ pub(super) enum Form {
         #[serde(skip_serializing_if = "Option::is_none")]
         forward: Option<Forwarding>,
     },
+    /// A whole String is kept until this statement ends.
+    BorrowTemporary(Box<Expr>),
+    /// The operand still has its own type &String.
+    Slice(Box<Expr>),
     Assign {
         target: Target,
         // Includes grouping that expansion can strip from value.site.
@@ -217,6 +355,13 @@ pub(super) enum Form {
         path: Site,
         definition: String,
         args: Vec<Expr>,
+        /// The binding supplying String::as_str, by borrow or copy.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        slice_of: Option<Slot>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        range: Option<SliceRange>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        selected: Vec<usize>,
         // Only the standard String constructor receives an immediate
         // literal directly here. Other references are ordinary args.
         text: Option<Site>,
@@ -310,8 +455,8 @@ fn syntax(tcx: TyCtxt<'_>, span: Span, bangs: &mut BTreeSet<BytePos>) -> Check<(
     for token in tokenize(&text, FrontmatterAllowed::No) {
         let end = start + rustc_span::BytePos(token.len);
         let reason = match token.kind {
-            // A joint != is an operator. Every other bang needs
-            // its own resolved standard invocation.
+            // Charge each bang except != to one resolved invocation
+            // or a built-in Boolean negation at an if dispatch.
             K::Bang if text.as_bytes().get((end - span.lo()).0 as usize) != Some(&b'=') => {
                 bangs.insert(start);
                 None
@@ -455,88 +600,6 @@ pub(super) fn ordinary_header(sig: &hir::FnSig<'_>) -> bool {
         && sig.header.abi == rustc_abi::ExternAbi::Rust
         && !sig.decl.c_variadic()
 }
-
-// A caller needs the callee's interface, even when its body uses
-// operations outside this lesson. Do not recursively check callees.
-fn signature(
-    tcx: TyCtxt<'_>,
-    file: &File,
-    d: LocalDefId,
-    root: Option<&mut BTreeSet<BytePos>>,
-) -> Check<Kind> {
-    let span = tcx.def_span(d);
-    let item = match tcx.hir_node_by_def_id(d) {
-        hir::Node::Item(item) => item,
-        // A callee's parent says nothing about the caller's.
-        hir::Node::ImplItem(_) if root.is_some() => return Err((ImplItem, span)),
-        _ => return Err((FunctionItem, span)),
-    };
-    let hir::ItemKind::Fn {
-        sig,
-        generics,
-        has_body: true,
-        ..
-    } = item.kind
-    else {
-        return Err((FunctionItem, span));
-    };
-    source(tcx, item.hir_id(), span)?;
-    if let Some(bangs) = root {
-        syntax(tcx, item.span, bangs)?;
-    }
-    if !ordinary_header(&sig) {
-        return Err((Header, sig.span));
-    }
-    // Only the independent late-bound regions that rustc introduces
-    // for elided input lifetimes may appear in a signature.
-    if !generics.predicates.is_empty()
-        || generics.params.iter().any(|p| {
-            !matches!(
-                p.kind,
-                hir::GenericParamKind::Lifetime {
-                    kind: hir::LifetimeParamKind::Elided(hir::MissingLifetimeKind::Ampersand)
-                }
-            )
-        })
-    {
-        return Err((Generic, sig.span));
-    }
-    if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_fn_decl(sig.decl) {
-        return Err((Type, at));
-    }
-    let signature = tcx
-        .fn_sig(d)
-        .instantiate_identity()
-        .skip_norm_wip()
-        .skip_binder();
-    let mut regions = BTreeSet::new();
-    if signature.inputs().len() != sig.decl.inputs.len() {
-        return Err((Header, sig.span));
-    }
-    for (&t, syntax) in signature.inputs().iter().zip(sig.decl.inputs) {
-        if kind(tcx, file, d, t, sig.span)?.is_reference() {
-            reference_type(syntax)?;
-            let ty::Ref(r, _, _) = *t.kind() else {
-                return Err((Type, syntax.span));
-            };
-            let ty::ReBound(ty::BoundVarIndexKind::Bound(ty::INNERMOST), bound) = r.kind() else {
-                return Err((Generic, syntax.span));
-            };
-            if !regions.insert(bound.var) {
-                return Err((Generic, syntax.span));
-            }
-        }
-    }
-    if regions.len() != generics.params.len() {
-        return Err((Generic, sig.span));
-    }
-    let result = kind(tcx, file, d, signature.output(), sig.decl.output.span())?;
-    if result.is_reference() {
-        return Err((Type, sig.decl.output.span()));
-    }
-    Ok(result)
-}
-
 fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
     match t.kind {
         hir::TyKind::Ref(..) | hir::TyKind::Infer(()) => Ok(()),
@@ -549,24 +612,135 @@ fn reference_type(t: &hir::Ty<'_>) -> Check<()> {
 // their result along. A store, return or discard finishes the chain.
 #[derive(Clone, Copy, PartialEq)]
 enum Use {
+    Element,
+    Return,
     Finish,
+    MethodStatement(Site),
+    Field,
     Argument,
     Arithmetic,
 }
 
+// Keep track of an outstanding reborrow through a mutable pointer
+// across copies, slice adjustments and block exits. Reading a shared
+// result does not require a choice among its possible input places.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Supplier {
+    Direct,
+    ThroughMutable,
+}
+
+impl Reader<'_, '_> {
+    // Admit a shared result through &mut only for a direct standard
+    // operation. Its receiver has a fresh shared loan, and any bounds
+    // are ordinary scalar copies. Nothing else may borrow the input.
+    fn returned_view(&self, node: &hir::Expr<'_>, value: &Expr) -> bool {
+        let Form::Call { args, selected, .. } = &value.form else {
+            return false;
+        };
+        let operation = match node.kind {
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p) => {
+                matches!(p.kind, E::Index(..))
+            }
+            E::MethodCall(..) => self
+                .types
+                .type_dependent_def_id(node.hir_id)
+                .is_some_and(|id| {
+                    !id.is_local()
+                        && (self.on_str(id)
+                            || self.cx.is_diagnostic_item(
+                                rustc_span::Symbol::intern("string_as_str"),
+                                id,
+                            ))
+                }),
+            _ => false,
+        };
+        let Some((receiver, bounds)) = args.split_first() else {
+            return false;
+        };
+        operation
+            && selected == &[0]
+            && self.shared_input(receiver)
+            && self.supplier(receiver) == Supplier::ThroughMutable
+            && self
+                .bindings
+                .iter()
+                .all(|b| b.ty.is_mutable_reference() || b.ty == Kind::Value(Ground::Usize))
+            && bounds
+                .iter()
+                .all(|e| matches!(e.form, Form::Read(_) | Form::Literal(_)))
+    }
+
+    // A fresh shared issue has a dated edge of its own to the
+    // formal input. The place can be reached through a mutable
+    // reference. This is different from passing a mutable borrow.
+    fn shared_input(&self, e: &Expr) -> bool {
+        if self.supplier(e) == Supplier::Direct {
+            return true;
+        }
+        let base = match &e.form {
+            Form::Slice(inner) => inner,
+            _ => e,
+        };
+        matches!(&base.form, Form::Borrow { source, access, forward: None }
+            if access.through && access.kind == BorrowKind::Shared
+                && self.bindings[source.slot].ty.is_mutable_reference()
+                && matches!(base.ty, Kind::Shared(_)))
+    }
+
+    fn supplier(&self, mut e: &Expr) -> Supplier {
+        while e.ty.is_reference() {
+            if e.ty.is_mutable_reference() {
+                return Supplier::ThroughMutable;
+            }
+            match &e.form {
+                Form::Block(block) => match block.tail.as_ref() {
+                    Some(tail) => e = tail,
+                    None => break,
+                },
+                Form::Slice(inner) => e = inner,
+                Form::Read(p) | Form::Share(p) => return self.suppliers[p.slot],
+                Form::Borrow {
+                    access, forward, ..
+                } if access.through || forward.is_some() || access.kind != BorrowKind::Shared => {
+                    return Supplier::ThroughMutable;
+                }
+                _ => break,
+            }
+        }
+        Supplier::Direct
+    }
+}
+
+pub(super) fn standard_drop(tcx: TyCtxt<'_>, q: &hir::QPath<'_>, id: DefId) -> bool {
+    !id.is_local()
+        && tcx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
+        && matches!(q, hir::QPath::Resolved(_, p)
+                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop))
+}
+
 struct Reader<'a, 'tcx> {
+    positions: &'a super::roles::Positions,
+    parameters: usize,
+    suppliers: Vec<Supplier>,
+    interfaces: Interfaces,
+    dot_calls: BTreeSet<usize>,
+    result_places: ResultPlaces,
     bangs: BTreeSet<BytePos>,
+    branching: bool,
     cx: TyCtxt<'tcx>,
     types: &'tcx ty::TypeckResults<'tcx>,
     file: &'a File,
     visible: HashMap<String, Vec<Slot>>,
-    discards: Vec<Site>,
+    discards: Vec<(Site, Kind)>,
     locals: HashMap<hir::HirId, Slot>,
     bindings: Vec<Binding>,
     transfers: BTreeMap<usize, usize>,
     inline: usize,
     changes: Vec<usize>,
-    references: BTreeSet<Slot>,
+    // Most recent direct assignment to each mutable reference.
+    // Indexed by binding even inside a scope that shadows a name.
+    reassigned: HashMap<Slot, (Site, Span)>,
     // A later numerical read can be the first conflict on a
     // pointer. Reserve room for its mark even inside a calculation.
     exposed: BTreeSet<Slot>,
@@ -600,6 +774,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Name, p.span));
         }
         self.changes.push(0);
+        self.suppliers.push(Supplier::Direct);
         self.bindings.push(Binding {
             name,
             declared: self.file.written(declared)?,
@@ -617,6 +792,33 @@ impl<'tcx> Reader<'_, 'tcx> {
             mutable: mode == hir::Mutability::Mut,
         });
         Ok(slot)
+    }
+
+    // Coercing &String to &str has one built-in dereference, one
+    // overloaded shared dereference of String itself and a shared
+    // reborrow of str. Reject extra steps or a user-defined owner.
+    fn string_slice(&self, e: &hir::Expr<'tcx>) -> bool {
+        use ty::adjustment::{
+            Adjust, Adjustment as Step, AutoBorrow, AutoBorrowMutability, DerefAdjustKind,
+        };
+        let [Step {
+            kind: Adjust::Deref(DerefAdjustKind::Builtin),
+            target: owner,
+        }, Step {
+            kind: Adjust::Deref(DerefAdjustKind::Overloaded(op)),
+            target: view,
+        }, Step {
+            kind: Adjust::Borrow(AutoBorrow::Ref(AutoBorrowMutability::Not)),
+            target,
+        }] = self.types.expr_adjustments(e)
+        else {
+            return false;
+        };
+        op.mutbl == hir::Mutability::Not
+            && matches!(self.types.expr_ty(e).kind(),ty::Ref(_,inner,hir::Mutability::Not) if inner==owner)
+            && matches!(owner.kind(),ty::Adt(def,args) if args.is_empty() && Some(def.did())==self.cx.lang_items().string())
+            && view.is_str()
+            && matches!(target.kind(),ty::Ref(_,inner,hir::Mutability::Not) if inner==view)
     }
 
     fn plain(&self, e: &hir::Expr<'tcx>) -> Check<Site> {
@@ -653,6 +855,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             return Err((Projection, e.span));
         };
         let base = self.place(ptr)?;
+        self.positions.require(ptr, Entry::Path)?;
         let ty::Ref(_, inner, m) = *self.types.expr_ty(ptr).kind() else {
             return Err((Projection, e.span));
         };
@@ -670,6 +873,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if matches!(e.kind, E::Unary(hir::UnOp::Deref, _)) {
             self.plain(e)?;
             let place = self.dereference(e, true)?;
+            self.positions.require(e, Entry::Destination)?;
             self.charge(place.token);
             Ok(Target {
                 place,
@@ -677,7 +881,7 @@ impl<'tcx> Reader<'_, 'tcx> {
             })
         } else {
             let place = self.place(e)?;
-            self.installation(place.slot, e.span)?;
+            self.positions.require(e, Entry::Destination)?;
             self.changes[place.slot] += 1;
             Ok(Target::direct(place))
         }
@@ -770,15 +974,24 @@ impl<'tcx> Reader<'_, 'tcx> {
         ungrouped: Site,
     ) -> Check<Form> {
         self.plain(f)?;
+        self.positions.require(f, Entry::Path)?;
         let E::Path(ref q) = f.kind else {
             return Err((Call, f.span));
         };
-        let Res::Def(role, id) = self.types.qpath_res(q, f.hir_id) else {
+        let res = self.types.qpath_res(q, f.hir_id);
+        if matches!(res, Res::SelfCtor(_)) {
+            return self.construction(e, ungrouped);
+        }
+        let Res::Def(role, id) = res else {
             return Err((Call, f.span));
         };
         if matches!(role, DefKind::Ctor(_, hir::def::CtorKind::Fn)) {
             return self.construction(e, ungrouped);
         }
+        let segment = match q {
+            hir::QPath::Resolved(_, path) => path.segments.last().ok_or((MissingSource, f.span))?,
+            hir::QPath::TypeRelative(_, segment) => *segment,
+        };
         let path = self.file.ungrouped(f)?;
         // Even a constructor with a simple result type can contain
         // a const block in the path, with other definitions and names
@@ -789,26 +1002,58 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         self.charge(path);
         let definition = self.cx.def_path_str(id);
+        if role == DefKind::Fn && standard_drop(self.cx, q, id) {
+            return Err((DropCall, f.span));
+        }
         let (args, text) = match role {
-            DefKind::Fn => {
-                let spelled_drop = matches!(q, hir::QPath::Resolved(_, p)
-                    if p.segments.last().is_some_and(|s| s.ident.name == rustc_span::sym::drop));
-                if spelled_drop
-                    && !id.is_local()
-                    && self.cx.is_diagnostic_item(rustc_span::sym::mem_drop, id)
-                {
-                    return Err((DropCall, f.span));
+            DefKind::Fn | DefKind::AssocFn if id.is_local() => {
+                // The formal regions at a direct call are fresh. An explicit
+                // lifetime argument could fix one in the caller instead.
+                if segment.args().span_ext().is_some() && !segment.args().args.is_empty() {
+                    return Err((Call, f.span));
+                }
+                // A projection in the qualifier can survive even a
+                // type alias. It must have no parameters of its own
+                // to instantiate when we check the annotation.
+                if let Some(annotation) = self.types.user_provided_types().get(f.hir_id) {
+                    if let ty::UserTypeKind::TypeOf(_, user) = annotation.value.kind {
+                        if let Some(owner) = user.user_self_ty {
+                            use ty::TypeVisitableExt;
+                            let t = owner.self_ty;
+                            if !t.is_global()
+                                || t.has_bound_vars()
+                                || t.has_free_regions()
+                                || t.has_type_flags(ty::TypeFlags::HAS_CANONICAL_BOUND)
+                            {
+                                return Err((Type, f.span));
+                            }
+                        }
+                    }
                 }
                 let local = id.as_local().ok_or((Call, f.span))?;
-                signature(self.cx, self.file, local, None).map_err(|(reason, _)| match reason {
-                    TypeLimit(..) => (reason, f.span),
-                    _ => (Call, f.span),
-                })?;
-                let values = args
-                    .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
-                    .collect::<Check<Vec<_>>>()?;
-                (values, None)
+                return self.program_call(local, path, f.span, ty, None, args);
+            }
+            DefKind::AssocFn
+                if self.on_str(id)
+                    || (!id.is_local()
+                        && self.cx.is_diagnostic_item(
+                            rustc_span::Symbol::intern("string_as_str"),
+                            id,
+                        )) =>
+            {
+                let [receiver] = args else {
+                    return Err((Call, f.span));
+                };
+                let ty::FnDef(def, params) = *self.types.expr_ty(f).kind() else {
+                    return Err((Call, f.span));
+                };
+                if def != id || !params.is_empty() || segment.args().span_ext().is_some() {
+                    return Err((Call, f.span));
+                }
+                if self.on_str(id) {
+                    return self.str_call(path, id, ty, receiver);
+                }
+                return self.string_view(path, id, ty, receiver);
             }
             DefKind::AssocFn
                 if !id.is_local()
@@ -818,7 +1063,7 @@ impl<'tcx> Reader<'_, 'tcx> {
                 self.container(e, f, args, id)?;
                 let values = args
                     .iter()
-                    .map(|arg| self.expr(arg, Use::Argument))
+                    .map(|arg| self.expr(arg))
                     .collect::<Check<Vec<_>>>()?;
                 (values, None)
             }
@@ -868,6 +1113,9 @@ impl<'tcx> Reader<'_, 'tcx> {
             path,
             definition,
             args,
+            selected: vec![],
+            slice_of: None,
+            range: None,
             text,
         })
     }
@@ -905,11 +1153,8 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if let Some(ty) = l.ty {
                             reference_type(ty)?;
                         }
-                        if l.init.is_some() {
-                            self.installation(slot, l.pat.span)?;
-                        }
                     }
-                    let value = l.init.map(|e| self.expr(e, Use::Finish)).transpose()?;
+                    let value = l.init.map(|e| self.expr(e)).transpose()?;
                     if let Some(Expr {
                         ty,
                         form: Form::Block(block),
@@ -919,16 +1164,22 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if ty.is_mutable_reference()
                             && !matches!(
                                 block.outgoing,
-                                Some(Forwarding {
+                                Some(Outgoing::Reborrow(Forwarding {
                                     kind: BorrowKind::Mutable,
                                     ..
-                                })
+                                }))
                             )
                         {
                             return Err((
                                 MutableBlock,
                                 l.init.ok_or((Expression, stmt.span))?.span,
                             ));
+                        }
+                    }
+                    if let Some(e) = &value {
+                        self.suppliers[slot] = self.supplier(e);
+                        if e.ty.is_reference() {
+                            self.result_places.receive(&e.form, Some(slot));
                         }
                     }
                     self.activate(slot);
@@ -944,7 +1195,9 @@ impl<'tcx> Reader<'_, 'tcx> {
                     break;
                 }
                 S::Semi(e) | S::Expr(e) => {
-                    let value = self.expr(e, Use::Finish)?;
+                    // A temporary in this one position dies at the
+                    // semicolon. Never pass that date to a nested call.
+                    let value = self.expr_in(e, Some(Use::MethodStatement(statement)))?;
                     if value.ty.is_reference() {
                         let mut leaf = &value;
                         while let Form::Block(frame) = &leaf.form {
@@ -952,7 +1205,14 @@ impl<'tcx> Reader<'_, 'tcx> {
                         }
                         // A loan needs a binding or an argument. A discarded
                         // copy is still a read, even with no new carrier.
-                        if matches!(leaf.form, Form::Borrow { .. } | Form::Share(_)) {
+                        // A discarded &v[i] also creates a private &*result
+                        // after the call. There is no receiver for that loan.
+                        if matches!(
+                            leaf.form,
+                            Form::Borrow { .. } | Form::Share(_) | Form::Slice(_)
+                        ) || matches!(leaf.form, Form::Call { path, .. }
+                        if self.file.snippet(path).starts_with('['))
+                        {
                             return Err((Expression, e.span));
                         }
                     }
@@ -960,14 +1220,29 @@ impl<'tcx> Reader<'_, 'tcx> {
                         if !self.file.snippet(statement).ends_with(';') {
                             return Err((UnsupportedStatement, here));
                         }
-                        self.discards.push(statement);
+                        self.discards.push((statement, value.ty.clone()));
                     }
                     Action::Evaluate(value)
                 }
                 _ => return Err((UnsupportedStatement, stmt.span)),
             };
+            let complete = match &action {
+                Action::Evaluate(e)
+                    if e.ty == Kind::UNIT
+                        && matches!(
+                            e.form,
+                            Form::Choose { .. } | Form::Mention { .. } | Form::Block(_)
+                        )
+                        && e.site.start == statement.start
+                        && self.file.snippet(e.site).ends_with('}') =>
+                {
+                    e.site
+                }
+                _ => statement,
+            };
             statements.push(Statement {
                 site: statement,
+                complete,
                 action,
             });
         }
@@ -982,6 +1257,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         let (tail, enclosure) = if let Some((e, extent)) = last {
             let (operand, enclosure) = match e.kind {
                 E::Ret(Some(arg)) if outer => {
+                    self.positions.require(e, Entry::Terminal)?;
                     source(self.cx, e.hir_id, e.span)?;
                     (
                         arg,
@@ -993,7 +1269,17 @@ impl<'tcx> Reader<'_, 'tcx> {
                 }
                 _ => (e, Enclosure::TailStatement(extent)),
             };
-            (Some(self.expr(operand, usage)?), Some(enclosure))
+            let value = self.expr_in(operand, Some(usage))?;
+            if outer
+                && matches!(value.ty, Kind::Shared(_))
+                && self.bindings[..self.parameters]
+                    .iter()
+                    .any(|b| b.ty.is_mutable_reference())
+                && (!statements.is_empty() || !self.returned_view(operand, &value))
+            {
+                return Err((Type, operand.span));
+            }
+            (Some(value), Some(enclosure))
         } else {
             (None, None)
         };
@@ -1024,13 +1310,6 @@ impl<'tcx> Reader<'_, 'tcx> {
             .count();
         self.inline = self.inline.saturating_add(extra);
         Ok(scope)
-    }
-
-    fn installation(&mut self, slot: Slot, span: Span) -> Check<()> {
-        if self.bindings[slot].ty.is_reference() && !self.references.insert(slot) {
-            return Err((SecondReference, span));
-        }
-        Ok(())
     }
 
     fn activate(&mut self, slot: Slot) {
@@ -1071,7 +1350,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         let (op, left, right, compound) = match e.kind {
             E::Unary(hir::UnOp::Neg, arg) => {
-                let arg = self.expr(arg, Use::Arithmetic)?;
+                let arg = self.expr(arg)?;
                 if arg.ty != ty
                     || !matches!(
                         ty,
@@ -1138,7 +1417,7 @@ impl<'tcx> Reader<'_, 'tcx> {
         if compound {
             self.exclude_block(right, BlockAssignment)?;
             let base = self.pending.len();
-            let value = Box::new(self.expr(right, Use::Arithmetic)?);
+            let value = Box::new(self.expr(right)?);
             // The implicit target read is here, after the RHS.
             // Only inputs of this update finish before its own write.
             self.finish(base)?;
@@ -1147,15 +1426,51 @@ impl<'tcx> Reader<'_, 'tcx> {
         } else {
             Ok(Form::Calculate {
                 op,
-                args: vec![
-                    self.expr(left, Use::Arithmetic)?,
-                    self.expr(right, Use::Arithmetic)?,
-                ],
+                args: vec![self.expr(left)?, self.expr(right)?],
             })
         }
     }
 
-    fn expr(&mut self, e: &hir::Expr<'tcx>, usage: Use) -> Check<Expr> {
+    fn bits(&self, lit: rustc_ast::LitKind, ty: Ty<'tcx>, neg: bool, at: Span) -> Check<u128> {
+        let env = ty::TypingEnv::non_body_analysis(self.cx, self.types.hir_owner.def_id);
+        self.cx
+            .at(at)
+            .lit_to_const(ty::LitToConstInput {
+                lit,
+                ty: Some(ty),
+                neg,
+            })
+            .and_then(|n| n.try_to_bits(self.cx, env))
+            .ok_or((Expression, at))
+    }
+
+    fn expr(&mut self, e: &hir::Expr<'tcx>) -> Check<Expr> {
+        self.expr_in(e, None)
+    }
+
+    // The caller supplies only information which is not on the
+    // edge itself: the enclosing consumer of a tail, a semicolon's
+    // extent, or resolution as a constructor.
+    fn expr_in(&mut self, e: &hir::Expr<'tcx>, enclosing: Option<Use>) -> Check<Expr> {
+        use super::roles::Input as I;
+        let usage = match self.positions.entry(e)? {
+            Entry::Value(I::Finish) | Entry::Condition => Use::Finish,
+            Entry::Value(I::Argument) | Entry::Receiver => Use::Argument,
+            Entry::Value(I::Call) => enclosing.unwrap_or(Use::Argument),
+            Entry::Value(I::Statement | I::Tail) => enclosing.ok_or((MissingSource, e.span))?,
+            Entry::Value(I::Field) => Use::Field,
+            Entry::Value(I::Return) => Use::Return,
+            Entry::Value(I::Calculation) => Use::Arithmetic,
+            Entry::Value(I::Element) => Use::Element,
+            // A borrowed temporary in push_str is evaluated before the borrow.
+            Entry::Address => Use::Argument,
+            // The block reader has already taken any terminal return.
+            Entry::Terminal => enclosing.unwrap_or(Use::Finish),
+            Entry::Exclude(why) => return Err((why, e.span)),
+            Entry::Path | Entry::Destination | Entry::Body | Entry::Range => {
+                return Err((MissingSource, e.span));
+            }
+        };
         if e.span.from_expansion() {
             return match Invocation::read(self.cx, e.span)? {
                 Invocation::Format(inv) => self.format(e, inv),
@@ -1170,22 +1485,62 @@ impl<'tcx> Reader<'_, 'tcx> {
             self.types.expr_ty(e),
             e.span,
         )?;
-        if ty.is_mutable_reference() || matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)) {
-            return self.reference(e, ty, usage);
+        let enclosing =
+            ty.is_reference() && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(_, None));
+        let slice = self.string_slice(e);
+        let index = matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, p)
+            if matches!(p.kind, E::Index(..)));
+        let field = usage == Use::Return
+            && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place)
+                       if matches!(place.kind, E::Field(..)));
+        // A direct call may supply a binding or end at a semicolon.
+        // In either case check the call itself without an adjustment.
+        let operation = Application::read(self.types, e);
+        let result_here =
+            usage == Use::Finish && matches!(operation, Some(Application::Function(..)));
+        if (ty.is_mutable_reference() && !result_here && !enclosing)
+            || (!slice && !field && !index && matches!(e.kind, E::AddrOf(hir::BorrowKind::Ref, ..)))
+        {
+            return self.reference(e, ty);
         }
-        let site = self.plain(e)?;
-        let ungrouped = self.file.ungrouped(e)?;
-        let form = match e.kind {
+        // A slice on a block still delays delivery until the
+        // closing brace. Only its supplier moves to the tail.
+        let outgoing = if enclosing && slice {
+            Some(Outgoing::Shared)
+        } else if enclosing && !self.types.expr_adjustments(e).is_empty() {
+            Some(self.outgoing(e, &ty)?)
+        } else {
+            None
+        };
+        let site = if slice || outgoing.is_some() {
+            source(self.cx, e.hir_id, e.span)?;
+            self.file.written(e.span)?
+        } else {
+            self.plain(e)?
+        };
+        let ungrouped = match e.kind {
+            E::AddrOf(_, _, place) if index => self.file.ungrouped(place)?,
+            _ => self.file.ungrouped(e)?,
+        };
+        let mut form = match e.kind {
+            // A bare unit Self can disappear into an operand.
+            // Require a materialized value for this spelling.
+            E::Path(ref q)
+                if !matches!(usage, Use::Finish | Use::Return)
+                    && matches!(self.types.qpath_res(q, e.hir_id), Res::SelfCtor(_)) =>
+            {
+                return Err((Expression, e.span))
+            }
             E::Path(ref q)
                 if matches!(
                     self.types.qpath_res(q, e.hir_id),
-                    Res::Def(DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                    Res::Def(DefKind::Ctor(_, hir::def::CtorKind::Const), _) | Res::SelfCtor(_)
                 ) =>
             {
                 self.construction(e, ungrouped)?
             }
             E::Path(_) => {
-                let place = self.place(e)?;
+                let place = self.local(e)?;
                 if usage == Use::Arithmetic {
                     if self.exposed.contains(&place.slot) {
                         self.charge(place.token);
@@ -1196,6 +1551,27 @@ impl<'tcx> Reader<'_, 'tcx> {
                     self.charge(place.token);
                 }
                 Form::Read(place)
+            }
+            E::Index(..) if usage == Use::Element => self.subscript(e)?,
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if index => {
+                self.positions.require(place, Entry::Address)?;
+                self.subscript(place)?
+            }
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if field => {
+                self.positions.require(place, Entry::Address)?;
+                self.field_address(place)?
+            }
+            E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, place) if slice => {
+                let source = self.place(place)?;
+                if !ty.is_reference() || self.bindings[source.slot].ty.is_reference() {
+                    return Err((Type, e.span));
+                }
+                self.charge(source.token);
+                Form::Borrow {
+                    source,
+                    access: Access::SHARED,
+                    forward: None,
+                }
             }
             E::Unary(hir::UnOp::Deref, _) if !ty.moves() && !ty.is_reference() => {
                 let place = self.dereference(e, false)?;
@@ -1222,31 +1598,112 @@ impl<'tcx> Reader<'_, 'tcx> {
                 if !right.span.from_expansion() {
                     self.exclude_block(right, BlockAssignment)?;
                 }
-                let value = Box::new(self.expr(right, Use::Finish)?);
+                let value = Box::new(self.expr(right)?);
                 let target = self.destination(left)?;
+                if !target.through {
+                    let slot = target.place.slot;
+                    self.suppliers[slot] = self.supplier(&value);
+                    if value.ty.is_reference() {
+                        self.result_places.receive(&value.form, None);
+                    }
+                    if self.bindings[slot].ty.is_mutable_reference() {
+                        self.reassigned.insert(slot, (site, e.span));
+                    }
+                }
                 let rhs = self
                     .file
                     .right_operand(ungrouped, value.site)
                     .ok_or((MissingSource, right.span))?;
                 Form::Assign { value, target, rhs }
             }
-            E::Call(f, args) => self.call(e, f, args, ty.clone(), ungrouped)?,
-            E::MethodCall(..) => self.method(e, ty.clone())?,
+
             E::Block(b, None) => Form::Block(Box::new(self.block(b, false, usage)?)),
             E::Block(..) => return Err((Block, e.span)),
-            E::If(..) => return Err((If, e.span)),
-            E::Match(_, _, hir::MatchSource::Normal | hir::MatchSource::Postfix) => {
-                return Err((Match, e.span))
+            E::If(test, yes, no) => self.conditional(e.span, ungrouped, test, yes, no)?,
+            E::Match(test, arms, hir::MatchSource::Normal) => {
+                self.matching(e.span, ungrouped, test, arms)?
             }
+            E::Match(_, _, hir::MatchSource::Postfix) => return Err((Match, e.span)),
             E::Match(..) | E::Loop(..) | E::Break(..) | E::Continue(..) | E::Ret(..) => {
                 return Err((Branch, e.span))
             }
-            _ => return Err((Expression, e.span)),
+            E::Call(..) | E::MethodCall(..) => match operation {
+                Some(Application::Function(f, args)) => {
+                    self.call(e, f, args, ty.clone(), ungrouped)?
+                }
+                Some(Application::Method(..)) => {
+                    let call = self.method(e, ty.clone(), usage)?;
+                    if let Form::Call { path, .. } = &call {
+                        self.dot_calls.insert(path.start);
+                    }
+                    call
+                }
+                Some(Application::Index { .. }) | None => return Err((Expression, e.span)),
+            },
+            E::ConstBlock(_)
+            | E::Array(_)
+            | E::Use(..)
+            | E::Unary(..)
+            | E::Cast(..)
+            | E::Type(..)
+            | E::DropTemps(_)
+            | E::Let(_)
+            | E::Closure(_)
+            | E::Field(..)
+            | E::Index(..)
+            | E::AddrOf(..)
+            | E::Become(_)
+            | E::InlineAsm(_)
+            | E::OffsetOf(..)
+            | E::Struct(..)
+            | E::Repeat(..)
+            | E::Yield(..)
+            | E::UnsafeBinderCast(..)
+            | E::Err(_) => return Err((Expression, e.span)),
         };
+        match &mut form {
+            Form::Block(block) if enclosing => {
+                if block.tail.as_ref().map(|t| &t.ty) != Some(&ty) {
+                    return Err((Adjustment, e.span));
+                }
+                block.outgoing = outgoing;
+            }
+            Form::Choose {
+                outgoing: finish, ..
+            } => *finish = outgoing,
+            _ if outgoing.is_some() => return Err((Adjustment, e.span)),
+            _ => {}
+        }
+        if ty.is_reference() && (index || !self.types.expr_adjustments(e).is_empty()) {
+            // This includes the type-preserving shared reborrow accepted
+            // by plain(), and precedes distributing a slice to its leaves.
+            self.result_places.receive(&form, None);
+        }
         // An opaque mutable call can have changed an owner even
         // though rustc records no installation in the caller's slot.
-        if let Form::Call { args, .. } = &form {
+        if let Form::Call { args, selected, .. } = &form {
+            if ty.is_mutable_reference() {
+                // Each selected input supplies a fresh loan of a local.
+                // The call can require them all without choosing a
+                // named target for a write through the result.
+                if selected.is_empty()
+                    || selected.iter().any(|&i| {
+                        !matches!(&args[i].form, Form::Borrow { access, .. }
+                        if access.kind == BorrowKind::Mutable && !access.through)
+                    })
+                {
+                    return Err((MutableSupplier, e.span));
+                }
+            } else if selected.iter().any(|&i| !self.shared_input(&args[i])) {
+                return Err((MutableSupplier, e.span));
+            }
+            // An index checks its own inputs, including when used
+            // directly as the receiver of a string operation.
+            if matches!(e.kind, E::Call(..) | E::MethodCall(..)) {
+                self.stable_inputs(args, site.end)?;
+            }
             for arg in args {
+                self.result_places.argument(arg);
                 if let Form::Borrow { source, access, .. } = arg.form {
                     if !access.through && access.kind != BorrowKind::Shared {
                         self.changes[source.slot] += 1;
@@ -1256,27 +1713,74 @@ impl<'tcx> Reader<'_, 'tcx> {
         }
         // A whole result has a transfer even when forwarded to another
         // call. A scalar result may have no intervening sign at all.
-        if usage == Use::Finish || ty.marked_result() {
+        if matches!(
+            usage,
+            Use::Return | Use::Finish | Use::Field | Use::MethodStatement(_) | Use::Element
+        ) || ty.marked_result()
+            || (ty.is_reference() && matches!(form, Form::Call { .. }))
+        {
             self.finish(base)?;
         }
-        Ok(Expr {
+        if usage == Use::Element {
+            let Kind::Value(ground) = &ty else {
+                return Err((Projection, e.span));
+            };
+            if ty.marked_result() || ty == Kind::UNIT {
+                return Err((Projection, e.span));
+            }
+            let call = Expr {
+                site,
+                ungrouped,
+                ty: Kind::Shared(ground.clone()),
+                form,
+            };
+            return Ok(Expr {
+                site,
+                ungrouped,
+                ty,
+                form: Form::Element(Box::new(call)),
+            });
+        }
+        let value = Expr {
             site,
             ungrouped,
             ty,
             form,
-        })
+        };
+        if slice {
+            value.into_slice(e.span)
+        } else {
+            Ok(value)
+        }
     }
 }
 
+#[cfg(test)]
 pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Function> {
+    let positions = super::roles::Positions::read(tcx.hir_body_owned_by(def));
+    at_positions(tcx, file, def, &positions)
+}
+
+pub(super) fn at_positions(
+    tcx: TyCtxt<'_>,
+    file: &File,
+    def: LocalDefId,
+    positions: &super::roles::Positions,
+) -> Check<Function> {
     let mut bangs = BTreeSet::new();
-    let result = signature(tcx, file, def, Some(&mut bangs))?;
+    let (result, interface) = signature(tcx, file, def, Some(&mut bangs))?;
     let body = tcx.hir_body_owned_by(def);
     if let ControlFlow::Break(at) = WrittenTypes::new(tcx).visit_body(body) {
         return Err((Type, at));
     }
     let mut r = Reader {
+        positions,
+        parameters: body.params.len(),
+        interfaces: Interfaces::from([(def.local_def_index.as_u32(), interface)]),
+        dot_calls: BTreeSet::new(),
+        result_places: ResultPlaces::default(),
         bangs,
+        branching: false,
         cx: tcx,
         types: tcx.typeck(def),
         file,
@@ -1287,42 +1791,85 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         transfers: BTreeMap::new(),
         inline: 0,
         changes: vec![],
-        references: BTreeSet::new(),
+        suppliers: vec![],
+        reassigned: HashMap::new(),
         exposed: BTreeSet::new(),
         pending: vec![],
     };
     let e = body.value;
     source(tcx, e.hir_id, e.span)?;
+    positions.require(e, Entry::Body)?;
     let E::Block(block, None) = e.kind else {
         return Err((Block, e.span));
     };
     let site = file.written(block.span)?;
     for param in body.params {
         let slot = r.bind(param.pat, param.span, site)?;
-        r.installation(slot, param.span)?;
+        if r.bindings[slot].ty.is_mutable_reference() {
+            r.suppliers[slot] = Supplier::ThroughMutable;
+        }
         r.activate(slot);
         r.charge(r.bindings[slot].token);
     }
-    let scope = r.block(block, true, Use::Finish)?;
+    let mut scope = r.block(block, true, Use::Return)?;
     if !r.bangs.is_empty() {
         return Err((Expansion, block.span));
     }
+    // A visit carries one parameter's reborrow all the way out.
+    if result.is_mutable_reference() {
+        if !scope.statements.is_empty()
+            || scope.return_end().is_some()
+            || r.bindings[..body.params.len()]
+                .iter()
+                .any(|b| b.ty.needs_drop())
+            || !scope
+                .tail
+                .as_ref()
+                .is_some_and(|e| e.parameter_reborrow(&r.bindings[..body.params.len()]))
+            || r.autoref(e)?.1 != BorrowKind::Mutable
+        {
+            return Err((Adjustment, block.span));
+        }
+        scope.outgoing = Some(Outgoing::Reborrow(Forwarding {
+            kind: BorrowKind::Mutable,
+            storage: Some(file.written(tcx.sess.source_map().end_point(block.span))?),
+        }));
+    }
     use ty::adjustment::{Adjust, Adjustment as Coercion};
-    // The function body ending in a return diverges. This adjustment
-    // applies only to the block, never to the value being returned.
-    match r.types.expr_adjustments(e) {
-        [] => {}
+    // A final return can make the block diverge or can itself be
+    // the coerced expression. Neither adjustment supplies a value.
+    let boundary = |node: &hir::Expr<'_>| match r.types.expr_adjustments(node) {
+        [] => Ok(()),
         [Coercion {
             kind: Adjust::NeverToAny,
             target,
         }] if scope.return_end().is_some()
-            && r.types.expr_ty(e).is_never()
-            && kind(tcx, file, def, *target, e.span)? == result => {}
-        _ => return Err((Adjustment, e.span)),
+            && r.types.expr_ty(node).is_never()
+            && kind(tcx, file, def, *target, node.span)? == result =>
+        {
+            Ok(())
+        }
+        _ => Err((Adjustment, node.span)),
+    };
+    if scope.outgoing.is_none() {
+        boundary(e)?;
+    }
+    if scope.return_end().is_some() {
+        if let Some(node) = block.expr {
+            if !r.types.expr_ty(node).is_never() {
+                return Err((Type, node.span));
+            }
+            boundary(node)?;
+        }
     }
     if scope.tail.as_ref().is_some_and(|e| e.ty != result) {
         return Err((Type, block.span));
     }
+    let ways = if r.branching {
+        branches::check(&scope, block)?
+    } else {
+        1
+    };
     let busiest = r
         .transfers
         .into_iter()
@@ -1353,6 +1900,10 @@ pub(super) fn read(tcx: TyCtxt<'_>, file: &File, def: LocalDefId) -> Check<Funct
         offset = end;
     }
     Ok(Function {
+        ways,
+        interfaces: r.interfaces,
+        dot_calls: r.dot_calls,
+        result_places: r.result_places,
         body: scope,
         discards: r.discards,
         in_comment,

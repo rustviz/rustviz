@@ -8,18 +8,30 @@ impl Walk<'_, '_> {
     pub(super) fn contents(&self, h: &mut History) -> Check<()> {
         let mut live = BTreeMap::new();
         for (id, event) in h.events.iter().enumerate() {
-            let reaching = |root: Slot| -> Check<Contents> {
+            let reaching = |root: Object| -> Check<Contents> {
                 Ok(Contents {
-                    root,
+                    root: root.slot(),
                     since: *live.get(&root).ok_or(bad(id, "no reaching contents"))?,
                 })
             };
             match event.action {
                 Enter { slot } => {
-                    live.insert(slot, id);
+                    live.insert(Object::Binding(slot), id);
                 }
-                Write { target, .. } if !self.outline.vars[target.slot].kind.is_reference() => {
-                    live.insert(target.slot, id);
+                Write { target, .. } => {
+                    let v = &self.outline.vars[target.slot];
+                    if !v.kind.is_reference() {
+                        live.insert(Object::Binding(target.slot), id);
+                    } else {
+                        let c = self
+                            .carriers
+                            .at(v.local, self.points[id])
+                            .filter(|c| c.receipt == Some(id))
+                            .ok_or(bad(id, "missing pointer installation"))?;
+                        if let Some(object @ Object::Result { .. }) = c.root {
+                            live.entry(object).or_insert(id);
+                        }
+                    }
                 }
                 Load {
                     source, receipt, ..
@@ -36,7 +48,7 @@ impl Walk<'_, '_> {
                     let local = self.outline.vars[source.slot].local;
                     let pointer = self
                         .carriers
-                        .get(&local)
+                        .at(local, self.points[id] - 1)
                         .filter(|c| c.receipt == Some(receipt))
                         .ok_or(bad(id, "access through wrong pointer"))?;
                     let root = pointer.root.ok_or(bad(id, "no referent"))?;
@@ -69,7 +81,7 @@ impl Walk<'_, '_> {
                     value: receipt,
                     cause: Cause::Exit(slot) | Cause::Replace(slot),
                 } if !self.outline.vars[slot].kind.is_reference() => {
-                    let c = reaching(slot)?;
+                    let c = reaching(Object::Binding(slot))?;
                     if c.since != receipt {
                         h.shared.contents.insert(id, c);
                     }
@@ -80,7 +92,7 @@ impl Walk<'_, '_> {
                             ..
                         } | Drop { .. }
                     ) {
-                        live.remove(&slot);
+                        live.remove(&Object::Binding(slot));
                     }
                 }
                 _ => {}

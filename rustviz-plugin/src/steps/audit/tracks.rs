@@ -3,11 +3,25 @@
 //! endpoints, and there must be room for its whole path.
 use super::captions::Fact;
 use super::*;
+use crate::steps::words::EndCause;
+use unicode_width::UnicodeWidthStr;
 
 mod calls;
 
 type Point = (Px, Px);
-type Stamp = (Id, usize, usize);
+// At a common byte and cut, an entire close precedes the fork.
+// Ranks within it cannot double as another kind of boundary.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Phase {
+    Close(usize),
+    Literal,
+    Split,
+    Entrance(usize),
+    Join(std::cmp::Reverse<usize>),
+    Event,
+    Release(usize),
+}
+type Stamp = (Id, usize, Phase);
 
 fn cut(p: Subject) -> Px {
     match p {
@@ -17,9 +31,23 @@ fn cut(p: Subject) -> Px {
     }
 }
 
+fn call_loan(word: &Claim) -> bool {
+    matches!(
+        word,
+        Claim::CallBorrow { .. }
+            | Claim::Release {
+                why: EndCause::Call(_) | EndCause::Unused(_) | EndCause::AfterCopy,
+                ..
+            }
+    )
+}
+
 fn arm(port: Subject, word: &Claim) -> Px {
+    if let Claim::FieldBorrow { place, .. } = word {
+        return 34 + 14 * place.width() as Px;
+    }
     match port {
-        Subject::Call(_) if matches!(word, Claim::CallBorrow { .. } | Claim::Returned { .. }) => 50,
+        Subject::Call(_) if call_loan(word) => 50,
         Subject::Build(..) => cut(port) + 26,
         _ => 34,
     }
@@ -40,22 +68,24 @@ impl Bounds {
 pub(super) struct Geometry {
     pub bounds: Bounds,
     pub columns: BTreeMap<Slot, Px>,
+    pub rightmost_lane: Option<Px>,
+    /// Measured stem ring and tip height for the selected issue.
+    pub joint: Option<(Px, Px, Px)>,
     // At a cut, inner closures precede outer ones and all precede
     // the next instruction. Several can have no intervening drop.
     order: BTreeMap<Stamp, Px>,
     literals: BTreeMap<Fact, Stamp>,
+    deliveries: BTreeMap<Id, Stamp>,
     reserved: BTreeMap<Stamp, Stamp>,
     count: usize,
-    // Indexed by history identity. Each release has both an event
-    // and a rank for breaking ties on separate tracks.
-    releases: Vec<(Id, usize)>,
+    releases: Vec<Stamp>,
     storage: BTreeSet<Stamp>,
     // Last argument -> first direct borrow height on each column.
     joined: BTreeMap<Id, BTreeMap<Slot, Px>>,
     closed: BTreeMap<Slot, Px>,
-    closing: BTreeMap<Slot, usize>,
+    closing: BTreeMap<Slot, (usize, usize)>,
     barriers: BTreeSet<Id>,
-    events: BTreeMap<(Slot, Id), Px>,
+    events: BTreeMap<(Slot, Id), Point>,
     dots: BTreeMap<Px, BTreeSet<Px>>,
     // Open horizontal spans. Only a common endpoint can be shared.
     spans: BTreeMap<Px, Vec<(Px, Px)>>,
@@ -69,6 +99,10 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
+    fn last_lane(&self) -> Option<Px> {
+        self.rightmost_lane
+            .or_else(|| self.columns.last_key_value().map(|(_, &x)| x))
+    }
     pub fn new(width: Px, h: &Facts<'_>, c: &Contract) -> Result<Self> {
         let mut literals = BTreeMap::new();
         for (id, e) in h.events.iter().enumerate() {
@@ -78,13 +112,16 @@ impl Geometry {
                         continue;
                     }
                     if let history::Element::Constant { cut, .. } = f.element {
-                        literals.insert(Fact::Element(id, i), (cut, f.field.expression.end, 1));
+                        literals.insert(
+                            Fact::Element(id, i),
+                            (cut, f.field.expression.end, Phase::Literal),
+                        );
                     }
                 }
             }
         }
         let at = |fact| match fact {
-            Fact::Event(i) => Ok((i, usize::MAX, 0)),
+            Fact::Event(i) => Ok((i, usize::MAX, Phase::Event)),
             _ => literals.get(&fact).copied().context("unknown input time"),
         };
         let mut reserved = BTreeMap::new();
@@ -96,32 +133,61 @@ impl Geometry {
         }
         Ok(Self {
             literals,
+            deliveries: c
+                .deliveries
+                .iter()
+                .map(|(&k, &(i, b))| {
+                    (
+                        k,
+                        (
+                            i,
+                            b,
+                            if b == usize::MAX {
+                                Phase::Event
+                            } else {
+                                Phase::Literal
+                            },
+                        ),
+                    )
+                })
+                .collect(),
             reserved,
             bounds: Bounds {
                 left: width,
                 right: 0,
             },
             columns: BTreeMap::new(),
+            rightmost_lane: None,
             order: BTreeMap::new(),
             count: h.events.len(),
-            // A direct copy has two obligations in one instruction.
-            // Its release follows both, with the arrow touching
-            // the original read and the exact receiving dot.
             releases: h
                 .shared
                 .ends
                 .iter()
                 .enumerate()
-                .map(|(id, e)| {
-                    let after = match h.events[e.after].action {
-                        history::Action::Load {
-                            direct: Some(_), ..
-                        } => e.after + 1,
-                        _ => e.after,
-                    };
-                    (after, c.release_rank[id])
+                .map(|(id, e)| match e.point {
+                    history::End::Use(u) => {
+                        // A direct copy and its first receipt are the
+                        // same instruction. Its release follows both.
+                        let after = match h.events[u.after].action {
+                            history::Action::Load {
+                                direct: Some(_), ..
+                            } => u.after + 1,
+                            _ => u.after,
+                        };
+                        (after, usize::MAX, Phase::Release(c.release_rank[id]))
+                    }
+                    history::End::Entry { turn, .. } => {
+                        let t = &h.turns[turn];
+                        (
+                            t.start,
+                            t.fork.test.end,
+                            Phase::Entrance(c.release_rank[id]),
+                        )
+                    }
                 })
                 .collect(),
+            joint: None,
             storage: BTreeSet::new(),
             joined: BTreeMap::new(),
             closed: BTreeMap::new(),
@@ -130,12 +196,22 @@ impl Geometry {
                 .iter()
                 .map(|c| c.cut)
                 .chain(h.gaps.iter().map(|g| g.cut))
-                .chain(h.shared.ends.iter().map(|e| e.after + 1))
+                .chain(
+                    h.shared
+                        .ends
+                        .iter()
+                        .filter_map(|e| e.last().map(|u| u.after + 1)),
+                )
+                .chain(h.turns.iter().flat_map(|t| [t.start, t.end]))
                 .collect(),
             closing: h
                 .closes
                 .iter()
-                .flat_map(|c| c.slots.iter().map(|&s| (s, c.block.end)))
+                .flat_map(|c| {
+                    c.slots.iter().rev().enumerate().map(|(rank, &s)| {
+                        (s, (c.block.end, if h.turns.is_empty() { 0 } else { rank }))
+                    })
+                })
                 .collect(),
             events: BTreeMap::new(),
             dots: BTreeMap::new(),
@@ -167,7 +243,52 @@ impl Geometry {
         Ok(self.count + end)
     }
 
-    pub fn invalid(
+    // Read each receipt's extent from its own column. A
+    // change in another column can invalidate this value.
+    // A loss at the next dot has an empty interval exactly
+    // when that *same transfer* supplied the new value.
+    pub fn losses(
+        &self,
+        h: &Facts<'_>,
+        omitted: &BTreeSet<Slot>,
+    ) -> Result<BTreeMap<Slot, BTreeMap<Px, Px>>> {
+        use history::{Action, Input, Loss};
+        let mut result = BTreeMap::<_, BTreeMap<_, _>>::new();
+        let mut following = BTreeMap::new();
+        for (&id, r) in h.shared.references.iter().rev() {
+            let s = r.slot;
+            if omitted.contains(&s) {
+                continue;
+            }
+            let y = self.event_height(id)?;
+            let next = following.insert(s, (id, y));
+            let end = next.map_or(Px::MAX, |(_, n)| n);
+            ensure!(y < end, "coincident receipts");
+            let Some(lost) = r.lost else { continue };
+            let at = self.invalid(h, r, lost)?;
+            if let Some((write, _)) = next.filter(|&(_, n)| n == at) {
+                let (Loss::Borrow(k) | Loss::SharedBorrow(k) | Loss::Read(k) | Loss::Move(k)) =
+                    lost
+                else {
+                    bail!("unrelated loss at next receipt")
+                };
+                ensure!(
+                    matches!(h.events[write].action,
+                        Action::Write {target, input: Input::From(i), .. } if target.slot==s && i==k)
+                        && self.events.get(&(s, k)).is_some_and(|&(_, v)| v == at),
+                    "receipt without the interfering transfer"
+                );
+            } else {
+                ensure!(
+                    y < at && at < end && result.entry(s).or_default().insert(at, end).is_none(),
+                    "loss outside its receipt"
+                );
+            }
+        }
+        Ok(result)
+    }
+
+    fn invalid(
         &self,
         h: &Facts<'_>,
         reference: &history::Reference,
@@ -176,12 +297,9 @@ impl Geometry {
         use history::Loss::*;
         match loss {
             Move(k) | Replace(k) | Borrow(k) | Read(k) | SharedBorrow(k) | Reservation(k)
-            | Update(k) => self.order.get(&(k, usize::MAX, 0)),
+            | Update(k) => self.order.get(&(k, usize::MAX, Phase::Event)),
             Activation(call) => {
-                let history::Origin::Issue(head) = reference.origin else {
-                    bail!("no local supplier")
-                };
-                let k = reference.ancestor.unwrap_or(head);
+                let k = reference.obstacle().context("no local supplier")?;
                 let owner = h.shared.loans[&k].owner;
                 // Read either a distinct end dot or the unique direct
                 // arrow on this column. Never use the call result date.
@@ -198,6 +316,7 @@ impl Geometry {
                 self.events
                     .get(&(owner, self.release(end)?))
                     .or_else(|| self.events.get(&(owner, id)))
+                    .map(|(_, y)| y)
             }
             Close(s) => self.closed.get(&s),
         }
@@ -205,13 +324,19 @@ impl Geometry {
         .context("missing cause of invalidation")
     }
 
-    pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
-        let key = if let Some(end) = index.checked_sub(self.count) {
-            let &(after, rank) = self.releases.get(end).context("unaccounted release")?;
-            (after, usize::MAX, rank + 1)
+    fn stamp(&self, index: Id) -> Result<Stamp> {
+        Ok(if let Some(end) = index.checked_sub(self.count) {
+            *self.releases.get(end).context("unaccounted release")?
         } else {
-            (index, usize::MAX, 0)
-        };
+            self.deliveries
+                .get(&index)
+                .copied()
+                .unwrap_or((index, usize::MAX, Phase::Event))
+        })
+    }
+
+    pub fn date(&mut self, index: Id, y: Px) -> Result<()> {
+        let key = self.stamp(index)?;
         ensure!(
             self.order.insert(key, y).is_none_or(|old| old == y),
             "inconsistent tracks"
@@ -219,21 +344,42 @@ impl Geometry {
         Ok(())
     }
 
-    pub fn dot(&mut self, s: Slot, y: Px, changes: &[Change]) -> Result<()> {
-        ensure!(
-            self.dots.entry(y).or_default().insert(self.columns[&s]),
-            "overlaid dots"
+    pub fn boundaries(
+        &mut self,
+        index: usize,
+        t: &history::Turn,
+        top: Option<Px>,
+        bottom: Px,
+    ) -> Result<()> {
+        let split = (t.start, t.fork.test.end, Phase::Split);
+        let join = (
+            t.end,
+            t.fork.extent.end,
+            Phase::Join(std::cmp::Reverse(index)),
         );
+        if let Some(y) = top {
+            ensure!(self.order.insert(split, y).is_none(), "repeated split");
+        }
+        ensure!(self.order.insert(join, bottom).is_none(), "repeated join");
+        Ok(())
+    }
+
+    pub fn event_height(&self, id: Id) -> Result<Px> {
+        self.order
+            .get(&self.stamp(id)?)
+            .copied()
+            .context("undated transfer")
+    }
+
+    pub fn dot(&mut self, s: Slot, x: Px, y: Px, changes: &[Change]) -> Result<()> {
+        ensure!(self.dots.entry(y).or_default().insert(x), "overlaid dots");
         for effect in changes {
             if let Fact::Release(end) = effect.words[0].fact {
                 self.date(self.release(end)?, y)?;
             } else if matches!(effect.words[0].fact, Fact::End(_)) {
                 self.closed.insert(s, y);
-                let key = (
-                    effect.order,
-                    *self.closing.get(&s).context("missing scope")?,
-                    0,
-                );
+                let &(end, rank) = self.closing.get(&s).context("missing scope")?;
+                let key = (effect.order, end, Phase::Close(rank));
                 if let Some(Fact::Storage(first, n)) = effect.words.get(1).map(|w| w.fact) {
                     ensure!(
                         n != 0 && effect.words.len() == 2,
@@ -244,7 +390,7 @@ impl Geometry {
                         let event = self.release(id)?;
                         ensure!(
                             self.releases[id].0 < effect.order
-                                && self.events.insert((s, event), y).is_none(),
+                                && self.events.insert((s, event), (x, y)).is_none(),
                             "misdated storage end"
                         );
                     }
@@ -270,7 +416,10 @@ impl Geometry {
                 let id = match sentence.fact {
                     Fact::Event(i) => i,
                     Fact::Direct(i, end) => {
-                        let last = self.releases[end].0 - 1;
+                        let (after, _, Phase::Release(_)) = self.releases[end] else {
+                            bail!("a direct call ending on entry")
+                        };
+                        let last = after.checked_sub(1).context("no call argument")?;
                         self.joined.entry(last).or_default().entry(s).or_insert(y);
                         i
                     }
@@ -278,7 +427,7 @@ impl Geometry {
                     _ => continue,
                 };
                 ensure!(
-                    self.events.insert((s, id), y).is_none(),
+                    self.events.insert((s, id), (x, y)).is_none(),
                     "repeated event at dot"
                 );
             }
@@ -289,10 +438,7 @@ impl Geometry {
     // Never grant a write between the first direct borrow and
     // the last input, even if that input is on another column.
     pub fn time(&self, id: Id) -> Result<Px> {
-        self.order
-            .get(&(id, usize::MAX, 0))
-            .copied()
-            .with_context(|| format!("undated event {id}"))
+        self.event_height(id)
     }
 
     // Read the two ends of the restriction. A direct payment is
@@ -300,11 +446,12 @@ impl Geometry {
     // reaches precisely the closing dot of its own pointer.
     pub fn loan(&self, slot: Slot, index: Id, end: &history::LoanEnd) -> Result<(Px, Px)> {
         let a = self.time(end.issue)?;
-        let (after, rank) = self.releases[index];
-        let b = if let history::Holder::Storage { slot: s, .. } = end.by {
+        let stamp = self.releases[index];
+        let after = stamp.0;
+        let b = if let Some(history::Holder::Storage { slot: s, .. }) = end.last().map(|u| u.by) {
             ensure!(s == slot, "other pointer closed");
             *self.closed.get(&s).context("missing storage end")?
-        } else if let Some(&y) = self.order.get(&(after, usize::MAX, rank + 1)) {
+        } else if let Some(&y) = self.order.get(&stamp) {
             y
         } else {
             let last = after.checked_sub(1).context("impossible call")?;
@@ -329,10 +476,7 @@ impl Geometry {
             let Some(&a) = starts.get(&slot) else {
                 continue;
             };
-            let &b = self
-                .order
-                .get(&(last, usize::MAX, 0))
-                .context("missing last argument")?;
+            let b = self.event_height(last)?;
             ensure!(a <= b, "argument before its borrow");
             // The description can change when the brush does not.
             if let Some((_, &state)) = states.range(a..b).next_back() {
@@ -360,12 +504,10 @@ impl Geometry {
             ensure!(port == expected, "wrong arrow sign");
             Ok(Some(id))
         } else {
-            // A construction without an incoming transfer and
-            // an unkept result each stand on their own at the edge.
+            // A standalone diamond or ƒ belongs at the edge.
+            // marks::signs checks which role the ƒ has here.
             ensure!(
-                self.columns
-                    .last_key_value()
-                    .is_none_or(|(_, &c)| c + 52 < x - half),
+                self.last_lane().is_none_or(|c| c + 52 < x - half),
                 "detached sign among columns"
             );
             Ok(None)
@@ -388,8 +530,10 @@ impl Geometry {
     }
 
     fn axis(&self, s: Slot, id: Id) -> Result<Point> {
-        let y = *self.events.get(&(s, id)).context("arrow without its dot")?;
-        Ok((self.columns[&s], y))
+        self.events
+            .get(&(s, id))
+            .copied()
+            .context("arrow without its dot")
     }
 
     // The polyline, its hit area and its polygon must agree. Check
@@ -397,10 +541,16 @@ impl Geometry {
     // outline. Counting endpoints would admit a doubled-back stroke.
     pub fn route(&mut self, el: Element<'_>, id: Id, t: &Transfer) -> Result<Px> {
         use Subject::*;
-        let [hit, shaft, head] = children(el)?;
+        let ([hit, shaft, head], field) = if let Claim::FieldBorrow { place, .. } = &t.word.claim {
+            let [hit, shaft, head, label] = children(el)?;
+            ([hit, shaft, head], Some((place, label)))
+        } else {
+            (children(el)?, None)
+        };
         let path = shaft.attribute("points").context("no shaft")?;
         let thick = t.moves
-            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Returned{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
+            || matches!(t.word.claim, Claim::ReturnBorrow(_))
+            || matches!(t.word.claim,Claim::CallBorrow{access,..} | Claim::Borrow{access,..} | Claim::Release{access,..}
             if matches!(access.kind,history::BorrowKind::Mutable|history::BorrowKind::Reserved));
         let mut attrs = vec![
             ("class", "shaft arrow-shaft"),
@@ -410,9 +560,11 @@ impl Geometry {
         if matches!(
             t.word.claim,
             Claim::Borrow { .. }
+                | Claim::ReturnBorrow(_)
+                | Claim::FieldBorrow { .. }
                 | Claim::CallBorrow { .. }
                 | Claim::Release { .. }
-                | Claim::Returned { .. }
+                | Claim::SelectedEnd(_)
         ) {
             attrs.push(("stroke-dasharray", "5 3"));
         }
@@ -429,14 +581,44 @@ impl Geometry {
                 Ok((number(x)?, number(y)?))
             })
             .collect::<Result<Vec<Point>>>()?;
-        if matches!(
-            t.word.claim,
-            Claim::CallBorrow { .. } | Claim::Returned { .. }
-        ) {
+        if call_loan(&t.word.claim) {
             ensure!(
                 matches!(points.as_slice(),[(x,_),(u,_)] if (x-u).abs()>=9+5*3+3*2),
                 "three visible dashes"
             );
+        }
+        if matches!(t.word.claim, Claim::SelectedEnd(_)) {
+            let (Call(_), Slot(slot)) = (t.from, t.to) else {
+                bail!("wrong issuing endpoints")
+            };
+            let (x, y, tip) = self.joint.take().context("no common ring")?;
+            let (to, h) = self.axis(slot, id)?;
+            ensure!(h == tip && x >= to + 76, "wrong owner or tip");
+            // Two 45 degree shoulders leave the open ring. Both
+            // the visible and the wider hit path start outside it.
+            let inside = if tip < y { y - 5 } else { y + 5 };
+            ensure!(
+                points == [(x - 5, inside), (x - 36, tip), (to + 6, tip)],
+                "detached or reversed tip"
+            );
+            leaf(
+                head,
+                "polygon",
+                &[
+                    ("class", "arrow-head"),
+                    ("points", "0,0 -9,-5 -9,5"),
+                    (
+                        "transform",
+                        &format!("translate({} {tip}) rotate(180.000)", to + 6),
+                    ),
+                ],
+            )?;
+            self.date(id, tip)?;
+            self.anchor(t.from, id, x + 40, y)?;
+            self.bounds.include(to - 6, x + 50);
+            self.spans.entry(tip).or_default().push((to, x));
+            self.spans.entry(y).or_default().push((x, x + 40));
+            return Ok(tip);
         }
         let ((a, y), b) = match (t.from, t.to) {
             (Slot(s), Slot(d)) => {
@@ -460,7 +642,8 @@ impl Geometry {
                 ensure!(
                     id == source
                         && id < target
-                        && t.word.fact == Fact::Event(id)
+                        && (t.word.fact == Fact::Event(id)
+                            || matches!(t.word.fact, Fact::At(_, _, history::Op::Call)))
                         && v == y
                         && u - x == 24,
                     "short, reversed or misplaced call transfer"
@@ -482,9 +665,7 @@ impl Geometry {
                 };
                 let b = a - arm(t.from, &t.word.claim);
                 ensure!(
-                    self.columns
-                        .last_key_value()
-                        .is_none_or(|(_, &c)| c + 52 < b),
+                    self.last_lane().is_none_or(|c| c + 52 < b),
                     "return among unrelated columns"
                 );
                 ((a, y), b)
@@ -548,6 +729,34 @@ impl Geometry {
                 ),
             ],
         )?;
+        if let Some((name, label)) = field {
+            let Slot(owner) = t.from else {
+                bail!("unowned field name")
+            };
+            let mut ink = Tag::open(label, "text")?;
+            ink.expect("class", "label")?;
+            ink.expect("style", "font-size:12px")?;
+            ink.expect("text-anchor", "middle")?;
+            let x = ink.coord("x")?;
+            let half = 7 * name.width() as Px;
+            // Check the actual clearances. No other column may
+            // intervene, even when it has no event on this row.
+            ensure!(
+                t.to == Caller
+                    && matches!(t.word.fact, Fact::Event(_))
+                    && self
+                        .columns
+                        .range(..owner)
+                        .next_back()
+                        .is_none_or(|(_, p)| *p + 16 < b)
+                    && x - half >= b + 23
+                    && x + half <= a - 11
+                    && ink.coord("y")? + 7 == y
+                    && text(label)? == name,
+                "wrong field name or position"
+            );
+            ink.finish()?;
+        }
         self.bounds.include(lo - 6, hi + 6);
         self.spans.entry(y).or_default().push((lo, hi));
         for (port, x) in [(t.from, a), (t.to, b)] {
@@ -563,7 +772,7 @@ impl Geometry {
     // sides. At equal cuts compare the bytes of closes and literals.
     pub fn divides(&self, cut: Id, byte: usize, a: Px, b: Px) -> Result<()> {
         use std::ops::Bound::{Excluded, Unbounded};
-        let key = (cut, byte, usize::MAX);
+        let key = (cut, byte, Phase::Release(usize::MAX));
         ensure!(
             self.order
                 .range(..=key)
@@ -582,6 +791,7 @@ impl Geometry {
     pub fn finish(mut self, c: &Contract) -> Result<Bounds> {
         use std::ops::Bound::Excluded;
         ensure!(self.pending.is_empty(), "missing sign");
+        ensure!(self.joint.is_none(), "unspent return stem");
         // Only the final input of a direct construction may share a
         // receipt. A split receipt shares only its own installation
         // and (in the indicated order) the one replacing drop.
@@ -607,16 +817,16 @@ impl Geometry {
         }
         ensure!(self.order.values().is_sorted(), "effects out of order");
         let mut previous: Option<(Px, bool)> = None;
-        for (&(event, close, release), &y) in &self.order {
-            let ended_here = (close == usize::MAX && release != 0)
-                || self.storage.contains(&(event, close, release));
+        for (&key @ (event, _, phase), &y) in &self.order {
+            let ended_here = matches!(phase, Phase::Release(_) | Phase::Entrance(_))
+                || self.storage.contains(&key);
             if let Some((z, ended)) = previous {
                 ensure!(
                     z < y || (!ended_here && !ended),
                     "effect sharing a return track"
                 );
             }
-            let joined = close == usize::MAX && self.joined.contains_key(&event);
+            let joined = (phase == Phase::Event || ended_here) && self.joined.contains_key(&event);
             previous = Some((y, ended_here || joined));
         }
         // The heading check visits retained slots in increasing

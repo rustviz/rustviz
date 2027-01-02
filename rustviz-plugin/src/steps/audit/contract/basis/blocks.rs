@@ -5,7 +5,11 @@
 //! For adjacent items on a row their shared margin supplies
 //! exactly one byte, just past the first item's final token.
 use super::*;
-use written::{Enclosure, Expr, Form, Forwarding, Scope};
+use written::{Enclosure, Expr, Form, Forwarding, Outgoing, Scope};
+mod arms;
+mod calls;
+mod order;
+use order::At;
 
 pub(super) struct Break {
     pub first: usize,
@@ -16,79 +20,62 @@ pub(super) struct Break {
 
 #[derive(Default)]
 pub(super) struct Syntax {
+    pub method_arity: BTreeMap<Id, usize>,
+    pub turns: Vec<history::Turn>,
     pub closes: Vec<Close>,
-    pub discards: Vec<Site>,
+    pub discards: Vec<(Site, Kind)>,
+    pub slices: BTreeSet<Id>,
+    pub recipients: BTreeMap<Id, Option<Id>>,
     pub breaks: Vec<Break>,
     pub forwarded: BTreeMap<Id, Vec<Forward>>,
 }
 
 struct Scan<'a> {
+    file: &'a File,
     basis: &'a Basis<'a>,
+    program: &'a declarations::Program,
     margins: Vec<(usize, usize)>,
-    operands: BTreeMap<usize, Id>,
-    writes: BTreeMap<usize, Site>,
+    operations: std::iter::Enumerate<std::slice::Iter<'a, Event>>,
+    front: Id,
+    temporary: Option<Id>,
+    next_temporary: Slot,
     result: Syntax,
 }
 
 impl Basis<'_> {
-    pub(super) fn syntax(&self, file: &File) -> Result<Syntax> {
+    pub(super) fn syntax(&self, file: &File, program: &declarations::Program) -> Result<Syntax> {
         ensure!(
             self.positions.len() == self.events.len() && self.positions.is_sorted(),
             "missing or unordered positions"
         );
-        let mut operands = BTreeMap::new();
-        for (i, e) in self.events.iter().enumerate() {
-            if let Action::Borrow { source, .. } | Action::Read { source, .. } = e.action {
-                operands.insert(source.token.start, i);
-            }
-        }
         let mut scan = Scan {
+            file,
             basis: self,
+            program,
             margins: vec![],
-            operands,
-            writes: BTreeMap::new(),
+            operations: self.events.iter().enumerate(),
+            front: 0,
+            temporary: None,
+            next_temporary: self.f.bindings.len(),
             result: Syntax::default(),
         };
-        scan.scope(&self.f.body, true)?;
-        scan.lines(file)?;
-        for event in self.events {
-            let (token, why) = match event.action {
-                Action::Write { target, rhs, .. } | Action::Store { target, rhs, .. } => {
-                    ensure!(
-                        scan.writes.get(&target.token.start) == Some(&rhs)
-                            && file.lines.partition_point(|&n| n < rhs.end) == rhs.last,
-                        "wrong right operand"
-                    );
-                    // A let can receive a tail directly before the
-                    // initializer closes. A later assignment cannot.
-                    if target.token == self.f.bindings[target.slot].token {
-                        continue;
-                    }
-                    (target.token, "wrong assignment date")
-                }
-                Action::Read {
-                    source,
-                    mode: Mode::Update,
-                    ..
-                }
-                | Action::Load {
-                    source,
-                    implicit: true,
-                    ..
-                } => (source.token, "early read of update target"),
-                Action::Inspect { slot, .. } => (
-                    self.f.bindings[slot].token,
-                    "inspection before the end of the initializer",
-                ),
-                _ => continue,
-            };
-            ensure!(
-                scan.writes
-                    .get(&token.start)
-                    .is_some_and(|rhs| rhs.last == event.row),
-                why
-            );
+        for slot in 0..self.f.parameters {
+            scan.need(At::Enter(slot))?;
         }
+        let result = scan.scope(&self.f.body, true, None)?;
+        if self.f.result != Kind::UNIT || result.is_some() {
+            let k = scan.need(At::Return)?;
+            if reference(&self.f.result) {
+                scan.deliver(result, k)?;
+            }
+        }
+        ensure!(scan.temporary.is_none(), "undiscarded temporary");
+        ensure!(scan.next().is_none(), "extra operation on selected way");
+        ensure!(
+            scan.result.turns.len() == self.via.len(),
+            "extra choice in word"
+        );
+        scan.lines(file)?;
         for block in &scan.result.closes {
             for pair in block.statements.windows(2) {
                 let row = pair[0].last;
@@ -152,7 +139,7 @@ impl Scan<'_> {
         Ok(())
     }
 
-    fn scope(&mut self, scope: &Scope, outer: bool) -> Result<Option<Id>> {
+    fn scope(&mut self, scope: &Scope, outer: bool, delay: Option<Site>) -> Result<Option<Id>> {
         let block = scope.block;
         let f = self.basis.f;
         let mut slots = if outer {
@@ -165,27 +152,79 @@ impl Scan<'_> {
         for s in &scope.statements {
             self.margins.push((from, s.site.start));
             statements.push(s.site);
-            from = s.site.end;
-            let expr = match &s.action {
+            from = s.complete.end;
+            match &s.action {
                 written::Action::Let { slot, value } => {
-                    ensure!(
-                        f.bindings[*slot].declared == s.site,
-                        "different declaration extent"
-                    );
-                    if let Some(e) = value {
-                        self.writes.insert(f.bindings[*slot].token.start, e.site);
-                    }
+                    let b = &f.bindings[*slot];
+                    ensure!(b.declared == s.site, "different declaration extent");
                     slots.push(*slot);
-                    value.as_ref()
+                    if let Some(e) = value {
+                        let supplied = self.expression(e)?;
+                        let installed = self.need(At::Write(
+                            written::Place {
+                                slot: *slot,
+                                token: b.token,
+                            },
+                            e.site,
+                        ))?;
+                        // A simple let receives the value directly. A
+                        // surrounding group can still delay inspection.
+                        if matches!(
+                            e.form,
+                            Form::Read(_)
+                                | Form::Share(_)
+                                | Form::Borrow { .. }
+                                | Form::Call { .. }
+                                | Form::Element(_)
+                                | Form::Load(_)
+                                | Form::FieldAddress { .. }
+                        ) {
+                            let source = supplied.context("direct receipt without a supplier")?;
+                            ensure!(
+                                matches!(self.basis.events[installed].action, Action::Write { input: Input::From(id), .. } if id == source)
+                                    && self.basis.events[source].row
+                                        == self.basis.events[installed].row,
+                                "wrong direct receipt"
+                            );
+                        }
+                        if reference(&b.ty) || matches!(e.form, Form::Element(_)) {
+                            self.deliver(supplied, installed)?;
+                        }
+                        if reference(&b.ty) {
+                            let id = self.need(At::Inspect(*slot))?;
+                            ensure!(
+                                self.basis.events[id].row == e.site.last,
+                                "inspection before the end of the initializer"
+                            );
+                        }
+                    } else {
+                        self.need(At::Empty(*slot))?;
+                    }
                 }
-                written::Action::Evaluate(e) => Some(e),
-            };
-            if let Some(e) = expr {
-                self.expression(e)?;
-                if matches!(s.action, written::Action::Evaluate(_))
-                    && (whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)))
-                {
-                    self.result.discards.push(s.site);
+                written::Action::Evaluate(e) => {
+                    let result = self.expression(e)?;
+                    self.recipient(result, None)?;
+                    let discarded = if let Some(owner) = self.temporary.take() {
+                        ensure!(e.ty == Kind::UNIT, "borrowed temporary outside statement");
+                        Some((owner, Kind::STRING))
+                    } else if whole(&e.ty) || matches!(e.ty, Kind::Mutable(_)) {
+                        Some((result.context("missing statement result")?, e.ty.clone()))
+                    } else {
+                        None
+                    };
+                    if let Some((value, ty)) = discarded {
+                        let destroy = drops(&ty);
+                        let at = self
+                            .need(At::Discard { value, destroy })
+                            .context("result without a consumer")?;
+                        ensure!(
+                            self.basis.positions[at] == s.site.end
+                                && self.basis.events[at].row == s.site.last,
+                            "wrong end of discarded result"
+                        );
+                        self.next_temporary += usize::from(destroy);
+                        self.result.discards.push((s.site, ty));
+                    }
                 }
             }
         }
@@ -202,7 +241,8 @@ impl Scan<'_> {
             self.margins.push((from, site.start));
             statements.push(site);
             from = site.end;
-            result = self.expression(e)?;
+            let delivery = delay.or_else(|| scope.outgoing.map(|_| block));
+            result = self.delivered(e, delivery)?;
         }
         // The final edit can terminate a unit tail with a semicolon.
         // There is no reachable edit after an explicit return.
@@ -221,19 +261,51 @@ impl Scan<'_> {
             slots,
             outer,
         });
-        if let Some(step) = scope.outgoing {
-            self.adjust(result, step, cut)?;
+        if let Some(Outgoing::Reborrow(step)) = scope.outgoing {
+            // A function's final reborrow is part of delivering
+            // the operand, before Return. In an inner block the
+            // adjustment follows its closing operations.
+            self.adjust(result, step, if outer { self.front } else { cut })?;
         }
         Ok(result)
     }
 
-    // Only a single name, address or further block can supply a
-    // mutable pointer. Locate its private reborrows here. The one
-    // on the address is immediate, each enclosing one follows its
-    // own close (including any destruction there).
+    // The operation producing a result is needed at a test or
+    // adjustment. Constants have no operation, including the unit of
+    // an assignment. No value or slot state is evaluated here.
     fn expression(&mut self, e: &Expr) -> Result<Option<Id>> {
-        match &e.form {
-            Form::Block(b) => return self.scope(b, false),
+        self.delivered(e, None)
+    }
+
+    // A delayed address is received at the outermost adjustment,
+    // or at a separate assignment. The other statements in a block
+    // still have their own destinations.
+    fn delivered(&mut self, e: &Expr, delay: Option<Site>) -> Result<Option<Id>> {
+        let value = match &e.form {
+            Form::Block(b) => return self.scope(b, false, delay),
+            Form::Choose {
+                test,
+                arms,
+                negated,
+                outgoing,
+            } => {
+                return self.select(
+                    e,
+                    test,
+                    negated.unwrap_or(test.site),
+                    arms,
+                    *outgoing,
+                    delay,
+                )
+            }
+            Form::Mention {
+                source,
+                pattern,
+                body,
+            } => {
+                self.need(At::Mention(*source, *pattern))?;
+                return self.expression(body);
+            }
             Form::Borrow {
                 source,
                 access,
@@ -243,48 +315,154 @@ impl Scan<'_> {
                 if let Some(step) = forward {
                     self.adjust(Some(id), *step, id + 1)?;
                 }
-                return Ok(Some(id));
+                id
             }
-            Form::Read(p) => return Ok(self.operands.get(&p.token.start).copied()),
+            Form::Read(p) | Form::Share(p) => {
+                let k = self.need(At::Read(*p))?;
+                ensure!(self.basis.events[k].row == p.token.first, "wrong read date");
+                let Action::Read { mode, .. } = &self.basis.events[k].action else {
+                    unreachable!()
+                };
+                ensure!(
+                    !matches!(mode, Mode::Field(_))
+                        && matches!(mode, Mode::Share) == matches!(e.form, Form::Share(_)),
+                    "wrong address copy"
+                );
+                k
+            }
+            Form::FieldAddress { source, field } => self.projected(*source, field)?,
+            Form::Element(call) => return self.expression(call),
+            Form::Slice(value) => {
+                let k = self.expression(value)?.context("missing slice producer")?;
+                ensure!(
+                    e.ty == Kind::STR
+                        && value.ty == Kind::Shared(Ground::String)
+                        && self.result.slices.insert(k),
+                    "wrong String adjustment"
+                );
+                k
+            }
+            Form::BorrowTemporary(value) => {
+                let k = self.expression(value)?.context("missing temporary owner")?;
+                ensure!(
+                    self.temporary.replace(k).is_none() && value.ty == Kind::STRING,
+                    "extra temporary owner"
+                );
+                let place = written::Place {
+                    slot: self.next_temporary,
+                    token: e.site,
+                };
+                let id = self.address(place, history::Access::SHARED, self.basis.events[k].row)?;
+                ensure!(
+                    matches!(self.basis.events[id].action,Action::Borrow{receipt,..} if receipt==k),
+                    "wrong temporary receipt"
+                );
+                id
+            }
+            Form::Load(p) => {
+                let id = self.need(At::Load(*p, e.ungrouped.end))?;
+                ensure!(
+                    self.basis.events[id].row == e.ungrouped.last,
+                    "wrong dereference row"
+                );
+                id
+            }
             Form::Build { fields, .. } => {
                 for field in fields {
                     self.expression(&field.value)?;
                 }
+                self.need(At::Build(e.site))?
             }
-            Form::Calculate { args, .. } | Form::Call { args, .. } => {
+            Form::Calculate { args, .. } => {
                 for arg in args {
                     self.expression(arg)?;
                 }
+                self.need(At::Compute(e.site))?
             }
-            Form::Update { value, target, .. } | Form::Assign { value, target, .. } => {
-                let rhs = match &e.form {
-                    Form::Assign { rhs, .. } => *rhs,
-                    _ => value.site,
-                };
+            Form::Call { .. } => self.application(e)?,
+            Form::Update { target, value, op } => {
+                ensure!(value.site.end == e.ungrouped.end, "incomplete update");
+                let right = self.operand(value)?;
+                let read = self.need(if target.through {
+                    At::Load(target.place, target.place.token.end)
+                } else {
+                    At::Read(target.place)
+                })?;
+                ensure!(
+                    self.basis.events[read].row == value.site.last,
+                    "early read of update target"
+                );
+                let operation = self.need(At::Compute(e.site))?;
+                let installed = self.store(*target, value.site)?;
+                ensure!(
+                    matches!(&self.basis.events[operation].action,
+                    Action::Compute { operator, args, .. }
+                    if operator == op && args.as_slice() == [Input::From(read), self.input(right)]),
+                    "wrong update operands"
+                );
+                ensure!(
+                    matches!(&self.basis.events[installed].action,
+                    Action::Write { input, .. } | Action::Store { input, .. }
+                    if *input == Input::Computed(operation)),
+                    "wrong update result"
+                );
+                return Ok(None);
+            }
+            Form::Assign { target, value, rhs } => {
                 ensure!(
                     rhs.end == e.ungrouped.end
                         && rhs.start <= value.site.start
                         && rhs.end >= value.site.end,
                     "incomplete right operand"
                 );
-                self.writes.insert(target.place.token.start, rhs);
-                self.expression(value)?;
-            }
-            Form::Format { args, .. } => {
-                for &source in args {
-                    self.address(source, history::Access::SHARED, e.ungrouped.last)?;
+                let supplied = if matches!(value.form, Form::Choose { .. }) && reference(&value.ty)
+                {
+                    self.delivered(value, Some(value.site))?
+                } else {
+                    self.operand(value)?
+                };
+                let installed = self.store(*target, *rhs)?;
+                if reference(&value.ty) || matches!(value.form, Form::Element(_)) {
+                    self.deliver(supplied, installed)?;
+                } else {
+                    let (Action::Write { input, .. } | Action::Store { input, .. }) =
+                        &self.basis.events[installed].action
+                    else {
+                        bail!("missing assignment")
+                    };
+                    ensure!(*input == self.input(supplied), "wrong assignment supplier");
                 }
+                return Ok(None);
             }
-            Form::Share(_) | Form::Load(_) | Form::Literal(_) => {}
-        }
-        Ok(None)
+            Form::Format {
+                path,
+                definition,
+                args,
+                format,
+            } => {
+                let mut actual = Vec::new();
+                for &source in args {
+                    let k = self.address(source, history::Access::SHARED, e.ungrouped.last)?;
+                    actual.push(Input::From(k));
+                }
+                if !args.is_empty() {
+                    self.need(At::Complete)?;
+                }
+                let k = self.need(At::Call(*path))?;
+                ensure!(
+                    matches!(&self.basis.events[k].action,Action::Call{path:_,definition:name,args:inputs,result,requires,slice_of:None,range:None,format:Some(read)}
+                    if name==definition && inputs==&actual && *result==e.ty && requires.is_empty() && read==format),
+                    "wrong formatting call"
+                );
+                k
+            }
+            Form::Literal(_) => return Ok(None),
+        };
+        Ok(Some(value))
     }
 
-    fn address(&self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
-        let id = *self
-            .operands
-            .get(&name.token.start)
-            .context("missing address")?;
+    fn address(&mut self, name: written::Place, kind: history::Access, dot: usize) -> Result<Id> {
+        let id = self.need(At::Address(name))?;
         let event = &self.basis.events[id];
         ensure!(
             matches!(event.action,Action::Borrow{source,access,..} if source==name && access==kind)

@@ -8,81 +8,9 @@ use crate::steps::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) enum Mount {
+pub(in crate::steps::page) enum Mount {
     Fresh(Id, Place),
     Number(usize),
-}
-
-pub(super) fn mounts(f: &Function, h: &History, to: &[Destination]) -> BTreeMap<Id, Mount> {
-    let mut numbered = vec![];
-    let mut out = BTreeMap::new();
-    for (i, event) in h.events.iter().enumerate() {
-        let Build {
-            site,
-            shape,
-            fields,
-            ..
-        } = &event.action
-        else {
-            continue;
-        };
-        // Work backwards over the uninterrupted deliveries. No
-        // intervening instruction, block (even empty) or edit.
-        if let Destination::Store(write, p) = to[i] {
-            let mut next = i;
-            let together = fields.iter().rev().all(|item| match item.element {
-                Element::Produced(k) if k + 1 == next => {
-                    next = k;
-                    true
-                }
-                Element::Constant { cut, .. } => cut == next,
-                _ => false,
-            });
-            if together
-                && write == i + 1
-                && p.token == f.bindings[p.slot].token
-                && !h
-                    .closes
-                    .iter()
-                    .any(|c| site.start <= c.block.start && c.block.end <= site.end)
-                && !h.gaps.iter().any(|g| next < g.cut && g.cut <= write)
-                && !h
-                    .shared
-                    .ends
-                    .iter()
-                    .any(|end| next <= end.after && end.after < i)
-            {
-                out.insert(i, Mount::Fresh(write, p));
-                continue;
-            }
-        }
-        numbered.push((shape.head.start, i));
-    }
-    numbered.sort_unstable();
-    for (n, (_, i)) in numbered.into_iter().enumerate() {
-        out.insert(i, Mount::Number(n + 1));
-    }
-    out
-}
-
-// A constant at the end of a field follows any block it completes,
-// and precedes later closes at the very same event cut.
-pub(super) fn constants(h: &History) -> Vec<(usize, usize, Id, usize)> {
-    let mut out = vec![];
-    for (id, e) in h.events.iter().enumerate() {
-        if let Build { fields, .. } = &e.action {
-            for (n, part) in fields.iter().enumerate() {
-                if part.written_constant() {
-                    continue;
-                }
-                if let Element::Constant { cut, .. } = part.element {
-                    out.push((cut, part.field.expression.end, id, n));
-                }
-            }
-        }
-    }
-    out.sort_unstable();
-    out
 }
 
 fn product(shape: &Shape, ty: &Kind) -> Product {
@@ -240,16 +168,10 @@ impl Book<'_> {
 
     pub(super) fn finish_build(&mut self, id: Id) {
         let e = &self.h.events[id];
-        let Build {
-            shape,
-            fields,
-            result,
-            ..
-        } = &e.action
-        else {
+        let Build { shape, result, .. } = &e.action else {
             unreachable!()
         };
-        let row = self.delivery_row(id);
+        let row = self.view.mark_row(self.file, id);
         let n = match self.builds[&id] {
             Mount::Fresh(write, p) => {
                 let claim = Claim::Fresh(
@@ -258,15 +180,13 @@ impl Book<'_> {
                 );
                 let word = Word::new(Fact::Event(id), claim, shape.head).also(p.token);
                 let mut dot = self.receipt(write, p, word);
-                if fields.iter().any(|f| !f.written_constant()) {
-                    let m = self.body.moments.last_mut().unwrap();
-                    if m.row == row {
-                        let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
-                        final_input.words.append(&mut dot.words);
-                        final_input.install = dot.install;
-                        final_input.after = dot.after;
-                        return;
-                    }
+                if self.view.product_on_input(id) {
+                    let m = self.body.moments.last_mut().expect("final contribution");
+                    let final_input = m.dots.iter_mut().find(|d| d.slot == p.slot).unwrap();
+                    final_input.words.append(&mut dot.words);
+                    final_input.install = dot.install;
+                    final_input.after = dot.after;
+                    return;
                 }
                 self.body.moments.push(Moment::dots(row, vec![dot]));
                 return;
@@ -279,12 +199,17 @@ impl Book<'_> {
             Destination::Store(write, p) if matches!(self.h.events[write].action, Store { .. }) => {
                 Delivery::Through(self.pointed(write, p.slot))
             }
-            Destination::Store(write, p) => match self.replaced(write) {
-                Some(_) => Delivery::Replace(named(p.slot)),
-                None => Delivery::Named(named(p.slot)),
+            Destination::Store(write, p) => match self.view.replacement(write) {
+                Some(_) if self.h.turns.is_empty() => Delivery::Replace(named(p.slot)),
+                _ => Delivery::Named(named(p.slot)),
             },
-            Destination::Argument(i) => Delivery::Call(self.body.calls[&i].0.clone()),
-            Destination::Temporary(s) => Delivery::Named(named(s)),
+            Destination::Saving(r) => {
+                Delivery::Named(format!("the result of the {} expression", r.keyword))
+            }
+            Destination::ChosenArgument(i) | Destination::Argument(i) => {
+                Delivery::Call(self.body.calls[&i].0.clone())
+            }
+            Destination::Temporary { slot, .. } => Delivery::Named(named(slot)),
             Destination::Caller => Delivery::Caller,
             Destination::Unused => Delivery::Unused,
             _ => unreachable!("nested construction is already an input"),
@@ -310,7 +235,10 @@ impl Book<'_> {
                 }
                 vec![self.receipt(write, p, word.clone())]
             }
-            Destination::Temporary(s) => vec![self.named(s, word.clone(), Brush::Double)],
+            Destination::Saving(r) => vec![self.named(r.slot, word.clone(), Brush::Waiting)],
+            Destination::Temporary { slot, .. } => {
+                vec![self.named(slot, word.clone(), Brush::Double)]
+            }
             _ => vec![],
         };
         self.transfer(row, from, dest, result.moves(), word, dots);

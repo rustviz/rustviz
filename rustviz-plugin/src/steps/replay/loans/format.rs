@@ -20,12 +20,12 @@ pub(super) struct Held {
 }
 
 #[derive(Debug, Serialize)]
-pub(super) struct Proof {
-    call: Id,
-    sink: [usize; 2],
+pub(in crate::steps) struct Proof {
+    pub(in crate::steps) call: Id,
+    pub(in crate::steps) sink: [usize; 2],
     formal: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
-    array: Option<Witness>,
+    pub(super) array: Option<Witness>,
     transfers: Vec<Transfer>,
 }
 
@@ -39,6 +39,9 @@ struct Transfer {
 // Just the edges at the instruction that really fills each local.
 // A sibling argument or a later use cannot witness this transfer.
 struct Storage {
+    // Demand every producer and the sink for each package reached
+    // on this walk. A sibling package supplies neither.
+    reached: BTreeSet<usize>,
     steps: BTreeMap<Location, usize>,
     definitions: BTreeMap<Local, Location>,
     slots: BTreeMap<Local, Vec<usize>>,
@@ -55,7 +58,15 @@ impl Storage {
         let b = &w.facts.body;
         let table = w.facts.location_table.as_ref().ok_or(bad(0, "locations"))?;
         let mut slots = BTreeMap::new();
-        for &l in w.formats.private.keys() {
+        let reached = w
+            .path
+            .iter()
+            .filter_map(|loc| w.formats.steps.get(loc).map(|&(i, _)| i))
+            .collect::<BTreeSet<_>>();
+        for (&l, id) in &w.formats.private {
+            if !reached.contains(id) {
+                continue;
+            }
             let mut fields = vec![];
             tcx.for_each_free_region(&b.local_decls[l].ty, |r| fields.push(vid(r)));
             let fields = fields.into_iter().collect::<Check<Vec<_>>>()?;
@@ -110,6 +121,7 @@ impl Storage {
             }
         }
         Ok(Self {
+            reached,
             steps,
             definitions,
             slots,
@@ -300,7 +312,13 @@ impl<'tcx> Walk<'_, 'tcx> {
         let edges = calls::terminal_edges(raw);
         let mut hidden = BTreeSet::new();
         for (id, op) in program.calls.iter().enumerate() {
+            if !slots.reached.contains(&id) {
+                continue;
+            }
             let &until = slots.steps.get(&op.sink).ok_or(bad(0, "missing sink"))?;
+            if program.steps.get(&op.sink) != Some(&(id, Role::Consume)) {
+                return Err(bad(until, "wrong format consumer"));
+            }
             let call = self
                 .events(until)
                 .find(
@@ -361,24 +379,24 @@ impl<'tcx> Walk<'_, 'tcx> {
                     });
                     self.last_operand.record(call, k, &[index]);
                     let mut from = vec![outer];
-                    let mut through = None;
+                    let mut needed = vec![k];
                     if b.local_decls[input.source].ty.is_ref() {
                         let c = self
                             .carriers
-                            .get(&input.source)
+                            .at(input.source, start)
                             .ok_or(bad(start, "format source"))?;
                         if c.receipt != Some(h.shared.loans[&k].receipt) || c.first > start {
                             return Err(bad(start, "format receipt"));
                         }
                         from.push(c.region);
-                        if let Origin::Issue(inner) = c.origin {
-                            self.packed.extend(c.trail.iter().map(|&index| Held {
+                        needed.extend(c.origin.issues(&h.shared.results));
+                        if let Some(all) = self.origins.get(&input.source) {
+                            self.packed.extend(all.iter().map(|&index| Held {
                                 start,
                                 until,
                                 index,
                             }));
-                            self.last_operand.record(call, k, &c.trail);
-                            through = Some(inner);
+                            self.last_operand.record(call, k, all);
                         }
                     }
                     slots.copy(&mut proof, input.local, &from)?;
@@ -387,9 +405,8 @@ impl<'tcx> Walk<'_, 'tcx> {
                         .insert(
                             k,
                             Waiting {
-                                issue: k,
                                 call,
-                                through,
+                                issues: needed,
                             },
                         )
                         .is_some()
@@ -416,6 +433,7 @@ impl<'tcx> Walk<'_, 'tcx> {
                 proof.array = Some(Witness {
                     index,
                     reserve: position(p.borrow),
+                    owner: None,
                 });
                 slots.combine(b, &mut proof, p, op.arguments, life, array_issue)?;
             }
@@ -488,5 +506,70 @@ fn formatting_needs_every_private_loan_and_each_argument_path() {
                 assert_eq!(check(&regions), "format use regions");
             }
         }
+    });
+}
+
+#[test]
+fn two_format_calls_share_a_destination_but_never_a_package() {
+    use super::{coverage, Error};
+    use crate::steps::{compiler_test::with_compiler, lowered, replay, values, written};
+    with_compiler("42/two_letters", |tcx, file| {
+        let def = tcx
+            .hir_body_owners()
+            .find(|&d| tcx.def_path_str(d) == "letters")
+            .unwrap();
+        let f = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let paths = values::evaluate(&f).unwrap();
+        let mut code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+        let mut proof = replay::check(tcx, &file, def, &f, &paths, &code).unwrap();
+        let facts = rustc_utils::mir::borrowck_facts::get_body_with_borrowck_facts(tcx, def);
+        let formats = &mut code.formats;
+        assert_eq!(formats.calls.len(), 2);
+        assert_eq!(formats.calls[0].to, formats.calls[1].to);
+        // Offer each instruction to the other invocation in turn.
+        // Even the private StorageDead and the generated Goto must
+        // be charged to precisely the visits of the original sink.
+        let mut storage = 0;
+        let mut jumps = 0;
+        for (at, (id, role)) in formats.steps.clone() {
+            if let Some(s) = facts.body[at.block].statements.get(at.statement_index) {
+                if matches!(s.kind, S::StorageLive(_) | S::StorageDead(_)) {
+                    storage += 1;
+                }
+            }
+            jumps += usize::from(role == Role::Leave);
+            formats.steps.insert(at, (1 - id, role));
+            let error =
+                lowered::same_visits(&facts.body, &code.normal, formats.parts()).unwrap_err();
+            assert_eq!(error.1, facts.body.source_info(at).span);
+            formats.steps.insert(at, (id, role));
+        }
+        assert!(jumps > 0);
+        assert_eq!(storage, 2 * formats.private.len());
+        lowered::same_visits(&facts.body, &code.normal, formats.parts())
+            .map_err(|e| e.0)
+            .unwrap();
+
+        let mut hidden = BTreeSet::new();
+        for p in proof.iter() {
+            let [print] = p.value.loans.formatting.as_slice() else {
+                panic!()
+            };
+            assert!(hidden.insert(print.array.as_ref().unwrap().index));
+        }
+        for i in 0..2 {
+            let array = proof.values_mut().nth(i).unwrap().loans.formatting[0]
+                .array
+                .take();
+            assert!(matches!(
+                coverage(tcx, &facts, &mut proof),
+                Err(Error::Loan {
+                    reason: "unvisited issue",
+                    ..
+                })
+            ));
+            proof.values_mut().nth(i).unwrap().loans.formatting[0].array = array;
+        }
+        coverage(tcx, &facts, &mut proof).unwrap();
     });
 }

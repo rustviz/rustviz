@@ -10,7 +10,7 @@ impl Geometry {
         for (&id, t) in &c.transfers {
             if let Call(q) = t.to {
                 let (_, x) = self.endpoints[&id];
-                let y = self.order[&(id, usize::MAX, 0)];
+                let y = self.event_height(id)?;
                 let fixed = matches!(t.from, Slot(_));
                 // Columns are all to the left of free pairs. It
                 // suffices to compare neighbouring arrivals. A run
@@ -60,7 +60,7 @@ impl Geometry {
                 let bound = edge
                     .get(&t.row)
                     .copied()
-                    .or_else(|| self.columns.last_key_value().map(|(_, x)| x + 52));
+                    .or_else(|| self.last_lane().map(|x| x + 52));
                 ensure!(
                     bound.is_none_or(|x| x < left),
                     "reversed or overlapping free pairs"

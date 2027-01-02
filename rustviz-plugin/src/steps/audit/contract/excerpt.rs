@@ -5,15 +5,40 @@
 use super::*;
 use Fact::{Event, Function as Call, Heading as Name, ResultType as Product};
 
+// Only a name has a stable slot on every visit. Connect distinct
+// event numbers for a call or product through its verified head.
+type Node = (usize, Fact);
+
 #[derive(Default)]
 struct Obligations {
-    edges: BTreeMap<Fact, BTreeSet<Fact>>,
-    keep: BTreeSet<Fact>,
+    visit: usize,
+    edges: BTreeMap<Node, BTreeSet<Node>>,
+    keep: BTreeSet<Node>,
+    heads: BTreeMap<(history::Op, (usize, usize)), Node>,
     names: BTreeMap<usize, Fact>,
 }
 
 impl Obligations {
+    fn at(&self, key: Fact) -> Node {
+        (
+            if matches!(key, Name(_)) {
+                0
+            } else {
+                self.visit
+            },
+            key,
+        )
+    }
+
+    fn root(&mut self, key: Fact) {
+        self.keep.insert(self.at(key));
+    }
+
     fn pair(&mut self, a: Fact, b: Fact) {
+        self.link(self.at(a), self.at(b));
+    }
+
+    fn link(&mut self, a: Node, b: Node) {
         if a != b {
             self.edges.entry(a).or_default().insert(b);
             self.edges.entry(b).or_default().insert(a);
@@ -26,7 +51,7 @@ impl Obligations {
             Subject::Call(k) => self.pair(t, Call(k)),
             Subject::Build(k, _) => self.pair(t, Product(k)),
             Subject::Caller => {
-                self.keep.insert(t);
+                self.root(t);
             }
             Subject::Literal => {}
         }
@@ -37,16 +62,19 @@ impl Obligations {
         self.pair(parent, key);
         for site in &sentence.sites {
             // Underlines include a possible composite expression.
-            for (_, &other) in self.names.range(site.start..site.end) {
-                if other != key {
-                    self.edges.entry(key).or_default().insert(other);
-                    self.edges.entry(other).or_default().insert(key);
-                }
+            let names: Vec<_> = self
+                .names
+                .range(site.start..site.end)
+                .map(|(_, &n)| n)
+                .collect();
+            for other in names {
+                self.pair(key, other);
             }
         }
     }
 
     fn index(&mut self, f: &Function, h: &Facts<'_>) {
+        self.names.clear();
         let mut family = BTreeMap::new();
         let mut declaration = BTreeMap::new();
         for (s, b) in f.bindings.iter().enumerate() {
@@ -62,8 +90,12 @@ impl Obligations {
             );
         }
         for (id, e) in h.events.iter().enumerate() {
-            match e.action {
+            if e.arm_value.is_some() {
+                self.root(Event(id));
+            }
+            match &e.action {
                 Action::Read { source, .. }
+                | Action::Mention { source, .. }
                 | Action::Borrow { source, .. }
                 | Action::Load { source, .. } => {
                     self.names.insert(source.token.start, Name(source.slot));
@@ -71,17 +103,50 @@ impl Obligations {
                 Action::Write { target, .. } | Action::Store { target, .. } => {
                     self.names.insert(target.token.start, Name(target.slot));
                 }
-                Action::Call { path, .. } => {
+                Action::Save {
+                    input: Input::From(k),
+                    ..
+                } => self.pair(Event(id), Event(*k)),
+                Action::Build { shape, .. } => {
+                    let here = self.at(Event(id));
+                    if let Some(other) = self
+                        .heads
+                        .insert((history::Op::Build, shape.head.bounds()), here)
+                    {
+                        self.link(other, here);
+                    }
+                }
+                Action::Call { path, args, .. } => {
+                    let here = self.at(Call(id));
+                    if let Some(other) = self.heads.insert((history::Op::Call, path.bounds()), here)
+                    {
+                        self.link(here, other);
+                    }
+                    for arg in args {
+                        if matches!(arg,Input::From(k) if matches!(h.events[*k].action,Action::Save{..}))
+                        {
+                            self.root(Call(id));
+                        }
+                    }
                     self.names.insert(path.start, Call(id));
                 }
                 _ => {}
             }
+        }
+        for t in &h.turns {
+            let values = self
+                .names
+                .range(t.fork.test.start..t.fork.test.end)
+                .map(|(_, &n)| self.at(n))
+                .collect::<Vec<_>>();
+            self.keep.extend(values);
         }
         // Reference identity outlives the loan. Include the original
         // supplier even in a scope with no intervening gap or release.
         for r in h.shared.references.values() {
             match r.origin {
                 Origin::Issue(i) => self.pair(Name(r.slot), Name(h.shared.loans[&i].owner)),
+                Origin::Result(i) => self.pair(Name(r.slot), Call(i)),
                 Origin::Parameter(p) => self.pair(Name(r.slot), Name(p)),
                 Origin::Literal => {}
             }
@@ -117,18 +182,23 @@ impl Obligations {
             self.require(key, &t.word);
             self.endpoint(key, t.from);
             self.endpoint(key, t.to);
-            // A call receives a result even when neither call
-            // gives a value to a visible binding.
-            if matches!(
-                (t.from, t.to),
-                (Subject::Build(..) | Subject::Call(_), Subject::Call(_))
-            ) {
-                self.keep.insert(key);
+            if let Some(w) = &t.sign {
+                self.require(key, w);
+            }
+            // The second sentence on an input sign reports an
+            // independent delivery. So does a product sent to a call.
+            if t.sign.is_some()
+                || matches!(
+                    (t.from, t.to),
+                    (Subject::Build(..) | Subject::Call(_), Subject::Call(_))
+                )
+            {
+                self.root(key);
             }
         }
-        for (&id, (_, word)) in &c.unused {
-            self.keep.insert(Call(id));
-            self.require(Call(id), word);
+        for sign in c.free.values() {
+            self.root(Call(sign.call));
+            self.require(Call(sign.call), &sign.word);
         }
         for (&key, (to, _, word)) in &c.loose {
             self.require(key, word);
@@ -136,12 +206,12 @@ impl Obligations {
             // Its own completion without a destination, as opposed
             // to a constant or a calculation paid into this product.
             if matches!(*to, Subject::Build(k, _) if key == Event(k)) {
-                self.keep.insert(key);
+                self.root(key);
             }
         }
     }
 
-    fn reachable(&self, roots: &BTreeSet<Fact>) -> BTreeSet<Fact> {
+    fn reachable(&self, roots: &BTreeSet<Node>) -> BTreeSet<Node> {
         let mut reached = roots.clone();
         let mut work: Vec<_> = roots.iter().copied().collect();
         while let Some(k) = work.pop() {
@@ -157,42 +227,56 @@ impl Obligations {
     }
 }
 
-impl Contract {
-    pub(super) fn excerpt(&mut self, file: &File, f: &Function, h: &Facts<'_>) {
-        let mut requested = BTreeSet::new();
-        let mut obligations = Obligations::default();
-        for s in 0..self.columns.len() {
-            if s >= f.parameters
-                && f.bindings
-                    .get(s)
-                    .is_some_and(|b| file.author.skip.contains(&b.declared.first))
-            {
-                requested.insert(Name(s));
-            } else {
-                obligations.keep.insert(Name(s));
-            }
+pub(in crate::steps::audit) fn excerpt(file: &File, m: &mut Member<'_>) {
+    let f = m.f;
+    let mut requested = BTreeSet::new();
+    let mut graph = Obligations::default();
+    for s in 0..m.contracts[0].columns.len() {
+        if s >= f.parameters
+            && f.bindings
+                .get(s)
+                .is_some_and(|b| file.author.skip.contains(&b.declared.first))
+        {
+            requested.insert(graph.at(Name(s)));
+        } else {
+            graph.root(Name(s));
         }
-        if requested.is_empty() {
-            return;
+    }
+    if requested.is_empty() {
+        return;
+    }
+    for fork in m.forks.values() {
+        for &s in &fork.columns {
+            graph.root(Name(s));
         }
-        obligations.index(f, h);
-        obligations.read(self);
-        let forced = obligations.reachable(&obligations.keep);
-        let eligible = obligations.reachable(&requested);
-        let retain = |k: Fact| forced.contains(&k) || !eligible.contains(&k);
-        self.omitted = (0..f.bindings.len())
+    }
+    for (v, (h, c)) in m.visits.iter().zip(&m.contracts).enumerate() {
+        graph.visit = v;
+        graph.index(f, h);
+        graph.read(c);
+    }
+    let forced = graph.reachable(&graph.keep);
+    let eligible = graph.reachable(&requested);
+    for (v, c) in m.contracts.iter_mut().enumerate() {
+        graph.visit = v;
+        let retain = |fact: Fact| {
+            let k = graph.at(fact);
+            forced.contains(&k) || !eligible.contains(&k)
+        };
+        c.omitted = (0..f.bindings.len())
             .filter(|&s| !retain(Name(s)))
             .collect();
-        for (s, b) in f.bindings.iter().enumerate() {
-            if requested.contains(&Name(s)) {
-                self.requests
-                    .push((b.declared.first, self.omitted.contains(&s)));
+        if v == 0 {
+            for (s, b) in f.bindings.iter().enumerate() {
+                if requested.contains(&graph.at(Name(s))) {
+                    c.requests.push((b.declared.first, c.omitted.contains(&s)));
+                }
             }
         }
-        self.transfers.retain(|_, t| retain(t.word.fact));
-        self.loose.retain(|&k, _| retain(k));
-        self.builds.retain(|&id, _| retain(Product(id)));
-        self.calls.retain(|&id, _| retain(Call(id)));
-        self.groups.retain(|&k, _| retain(k));
+        c.transfers.retain(|_, t| retain(t.word.fact));
+        c.loose.retain(|&k, _| retain(k));
+        c.builds.retain(|&id, _| retain(Product(id)));
+        c.calls.retain(|&id, _| retain(Call(id)));
+        c.groups.retain(|&k, _| retain(k));
     }
 }

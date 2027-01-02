@@ -4,6 +4,9 @@
 use super::*;
 use history::{Demand, Holder, Loss, State, Through};
 
+mod returned;
+mod sentences;
+
 fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sentence: Option<&str>) {
     with_compiler(example, |tcx, mut file| {
         let mut records = read(tcx, &mut file);
@@ -11,21 +14,22 @@ fn reject(example: &str, name: &str, edit: fn(&mut History), reason: &str, sente
         publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
         let r = records.iter_mut().find(|r| r.name == name).unwrap();
         let a = r.values.as_mut().unwrap().as_mut().unwrap().single_mut();
-        let proof = r.proof.as_mut().unwrap().as_mut().unwrap().single_mut();
-        let b = &mut proof.observed;
+        let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
+        let b = &mut proof.single_mut().observed;
         edit(a);
         edit(b);
         assert_eq!(a, b);
-        let err = if let Some(text) = sentence {
+        // A compiler witness can reject the same change earlier at
+        // publication. Require the page derivation's own diagnosis.
+        let err = Facts::check(tcx, r.def, &file, r.written.as_ref().ok().unwrap(), proof)
+            .err()
+            .expect("accepted changed history");
+        if let Some(text) = sentence {
             let draft = page::render(&file, &records);
             assert!(draft.inventory.iter().any(|e| e.name == name && e.drawn));
             assert!(draft.timeline_panel.contains(text), "{text}");
-            publish(tcx, &file, &records, draft).unwrap_err()
-        } else {
-            Facts::check(&file, r.written.as_ref().ok().unwrap(), proof)
-                .err()
-                .expect("accepted changed history")
-        };
+            publish(tcx, &file, &records, draft).unwrap_err();
+        }
         assert!(format!("{err:#}").contains(reason), "{err:#}");
     });
 }
@@ -152,7 +156,7 @@ fn the_supplier_and_the_final_demand_are_obligations_even_between_breaks() {
         "before",
         |h| {
             // Installation and inspection are on one line with no gap.
-            let end = &mut h.shared.ends[0];
+            let end = h.shared.ends[0].last_mut();
             assert_eq!(end.after, 6);
             end.after = 5;
         },
@@ -184,16 +188,10 @@ fn wrong_words(
         evidence(tcx, &file, &mut records, Trace::Page);
         let r = records.iter().find(|r| r.name == function).unwrap();
         let f = r.written.as_ref().ok().unwrap();
-        let proof = r
-            .proof
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .single()
-            .unwrap();
-        let h = Facts::check(&file, f, proof).unwrap();
-        let mut c = Contract::derive(&file, f, &h).unwrap();
+        let mut member = Member::derive(tcx, &file, &Grid::new(&file), r).unwrap();
+        let h = member.visits.pop().unwrap();
+        let mut c = member.contracts.pop().unwrap();
+        assert!(member.visits.is_empty() && member.contracts.is_empty());
         change(&mut c);
         let claim = c
             .columns
@@ -203,7 +201,7 @@ fn wrong_words(
             .find(|claim| claim.say().contains(sentence))
             .expect("missing changed sentence");
         speech::check(claim, &claim.say()).unwrap();
-        let err = c.statements(f, &h).unwrap_err();
+        let err = c.statements(&file, f, &h).unwrap_err();
         assert!(format!("{err:#}").contains(reason), "{err:#}");
     });
 }
@@ -251,12 +249,15 @@ fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
         "19/last_use",
         "across",
         |h| {
-            let end = &mut h.shared.ends[0];
+            let end = h.shared.ends[0].last_mut();
             let Holder::Storage { last, .. } = &mut end.by else {
                 panic!()
             };
-            assert!(end.after < *last);
-            *last = end.after;
+            let crate::steps::answer::Requirement::Use(k) = last else {
+                panic!()
+            };
+            assert!(end.after < *k);
+            *k = end.after;
         },
         "wrong last demand",
         Some("This borrow ends on L8."),
@@ -269,8 +270,8 @@ fn a_borrow_is_still_due_when_the_intermediate_pointer_leaves() {
             let Claim::AtBreak(Line::Borrowed { until, .. }, _) = &mut word.claim else {
                 panic!()
             };
-            assert_eq!(*until, 9);
-            *until = 8;
+            assert_eq!(*until, [9]);
+            until[0] = 8;
         },
         "What r points to is borrowed mutably by q. This borrow ends on L8.",
         "sentence contradicts the answer",

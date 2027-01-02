@@ -380,7 +380,7 @@ fn two_named_columns_still_owe_their_actual_argument_positions() {
         let page = page::render(&file, &records);
         let err = publish(tcx, &file, &records, page).unwrap_err();
         assert!(
-            format!("{err:#}").contains("call operands outside event order"),
+            format!("{err:#}").contains("wrong call or operand producer"),
             "{err:#}"
         );
     })
@@ -439,5 +439,47 @@ fn the_arrow_between_calls_belongs_on_one_side_of_the_edit() {
                 "{err:#}"
             );
         }
+    });
+}
+
+#[test]
+fn the_result_column_receives_the_number_at_the_load() {
+    use history::{Action, Input};
+    with_compiler("114/saved_number", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        publish(tcx, &file, &records, page::render(&file, &records)).unwrap();
+        let mut copies = 0;
+        for record in &records {
+            let m = Member::derive(tcx, &file, &Grid::new(&file), record).unwrap();
+            for (c, h) in m.contracts.iter().zip(&m.visits) {
+                let mut g = tracks::Geometry::new(800, h, c).unwrap();
+                for (save, e) in h.events.iter().enumerate() {
+                    let Action::Save {
+                        input: Input::From(load),
+                        ..
+                    } = e.action
+                    else {
+                        continue;
+                    };
+                    assert!(matches!(h.events[load].action, Action::Load { .. }));
+                    assert!(h
+                        .shared
+                        .ends
+                        .iter()
+                        .any(|e| e.last().is_some_and(|u| u.after == load)));
+                    // A late receipt would cross the end of the loan.
+                    // The assignment after the choice has its own date.
+                    g.date(load, 100).unwrap();
+                    assert_eq!(g.event_height(save).unwrap(), 100);
+                    assert!(matches!(h.events[save + 1].action,
+                        Action::Write { input: Input::From(id), .. } if id == save));
+                    g.date(save + 1, 150).unwrap();
+                    assert!(g.date(save, 130).is_err());
+                    copies += 1;
+                }
+            }
+        }
+        assert_eq!(copies, 3);
     });
 }

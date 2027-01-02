@@ -31,7 +31,10 @@ feeds the outer one on line 27. The outer call returns on line 28.
 The two signs for it underline the same name on line 26. At two equal spellings on the *same* line
 the occurrences are still distinct.
 
-An unused result with no drop gets its own sign. An abandoned
+An unused whole result with no drop gets its own sign. For a
+[forwarded reference](79-joined.md) the arrow also identifies the
+required inputs. Its receiving sign can explain a discarded
+[reference result](37-unused.md) of the outer call. An abandoned
 String goes to a temporary with a closing triangle. A value
 supplied to a [construction](14-construction.md) has the diamond
 as its destination. These dispositions are disjoint from the
@@ -109,7 +112,7 @@ On line 51 the block closes between deliveries. On line 60 both
 deliveries precede the close. On line 56 the other input to full
 is on the preceding line and still counts.
 
-**Room.** The [writer](../src/steps/page/layout/calls.rs) counts
+**Room.** The [writer](../src/steps/page/branch/table/packing.rs) counts
 incoming arrows and identifies continuations before placement.
 On each drawing row keep the right edge of all space used so far,
 initially the edge of the columns. Each new pair fits to its

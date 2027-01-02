@@ -6,8 +6,9 @@
 use super::{Check, Error};
 use crate::steps::{
     file::{File, Site},
+    history::{Arm, BorrowKind, Fork, Label},
     lowered,
-    words::Ground,
+    paths::Choice,
     written::{Place, Slot, Target},
     Kind,
 };
@@ -35,25 +36,58 @@ pub(super) struct Var {
     pub mutable: bool,
     pub declared: Site,
     pub scope: Site,
+    pub entered: bool,
     pub uninitialized: bool,
     pub local: Local,
 }
 
 pub(super) struct Between {
-    pub siblings: bool,
+    pub left: Option<Site>,
     pub start: usize,
     pub row: usize,
     pub next: Site,
 }
 
-pub(super) struct Store {
-    pub target: Target,
-    pub rhs: Site,
+pub(super) struct Receipt {
     pub point: usize,
     pub brace: Option<Site>,
+    pub arm_value: Option<Site>,
+    /// From the last transfer back to the supplier.
+    pub transfers: Vec<Transfer>,
+}
+
+impl Receipt {
+    pub fn delay(&self) -> Option<Site> {
+        self.brace.filter(|_| !self.transfers.is_empty())
+    }
+}
+
+pub(super) struct Store {
+    pub rhs: Site,
+    pub target: Target,
+    pub receipt: Receipt,
+}
+
+pub(super) enum Transfer {
+    Move(Site),
+    Slice,
+    Reborrow(BorrowKind),
+}
+
+pub(super) enum Receiver {
+    Assignment(Target),
+    Argument { call: Site, index: usize },
+}
+
+pub(super) struct Stage {
+    pub receiver: Receiver,
+    pub choice: Site,
+    pub supply: Receipt,
+    pub consume: rustc_middle::mir::Location,
 }
 
 pub(super) struct Call {
+    pub sites: Vec<Site>,
     pub finish: usize,
     pub point: usize,
     pub wait: usize,
@@ -65,21 +99,36 @@ pub(super) struct Calculation {
     pub finish: usize,
 }
 
+pub(super) struct Mention {
+    pub slot: Slot,
+    pub subject: Site,
+    pub pattern: Site,
+}
+
 pub(super) struct Outline {
+    pub tests: VecDeque<(Choice, Fork)>,
+    pub mentions: VecDeque<Mention>,
     pub block: Site,
     pub blocks: Vec<(Site, Vec<Site>)>,
     pub intervals: Vec<Between>,
-    pub tail: Option<usize>,
+    pub tail: Option<Receipt>,
     pub vars: Vec<Var>,
     slot: Vec<Option<Slot>>,
     pub builds: VecDeque<super::construction::SiteOfBuild>,
     pub stores: VecDeque<Store>,
+    pub stages: BTreeMap<Local, Stage>,
     pub borrows: VecDeque<Place>,
+    /// Only the two source tokens. MIR supplies the field index.
+    pub projection: Option<(Place, Site)>,
     // Base token to its place and the end of the operand of '*'.
-    pub loads: BTreeMap<usize, (Place, usize)>,
+    pub loads: BTreeMap<usize, (Place, Site)>,
     pub calculations: VecDeque<Calculation>,
     pub calls: BTreeMap<usize, Call>,
     pub discards: VecDeque<Site>,
+    /// Match expression start to full compiled statement.
+    pub match_statements: BTreeMap<usize, Site>,
+    /// End of an optional semicolon to the already complete statement.
+    detached: BTreeMap<usize, Site>,
 }
 
 pub(super) fn site(file: &File, span: Span) -> Check<Site> {
@@ -120,8 +169,28 @@ fn free_call_end(file: &File, call: Span, callee: Span) -> Check<usize> {
     Err(Error::Source)
 }
 
+// A conditional and a match both end with a brace. Strip
+// grouping at the *right*, using the compiler's original bytes.
+// Neither comments nor strings can end a block.
+fn choice_end(file: &File, span: Span) -> Check<usize> {
+    use rustc_lexer::{tokenize, FrontmatterAllowed, TokenKind as K};
+    let source = file.original_text(site(file, span)?).ok_or(Error::Source)?;
+    let mut at = span.lo();
+    let mut last = None;
+    for token in tokenize(source, FrontmatterAllowed::No) {
+        at = at + BytePos(token.len);
+        match token.kind {
+            K::CloseBrace => last = Some(at),
+            K::Whitespace | K::LineComment { .. } | K::BlockComment { .. } | K::CloseParen => (),
+            _ => last = None,
+        }
+    }
+    Ok(site(file, span.with_hi(last.ok_or(Error::Source)?))?.last)
+}
+
 #[derive(Default)]
 struct Syntax<'tcx> {
+    branches: Vec<&'tcx hir::Expr<'tcx>>,
     blocks: Vec<&'tcx hir::Block<'tcx>>,
     assignments: Vec<&'tcx hir::Expr<'tcx>>,
     addresses: Vec<&'tcx hir::Expr<'tcx>>,
@@ -144,10 +213,23 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             return;
         }
         match e.kind {
+            E::If(..) | E::Match(_, _, hir::MatchSource::Normal) => self.branches.push(e),
             E::Unary(hir::UnOp::Deref, _) => {
                 self.stars.push(e);
             }
             E::Assign(..) => self.assignments.push(e),
+            E::AddrOf(_, _, p) if matches!(p.kind, E::Index(..)) => {}
+            E::Index(base, key, _) => {
+                self.addresses.push(base);
+                self.calls.push(e);
+                if let E::Struct(_, fields, _) = key.kind {
+                    self.visit_expr(base);
+                    for field in fields {
+                        self.visit_expr(field.expr);
+                    }
+                    return;
+                }
+            }
             E::AddrOf(_, _, p) => self.addresses.push(p),
             E::AssignOp(_, _, rhs) => {
                 self.assignments.push(e);
@@ -157,15 +239,8 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
             E::Unary(hir::UnOp::Neg, arg) if !matches!(arg.kind, E::Lit(_)) => {
                 self.calculations.push((e, arg))
             }
-            E::MethodCall(_, receiver, _, _) => {
-                // A written address contributes its own place.
-                if !matches!(receiver.kind, E::AddrOf(..)) {
-                    self.addresses.push(receiver);
-                }
-                self.calls.push(e);
-            }
             E::Tup([_, ..]) | E::Struct(..) | E::Path(..) => self.potential.push(e),
-            E::Call(..) => self.calls.push(e),
+            E::Call(..) | E::MethodCall(..) => self.calls.push(e),
             _ => {}
         }
         intravisit::walk_expr(self, e);
@@ -176,35 +251,341 @@ impl<'tcx> Visitor<'tcx> for Syntax<'tcx> {
     fn visit_path(&mut self, _: &hir::Path<'tcx>, _: hir::HirId) {}
 }
 
-// A simple let and the return place can receive an inner tail
-// directly. A final unit expression permits an edit adding ';' before
-// the delivery, so use its enclosing close as the delivery boundary.
-fn receipt(
-    file: &File,
-    mut e: &hir::Expr<'_>,
-    unit: bool,
-    mut brace: Option<Site>,
-) -> Check<(usize, Option<Site>)> {
-    while let E::Block(b, _) = e.kind {
-        if e.span.from_expansion() {
-            break;
-        }
-        let scope = site(file, b.span)?;
-        brace = Some(scope);
-        let Some(tail) = b.expr else {
-            return Ok((scope.end - 1, brace));
-        };
-        e = tail;
+/// Bind compiler choices to HIR occurrences independently of the
+/// source interpreter. Keep the complete declaration inventory even
+/// for arms that have no instructions on this particular visit.
+#[derive(Default)]
+struct Route<'tcx> {
+    tests: VecDeque<(Choice, Fork)>,
+    mentions: Vec<(hir::HirId, Site, Site)>,
+    selected: HashMap<hir::HirId, Option<&'tcx hir::Expr<'tcx>>>,
+    skipped: Vec<Span>,
+}
+
+impl<'tcx> Route<'tcx> {
+    fn entered(&self, at: Span) -> bool {
+        !self
+            .skipped
+            .iter()
+            .any(|s| s.contains(at.source_callsite()))
     }
-    let point = site(file, e.span.source_callsite())?.end;
-    Ok((
-        if unit {
-            brace.map_or(point, |s| s.end - 1)
+
+    // A scalar table entry alone can't distinguish a literal
+    // from a constant path with the same value. Check the form
+    // against the recovered case, including the constructor ID
+    // when a named path is allowed.
+    fn pattern(
+        types: &rustc_middle::ty::TypeckResults<'tcx>,
+        p: &hir::Pat<'tcx>,
+        label: Label,
+    ) -> Check<()> {
+        use crate::steps::history::Selector;
+        use rustc_hir::def::{CtorKind, CtorOf, DefKind};
+        let (Label::Case { selector, .. } | Label::Let { selector, .. }) = label else {
+            return Err(Error::Choices);
+        };
+        let hir::PatKind::Expr(e) = p.kind else {
+            return if matches!(p.kind, hir::PatKind::Wild) && selector == Selector::Rest {
+                Ok(())
+            } else {
+                Err(Error::Choices)
+            };
+        };
+        match (e.kind, selector) {
+            (hir::PatExprKind::Lit { .. }, Selector::Bits(_)) => Ok(()),
+            (hir::PatExprKind::Path(path), Selector::Variant(i)) => {
+                let Res::Def(DefKind::Ctor(CtorOf::Variant, CtorKind::Const), id) =
+                    types.qpath_res(&path, e.hir_id)
+                else {
+                    return Err(Error::Choices);
+                };
+                let rustc_middle::ty::Adt(adt, _) = *types.node_type(p.hir_id).kind() else {
+                    return Err(Error::Choices);
+                };
+                if !adt.is_enum()
+                    || !adt
+                        .variants()
+                        .iter()
+                        .nth(i)
+                        .is_some_and(|v| v.ctor_def_id() == Some(id) && v.fields.is_empty())
+                {
+                    return Err(Error::Choices);
+                }
+                Ok(())
+            }
+            _ => Err(Error::Choices),
+        }
+    }
+
+    fn read(
+        file: &File,
+        types: &rustc_middle::ty::TypeckResults<'tcx>,
+        syntax: &mut Syntax<'tcx>,
+        via: &[Choice],
+        program: &lowered::Program,
+    ) -> Check<Self> {
+        let mut route = Self::default();
+        let mut choices = via.iter();
+        for e in &syntax.branches {
+            if !route.entered(e.span) {
+                continue;
+            }
+            // One candidate with no test has no switch. Recover the
+            // binding independently, then require a PlaceMention of
+            // precisely that local on this path, in written order.
+            if let E::Match(input, [arm], hir::MatchSource::Normal) = e.kind {
+                let E::Path(ref q) = input.kind else {
+                    return Err(Error::Choices);
+                };
+                let Res::Local(id) = types.qpath_res(q, input.hir_id) else {
+                    return Err(Error::Binding);
+                };
+                if !matches!(arm.pat.kind, hir::PatKind::Wild)
+                    || arm.guard.is_some()
+                    || !types.expr_ty(e).is_unit()
+                    || !types.expr_ty(arm.body).is_unit()
+                    || !types.expr_adjustments(input).is_empty()
+                {
+                    return Err(Error::Choices);
+                }
+                route.mentions.push((
+                    id,
+                    site(file, input.span)?,
+                    token(file, arm.pat.span, false)?,
+                ));
+                route.selected.insert(e.hir_id, Some(arm.body));
+                continue;
+            }
+            let &c = choices.next().ok_or(Error::Choices)?;
+            let mut matching = program.switches.values().filter(|s| s.test == c.test);
+            let switch = matching.next().ok_or(Error::Choices)?;
+            if matching.next().is_some() {
+                return Err(Error::Choices);
+            }
+            let mut alternatives = vec![];
+            let subject = match (e.kind, &switch.matching) {
+                (E::If(cond, yes, no), table) => {
+                    let (label, input) = match (cond.kind, table) {
+                        (E::Let(l), Some(table)) => {
+                            let at = site(file, l.pat.span)?;
+                            let label = table.accept(at).ok_or(Error::Choices)?;
+                            Self::pattern(types, l.pat, label)?;
+                            (label, l.init)
+                        }
+                        (E::Let(_), None) | (_, Some(_)) => return Err(Error::Choices),
+                        (_, None) => {
+                            // An ordinary if always takes its first arm
+                            // on true. Ask which value below the typed
+                            // negations would do that at the MIR switch.
+                            let mut operand = cond;
+                            let mut needed = true;
+                            while let E::Unary(hir::UnOp::Not, inner) = operand.kind {
+                                if types.type_dependent_def_id(operand.hir_id).is_some()
+                                    || !types.expr_ty(inner).is_bool()
+                                {
+                                    return Err(Error::Choices);
+                                }
+                                needed = !needed;
+                                operand = inner;
+                            }
+                            if switch.then_value() != Some(needed) {
+                                return Err(Error::Choices);
+                            }
+                            (Label::Then, cond)
+                        }
+                    };
+                    alternatives.push((label, Some(yes)));
+                    alternatives.push((
+                        if no.is_some() {
+                            Label::Else
+                        } else {
+                            Label::Skip
+                        },
+                        no,
+                    ));
+                    input
+                }
+                (E::Match(cond, arms, hir::MatchSource::Normal), Some(table)) => {
+                    for (index, a) in arms.iter().enumerate() {
+                        let at = site(file, a.pat.span)?;
+                        let wildcard = matches!(a.pat.kind, hir::PatKind::Wild);
+                        let label = table.label(index, at, wildcard).ok_or(Error::Choices)?;
+                        Self::pattern(types, a.pat, label)?;
+                        if a.guard.is_some() {
+                            return Err(Error::Choices);
+                        }
+                        alternatives.push((label, Some(a.body)));
+                    }
+                    cond
+                }
+                _ => return Err(Error::Choices),
+            };
+            let test = site(file, subject.span)?;
+            if c.test != test || c.arity != alternatives.len() || c.arm >= alternatives.len() {
+                return Err(Error::Choices);
+            }
+            let mut arms = vec![];
+            for (i, (label, body)) in alternatives.into_iter().enumerate() {
+                arms.push(Arm {
+                    label,
+                    body: body
+                        .map(|b| site(file, b.span.source_callsite()))
+                        .transpose()?,
+                });
+                if c.arm == i {
+                    route.selected.insert(e.hir_id, body);
+                } else if let Some(body) = body {
+                    route.skipped.push(body.span.source_callsite());
+                }
+            }
+            route.tests.push_back((
+                c,
+                Fork {
+                    extent: site(file, e.span)?,
+                    join: choice_end(file, e.span)?,
+                    test,
+                    arms,
+                },
+            ));
+        }
+        if choices.next().is_some() {
+            return Err(Error::Choices);
+        }
+        syntax.assignments.retain(|e| route.entered(e.span));
+        syntax.addresses.retain(|e| route.entered(e.span));
+        syntax.stars.retain(|e| route.entered(e.span));
+        syntax.calculations.retain(|(e, _)| route.entered(e.span));
+        // Inventory all generated invocations against the body,
+        // then expect a sink only on the selected visit.
+        syntax
+            .calls
+            .retain(|e| e.span.from_expansion() || route.entered(e.span));
+        syntax.potential.retain(|e| route.entered(e.span));
+        Ok(route)
+    }
+}
+
+// The compiler can put the last transfer on any enclosing
+// block or choice. Walk one route from the receiving place to
+// its leaf. Keep the first delay and every intervening transfer.
+enum Destination {
+    Value,
+    // Unit permits a semicolon immediately before delivery.
+    Unit(Option<Site>),
+    // Replacement adds one final move beyond the whole RHS.
+    Replace(Site),
+}
+
+fn receipt<'tcx>(
+    file: &File,
+    types: &rustc_middle::ty::TypeckResults<'tcx>,
+    route: &Route<'tcx>,
+    mut e: &'tcx hir::Expr<'tcx>,
+    destination: Destination,
+) -> Check<Receipt> {
+    let mut transfers = Vec::new();
+    let mut delay = None;
+    let mut brace = None;
+    let unit = matches!(destination, Destination::Unit(_));
+    match destination {
+        Destination::Value => {}
+        Destination::Unit(scope) => brace = scope,
+        Destination::Replace(at) => {
+            delay = Some(site(file, e.span)?);
+            transfers.push(Transfer::Move(at));
+        }
+    }
+    let mut chosen = false;
+    while !e.span.from_expansion() {
+        let (next, extent) = if let Some(arm) = route.selected.get(&e.hir_id) {
+            // An unbraced match arm has its own delivery point.
+            chosen = true;
+            brace = None;
+            (*arm, site(file, e.span)?)
+        } else if let E::Block(b, _) = e.kind {
+            let scope = site(file, b.span)?;
+            brace = Some(scope);
+            (b.expr, scope)
         } else {
-            point
-        },
+            break;
+        };
+        let Some(next) = next else {
+            if !unit || delay.is_some() {
+                return Err(Error::Destination);
+            }
+            return Ok(Receipt {
+                point: extent.end - 1,
+                brace: Some(extent),
+                arm_value: None,
+                transfers,
+            });
+        };
+        if !types.expr_adjustments(e).is_empty() && types.expr_ty_adjusted(e).is_ref() {
+            delay.get_or_insert(extent);
+            adjustment(types, e, &mut transfers)?;
+        }
+        e = next;
+    }
+    let leaf = site(file, e.span.source_callsite())?;
+    let point = if let Some(at) = delay {
+        brace = Some(at);
+        at.end
+    } else if unit {
+        brace.map_or(leaf.end, |s| s.end - 1)
+    } else {
+        leaf.end
+    };
+    Ok(Receipt {
+        point,
         brace,
-    ))
+        arm_value: (chosen && !unit).then_some(leaf),
+        transfers,
+    })
+}
+
+fn adjustment<'tcx>(
+    types: &rustc_middle::ty::TypeckResults<'tcx>,
+    rhs: &'tcx hir::Expr<'tcx>,
+    transfers: &mut Vec<Transfer>,
+) -> Check<()> {
+    let rustc_middle::ty::Ref(_, _, m) = *types.expr_ty_adjusted(rhs).kind() else {
+        return Err(Error::Destination);
+    };
+    use rustc_middle::ty::adjustment::{
+        Adjust, AllowTwoPhase, AutoBorrow, AutoBorrowMutability as M, DerefAdjustKind,
+    };
+    let last = types
+        .expr_adjustments(rhs)
+        .last()
+        .ok_or(Error::Destination)?;
+    let Adjust::Borrow(AutoBorrow::Ref(mode)) = last.kind else {
+        return Err(Error::Destination);
+    };
+    let kind = match mode {
+        M::Not => BorrowKind::Shared,
+        M::Mut {
+            allow_two_phase_borrow: AllowTwoPhase::No,
+        } => BorrowKind::Mutable,
+        M::Mut {
+            allow_two_phase_borrow: AllowTwoPhase::Yes,
+        } => BorrowKind::Reserved,
+    };
+    if m.is_mut() != (kind != BorrowKind::Shared) {
+        return Err(Error::Destination);
+    }
+    transfers.push(Transfer::Reborrow(kind));
+    // The private conversion has one more input reborrow
+    // before the overloaded Deref call. Both sides of it
+    // must be checked even if the arm ends in another choice.
+    if types
+        .expr_adjustments(rhs)
+        .iter()
+        .any(|s| matches!(s.kind, Adjust::Deref(DerefAdjustKind::Overloaded(_))))
+    {
+        transfers.push(Transfer::Slice);
+        transfers.push(Transfer::Reborrow(BorrowKind::Shared));
+    }
+    Ok(())
 }
 
 #[derive(PartialEq)]
@@ -291,9 +672,9 @@ impl Outline {
         file: &File,
         def: LocalDefId,
         b: &Body<'tcx>,
-        chain: &crate::steps::lowered::Chain,
+        program: &lowered::Program,
+        via: &[Choice],
     ) -> Check<Self> {
-        let formats = &chain.formats;
         let body = tcx.hir_body_owned_by(def);
         let E::Block(block, _) = body.value.kind else {
             return Err(Error::Scope);
@@ -302,6 +683,8 @@ impl Outline {
         let types = tcx.typeck(def);
         let mut syntax = Syntax::default();
         syntax.visit_body(body);
+        let formats = &program.formats;
+        let route = Route::read(file, types, &mut syntax, via, program)?;
         let last = block.expr.or_else(|| match block.stmts.last()?.kind {
             S::Semi(e) => Some(e),
             _ => None,
@@ -313,22 +696,40 @@ impl Outline {
         let tail = returned
             .or(block.expr)
             .map(|e| {
-                receipt(
-                    file,
-                    e,
-                    b.return_ty().is_unit(),
-                    returned.is_none().then_some(outer),
-                )
-                .map(|p| p.0)
+                let destination = if b.return_ty().is_unit() {
+                    Destination::Unit(returned.is_none().then_some(outer))
+                } else {
+                    Destination::Value
+                };
+                if program.result.is_mutable_reference() {
+                    // Include the outer body's final reborrow. This
+                    // delivery precedes the close of its own scope.
+                    let mut tail = receipt(file, types, &route, body.value, destination)?;
+                    if tail.delay() != Some(outer) || tail.point != outer.end {
+                        return Err(Error::Destination);
+                    }
+                    tail.point -= 1;
+                    Ok(tail)
+                } else {
+                    receipt(file, types, &route, e, destination)
+                }
             })
             .transpose()?;
 
         let mut intervals = vec![];
         let mut discards = vec![];
+        let mut temporary = HashSet::new();
+        let mut match_statements = BTreeMap::new();
+        let mut detached = BTreeMap::new();
         let mut unit_tails = HashMap::new();
         let mut declarations = BTreeMap::new();
         for param in body.params {
-            let name = token(file, param.pat.span, false)?;
+            let hir::PatKind::Binding(_, _, ident, None) = param.pat.kind else {
+                return Err(Error::Binding);
+            };
+            let name = file
+                .binding(param.pat.span, ident.name)
+                .map_err(|_| Error::Binding)?;
             declarations.insert(
                 name.start,
                 (param.pat, site(file, param.span)?, outer, None),
@@ -337,6 +738,7 @@ impl Outline {
         let mut blocks = Vec::new();
         for frame in syntax.blocks {
             let scope = site(file, frame.span)?;
+            let entered = route.entered(frame.span);
             let mut statements = Vec::new();
             let mut start = scope.start + 1;
             let mut row = scope.first;
@@ -354,20 +756,76 @@ impl Outline {
                     S::Item(_) => return Err(Error::Source),
                 };
                 let next = enclosure(file, start, scope.end - 1, anchor, finish)?;
-                intervals.push(Between {
-                    start,
-                    row,
-                    next,
-                    siblings: !statements.is_empty(),
-                });
+                if entered {
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: statements.last().copied(),
+                    });
+                }
                 statements.push(next);
-                (start, row) = (next.end, next.last);
+                // An ungrouped unit expression with block already
+                // completes a statement. A following semicolon can
+                // stand alone. Still check the full compiled extent.
+                let completed = match s.kind {
+                    S::Semi(e)
+                        if !e.span.from_expansion()
+                            && types.expr_ty(e).is_unit()
+                            && matches!(e.kind, E::If(..) | E::Match(..) | E::Block(..))
+                            && !file
+                                .original_text(next)
+                                .ok_or(Error::Source)?
+                                .starts_with('(') =>
+                    {
+                        anchor
+                    }
+                    _ => next,
+                };
+                if entered
+                    && completed.end != next.end
+                    && detached.insert(next.end, completed).is_some()
+                {
+                    return Err(Error::Source);
+                }
+                if entered
+                    && matches!(
+                        s.kind,
+                        S::Semi(hir::Expr {
+                            kind: E::Match(..),
+                            ..
+                        })
+                    )
+                    && match_statements.insert(anchor.start, next).is_some()
+                {
+                    return Err(Error::Source);
+                }
+                (start, row) = (completed.end, completed.last);
                 match s.kind {
                     S::Let(l) => {
                         let name = token(file, l.pat.span, false)?;
                         declarations.insert(name.start, (l.pat, next, scope, l.init));
                     }
-                    S::Semi(e) | S::Expr(e) if super::tracked_result(types.expr_ty(e)) => {
+                    S::Semi(e) if entered && types.expr_ty(e).is_unit() => {
+                        // Date the disposal from the enclosing statement.
+                        // Only a direct implicit slice of a fresh String
+                        // can use this path. Replay needs the actual Drop.
+                        if let E::MethodCall(_, _, [arg], _) = e.kind {
+                            if let E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Not, inner) =
+                                arg.kind
+                            {
+                                if matches!(inner.kind, E::MethodCall(..))
+                                    && super::tracked_result(types.expr_ty(inner))
+                                {
+                                    discards.push(next);
+                                    temporary.insert(inner.hir_id);
+                                }
+                            }
+                        }
+                    }
+                    S::Semi(e) | S::Expr(e)
+                        if entered && super::tracked_result(types.expr_ty(e)) =>
+                    {
                         discards.push(next)
                     }
                     _ => {}
@@ -376,12 +834,14 @@ impl Outline {
             if let Some(e) = frame.expr {
                 let anchor = site(file, e.span.source_callsite())?;
                 let next = enclosure(file, start, scope.end - 1, anchor, End::Tail)?;
-                intervals.push(Between {
-                    start,
-                    row,
-                    next,
-                    siblings: !statements.is_empty(),
-                });
+                if entered {
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: statements.last().copied(),
+                    });
+                }
                 statements.push(next);
                 (start, row) = (next.end, next.last);
                 // A statement can intercept an inner block's unit
@@ -391,17 +851,21 @@ impl Outline {
                     unit_tails.insert(e.hir_id, scope.last);
                 }
             }
-            blocks.push((scope, statements));
+            if entered {
+                blocks.push((scope, statements));
+            }
             if (scope != outer || returned.is_none())
                 && frame.expr.is_none_or(|e| types.expr_ty(e).is_unit())
             {
                 let next = site(file, frame.span.with_lo(frame.span.hi() - BytePos(1)))?;
-                intervals.push(Between {
-                    start,
-                    row,
-                    next,
-                    siblings: false,
-                });
+                if entered {
+                    intervals.push(Between {
+                        start,
+                        row,
+                        next,
+                        left: None,
+                    });
+                }
             }
         }
         intervals.sort_by_key(|g| g.start);
@@ -415,7 +879,9 @@ impl Outline {
             if formats.bindings.contains(&p.local) {
                 continue;
             }
-            let name = token(file, debug.source_info.span, false)?;
+            let name = file
+                .binding(debug.source_info.span, debug.name)
+                .map_err(|_| Error::Binding)?;
             roots.push((name, debug.name, p.local));
         }
         roots.sort_by_key(|(s, _, _)| s.start);
@@ -441,32 +907,29 @@ impl Outline {
             if local.index() <= b.arg_count && local.index() != index + 1 {
                 return Err(Error::Binding);
             }
-            if let Some(rhs) = init {
-                let (point, brace) = match rhs.kind {
-                    E::Block(b, None) if kind.is_mutable_reference() => {
-                        // A private reborrow will have to deliver the
-                        // result after this block, even across nested
-                        // closes. Require the instruction at the store.
-                        let block = site(file, b.span)?;
-                        (block.end, Some(block))
-                    }
-                    _ => receipt(file, rhs, kind == Kind::Value(Ground::Unit), None)?,
+            let entered = route.entered(pat.span);
+            if let Some(rhs) = init.filter(|_| entered) {
+                let target = Target::direct(Place { slot: index, token });
+                let destination = if kind == Kind::UNIT {
+                    Destination::Unit(None)
+                } else {
+                    Destination::Value
                 };
                 stores.push(Store {
-                    target: Target::direct(Place { slot: index, token }),
+                    target,
                     rhs: site(file, rhs.span.source_callsite())?,
-                    point,
-                    brace,
+                    receipt: receipt(file, types, &route, rhs, destination)?,
                 });
             }
             let uninitialized = index >= b.arg_count && init.is_none();
             vars.push(Var {
                 name: name.to_string(),
                 token,
-                kind,
+                kind: kind.clone(),
                 mutable: d.mutability.is_mut(),
                 declared,
                 scope,
+                entered,
                 uninitialized,
                 local,
             });
@@ -474,6 +937,40 @@ impl Outline {
         }
         if !declarations.is_empty() {
             return Err(Error::Binding);
+        }
+        // An ordinary method loan borrows the receiver. An existing
+        // &T sent to a local shared receiver, String::as_str or
+        // str::trim or len supplies the argument by copy. A written
+        // & contributes its own place.
+        for &e in &syntax.calls {
+            let E::MethodCall(_, receiver, _, _) = e.kind else {
+                continue;
+            };
+            if e.span.from_expansion() || matches!(receiver.kind, E::AddrOf(..)) {
+                continue;
+            }
+            // For a string slice MIR passes the reference returned by
+            // indexing. The loan on the base has its own site.
+            if matches!(receiver.kind, E::Index(..)) && types.expr_ty(receiver).is_str() {
+                continue;
+            }
+            let method = types
+                .type_dependent_def_id(e.hir_id)
+                .ok_or(Error::Binding)?;
+            let copy = matches!(
+                types.expr_ty(receiver).kind(),
+                rustc_middle::ty::Ref(_, _, hir::Mutability::Not)
+            ) && (method.is_local()
+                || tcx.is_diagnostic_item(rustc_span::Symbol::intern("string_as_str"), method)
+                || tcx.inherent_impl_of_assoc(method).is_some_and(|imp| {
+                    tcx.type_of(imp)
+                        .instantiate_identity()
+                        .skip_norm_wip()
+                        .is_str()
+                }));
+            if !copy {
+                syntax.addresses.push(receiver);
+            }
         }
         // A reference path passed by name may be reborrowed without
         // an ampersand. Locate the token here. Only an actual MIR Ref
@@ -514,12 +1011,28 @@ impl Outline {
             })
         };
         let mut places = HashSet::new();
+        let mut projection = None;
         for address in syntax.addresses {
+            if temporary.remove(&address.hir_id) {
+                continue;
+            }
             places.insert(address.hir_id);
-            borrows.push_back(place(address)?.place);
+            if let E::Field(base, name) = address.kind {
+                let target = place(base)?;
+                let field = site(file, name.span)?;
+                if target.through || projection.replace((target.place, field)).is_some() {
+                    return Err(Error::Binding);
+                }
+            } else {
+                borrows.push_back(place(address)?.place);
+            }
+        }
+        if !temporary.is_empty() {
+            return Err(Error::Binding);
         }
         let mut updates = HashMap::new();
         let mut direct = HashMap::new();
+        let mut choices = vec![];
         for e in syntax.assignments {
             let (left, rhs) = match e.kind {
                 E::Assign(left, rhs, _) | E::AssignOp(_, left, rhs) => (left, rhs),
@@ -543,6 +1056,44 @@ impl Outline {
                     (target, site(file, left.span)?, site(file, e.span)?),
                 );
             }
+            if route.selected.contains_key(&rhs.hir_id) {
+                let slot = target.place.slot;
+                if !target.through && vars[slot].kind.is_reference() {
+                    // Even for a replacement the RHS crosses
+                    // the join in its own private operand. Check
+                    // its whole transfer chain at this store.
+                    stores.push(Store {
+                        target,
+                        rhs: site(file, rhs.span.source_callsite())?,
+                        receipt: receipt(
+                            file,
+                            types,
+                            &route,
+                            rhs,
+                            Destination::Replace(site(file, e.span)?),
+                        )?,
+                    });
+                    continue;
+                }
+                // A drop uses just the place span. Ask about the
+                // type of *p here, not the pointer in p's slot.
+                let env = rustc_middle::ty::TypingEnv::post_analysis(tcx, def.to_def_id());
+                choices.push(Assignment {
+                    local: vars[slot].local,
+                    update: matches!(e.kind, E::AssignOp(..)),
+                    target,
+                    install: site(
+                        file,
+                        if types.expr_ty(left).needs_drop(tcx, env) {
+                            left.span
+                        } else {
+                            e.span
+                        },
+                    )?,
+                    choice: site(file, rhs.span)?,
+                    supply: receipt(file, types, &route, rhs, Destination::Value)?,
+                });
+            }
             let mut operand = rhs.span.source_callsite();
             if rhs.span.from_expansion() {
                 // Count only parentheses between the left place and
@@ -565,8 +1116,12 @@ impl Outline {
             stores.push(Store {
                 target,
                 rhs: site(file, operand)?,
-                point: site(file, e.span)?.end,
-                brace: None,
+                receipt: Receipt {
+                    transfers: vec![],
+                    point: site(file, e.span)?.end,
+                    brace: None,
+                    arm_value: None,
+                },
             });
         }
         let mut loads = BTreeMap::new();
@@ -579,14 +1134,14 @@ impl Outline {
                 return Err(Error::Operand);
             };
             let source = place(e)?.place;
-            let row = site(file, operand.span)?.last;
-            if loads.insert(source.token.start, (source, row)).is_some() {
+            let base = site(file, operand.span)?;
+            if loads.insert(source.token.start, (source, base)).is_some() {
                 return Err(Error::Operand);
             }
         }
         // Inside-out on equal ends, even when the left tokens are
         // written in the reverse order of their actual writes.
-        stores.sort_by_key(|s| (s.point, Reverse(s.target.place.token.start)));
+        stores.sort_by_key(|s| (s.receipt.point, Reverse(s.target.place.token.start)));
         let mut calculations = vec![];
         for (e, rhs) in syntax.calculations {
             let target = updates.remove(&e.hir_id);
@@ -603,13 +1158,14 @@ impl Outline {
         }
         calculations.sort_by_key(|c| (c.site.end, Reverse(c.site.start)));
         let mut calls = BTreeMap::new();
-        let mut vectors = chain
+        let mut arguments = vec![];
+        let mut vectors = program
             .vectors
             .calls
             .values()
             .map(|v| (v.site.start, v))
             .collect::<BTreeMap<_, _>>();
-        if vectors.len() != chain.vectors.calls.len() {
+        if vectors.len() != program.vectors.calls.len() {
             return Err(Error::Operand);
         }
         let mut generated = formats
@@ -617,6 +1173,9 @@ impl Outline {
             .iter()
             .map(|op| (op.site.start, op))
             .collect::<BTreeMap<_, _>>();
+        if generated.len() != formats.calls.len() {
+            return Err(Error::Operand);
+        }
         for e in syntax.calls {
             if e.span.from_expansion() {
                 let outer = site(file, e.span.source_callsite())?;
@@ -638,24 +1197,43 @@ impl Outline {
                     continue;
                 }
                 let op = generated.remove(&outer.start).ok_or(Error::Operand)?;
+                if op.site != outer {
+                    return Err(Error::Operand);
+                }
+                if !route.entered(e.span) {
+                    continue;
+                }
                 let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
-                if op.site != outer
-                    || calls
-                        .insert(
-                            op.path.start,
-                            Call {
-                                point: outer.end,
-                                finish: outer.last,
-                                wait,
-                            },
-                        )
-                        .is_some()
+                if calls
+                    .insert(
+                        op.path.start,
+                        Call {
+                            sites: vec![],
+                            point: outer.end,
+                            finish: outer.last,
+                            wait,
+                        },
+                    )
+                    .is_some()
                 {
                     return Err(Error::Operand);
                 }
                 continue;
             }
-            let (callee, finish) = match e.kind {
+            if let E::Index(receiver, _, brackets) = e.kind {
+                let path = site(file, brackets)?;
+                let call = Call {
+                    sites: vec![site(file, receiver.span)?],
+                    point: path.end,
+                    finish: path.last,
+                    wait: 0,
+                };
+                if calls.insert(path.start, call).is_some() {
+                    return Err(Error::Operand);
+                }
+                continue;
+            }
+            let (callee, receiver, args, finish) = match e.kind {
                 E::Call(f, _)
                     if matches!(*types.expr_ty(f).kind(),
                     rustc_middle::ty::FnDef(id,_) if matches!(tcx.def_kind(id),hir::def::DefKind::Ctor(..))) =>
@@ -663,20 +1241,41 @@ impl Outline {
                     syntax.potential.push(e);
                     continue;
                 }
-                E::Call(f, _) => (f.span, free_call_end(file, e.span, f.span)?),
+                E::Call(f, args) => (f.span, None, args, free_call_end(file, e.span, f.span)?),
                 // Rustc retains a separate span from the name of the
                 // method through the closing ')' of its arguments.
-                E::MethodCall(s, _, _, inputs) => (s.ident.span, site(file, inputs)?.last),
+                E::MethodCall(s, recv, args, inputs) => {
+                    (s.ident.span, Some(recv), args, site(file, inputs)?.last)
+                }
                 _ => return Err(Error::Operand),
             };
             let wait = unit_tails.get(&e.hir_id).copied().unwrap_or(0);
             let path = token(file, callee, true)?;
+            for (index, arg) in receiver.into_iter().chain(args).enumerate() {
+                if route.selected.contains_key(&arg.hir_id) {
+                    arguments.push(Argument {
+                        call: path,
+                        index,
+                        choice: site(file, arg.span)?,
+                        supply: receipt(file, types, &route, arg, Destination::Value)?,
+                    });
+                }
+            }
             let outer = site(file, e.span)?;
             let point = outer.end;
             if calls
                 .insert(
                     path.start,
                     Call {
+                        sites: if types.expr_ty(e).is_ref() {
+                            receiver
+                                .into_iter()
+                                .chain(args)
+                                .map(|arg| site(file, arg.span.source_callsite()))
+                                .collect::<Check<Vec<_>>>()?
+                        } else {
+                            vec![]
+                        },
                         point,
                         wait,
                         finish,
@@ -693,10 +1292,15 @@ impl Outline {
         let mut builds = vec![];
         for e in syntax.potential {
             if let E::Path(ref q) = e.kind {
-                if !matches!(
-                    types.qpath_res(q, e.hir_id),
-                    Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
-                ) {
+                // The head Self of Self(n) is itself a path, with
+                // a function type. Only the enclosing call builds.
+                if !types.expr_ty(e).is_adt()
+                    || !matches!(
+                        types.qpath_res(q, e.hir_id),
+                        Res::Def(hir::def::DefKind::Ctor(_, hir::def::CtorKind::Const), _)
+                            | Res::SelfCtor(_)
+                    )
+                {
                     continue;
                 }
             }
@@ -710,24 +1314,217 @@ impl Outline {
             return Err(Error::Destination);
         }
         builds.sort_by_key(|b| (b.site.end, Reverse(b.site.start)));
+        let mentions = route
+            .mentions
+            .into_iter()
+            .map(|(id, subject, pattern)| {
+                let slot = *ids.get(&id).ok_or(Error::Binding)?;
+                if !vars[slot].entered {
+                    return Err(Error::Binding);
+                }
+                Ok(Mention {
+                    slot,
+                    subject,
+                    pattern,
+                })
+            })
+            .collect::<Check<_>>()?;
         Ok(Self {
+            tests: route.tests,
+            mentions,
             builds: builds.into(),
             block: outer,
             blocks,
             intervals,
             tail,
             vars,
-            slot,
             borrows,
+            projection,
             loads,
             stores: stores.into(),
+            stages: stages(file, b, program, &slot, choices, arguments)?,
+            slot,
             calculations: calculations.into(),
             calls,
             discards: discards.into(),
+            match_statements,
+            detached,
         })
+    }
+
+    // Keep each original compiler extent for comparison. An insertion
+    // before an optional ';' makes it a separate empty statement. All
+    // the effects at its former end precede that insertion, including
+    // a drop of the subject and storage ends of argument temporaries.
+    pub fn completion(&self, extent: Site) -> Site {
+        self.detached.get(&extent.end).copied().unwrap_or(extent)
     }
 
     pub fn named(&self, local: Local) -> Option<Slot> {
         self.slot[local.index()]
     }
+}
+
+struct Assignment {
+    local: Local,
+    update: bool,
+    target: Target,
+    install: Site,
+    choice: Site,
+    supply: Receipt,
+}
+
+struct Argument {
+    call: Site,
+    index: usize,
+    choice: Site,
+    supply: Receipt,
+}
+
+// Work backwards from the actual consuming move. A replacing store
+// has the span of just the left side. The cleanup copy of the
+// store is never an alternative on the normal graph.
+fn stages(
+    file: &File,
+    b: &Body<'_>,
+    program: &lowered::Program,
+    slots: &[Option<Slot>],
+    choices: Vec<Assignment>,
+    arguments: Vec<Argument>,
+) -> Check<BTreeMap<Local, Stage>> {
+    use rustc_middle::mir::{Location, Operand, Rvalue, StatementKind, TerminatorKind};
+    let mut stages = BTreeMap::new();
+    if choices.is_empty() && arguments.is_empty() {
+        return Ok(stages);
+    }
+    let mut sites = BTreeMap::new();
+    let count = choices.len() + arguments.len();
+    for assignment in choices {
+        let s = assignment.install;
+        let key = (assignment.local, s.start, s.end);
+        if sites.insert(key, assignment).is_some() {
+            return Err(Error::Destination);
+        }
+    }
+    let mut by_call = BTreeMap::new();
+    for a in arguments {
+        if by_call.insert((a.call.start, a.index), a).is_some() {
+            return Err(Error::Operand);
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for (block, data) in b.basic_blocks.iter_enumerated() {
+        if data.is_cleanup {
+            continue;
+        }
+        for (statement_index, s) in data.statements.iter().enumerate() {
+            let StatementKind::Assign(pair) = &s.kind else {
+                continue;
+            };
+            let dst = pair.0.local;
+            if slots[dst.index()].is_none() {
+                continue;
+            }
+            let Some(at) = file.original_site(s.source_info.span) else {
+                continue;
+            };
+            let Some(a) = sites.remove(&(dst, at.start, at.end)) else {
+                continue;
+            };
+            let consume = Location {
+                block,
+                statement_index,
+            };
+            let src = if a.update {
+                // Overflow checks can put the operands in a different
+                // statement. Follow the checked operation from the store
+                // to its second input, even if the first is a dereference.
+                use crate::steps::arithmetic::Step;
+                let Some(Step::Compute { source, .. }) = program.arithmetic.steps.get(&consume)
+                else {
+                    return Err(Error::Destination);
+                };
+                let StatementKind::Assign(op) =
+                    &b[source.block].statements[source.statement_index].kind
+                else {
+                    return Err(Error::Destination);
+                };
+                let Rvalue::BinaryOp(_, args) = &op.1 else {
+                    return Err(Error::Destination);
+                };
+                if !matches!(args.0, Operand::Copy(p) if p == pair.0) {
+                    return Err(Error::Destination);
+                }
+                args.1.place().and_then(|p| p.as_local())
+            } else if let Rvalue::Use(Operand::Move(p)) = &pair.1 {
+                p.as_local()
+            } else {
+                None
+            }
+            .ok_or(Error::Destination)?;
+            if slots[src.index()].is_some()
+                || src == rustc_middle::mir::RETURN_PLACE
+                || a.target.through != !pair.0.projection.is_empty()
+                || lowered::place_type(b, pair.0, true) != Some(b.local_decls[src].ty)
+                || !seen.insert(a.target.place.token.start)
+            {
+                return Err(Error::Destination);
+            }
+            let stage = Stage {
+                receiver: Receiver::Assignment(a.target),
+                choice: a.choice,
+                supply: a.supply,
+                consume,
+            };
+            if stages.insert(src, stage).is_some() {
+                return Err(Error::Destination);
+            }
+        }
+
+        // The same call can receive several selected values. Require
+        // the exact operand position as well as the call token.
+        // A generated call has only its expansion's own inputs.
+        // The ordinary consumer must use a written callee.
+        if !by_call.is_empty() && program.invocation(b.terminator_loc(block)).is_none() {
+            let TerminatorKind::Call {
+                func: Operand::Constant(callee),
+                args,
+                ..
+            } = &data.terminator().kind
+            else {
+                continue;
+            };
+            let call = token(file, callee.span, true)?;
+            for (index, arg) in args.iter().enumerate() {
+                let Some(a) = by_call.remove(&(call.start, index)) else {
+                    continue;
+                };
+                let Operand::Move(p) = arg.node else {
+                    return Err(Error::Operand);
+                };
+                let src = p.as_local().ok_or(Error::Operand)?;
+                if a.call != call
+                    || site(file, arg.span)? != a.choice
+                    || slots[src.index()].is_some()
+                    || src == rustc_middle::mir::RETURN_PLACE
+                    || !seen.insert(a.choice.start)
+                {
+                    return Err(Error::Operand);
+                }
+                let stage = Stage {
+                    receiver: Receiver::Argument { call, index },
+                    choice: a.choice,
+                    supply: a.supply,
+                    consume: b.terminator_loc(block),
+                };
+                if stages.insert(src, stage).is_some() {
+                    return Err(Error::Operand);
+                }
+            }
+        }
+    }
+    if stages.len() != count || !by_call.is_empty() || !sites.is_empty() {
+        return Err(Error::Destination);
+    }
+    Ok(stages)
 }

@@ -11,6 +11,7 @@ mod answer;
 mod arithmetic;
 mod audit;
 mod author;
+mod barriers;
 #[cfg(test)]
 mod compiler_test;
 mod drawing;
@@ -24,6 +25,7 @@ mod lowered;
 mod page;
 mod paths;
 mod replay;
+mod roles;
 pub(crate) mod selection;
 mod style;
 mod themes;
@@ -50,6 +52,9 @@ use words::Kind;
 pub(super) enum Reason {
     FunctionItem,
     ImplItem,
+    MutableReceiver,
+    Receiver,
+    MutableSupplier,
     DropCall,
     VectorElements,
     Header,
@@ -61,13 +66,18 @@ pub(super) enum Reason {
     Attribute,
     Type,
     TypeLimit(usize, usize),
+    Budget {
+        ways: usize,
+        dimension: &'static str,
+        measured: usize,
+        limit: usize,
+    },
     Name,
     Pattern,
     Block,
     UnsupportedStatement,
     Expression,
     ChangedOperand,
-    SecondReference,
     Adjustment,
     Call,
     Projection,
@@ -75,7 +85,14 @@ pub(super) enum Reason {
     UnsupportedValue,
     If,
     Match,
+    IfArgument,
+    MatchArgument,
+    IfWithReference,
+    MatchWithReference,
+    PatternBinding,
+    PatternFields,
     BlockAssignment,
+    ReassignedReference,
     MutableBlock,
     Branch,
     Cycle,
@@ -86,6 +103,28 @@ pub(super) enum Reason {
 }
 
 type Check<T> = Result<T, (Reason, Span)>;
+
+// The vertices here have names from lifetime declarations (including
+// elided ones), not names from any particular instantiation. Compare
+// the two descriptions before using either selection of arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+enum Lifetime {
+    Static,
+    Parameter(u32),
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Signature {
+    parameters: std::collections::BTreeSet<Lifetime>,
+    inputs: Vec<Option<Lifetime>>,
+    output: Option<Lifetime>,
+    bounds: std::collections::BTreeSet<[Lifetime; 2]>,
+    selected: Vec<usize>,
+}
+
+// One declaration per local item, including the function itself.
+// Replay checks every application of each declaration separately.
+type Interfaces = std::collections::BTreeMap<u32, Signature>;
 
 #[derive(Serialize)]
 struct Exclusion {
@@ -117,17 +156,29 @@ enum Decision {
     },
 }
 
+/// A sufficient reason to decline the body, with its own source
+/// occurrence. Independent of the order of the membership tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+struct Obstacle {
+    kind: words::Notice,
+    site: Site,
+}
+
 #[derive(Serialize)]
 struct Record {
     #[serde(skip)]
     def: LocalDefId,
+    #[serde(skip)]
+    positions: roles::Positions,
     name: String,
     owner: u32,
     heading: Site,
     #[serde(flatten)]
     decision: Decision,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    obstacle: Option<Obstacle>,
     written: Result<written::Function, Exclusion>,
-    lowered: Result<lowered::Chain, Exclusion>,
+    lowered: Result<lowered::Program, Exclusion>,
     #[serde(skip_serializing_if = "Option::is_none")]
     values: Option<Result<Paths<history::History>, values::Error>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -135,30 +186,43 @@ struct Record {
 }
 
 impl Record {
-    // Report the construct that actually stopped the source reader.
-    // Another such construct in the same function may be supported.
-    fn outside_notice(&self) -> words::Notice {
+    // Prefer an independently locatable obstruction. Otherwise
+    // retain only specific source refusals.
+    fn outside_notice(&self) -> (words::Notice, Option<Site>) {
         use words::Notice;
-        match self.written.as_ref().err().map(|e| e.reason) {
+        if let Some(o) = self.obstacle {
+            return (o.kind, Some(o.site));
+        }
+        let refusal = self.written.as_ref().err();
+        let kind = match refusal.map(|e| e.reason) {
             Some(Reason::Repeated) => Notice::Repeated,
             Some(Reason::Substitution) => Notice::Substitution,
             Some(Reason::DropHint) => Notice::DropHint,
-            Some(Reason::If) => Notice::If,
-            Some(Reason::Match) => Notice::Match,
+            Some(Reason::PatternBinding) => Notice::PatternBinding,
+            Some(Reason::PatternFields) => Notice::PatternFields,
             Some(Reason::BlockAssignment) => Notice::BlockAssignment,
+            Some(Reason::ReassignedReference) => {
+                return (Notice::ReassignedReference, refusal.and_then(|e| e.site));
+            }
             Some(Reason::MutableBlock) => Notice::MutableBlock,
             Some(Reason::ImplItem) => Notice::Impl,
+            Some(Reason::MutableReceiver) => Notice::MutableReceiver,
+            Some(Reason::Receiver) => Notice::Receiver,
+            Some(Reason::MutableSupplier) => Notice::MutableSupplier,
             Some(Reason::DropCall) => Notice::DropCall,
             Some(Reason::VectorElements) => Notice::VectorElements,
             _ => Notice::Outside,
-        }
+        };
+        (kind, None)
     }
 }
 
 // A spelling may refer to several locals. Both sequences must list
 // exactly the same declaration tokens in increasing source order.
-fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
-    chain.result == f.result
+fn agree(chain: &lowered::Program, f: &written::Function) -> bool {
+    chain.normal.len() == f.ways
+        && chain.interfaces == f.interfaces
+        && chain.result == f.result
         && chain.parameters == f.parameters
         && chain.roots.len() == f.bindings.len()
         && f.bindings.iter().enumerate().all(|(i, b)| {
@@ -179,7 +243,7 @@ fn agree(chain: &lowered::Chain, f: &written::Function) -> bool {
 // Only a successful pair can reach the constructor. A compiler
 // disagreement on a source member is a finding, never an exclusion
 // by syntax. A source exclusion can survive erasure in MIR.
-fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> Decision {
+fn decide(source: &Check<written::Function>, code: &Check<lowered::Program>) -> Decision {
     const PER_ROW: usize = 16;
     let written = match source {
         Err((Reason::TypeLimit(measured, limit), _)) => {
@@ -189,12 +253,45 @@ fn decide(source: &Check<written::Function>, code: &Check<lowered::Chain>) -> De
                 limit: *limit,
             };
         }
+        Err((
+            Reason::Budget {
+                dimension,
+                measured,
+                limit,
+                ..
+            },
+            _,
+        )) => {
+            return Decision::TooLarge {
+                dimension,
+                measured: *measured,
+                limit: *limit,
+            };
+        }
         Err((Reason::MissingSource, _)) => return Decision::Unchecked,
         Err(_) => return Decision::Outside,
         Ok(f) => f,
     };
-    let Ok(chain) = code else {
-        return Decision::Unchecked;
+    let chain = match code {
+        Ok(chain) => chain,
+        // MIR can reach the work limit before we allocate its paths.
+        // A disagreement on the number of paths is still a discrepancy.
+        Err((
+            Reason::Budget {
+                ways,
+                dimension,
+                measured,
+                limit,
+            },
+            _,
+        )) if *ways == written.ways => {
+            return Decision::TooLarge {
+                dimension,
+                measured: *measured,
+                limit: *limit,
+            }
+        }
+        _ => return Decision::Unchecked,
     };
     if !agree(chain, written) {
         return Decision::Unchecked;
@@ -262,9 +359,13 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
             } else {
                 facts::drop_hint(tcx, d).map(|at| (Reason::DropHint, at))
             };
+            let positions = roles::Positions::read(tcx.hir_body_owned_by(d));
             let (written, lowered) = match boundary {
                 Some(why) => (Err(why), Err(why)),
-                None => (written::read(tcx, file, d), lowered::read(tcx, file, d)),
+                None => (
+                    written::at_positions(tcx, file, d, &positions),
+                    lowered::read(tcx, file, d),
+                ),
             };
             let decision = decide(&written, &lowered);
             Record {
@@ -273,6 +374,12 @@ fn read(tcx: TyCtxt<'_>, file: &mut File) -> Vec<Record> {
                 owner,
                 heading,
                 decision,
+                obstacle: if boundary.is_none() && decision == Decision::Outside {
+                    barriers::first(tcx, file, d, &positions)
+                } else {
+                    None
+                },
+                positions,
                 written: written.map_err(explain),
                 lowered: lowered.map_err(explain),
                 values: None,
@@ -369,6 +476,72 @@ mod tests {
     use super::*;
 
     #[test]
+    fn normalizing_the_receiver_must_not_change_the_output_lifetime() {
+        use super::compiler_test::with_compiler;
+        with_compiler("39/elided_receiver", |tcx, file| {
+            let locate = |name: &str| {
+                tcx.hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap()
+            };
+            let method = locate("S::aliased");
+            for def in [method, locate("alias")] {
+                let mut source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                assert!(agree(&code, &source));
+                let s = source
+                    .interfaces
+                    .get_mut(&method.local_def_index.as_u32())
+                    .unwrap();
+                assert_eq!(s.selected, [1]);
+                assert_eq!(s.output, s.inputs[1]);
+                // A rule that always selects &self would agree with the
+                // normalized type of the receiver and the two signatures
+                // would differ only at the output.
+                s.output = s.inputs[0];
+                s.selected = vec![0];
+                assert!(!agree(&code, &source));
+            }
+        });
+    }
+
+    #[test]
+    fn a_shortcut_changes_the_interface_even_with_the_same_selected_inputs() {
+        use super::compiler_test::with_compiler;
+        with_compiler("31/through", |tcx, file| {
+            let item = |name: &str| {
+                tcx.hir_body_owners()
+                    .find(|&d| tcx.def_path_str(d) == name)
+                    .unwrap()
+            };
+            let through = item("through");
+            for def in [through, item("again")] {
+                let mut source = written::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                let code = lowered::read(tcx, &file, def).map_err(|e| e.0).unwrap();
+                assert!(agree(&code, &source));
+                let s = source
+                    .interfaces
+                    .get_mut(&through.local_def_index.as_u32())
+                    .unwrap();
+                let from = s.inputs[0].unwrap();
+                let to = s.output.unwrap();
+                assert_eq!(s.bounds.len(), 2);
+                assert_eq!(s.selected, [0, 1]);
+                // Keep the declarations and replace a -> b -> c by
+                // a -> c. Neither input is at b. Reachability from
+                // both inputs to the result remains unchanged.
+                assert!(!s.bounds.contains(&[from, to]));
+                s.bounds = std::collections::BTreeSet::from([[from, to]]);
+                assert!(!agree(&code, &source));
+                assert!(matches!(
+                    decide(&Ok(source), &Ok(code)),
+                    Decision::Unchecked
+                ));
+            }
+        });
+    }
+
+    #[test]
     fn disagreement_is_never_a_syntax_or_capacity_refusal() {
         let site = Site {
             first: 1,
@@ -377,6 +550,10 @@ mod tests {
             end: 1,
         };
         let f = Ok(written::Function {
+            ways: 1,
+            interfaces: Interfaces::new(),
+            dot_calls: Default::default(),
+            result_places: Default::default(),
             body: written::Scope {
                 block: site,
                 statements: vec![],
@@ -402,7 +579,8 @@ mod tests {
             inline: 0,
         });
         let compare = |local, ty, mutable| {
-            let chain = lowered::Chain {
+            let chain = lowered::Program {
+                interfaces: Interfaces::new(),
                 arithmetic: Default::default(),
                 formats: Default::default(),
                 vectors: Default::default(),
@@ -414,6 +592,9 @@ mod tests {
                     mutable,
                 }],
                 normal: Paths::straight(vec![0]),
+                definitions: Paths::straight(vec![]),
+                switches: Default::default(),
+                controls: Default::default(),
                 cleanup: Default::default(),
                 parameters: 1,
                 result: Kind::UNIT,

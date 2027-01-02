@@ -215,6 +215,74 @@ fn each_change_of_name_lies_between_specific_statement_boundaries() {
 }
 
 #[test]
+fn the_end_of_a_declaration_can_cross_a_join() {
+    let page = draw("38/after_the_ring");
+    let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    let last = last_tracks(&Document::parse(page["code_panel"].as_str().unwrap()).unwrap());
+    // The written semicolon now has a target of its own. Neither
+    // an earlier nor a later cut on that row may answer for it.
+    let cuts = |row: &str| {
+        marks(&doc, "line")
+            .filter(|&m| at(m, row, "price") && m.attribute("data-rv-line-end") == Some(row))
+            .map(|m| {
+                let fact = if m.has_attribute("data-rv-ways") {
+                    "Inline"
+                } else {
+                    "Gap"
+                };
+                assert!(super::details(m)["items"][0]["fact"][fact].is_array());
+                (ends(m), m.attribute("data-rv-state").unwrap())
+            })
+            .collect::<Vec<_>>()
+    };
+    // The slope ends at the join. The next gap needs only
+    // enough room for the two ordinary endpoints.
+    for row in [8, 18, 25] {
+        assert_eq!(
+            cuts(&row.to_string()),
+            [((last[row] - 22, last[row]), "partial_privilege")]
+        );
+    }
+    let waiting = marks(&doc, "connector")
+        .find(|m| {
+            m.attribute("data-rv-label") == Some("price")
+                && ends(*m) == (last[18] - 44, last[18] - 22)
+        })
+        .unwrap();
+    assert_eq!(waiting.attribute("data-rv-state"), Some("result"));
+    assert_eq!(
+        waiting.attribute("data-tooltip-text"),
+        Some("The if result is waiting for the assignment to price.")
+    );
+    // Compare an arm and an ordinary column. Both editable
+    // cuts are before the assignment, and still uninitialized.
+    for row in [32, 37] {
+        let end = last[row];
+        assert_eq!(
+            cuts(&row.to_string()),
+            [
+                ((end - 50, end - 28), "full_privilege_uninit"),
+                ((end - 28, end), "full_privilege_uninit")
+            ]
+        );
+    }
+    // The straight function closes on L37. The arm has another
+    // line before its brace, after both writes.
+    assert!(marks(&doc, "line").any(|m| at(m, "32", "price")
+        && ends(m).0 == last[32]
+        && m.attribute("data-rv-state") == Some("partial_privilege")));
+
+    let src = include_str!("../38/after_the_ring.rs");
+    let before = src.replace("price = next;", "let _ = &price; price = next;");
+    let after = src.replace("price = next;", "price = next; let _ = &price;");
+    let errors = compiler_errors(&before);
+    assert_eq!(errors.len(), 2);
+    assert!(errors.iter().all(|d| d["code"]["code"] == "E0381"));
+    assert_eq!(after.matches("&price").count(), 2);
+    check_compiler(&after, &[]);
+}
+
+#[test]
 fn the_triangle_and_the_store_are_stops_for_old() {
     let page = draw("18/store_tracks");
     let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
@@ -241,4 +309,73 @@ fn the_triangle_and_the_store_are_stops_for_old() {
     check_compiler(&inside, &[]);
     let after = src.replace("    );", "    ); let _ = &old;");
     check_compiler(&after, &[("E0506", 7, 6), ("E0506", 15, 14)]);
+}
+
+#[test]
+fn the_borrow_in_another_column_stops_a_returned_reference() {
+    // In before, b changes on the very row that brings r into scope.
+    let full = draw("51/grouped_calls");
+    let doc = Document::parse(full["timeline_panel"].as_str().unwrap()).unwrap();
+    // The two loans reach the inspection after the closing
+    // parenthesis. The inline edit is after both returns, just
+    // before the next borrow of b.
+    let (first, second) = {
+        let mut returns = marks(&doc, "dot").filter(|&m| at(m, "22", "r")).map(center);
+        let first = returns.next().unwrap();
+        let second = returns.next().unwrap();
+        assert!(returns.next().is_none() && first < second);
+        (first, second)
+    };
+    let change = marks(&doc, "dot")
+        .filter(|&m| at(m, "22", "b")).map(center).find(|&y| y > second).unwrap();
+    let last = marks(&doc, "scope")
+        .find(|&m| at(m, "21", "r") && ends(m).1 == first)
+        .unwrap();
+    assert_eq!(faded(last), ["1.6", "1.6"]);
+    let bridge = marks(&doc, "connector")
+        .find(|&m| at(m, "22", "r") && ends(m) == (first, second)).unwrap();
+    assert_eq!(faded(bridge), ["1.6", "1.6"]);
+    let mut lines = marks(&doc, "line").filter(|&m| at(m, "22", "r"));
+    let active = lines.next().unwrap();
+    assert_eq!(ends(active), (second, change));
+    assert_eq!(active.attribute("data-rv-state"), Some("partial_privilege"));
+    let lost = lines.next().unwrap();
+    assert_eq!(ends(lost).0, change);
+    assert_eq!(
+        lost.attribute("data-rv-state"),
+        Some("full_privilege_uninit")
+    );
+
+    // In after the call is already over above the last row. There
+    // is no statement break there but one could add an expression.
+    // Bring the closing brace up a line. No row starts in between.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let file = dir.path().join("same_row.rs");
+    let text = include_str!("../51/grouped_calls.rs");
+    std::fs::write(&file, text.replace(")\n    ); }", ")); }")).unwrap();
+    let short = super::output("page", "same_row", &file);
+    for (page, close) in [(&full, "28"), (&short, "27")] {
+        let doc = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+        let dot = |row, label| center(marks(&doc, "dot").find(|&m| at(m, row, label)).unwrap());
+        let start = dot("27", "b");
+        let end = dot(close, "r");
+        assert!(start < end);
+        let join = marks(&doc, "connector")
+            .find(|&m| m.attribute("data-rv-label") == Some("r") && ends(m) == (start, end))
+            .unwrap();
+        let strokes: Vec<_> = join.children()
+            .filter(|p| p.is_element())
+            .map(|p| (p.attribute("class"), p.attribute("stroke-dasharray")))
+            .collect();
+        assert_eq!(strokes, [(Some("hit"), None), (None, Some("4 3")), (None, Some("4 3"))]);
+        if close == "28" {
+            assert_eq!(
+                join.attribute("data-rv-state"),
+                Some("full_privilege_uninit")
+            );
+            assert!(!join.has_attribute("opacity"));
+        } else {
+            assert_eq!(faded(join), ["1.6", "1.6"]);
+        }
+    }
 }

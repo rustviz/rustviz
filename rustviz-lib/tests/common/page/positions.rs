@@ -109,8 +109,13 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
     let mut marks = vec![];
     for m in group.children().filter(|m| m.has_attribute("data-rv-kind")) {
         let kind = m.attribute("data-rv-kind").unwrap();
-        let slot = m.attribute("data-rv-var").unwrap();
-        if matches!(kind, "line" | "scope" | "connector") {
+        let Some(slot) = m.attribute("data-rv-var") else {
+            assert_eq!(m.attribute("data-rv-control"), Some("true"));
+            continue;
+        };
+        // The family checks account for legs, rails and joins. A
+        // single partition below is for a straight column only.
+        if matches!(kind, "line" | "scope" | "connector") && !m.has_attribute("data-rv-ways") {
             let ys = heights(m.first_element_child().unwrap());
             let [a, b] = ys[..] else { panic!("bad stroke") };
             let loss = (m
@@ -120,7 +125,13 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
                 == Some("4 3"))
             .then(|| {
                 let d = caption(m, source);
-                *dates::links(source, &d, &d.items[0]).last().unwrap()
+                let item = &d.items[0];
+                let links = dates::links(source, &d, item);
+                if item.text.contains(" would make the ") {
+                    links[3]
+                } else {
+                    *links.last().unwrap()
+                }
             });
             assert!(columns
                 .entry(slot)
@@ -148,7 +159,7 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
     for (mark, kind, slot, d) in marks {
         let row = number(mark, "data-rv-line");
         assert_eq!(row, number(mark, "data-rv-line-end"));
-        transfers.check(source, &d, row);
+        transfers.check(mark, source, &d, row);
         let y = center(mark, kind);
         assert!(
             source.tracks[&row].contains(&y),
@@ -160,15 +171,31 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
             }
         }
         if kind == "arrow" {
-            for port in [slot, mark.attribute("data-rv-to").unwrap()] {
+            // Two alternative returns can share one sign. The
+            // shafts then start five pixels either side of its centre
+            // and each finishes horizontally at a different lender.
+            let ys = heights(mark.first_element_child().unwrap());
+            let from = match ys.as_slice() {
+                [a, b, c] if slot.starts_with('f') && b == c && a != b => {
+                    if a < b {
+                        a - 5
+                    } else {
+                        a + 5
+                    }
+                }
+                _ => y,
+            };
+            for (port, at) in [(slot, from), (mark.attribute("data-rv-to").unwrap(), y)] {
                 if !matches!(port, "literal" | "caller") {
-                    required.insert((port, y));
+                    required.insert((port, at));
                 }
             }
         } else {
             seen.insert((slot, y));
             if kind == "dot" {
-                assert!(columns.entry(slot).or_default().dots.insert(y));
+                if !mark.has_attribute("data-rv-ways") {
+                    assert!(columns.entry(slot).or_default().dots.insert(y));
+                }
             } else if d.items.iter().any(|i| i.fact["Function"].is_number()) {
                 signs.insert((slot, y));
             }
@@ -176,7 +203,8 @@ pub(super) fn check(group: Node<'_, '_>, source: &Source<'_>) {
     }
     assert!(
         signs.is_subset(&required),
-        "function sign without a transfer"
+        "function sign without a transfer {:?}",
+        signs.difference(&required).collect::<Vec<_>>()
     );
     assert!(required.is_subset(&seen), "arrow without an endpoint");
     for column in columns.into_values() {

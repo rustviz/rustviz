@@ -1,7 +1,7 @@
 //! The borrower can be a private pointer for an already exclusive
 //! operand. Identify it by the temporary which the Call consumes.
 use super::{bad, position, Check, Walk};
-use crate::steps::history::{Action, BorrowKind, History, Holder, Origin};
+use crate::steps::history::{Action, BorrowKind, Demand, History};
 use rustc_borrowck::consumers::{BorrowSet, TwoPhaseActivation};
 use rustc_middle::mir::{self, Location};
 use std::collections::{BTreeMap, BTreeSet};
@@ -69,34 +69,24 @@ impl Walk<'_, '_> {
             .get(&index)
             .ok_or(bad(i, "shared use of a private base"))?;
         let mut observed = BTreeSet::new();
-        let mut names = BTreeMap::new();
-        for (&local, carrier) in &self.carriers {
-            if !carrier.live(i) {
+        let mut names = vec![];
+        for (&local, indices) in &self.origins {
+            if !self.live.needed(local, loc) {
                 continue;
             }
-            for &k in &carrier.trail {
-                if earlier.contains(&k) {
-                    let slot = self
-                        .outline
-                        .named(local)
-                        .ok_or(bad(i, "unnamed reader at reservation"))?;
-                    let receipt = carrier.receipt.ok_or(bad(i, "reader without a value"))?;
-                    let issue = *self.issued.get(&k).ok_or(bad(i, "private reader"))?;
-                    if carrier.origin != Origin::Issue(issue)
-                        || names.insert(slot, receipt).is_some()
-                    {
-                        return Err(bad(i, "wrong shared carrier"));
-                    }
-                    observed.insert(k);
-                }
+            for &k in indices.intersection(&earlier) {
+                let slot = self
+                    .outline
+                    .named(local)
+                    .ok_or(bad(i, "anonymous reader at reservation"))?;
+                let issue = *self.issued.get(&k).ok_or(bad(i, "private reader"))?;
+                let by = self.named_holder(slot, k, i);
+                names.push(Demand { issue, by });
+                observed.insert(k);
             }
         }
-        if observed != earlier
-            || h.shared
-                .at_reservation
-                .insert(id, names.into_values().collect())
-                .is_some()
-        {
+        names.sort_by_key(|d| (d.by, std::cmp::Reverse(d.issue)));
+        if observed != earlier || h.shared.at_reservation.insert(id, names).is_some() {
             return Err(bad(i, "shared loan census"));
         }
         Ok(())
@@ -105,10 +95,8 @@ impl Walk<'_, '_> {
     pub(super) fn activations(&mut self, h: &History) -> Check<()> {
         let set = &self.facts.borrow_set;
         let mut expected = BTreeMap::<usize, Location>::new();
-        for (&local, &holder) in &self.saved {
-            let Holder::Argument { operand, call } = holder else {
-                return Err(bad(0, "call argument"));
-            };
+        for (&local, saved) in &self.saved {
+            let (operand, call) = (saved.operand, saved.call);
             let mut reservation = match h.events[operand].action {
                 Action::Borrow { access, .. } if access.kind == BorrowKind::Reserved => {
                     Some(self.evidence.issues[&operand].index)
@@ -137,9 +125,8 @@ impl Walk<'_, '_> {
                     return Err(bad(step, "missing reservation"));
                 };
                 if data.assigned_place().as_local() != Some(local)
-                    || self.carriers[&local].trail.last() != Some(&index)
+                    || self.carriers.at(local, step).and_then(|c| c.trail.last()) != Some(&index)
                     || !self.alive(index, step)
-                    || self.carriers[&local].first > step
                     || expected.insert(index, activate).is_some()
                 {
                     return Err(bad(step, "activation operand"));
@@ -150,6 +137,9 @@ impl Walk<'_, '_> {
         // Check both directions of BorrowSet's index, including the
         // absence of any activation on an immediate loan.
         for (index, loan) in set.location_map().values().enumerate() {
+            if !self.reserved.contains(&index) {
+                continue;
+            }
             let activation = match loan.kind() {
                 mir::BorrowKind::Mut {
                     kind: mir::MutBorrowKind::TwoPhaseBorrow,
@@ -174,6 +164,18 @@ impl Walk<'_, '_> {
                 }
             }
         }
+        // An activation belongs to a walk precisely when its reserve
+        // belongs to that walk. Check both ends, including a stray
+        // activation on a different arm or after the join.
+        let visited: std::collections::BTreeSet<_> = self.path.iter().copied().collect();
+        for (&index, at) in &actual {
+            if index >= set.location_map().len()
+                || self.reserved.contains(&index) != visited.contains(at)
+            {
+                return Err(bad(0, "activation outside the call's visit"));
+            }
+        }
+        actual.retain(|index, _| self.reserved.contains(index));
         if actual != expected {
             return Err(bad(0, "activation inventory"));
         }

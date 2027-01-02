@@ -28,7 +28,7 @@ impl Contract {
         let (p, link) = h.indirect.get(&id).context("missing pointer")?;
         let word = Sentence::event(id, Claim::IndirectCopy(p.clone(), usage), source.token)
             .to(target)
-            .to(*link);
+            .with_sites(link);
         let column = &mut self.columns[source.slot];
         column.add(id, h.events[id].row, word, column.full);
         Ok(())
@@ -43,9 +43,16 @@ impl Contract {
         write: Id,
         target: Place,
     ) -> Result<Option<Sentence>> {
+        // On a leg the supply of an adjusted address has its own
+        // stamp. Its transfer is checked at that stamp.
+        if self.deliveries.contains_key(&write) {
+            return Ok(None);
+        }
         let event = &h.events[read];
         let finish = h.events[write].row;
-        ensure!(event.row <= finish, "receipt before input");
+        // This is the exact Input::From of the write. A copied
+        // operand survives the end of the loan used to read it.
+        ensure!(read < write && event.row <= finish, "receipt before input");
         let via = h.indirect.get(&write);
         let dest = self.columns[target.slot].label.clone();
         let (from, claim) = match event.action {
@@ -56,14 +63,7 @@ impl Contract {
                 implicit: false,
                 ..
             } => {
-                let release = h.shared.ends.iter().any(|end| end.after == read);
-                let separate = release
-                    || event.row != finish
-                    || source.slot == target.slot
-                    || (via.is_none() && target.slot == h.shared.contents[&read].root);
-                if via.is_some() || separate {
-                    ensure!(read + 1 == write, "separated load and assignment");
-                }
+                let separate = event.row != finish || h.saved.contains(&read);
                 if !separate {
                     return Ok(None);
                 }
@@ -129,7 +129,7 @@ impl Contract {
         Ok(Some(
             Sentence::event(write, claim, from.token)
                 .to(Some(target.token))
-                .to(via.and_then(|p| p.1)),
+                .with_sites(via.map_or(&[][..], |p| p.1.as_slice())),
         ))
     }
 }

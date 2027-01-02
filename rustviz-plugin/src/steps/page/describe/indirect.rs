@@ -2,49 +2,42 @@
 //! arrow attached to it carries the pointee, never the pointer.
 use super::*;
 
-// A horizontal arrow commits both columns at one height. Also
-// split a copy through a pointer when the stars would coincide
-// or the borrow must end between the read and the write.
-pub(super) fn separate(h: &History, read: Id, write: Id, target: Place) -> bool {
-    if h.events[read].row != h.events[write].row
-        && matches!(
-            h.events[read].action,
-            Read { .. } | Borrow { .. } | Load { .. }
-        )
-    {
-        return true;
-    }
-    let Load {
-        source,
-        direct: None,
-        ..
-    } = h.events[read].action
-    else {
-        return false;
-    };
-    let same = match h.events[write].action {
-        Store { .. } => source.slot == target.slot,
-        _ => h.shared.contents[&read].root == target.slot,
-    };
-    same || h.shared.ends_after(read)
-}
-
 impl Book<'_> {
+    fn objects(
+        &self,
+        id: Id,
+    ) -> impl Iterator<Item = (Option<Site>, &crate::steps::written::Binding)> {
+        self.view
+            .objects(id)
+            .map(|(s, path)| (path, &self.f.bindings[s]))
+    }
     pub(super) fn pointed(&self, id: Id, slot: Slot) -> Pointee {
-        let root = &self.f.bindings[self.h.shared.contents[&id].root];
+        let objects: Vec<_> = self.objects(id).collect();
+        let (owner, alternatives) = match objects.as_slice() {
+            [(_, b)] => ((!b.ty.is_reference()).then(|| b.label.clone()), vec![]),
+            _ => (
+                None,
+                objects
+                    .into_iter()
+                    .map(|(path, b)| match path {
+                        Some(at) => Referent::Result(self.view.names().calls[&at.start].clone()),
+                        None => referent(b),
+                    })
+                    .collect(),
+            ),
+        };
         Pointee {
             pointer: self.f.bindings[slot].label.clone(),
-            owner: (!root.ty.is_reference()).then(|| root.label.clone()),
+            owner,
+            alternatives,
         }
     }
 
     pub(super) fn link_owner(&self, id: Id, word: Word) -> Word {
-        let root = &self.f.bindings[self.h.shared.contents[&id].root];
-        if root.ty.is_reference() {
-            word
-        } else {
-            word.also(root.token)
-        }
+        let several = self.objects(id).nth(1).is_some();
+        self.objects(id)
+            .filter(|(_, b)| several || !b.ty.is_reference())
+            .fold(word, |w, (path, b)| w.also(path.unwrap_or(b.token)))
     }
 
     pub(super) fn starred(&self, id: Id, slot: Slot, word: Word) -> Dot {
@@ -56,10 +49,11 @@ impl Book<'_> {
     // All other loads supply a transfer in the ordinary way.
     pub(super) fn lone_star(&self, id: Id, source: Place) -> Option<Dot> {
         let (usage, link) = match self.to[id] {
-            Destination::Store(write, p) if separate(self.h, id, write, p) => {
+            Destination::Store(_, p) if self.view.separate(id) => {
                 (ReadFor::Assignment, Some(p.token))
             }
             Destination::Calculation => (ReadFor::Calculation, None),
+            Destination::Test => (ReadFor::Test, None),
             Destination::Unused => (ReadFor::Unused, None),
             _ => return None,
         };
