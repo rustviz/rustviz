@@ -209,11 +209,23 @@ pub(super) fn finish(
             .left
             .filter(|s| s.last == range.next.first)
             .map(|s| (s.last, s.last, Some(s.end), false));
-        let structural = piece
-            .as_ref()
-            .map(|_| (range.row + 1, range.next.first, None, true));
+        let structural = piece.as_ref().map(|_| {
+            (
+                range.row + 1,
+                range.next.first,
+                range
+                    .left
+                    .filter(|item| item.last == range.next.first)
+                    .map(|item| item.end),
+                true,
+            )
+        });
         for (first, last, inline, structural) in physical.chain(inline).chain(structural) {
-            let point = inline.unwrap_or(range.start);
+            let point = if structural {
+                range.start
+            } else {
+                inline.unwrap_or(range.start)
+            };
             let cut = prefix + parts[prefix..].partition_point(|&part| part <= point);
             let mut active = Vec::new();
             let mut current = std::collections::HashMap::new();

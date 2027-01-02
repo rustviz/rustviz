@@ -230,7 +230,7 @@ impl<'a> Member<'a> {
             owner: r.owner,
             top: r.heading.first,
             f,
-            occurrences: Occurrences::collect(file, &visits)?,
+            occurrences: Occurrences::collect(file, f, &visits)?,
             visits,
             reads_through,
             required_reads,

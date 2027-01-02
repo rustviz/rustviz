@@ -39,6 +39,8 @@ pub(in crate::steps::audit) struct Fork {
 #[derive(Default)]
 pub(super) struct Losses {
     moved: Ways,
+    incoming: Ways,
+    current: BTreeSet<(usize, usize)>,
     empty: Ways,
     sites: BTreeMap<(usize, usize), Site>,
 }
@@ -67,6 +69,11 @@ impl Losses {
                     "wrong loss source"
                 );
                 self.moved |= bit;
+                if k < h.first {
+                    self.incoming |= bit;
+                } else {
+                    self.current.insert(source.token.bounds());
+                }
                 self.sites.insert(source.token.bounds(), source.token);
             }
             State::Full(_) => {}
@@ -84,10 +91,12 @@ impl Losses {
         if self.moved == 0 {
             return Ok(None);
         }
-        let mut actual = 0;
+        let mut actual = self.incoming;
         let mut lines = BTreeSet::new();
         for site in self.sites.values() {
-            actual |= occurrences.moved(*site, n, forks)?;
+            if self.current.contains(&site.bounds()) {
+                actual |= occurrences.moved(*site, n, forks)?;
+            }
             lines.insert(site.first);
         }
         let on = actual & arrivals;

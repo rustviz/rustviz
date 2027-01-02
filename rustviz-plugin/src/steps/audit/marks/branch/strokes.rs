@@ -103,7 +103,13 @@ impl<'a> Readings<'a> {
                         let [act] = reason.acts.as_slice() else {
                             bail!("not one first conflict")
                         };
-                        occurrences::verify(act, ways, self.visits.len(), self.forks)?;
+                        occurrences::verify(
+                            self.occurrences,
+                            act,
+                            ways,
+                            self.visits.len(),
+                            self.forks,
+                        )?;
                         ensure!(act.visits & bit != 0, "first conflict absent on its visit");
                         acts.push(act.clone());
                     }

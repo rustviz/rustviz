@@ -37,7 +37,7 @@ struct Scan<'a> {
     file: &'a File,
     basis: &'a Basis<'a>,
     program: &'a declarations::Program,
-    margins: Vec<(usize, usize)>,
+    margins: Vec<(usize, usize, Option<usize>)>,
     operations: std::iter::Enumerate<std::slice::Iter<'a, Event>>,
     front: Id,
     temporary: Option<Id>,
@@ -92,28 +92,32 @@ impl Basis<'_> {
             "extra choice in word"
         );
         scan.lines(file)?;
-        for block in &scan.result.closes {
-            for pair in block.statements.windows(2) {
-                let row = pair[0].last;
-                if row == pair[1].first {
-                    let p = pair[0].end;
-                    ensure!(p <= pair[1].start, "overlapping item extents");
-                    scan.result.breaks.push(Break {
-                        first: row,
-                        last: row,
-                        inline: Some(p),
-                        byte: p,
-                        cut: self.cut(|&at| at <= p),
-                    });
-                }
-            }
-        }
         scan.result.breaks.sort_by_key(|g| (g.first, g.inline));
         Ok(scan.result)
     }
 }
 
 impl Scan<'_> {
+    // Record the left item while walking the selected piece. A
+    // prefix can finish without closing its outer block, and a
+    // resumed close includes items already paid in that prefix.
+    fn margin(&mut self, from: usize, before: usize, left: Option<Site>) -> Result<()> {
+        let row = self.file.lines.partition_point(|&p| p <= before);
+        let inline = left.filter(|s| s.last == row).map(|s| s.end);
+        if let Some(p) = inline {
+            ensure!(from <= p && p <= before, "overlapping item extents");
+            self.result.breaks.push(Break {
+                first: row,
+                last: row,
+                inline,
+                byte: p,
+                cut: self.basis.cut(|&at| at <= p),
+            });
+        }
+        self.margins.push((from, before, inline));
+        Ok(())
+    }
+
     fn lines(&mut self, file: &File) -> Result<()> {
         // Inspect one token stream for the entire body, including
         // nested blocks. The newline must belong to whitespace.
@@ -122,12 +126,12 @@ impl Scan<'_> {
         self.margins.sort_unstable();
         if self.basis.f.iteration.is_some() {
             let row = |byte| file.lines.partition_point(|&p| p <= byte);
-            for &(from, before) in &self.margins {
+            for &(from, before, inline) in &self.margins {
                 self.result.boundaries.push((
                     before,
                     Break {
                         byte: from,
-                        inline: None,
+                        inline,
                         first: row(from) + 1,
                         last: row(before),
                         cut: self.basis.cut(|&p| p <= from),
@@ -146,8 +150,8 @@ impl Scan<'_> {
                 if token.kind != K::Whitespace {
                     continue;
                 }
-                while margins.next_if(|&(_, to)| to < p).is_some() {}
-                let Some(&(from, _)) = margins.peek() else {
+                while margins.next_if(|&(_, to, _)| to < p).is_some() {}
+                let Some(&(from, _, _)) = margins.peek() else {
                     return Ok(());
                 };
                 if p <= from {
@@ -207,7 +211,7 @@ impl Scan<'_> {
                 }
                 if s.site == header.statement {
                     if part.entry == 0 {
-                        self.margins.push((from, s.site.start));
+                        self.margin(from, s.site.start, statements.iter().rev().nth(1).copied())?;
                         return Ok(None);
                     }
                     let written::Action::Evaluate(e) = &s.action else {
@@ -222,7 +226,7 @@ impl Scan<'_> {
                     continue;
                 }
             }
-            self.margins.push((from, s.site.start));
+            self.margin(from, s.site.start, statements.iter().rev().nth(1).copied())?;
             from = s.complete.end;
             match &s.action {
                 written::Action::Let { slot, value } => {
@@ -311,7 +315,7 @@ impl Scan<'_> {
             };
             let header = crossing.is_some_and(|s| s.statement == site);
             if !header || part.entry == 0 {
-                self.margins.push((from, site.start));
+                self.margin(from, site.start, statements.last().copied())?;
             }
             if header && part.entry == 0 {
                 return Ok(None);
@@ -330,7 +334,7 @@ impl Scan<'_> {
             && !self.abandoned(block)
             && scope.tail.as_ref().is_none_or(|e| e.ty == Kind::UNIT)
         {
-            self.margins.push((from, block.end - 1));
+            self.margin(from, block.end - 1, None)?;
         }
         ensure!(
             slots.iter().all(|&s| f.bindings[s].scope == block),

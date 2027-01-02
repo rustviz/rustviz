@@ -60,7 +60,11 @@ impl Book<'_> {
                         }
                     }
                     let ty = &f.bindings[target.slot].ty;
-                    let last = statement_end(h, target.token);
+                    let last = if id < h.first() {
+                        0
+                    } else {
+                        statement_end(f, h, target.token)
+                    };
                     (
                         target.slot,
                         Stretch::Full(ty.clone()),

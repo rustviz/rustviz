@@ -76,16 +76,7 @@ pub(super) fn qualify(
     let h = histories[v];
     let p = h.piece.as_ref().unwrap();
     let g = &h.gaps[k];
-    let b = p
-        .cuts
-        .iter()
-        .find(|b| {
-            b.gap.cut == g.cut
-                && b.gap.inline == g.inline
-                && b.gap.first <= g.first
-                && g.last <= b.gap.last
-        })
-        .unwrap();
+    let b = p.cuts.iter().find(|b| b.contains(g)).unwrap();
     let Some(witnesses) = b.failures.get(&slot) else {
         return word;
     };

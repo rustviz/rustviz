@@ -648,7 +648,7 @@ pub(super) fn question(
         let b = h
             .boundaries
             .iter()
-            .find(|b| b.gap.first <= g.first && g.last <= b.gap.last)
+            .find(|b| b.admits(g))
             .context("missing statement")?;
         let needed = b.needs.get(&slot).copied().filter(|_| a.read);
         ensure!(

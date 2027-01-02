@@ -64,6 +64,19 @@ pub(super) struct Boundary {
     pub failures: std::collections::BTreeMap<Slot, Vec<super::loops::Failure>>,
 }
 
+impl Boundary {
+    // The line range may be empty. The inline edit, when there
+    // is one, follows the entire preceding source item.
+    pub fn contains(&self, edit: &Gap) -> bool {
+        let span = &self.gap;
+        span.cut == edit.cut
+            && match edit.inline {
+                Some(byte) => span.inline == Some(byte),
+                None => span.first <= edit.first && edit.last <= span.last,
+            }
+    }
+}
+
 impl History {
     pub fn first(&self) -> Id {
         self.piece.as_ref().map_or(0, |p| p.first)
@@ -1033,12 +1046,18 @@ impl LoanEnd {
         }
     }
 
-    pub fn row(&self, h: &History, test: Option<Site>) -> usize {
+    pub fn row(&self, h: &History) -> usize {
         match self.point {
             End::Use(u) => h.events[u.after].row,
             End::Entry { turn, .. } => {
                 let t = &h.turns[turn];
-                if test == Some(t.fork.test) && t.arm == 1 {
+                // The way out of a while resumes at its closing brace.
+                // Only the loop's own switch encloses this keyword.
+                if t.arm == 1
+                    && h.piece.as_ref().and_then(|p| p.from).is_some_and(|at| {
+                        t.fork.extent.start <= at.start && at.end <= t.fork.test.start
+                    })
+                {
                     return t.fork.join;
                 }
                 t.fork.entrance_row(t.arm)

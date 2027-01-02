@@ -11,6 +11,17 @@ pub(super) struct Part {
     pub parent: Option<usize>,
 }
 
+impl Boundary {
+    pub(in crate::steps::audit) fn admits(&self, physical: &Gap) -> bool {
+        match physical.inline {
+            Some(p) => self.gap.inline == Some(p),
+            None => {
+                (self.gap.first..=self.gap.last).contains(&physical.first)
+                    && physical.last <= self.gap.last
+            }
+        }
+    }
+}
 pub(in crate::steps::audit) struct Boundary {
     pub before: usize,
     pub gap: Gap,
@@ -347,7 +358,7 @@ pub(super) fn uses(f: &Function, facts: &mut [Facts<'_>], parts: &[Part]) -> Res
             let b = h
                 .boundaries
                 .iter()
-                .find(|b| b.gap.first <= g.first && g.last <= b.gap.last)
+                .find(|b| b.admits(g))
                 .context("line break outside statement margins")?;
             ensure!(
                 g.cut == b.gap.cut && g.active == b.gap.active,
@@ -422,7 +433,7 @@ fn read_each_break_from_compiler_operations() {
                 if f.iteration.is_none() {
                     continue;
                 }
-                let member = Member::derive(&file, &Grid::new(&file), r)
+                let member = Member::derive(tcx, &file, &Grid::new(&file), r)
                     .unwrap_or_else(|e| panic!("{} {e:#}", r.name));
                 assert_eq!(member.visits.len(), 5);
                 for (h, c) in member.visits.iter().zip(member.contracts.iter()) {
@@ -463,7 +474,7 @@ fn an_unchanged_program_still_owes_its_breaks_and_dates() {
             let r = records.iter_mut().find(|r| r.name == name).unwrap();
             let f = r.written.as_ref().ok().unwrap();
             let proof = r.proof.as_mut().unwrap().as_mut().unwrap();
-            Facts::check(&file, f, proof).unwrap();
+            Facts::check(tcx, r.def, &file, f, proof).unwrap();
             let h = &mut proof.values_mut().nth(index).unwrap().observed;
             let p = h.piece.as_mut().unwrap();
             match damage {
@@ -485,7 +496,10 @@ fn an_unchanged_program_still_owes_its_breaks_and_dates() {
                 }
                 _ => unreachable!(),
             }
-            assert!(Facts::check(&file, f, proof).is_err(), "accepted {damage}");
+            assert!(
+                Facts::check(tcx, r.def, &file, f, proof).is_err(),
+                "accepted {damage}"
+            );
         }
     });
 }
@@ -507,7 +521,7 @@ fn recover_incoming_borrows_and_demands() {
                 }
                 seen += 1;
                 use crate::steps::audit::{Grid, Member};
-                if let Err(e) = Member::derive(&file, &Grid::new(&file), r) {
+                if let Err(e) = Member::derive(tcx, &file, &Grid::new(&file), r) {
                     errors.push(format!("{} {e:#}", r.name))
                 }
             }
@@ -545,7 +559,7 @@ fn the_loop_and_adjacent_choices() {
                 ));
                 continue;
             }
-            if let Err(e) = Member::derive(&file, &Grid::new(&file), r) {
+            if let Err(e) = Member::derive(tcx, &file, &Grid::new(&file), r) {
                 errors.push(format!("{} {e:#}", r.name));
             }
         }
@@ -578,8 +592,8 @@ fn an_extra_read_in_the_next_iteration_or_after_the_loop() {
                         r.proof.as_ref().and_then(|h| h.as_ref().err())
                     )
                 });
-            let visits =
-                Facts::check(&file, f, paths).unwrap_or_else(|e| panic!("{} {e:#}", r.name));
+            let visits = Facts::check(tcx, r.def, &file, f, paths)
+                .unwrap_or_else(|e| panic!("{} {e:#}", r.name));
             let test = f.iteration.as_ref().unwrap().keyword.first;
             for line in [test, test + 1, f.body.block.last] {
                 let mut seen = false;

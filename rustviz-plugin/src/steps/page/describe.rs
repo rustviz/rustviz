@@ -582,10 +582,11 @@ struct Book<'a> {
     releases: &'a [Id],
 }
 
-fn statement_end(h: &History, token: Site) -> usize {
+fn statement_end(f: &Function, h: &History, token: Site) -> usize {
     h.closes
         .iter()
         .flat_map(|c| &c.statements)
+        .chain(f.body.statements.iter().map(|s| &s.site))
         .filter(|s| s.start <= token.start && token.end <= s.end)
         .min_by_key(|s| s.end - s.start)
         .expect("an assignment is in a statement")
@@ -609,7 +610,7 @@ fn unsettled(
     if let Some(end) = f.body.return_end() {
         rows.fill(vec![(end, f.body.block.last)]);
     }
-    let finish = |token| statement_end(h, token);
+    let finish = |token| statement_end(f, h, token);
     let mut full = vec![false; f.bindings.len()];
     for (id, e) in h.events.iter().enumerate() {
         if id < h.first() {
@@ -1174,11 +1175,9 @@ impl Book<'_> {
                 next,
                 names,
                 line: None,
-                here: self.view.qualifier(
-                    id,
-                    end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test)),
-                    departed.iter().map(|r| r.slot),
-                ),
+                here: self
+                    .view
+                    .qualifier(id, end.row(self.h), departed.iter().map(|r| r.slot)),
             });
             let mut word = Word::new(Fact::Release(id), claim, token).also(source.token);
             for r in departed {
@@ -1190,10 +1189,9 @@ impl Book<'_> {
             word = write.into_iter().fold(word, Word::also);
             if !self.view.sending(id) {
                 let dot = self.named(owner, word, after);
-                self.body.moments.push(Moment::dots(
-                    end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test)),
-                    vec![dot],
-                ));
+                self.body
+                    .moments
+                    .push(Moment::dots(end.row(self.h), vec![dot]));
                 return;
             }
             let moved = self.h.events[..t.start].iter().any(|e|
@@ -1208,7 +1206,7 @@ impl Book<'_> {
                 self.named(keeper.slot, word.clone(), sender),
             ];
             self.transfer(
-                end.row(self.h, self.f.iteration.as_ref().and_then(|s| s.test)),
+                end.row(self.h),
                 Port::Column(keeper.slot),
                 Port::Column(owner),
                 false,

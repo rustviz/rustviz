@@ -234,7 +234,10 @@ fn questions(
             let i = piece
                 .cuts
                 .iter()
-                .position(|b| b.gap.first <= gap.first && b.gap.last >= gap.last)
+                .position(|b| match gap.inline {
+                    Some(end) => b.gap.inline == Some(end),
+                    None => b.gap.first <= gap.first && b.gap.last >= gap.last,
+                })
                 .ok_or(Error::Scope)?;
             let b = &piece.cuts[i];
             if gap.active != b.gap.active || gap.cut != b.gap.cut {

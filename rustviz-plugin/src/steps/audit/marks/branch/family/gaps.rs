@@ -375,7 +375,7 @@ impl Arrivals<'_> {
                             && act.line == *line,
                         "wrong conflict links"
                     );
-                    occurrences::verify(act, self.ways, visits.len(), forks)?;
+                    occurrences::verify(occurrences, act, self.ways, visits.len(), forks)?;
                     proof.obstacles.insert(n, act.clone());
                     let mut entry = act.clone();
                     if *cause == Change::Assignment && updates.contains(&entry.site) {
@@ -430,7 +430,7 @@ impl Arrivals<'_> {
                     act.visits & (1u64 << x.visit) != 0,
                     "cited action absent on example"
                 );
-                occurrences::verify(act, self.ways, visits.len(), forks)?;
+                occurrences::verify(occurrences, act, self.ways, visits.len(), forks)?;
             }
             ensure!(
                 reason.witnesses & (1 << x.visit) != 0,

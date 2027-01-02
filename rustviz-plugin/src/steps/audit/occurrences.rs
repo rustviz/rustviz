@@ -13,6 +13,9 @@ type Point = (Id, usize);
 pub(super) struct Occurrences {
     // A read and a write can concern the same written place.
     // Different actions on a single row must stay distinct.
+    // Independent written ranges visited by each piece. A body
+    // read cannot be paid on a skipped turn or beyond a jump.
+    ranges: Vec<(usize, usize, u64)>,
     actions: BTreeMap<((usize, usize), Change), Vec<(usize, Point)>>,
     gaps: BTreeMap<Position, BTreeMap<usize, Point>>,
 }
@@ -41,9 +44,36 @@ impl Occurrences {
         }
     }
 
-    pub fn collect(file: &Listing, all: &[Facts<'_>]) -> Result<Self> {
+    pub fn collect(file: &Listing, f: &Function, all: &[Facts<'_>]) -> Result<Self> {
         let mut result = Self::default();
         for (v, h) in all.iter().enumerate() {
+            let bit = 1 << v;
+            if let Some(s) = &f.iteration {
+                if h.entry == 0 {
+                    result.ranges.push((0, s.statement.start, bit));
+                } else {
+                    let enters = if let Some(test) = s.test {
+                        let active = h
+                            .turns
+                            .iter()
+                            .find(|t| t.fork.test == test)
+                            .context("no loop dispatch")?;
+                        result.ranges.push((test.start, test.end, bit));
+                        active.arm == 0
+                    } else {
+                        true
+                    };
+                    if enters {
+                        let end = h.departure.map_or(s.body.end, |d| d.site.end);
+                        result.ranges.push((s.body.start, end, bit));
+                    }
+                    if h.to.is_none() {
+                        result.ranges.push((s.expression.end, usize::MAX, bit));
+                    }
+                }
+            } else {
+                result.ranges.push((0, usize::MAX, bit));
+            }
             for gap in &h.gaps {
                 result
                     .gaps
@@ -51,7 +81,7 @@ impl Occurrences {
                     .or_default()
                     .insert(v, (gap.cut, gap.byte(&file.lines)));
             }
-            for (i, event) in h.events.iter().enumerate() {
+            for (i, event) in h.events.iter().enumerate().skip(h.first) {
                 let (site, what) = match event.action {
                     Action::Read {
                         source,
@@ -116,7 +146,7 @@ impl Occurrences {
             .context("missing move")?;
         let actual = hits.iter().fold(0, |mask, (i, _)| mask | (1 << i));
         ensure!(
-            actual != 0 && actual == domain(token.start, n, forks),
+            actual != 0 && actual == self.domain(token.start, n, forks),
             "wrong visits for a move"
         );
         Ok(actual)
@@ -225,25 +255,33 @@ pub(super) fn scope(e: &Extension, forks: &BTreeMap<usize, marks::Fork>) -> Resu
 // Independently, a written action must run on all and only the
 // visits entering its containing arms. A disjunction can cover a
 // whole question even when each of its alternatives is conditional.
-fn domain(site: usize, n: usize, forks: &BTreeMap<usize, marks::Fork>) -> u64 {
-    let mut expected = u64::MAX >> (64 - n);
-    for fork in forks.values() {
-        for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
-            if arm.body.is_some_and(|b| (b.start..b.end).contains(&site)) {
-                expected &= *mask;
+impl Occurrences {
+    fn domain(&self, site: usize, n: usize, forks: &BTreeMap<usize, marks::Fork>) -> u64 {
+        let mut expected = self
+            .ranges
+            .iter()
+            .filter(|&&(a, b, _)| a <= site && site < b)
+            .fold(0, |bits, &(_, _, bit)| bits | bit);
+        debug_assert_eq!(expected & (u64::MAX >> (64 - n)), expected);
+        for fork in forks.values() {
+            for (arm, mask) in fork.syntax.arms.iter().zip(&fork.choices) {
+                if arm.body.is_some_and(|b| (b.start..b.end).contains(&site)) {
+                    expected &= *mask;
+                }
             }
         }
+        expected
     }
-    expected
 }
 
 pub(super) fn verify(
+    occurrences: &Occurrences,
     act: &Act,
     arrivals: u64,
     n: usize,
     forks: &BTreeMap<usize, marks::Fork>,
 ) -> Result<()> {
-    let expected = domain(act.site, n, forks);
+    let expected = occurrences.domain(act.site, n, forks);
     ensure!(
         act.visits == expected && expected != 0,
         "wrong witnesses for an action"

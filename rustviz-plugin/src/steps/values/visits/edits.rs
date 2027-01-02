@@ -180,7 +180,7 @@ pub(super) fn resolve(f: &Function, paths: &mut Paths<History>) -> Check<()> {
             let b = p
                 .cuts
                 .iter()
-                .find(|b| b.gap.first <= g.first && g.last <= b.gap.last)
+                .find(|b| b.contains(g))
                 .ok_or(Error::Choices)?;
             if b.gap.cut != g.cut || b.gap.active != g.active {
                 return Err(Error::Choices);

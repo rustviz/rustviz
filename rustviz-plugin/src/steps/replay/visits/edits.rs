@@ -291,7 +291,7 @@ pub(super) fn check(
             let b = p
                 .cuts
                 .iter()
-                .find(|b| b.gap.first <= gap.first && gap.last <= b.gap.last)
+                .find(|b| b.contains(gap))
                 .ok_or(Error::Scope)?;
             for (a, v) in gap.slots.iter_mut().zip(&b.gap.slots) {
                 a.take = v.take;

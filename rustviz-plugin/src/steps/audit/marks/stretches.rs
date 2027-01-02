@@ -299,11 +299,15 @@ impl<'a> Inside<'a> {
                     Claim::Between(binding.label.clone(), Stretch::Waiting { name, keyword });
                 install
             }
+            Action::Write { target, .. } if id < h.first => {
+                word(id, full(), token).to(Some(target.token))
+            }
             Action::Write { target, .. } => {
                 let last = h
                     .closes
                     .iter()
                     .flat_map(|c| &c.statements)
+                    .chain(self.f.body.statements.iter().map(|s| &s.site))
                     .filter(|item| (item.start..item.end).contains(&target.token.start))
                     .max_by_key(|item| item.start)
                     .context("assignment outside an item")?

@@ -126,17 +126,44 @@ impl Page<'_, '_> {
                     crate::steps::words::To::Named(name.clone()),
                 );
             }
-            old.claim = if destroyed != ways {
-                Claim::MaybeReplaced {
-                    name,
-                    ty,
-                    still: previous,
-                }
-            } else if result {
-                Claim::OldValue(name, ty)
-            } else {
-                Claim::Replaced(name, ty)
-            };
+            let initial = ds.supporting(|r, _| {
+                t.history(r)
+                    .piece
+                    .as_ref()
+                    .is_some_and(|p| p.from.is_some() && !p.back)
+            });
+            let skipped = ds.supporting(|r, _| {
+                t.history(r).piece.as_ref().is_some_and(|p| {
+                    p.from.is_some() && !p.back && p.to.is_none() && p.departure.is_none()
+                })
+            });
+            let inside = ds.iter().all(|(r, d)| {
+                t.history(r).piece.as_ref().is_some_and(|p| {
+                    p.to.is_some()
+                        || p.departure
+                            .is_some_and(|jump| d.install.is_some_and(|at| at < jump.first))
+                })
+            });
+            old.claim =
+                if destroyed != ways && ty == crate::steps::Kind::STRING && destroyed == skipped {
+                    Claim::ReplacementAfterSkip
+                } else if destroyed != ways
+                    && ty == crate::steps::Kind::STRING
+                    && inside
+                    && destroyed == initial
+                {
+                    Claim::FirstReplacement
+                } else if destroyed != ways {
+                    Claim::MaybeReplaced {
+                        name,
+                        ty,
+                        still: previous,
+                    }
+                } else if result {
+                    Claim::OldValue(name, ty)
+                } else {
+                    Claim::Replaced(name, ty)
+                };
             incoming.insert(0, old);
         }
         Ok(incoming)
@@ -213,6 +240,16 @@ impl Page<'_, '_> {
         };
         *why = if destroyed == ways {
             Exit::Dropped
+        } else if destroyed != 0
+            && self.f.bindings[slot].ty == crate::steps::Kind::STRING
+            && destroyed
+                == ds.supporting(|r, _| {
+                    t.history(r).piece.as_ref().is_some_and(|p| {
+                        p.from.is_some() && !p.back && p.to.is_none() && p.departure.is_none()
+                    })
+                })
+        {
+            Exit::NoIterations
         } else if destroyed != 0 {
             Exit::MaybeDropped {
                 still: !states.empty,
