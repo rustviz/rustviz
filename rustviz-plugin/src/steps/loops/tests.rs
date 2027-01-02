@@ -8,6 +8,8 @@ use crate::steps::{
 };
 use roxmltree::Document;
 
+mod positions;
+
 #[test]
 fn a_true_answer_does_not_excuse_a_missing_reason() {
     with_compiler("69/while_examples", |tcx, mut file| {

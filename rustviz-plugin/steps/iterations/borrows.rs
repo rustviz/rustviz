@@ -9,6 +9,12 @@ fn fresh(ty: &Value) -> String {
         Some("I32") => "2".into(),
         None => {
             let (kind, object) = ty.as_object().unwrap().iter().next().unwrap();
+            if kind == "Whole" {
+                return "fresh_value()".into();
+            }
+            if object.get("Whole").is_some() {
+                return format!("fresh_{}()", kind.to_lowercase());
+            }
             format!(
                 "fresh_{}_{}()",
                 kind.to_lowercase(),
@@ -71,10 +77,22 @@ fn edits_at_each_break_of_a_while() {
         ("where_the_use_is", 11, 394, 222),
         ("borrow_a_local", 11, 576, 364),
         ("borrow_again", 4, 463, 258),
+        ("build_a_pair", 11, 368, 223),
+        ("move_an_address", 4, 569, 292),
+        ("after_a_read", 8, 706, 387),
+        ("another_visit", 9, 1315, 697),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("steps/86/{example}.rs"));
         let original = std::fs::read_to_string(&path).unwrap();
         let mut copy = format!("{original}\n");
+        // Let the destination supply the type of an entire aggregate.
+        copy.push_str(
+            "
+fn fresh_value<T>() -> T { unimplemented!() }
+fn fresh_shared<T>() -> &'static T { unimplemented!() }
+fn fresh_mutable<T>() -> &'static mut T { unimplemented!() }
+",
+        );
         // A fresh pointer returned by a private helper introduces no
         // additional restriction on a named binding in the example.
         for ty in ["String", "bool", "i32"] {
@@ -202,6 +220,22 @@ fn borrowing_a_local_in_a_loop() {
     for (name, error) in [
         ("move_before_the_call", "E0505"),
         ("use_after_the_body", "E0597"),
+    ] {
+        let start = code.find(&format!("fn {name}(")).unwrap();
+        expected.insert(start, (name.to_owned(), Some(error)));
+    }
+    check_batch(dir.path(), code, &expected);
+}
+
+#[test]
+fn a_later_use_can_prevent_the_change() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let code = include_str!("../86/read_after_a_change.rs");
+    let mut expected = BTreeMap::new();
+    for (name, error) in [
+        ("read_after_a_push", "E0502"),
+        ("use_both_addresses", "E0499"),
+        ("use_the_ticket_again", "E0382"),
     ] {
         let start = code.find(&format!("fn {name}(")).unwrap();
         expected.insert(start, (name.to_owned(), Some(error)));

@@ -1,0 +1,194 @@
+//! Read the public panels back. Leave every other row intact.
+use super::*;
+use crate::steps::history::{Holder, Requirement};
+
+fn check_marks(fixture: &'static str, changes: &[(&str, &str, &str, &str, &str)]) {
+    with_compiler(fixture, |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let draft = || page::render(&file, &records);
+        let good = draft();
+        assert!(good.inventory.iter().all(|entry| entry.drawn));
+        audit::publish(tcx, &file, &records, good).unwrap();
+        for &(kind, line, subject, old, new) in changes {
+            let mut picture = draft();
+            let xml = Document::parse(&picture.timeline_panel).unwrap();
+            let mark = xml
+                .descendants()
+                .find(|e| {
+                    e.attribute("data-rv-line") == Some(line)
+                        && e.attribute("data-rv-kind") == Some(kind)
+                        && e.attribute("data-rv-label") == Some(subject)
+                        && e.attribute("data-rv-details")
+                            .is_some_and(|d| d.contains(old))
+                })
+                .unwrap_or_else(|| panic!("{fixture} L{line} {subject}: {old}"));
+            let range = mark.range();
+            let encoded = &picture.timeline_panel[range.clone()];
+            let replacement = encoded.replace(old, new);
+            assert_ne!(encoded, replacement);
+            picture.timeline_panel.replace_range(range, &replacement);
+            Document::parse(&picture.timeline_panel).unwrap();
+            let error = audit::publish(tcx, &file, &records, picture).expect_err(old);
+            assert!(
+                !format!("{error:#}").contains("timeline group sizes"),
+                "{error:#}"
+            );
+        }
+    });
+}
+
+#[test]
+fn field_delivery_precedes_ownership() {
+    check_marks(
+        "86/build_a_pair",
+        &[
+            (
+                "state",
+                "13",
+                "pair",
+                "pair has no value yet.",
+                "pair owns a (String, String).",
+            ),
+            (
+                "state",
+                "21",
+                "pair",
+                "pair has no value yet.",
+                "pair owns a (String, String).",
+            ),
+            (
+                "line",
+                "13",
+                "pair",
+                "pair owns a (String, String).",
+                "pair has no value yet.",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_test_consumes_the_ticket_on_both_ways() {
+    check_marks(
+        "86/after_a_read",
+        &[
+            (
+                "state",
+                "58",
+                "ticket",
+                "ticket owns a String.",
+                "ticket moved on L58.",
+            ),
+            (
+                "state",
+                "58",
+                "ticket",
+                "ticket moved on L58.",
+                "ticket owns a String.",
+            ),
+            (
+                "state",
+                "59",
+                "ticket",
+                "ticket moved on L58.",
+                "ticket owns a String.",
+            ),
+            (
+                "state",
+                "62",
+                "ticket",
+                "ticket moved on L58.",
+                "ticket owns a String.",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_owner_the_issue_and_the_conflict_are_separate_links() {
+    // The original and competing borrow have exactly the
+    // same text and hence the same link number, twice.
+    check_marks(
+        "86/move_an_address",
+        &[
+            ("line", "12", "m", "[1,2,3,3]", "[1,2,3]"),
+            ("line", "12", "m", "[1,2,3,3]", "[1,2,3,2]"),
+            ("line", "12", "m", "second may have been", "second was"),
+        ],
+    );
+    check_marks(
+        "86/after_a_read",
+        &[
+            ("line", "13", "r", "[1,2,3,4]", "[1,2,4,3]"),
+            (
+                "line",
+                "13",
+                "r",
+                "borrowed mutably on L13",
+                "borrowed mutably on L12",
+            ),
+            (
+                "line",
+                "48",
+                "p",
+                "borrowed mutably on L48",
+                "borrowed mutably on L46",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_next_use_can_outlast_the_original_pointer() {
+    check_marks(
+        "86/another_visit",
+        &[
+            (
+                "line",
+                "11",
+                "q",
+                "You can reassign q",
+                "You can’t reassign q",
+            ),
+            ("line", "11", "q", "[1,2,3,4,5", "[1,2,3,4,6"),
+        ],
+    );
+    with_compiler("86/another_visit", |tcx, mut file| {
+        let mut records = read(tcx, &mut file);
+        evidence(tcx, &file, &mut records, Trace::Page);
+        let r = records
+            .iter()
+            .find(|r| r.name == "exchange_addresses")
+            .unwrap();
+        let f = r.written.as_ref().ok().unwrap();
+        let p = r.lowered.as_ref().ok().unwrap();
+        let mut changes = values::evaluate(f).unwrap();
+        let mut count = 0;
+        for h in changes.values_mut() {
+            let Some(gap) = h.gaps.iter().find(|g| g.first == 12) else {
+                continue;
+            };
+            let q = &gap.slots[gap.active.binary_search(&4).unwrap()];
+            assert!(q.assign && !q.through.unwrap().write);
+            let issue = q.demands[0].issue;
+            assert!(!h.shared.suspended.contains_key(&issue));
+            let end = h.shared.ends.iter_mut().find(|e| e.issue == issue).unwrap();
+            let last = end.last_mut();
+            let Holder::Replaced { slot, last: object } = &mut last.by else {
+                panic!()
+            };
+            assert_eq!(*slot, 4);
+            assert_eq!(
+                *object,
+                Requirement::Across {
+                    cut: h.events.len()
+                }
+            );
+            *object = Requirement::Use(last.after);
+            count += 1;
+        }
+        assert!(count > 1);
+        assert!(replay::check(tcx, &file, r.def, f, &changes, p).is_err());
+    });
+}

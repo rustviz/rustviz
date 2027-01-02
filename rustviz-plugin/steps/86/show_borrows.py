@@ -9,6 +9,14 @@ library = here.parents[2] / "rustviz-lib/src"
 folder = Path(sys.argv[1])
 
 examples = [
+    ("build_a_pair", "Building a pair",
+     "On line 13, follow the two arrows into pair. When does pair own a value? Compare the pair built inside the loop on line 21."),
+    ("after_a_read", "Changing a borrowed value",
+     "Look just below line 13. Can you read through r again? Then find take_a_ticket on line 53. What happens to ticket on the way out?"),
+    ("move_an_address", "Moving a mutable reference",
+     "On line 10, m gets the address in r. Why can the new borrow on line 12 prevent another use of m?"),
+    ("another_visit", "Exchanging addresses",
+     "Look at q just above line 12. Can you assign to q? Can you write through it? Follow r to see why the answers differ."),
     ("borrow_a_local", "Borrowing a local",
      "Look at the dot for book on line 9. Compare the one on line 80. Which book does Rust drop even when the body is skipped?"),
     ("borrow_again", "Borrowing through a reference",
@@ -120,9 +128,14 @@ for i, (stem, name, question) in enumerate(examples):
     print(f'<div class="lesson tl_panel">{page["timeline_panel"]}</div>')
     print('</template>')
 print("""<section id="errors">
-<h2>Ten loops the compiler rejects</h2>
+<h2>Thirteen loops the compiler rejects</h2>
 <p>Open a program to see its helper functions and the error Rust reports. The line numbers in a drawing refer to its own group.</p><div class="cards">""")
 for stem, skip, answers in [
+    ("read_after_a_change", 3, [
+        ("E0502", "The final call to read keeps the immutable borrow of numbers alive while push needs a mutable borrow."),
+        ("E0499", "On a later iteration prior can hold a mutable reference to second. The call to touch keeps that borrow alive across the new one."),
+        ("E0382", "The last test takes the ticket. The assignment in the body cannot give it back on the way out."),
+    ]),
     ("keep_a_local", 2, [
         ("E0505", "The call to read needs the borrow of book. Moving book before that call would take away the borrowed value."),
         ("E0597", "The next call to touch can use r after the local book has gone out of scope."),
