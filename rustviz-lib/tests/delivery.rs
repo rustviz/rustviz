@@ -4440,6 +4440,11 @@ fn moves_and_omissions_reach_the_library() {
             (5, 0, 0),
         ),
         (
+            "push_after_choice",
+            include_str!("../../rustviz-plugin/steps/111/push_after_choice.rs"),
+            (7, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

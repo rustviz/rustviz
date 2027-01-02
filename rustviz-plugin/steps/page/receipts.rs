@@ -368,6 +368,52 @@ fn one_certain_date_can_cover_several_names_and_still_owes_all_the_links() {
 }
 
 #[test]
+fn one_reservation_links_every_entrance_and_read_inside_the_argument() {
+    let page = draw("111/push_after_choice");
+    let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();
+    for (line, ends) in [
+        ("5", json!([[[5, 16, 17]], [[8, 9, 10]]])),
+        ("15", json!([[[15, 19, 20]], [[15, 31, 32]]])),
+        ("20", json!([[[21, 19, 20]], [[22, 8, 9]]])),
+        ("28", json!([[[29, 13, 14]], [[29, 27, 28]], [[30, 6, 10]]])),
+        (
+            "38",
+            json!([
+                [[38, 31, 32]],
+                [[38, 21, 26]],
+                [[38, 34, 38]],
+                [[38, 43, 44]]
+            ]),
+        ),
+        ("44", json!([[[44, 16, 17]], [[44, 30, 31]]])),
+        ("49", json!([[[50, 14, 15]], [[52, 6, 10]]])),
+    ] {
+        let mut reservations = marks(&d, "arrow")
+            .filter(|&m| at(m, line, "c") && m.attribute("data-rv-event") == Some("borrow"));
+        let arrow = reservations.next().unwrap();
+        assert!(reservations.next().is_none());
+        let text = arrow.attribute("data-tooltip-text").unwrap();
+        let readers = match line {
+            "15" => "p and q borrow c, because this immutable borrow ends",
+            "38" => "p and q borrow c, because both immutable borrows end",
+            _ => "p borrows c, because this immutable borrow ends",
+        };
+        assert!(text.contains(readers), "{text}");
+        let dot = marks(&d, "dot")
+            .find(|&m| at(m, line, "c") && m.attribute("data-tooltip-text") == Some(text))
+            .unwrap();
+        let info = details(arrow);
+        assert_eq!(details(dot), info);
+        let pieces = info["pieces"].as_array().unwrap();
+        for end in ends.as_array().unwrap() {
+            assert!(pieces.contains(end), "{line} {end}");
+        }
+        // The earlier load on L43 cannot delay activation.
+        assert!(!pieces.contains(&json!([[43, 13, 14]])));
+    }
+}
+
+#[test]
 fn reservation_readers_are_conjoined_exactly_on_equal_supports() {
     let page = draw("68/reserving");
     let d = Document::parse(page["timeline_panel"].as_str().unwrap()).unwrap();

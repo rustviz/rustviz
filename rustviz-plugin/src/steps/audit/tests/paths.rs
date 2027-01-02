@@ -2003,6 +2003,29 @@ fn a_store_uses_the_address_after_evaluating_the_right_operand() {
 }
 
 #[test]
+fn the_reservation_counts_readers_before_the_test() {
+    // Each visit sees both names when push reserves c, even though
+    // the argument on that visit will read only one of them. The
+    // two names can carry either one loan or two distinct loans.
+    for function in ["copied", "two"] {
+        refused_at(
+            "111/push_after_choice",
+            function,
+            |v, h| {
+                let earlier = h.shared.at_reservation.values_mut().next().unwrap();
+                assert_eq!(earlier.len(), 2);
+                earlier.remove(1 - v);
+                None
+            },
+            "incomplete group of readers at reservation",
+            Some(Additional::Member(
+                "incomplete group of readers at reservation",
+            )),
+        );
+    }
+}
+
+#[test]
 fn a_reservation_and_a_named_reader_have_separate_reasons() {
     refuse_phrases(
         "68/caller_lifetime",

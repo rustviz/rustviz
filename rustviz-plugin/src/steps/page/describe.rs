@@ -294,6 +294,11 @@ impl Book<'_> {
             }
             | Borrow {
                 source, receipt, ..
+            }
+            | Mention {
+                source,
+                receipt: Some(receipt),
+                ..
             } = e.action
             {
                 reads.insert(receipt, source.token);
@@ -314,10 +319,21 @@ impl Book<'_> {
                 _ => unreachable!("unnamed demand at reservation"),
             };
             let end = &h.shared.ends[self.view.until()[&issue]];
-            let last = end.last().expect("no choice inside a reservation");
-            let use_ = demand(self.f, h, last.after);
-            links.extend([reads[&receipt], use_.site]);
-            links.extend(use_.finish(self.file));
+            // The reservation precedes the choice. A holder may be
+            // used only on another arm, even if a copy keeps the
+            // same loan here. Join the sites over visits later.
+            links.extend(reads.get(&receipt).copied());
+            match &end.point {
+                End::Entry { turn, .. } => {
+                    let t = &h.turns[*turn];
+                    links.push(branch::entrance(self.file, &t.fork, t.arm).1);
+                }
+                End::Use(last) => {
+                    let use_ = demand(self.f, h, last.after);
+                    links.push(use_.site);
+                    links.extend(use_.finish(self.file));
+                }
+            }
         }
         self.suppliers(earlier, links);
     }
