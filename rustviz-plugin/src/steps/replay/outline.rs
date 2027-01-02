@@ -706,10 +706,20 @@ impl Outline {
                     b.return_ty().is_unit(),
                     returned.is_none().then_some(outer),
                 )?;
-                let transfers = if matches!(program.result, Kind::Shared(_)) {
-                    transfers(file, types, &route, e, None, &mut receipt)?
-                } else {
-                    Vec::new()
+                let transfers = match program.result {
+                    Kind::Shared(_) => transfers(file, types, &route, e, None, &mut receipt)?,
+                    Kind::Mutable(_) => {
+                        // Include the final reborrow from the outer
+                        // block. The return place receives its address
+                        // on the brace, after all the inner closes.
+                        let steps = transfers(file, types, &route, body.value, None, &mut receipt)?;
+                        if receipt.brace != Some(outer) || receipt.point != outer.end {
+                            return Err(Error::Destination);
+                        }
+                        receipt.point -= 1;
+                        steps
+                    }
+                    _ => Vec::new(),
                 };
                 Ok(Tail { receipt, transfers })
             })

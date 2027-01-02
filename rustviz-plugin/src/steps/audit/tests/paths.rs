@@ -2171,6 +2171,37 @@ fn a_result_alternative_names_its_supplier_and_preserves_a_reborrow() {
 }
 
 #[test]
+fn the_mutable_return_keeps_the_chosen_parameter_and_every_adjustment() {
+    refused(
+        "88/select_score",
+        "select",
+        |_, h| {
+            let other = 1 - h.turns[0].arm;
+            h.events.last_mut().unwrap().arm_value = h.turns[0].fork.arms[other].body;
+            None
+        },
+        "wrong receiver of chosen reference",
+    );
+    refused(
+        "88/higher_score",
+        "bigger",
+        |_, h| {
+            let k = h.shared.returned.unwrap();
+            h.shared.forwarded.get_mut(&k).unwrap().pop().unwrap();
+            None
+        },
+        "wrong or missing final reborrow",
+    );
+    refuse_phrases(
+        "88/higher_score",
+        &[(
+            "Rust reborrows what a points to",
+            "Rust reborrows what b points to",
+        )],
+    );
+}
+
+#[test]
 fn a_return_has_both_a_supplier_and_a_physical_transfer() {
     // Both suppliers reach the caller through the same join.
     refused(

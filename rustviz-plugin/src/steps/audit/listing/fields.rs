@@ -247,6 +247,18 @@ fn returned(
         return Ok(());
     }
 
+    // A mutable result can be written as &mut *p or be a
+    // reborrow of p inserted by rustc. Resolve p itself.
+    let mutable = result.function.result.is_mutable_reference();
+    let e = match e.kind {
+        E::AddrOf(hir::BorrowKind::Ref, hir::Mutability::Mut, target) if mutable => {
+            let E::Unary(hir::UnOp::Deref, base) = target.kind else {
+                bail!("expected a dereference at return")
+            };
+            base
+        }
+        _ => e,
+    };
     let E::Path(hir::QPath::Resolved(None, path)) = e.kind else {
         bail!("missing reference path")
     };
@@ -271,13 +283,25 @@ fn returned(
         bail!("expected a name")
     };
     let token = locate(name.ident.span).context("missing name")?;
-    let Action::Read {
-        source,
-        receipt,
-        mode: history::Mode::Copy,
-    } = read.action
-    else {
-        bail!("expected a copy to the caller")
+    let (source, receipt) = match read.action {
+        Action::Read {
+            source,
+            receipt,
+            mode: history::Mode::Copy,
+        } if !mutable => (source, receipt),
+        Action::Borrow {
+            source,
+            receipt,
+            access,
+        } if mutable
+            && access.through
+            && access.kind == history::BorrowKind::Mutable
+            && slot < result.args.len()
+            && proof.observed.shared.returned == Some(*k) =>
+        {
+            (source, receipt)
+        }
+        _ => bail!("wrong reference operation at return"),
     };
     ensure!(
         source.slot == slot
@@ -288,7 +312,7 @@ fn returned(
     );
     let delivery = events.get(receipt).context("missing reference receipt")?;
     if let Action::Write { target, .. } = delivery.action {
-        ensure!(target.slot == slot, "wrong binding at return");
+        ensure!(!mutable && target.slot == slot, "wrong binding at return");
         return Ok(());
     }
     ensure!(
@@ -298,6 +322,13 @@ fn returned(
             ),
         "wrong parameter at return"
     );
+    if mutable {
+        ensure!(
+            proof.loans.returned_parameter(slot, *k),
+            "wrong reborrow chain at return"
+        );
+        return Ok(());
+    }
     let (from, to) = proof
         .loans
         .copied_regions(slot)

@@ -114,13 +114,18 @@ pub(in crate::steps) fn signature<'tcx>(
     if matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Mut))
         || (mutable && sig.output().is_ref())
     {
-        // Match a single late-bound region on the direct mutable input.
+        // Each reference input has the same late-bound lifetime as
+        // the result. Keep the single receiver rule for a shared view.
         let mut pointers = sig.inputs().iter().filter(|t| t.is_ref());
         if !matches!(output, Some(Formal::Late(_)))
             || !incoming.is_empty()
-            || !matches!(pointers.next().map(|t| *t.kind()),
-                 Some(ty::Ref(r, _, mir::Mutability::Mut)) if formal(r, at).ok()==output)
-            || pointers.next().is_some()
+            || !mutable
+            || (matches!(sig.output().kind(), ty::Ref(_, _, mir::Mutability::Not))
+                && pointers.clone().count() != 1)
+            || !pointers.all(|t| {
+                matches!(*t.kind(),
+                ty::Ref(r, _, mir::Mutability::Mut) if formal(r, at).ok() == output)
+            })
         {
             return Err((Type, at));
         }

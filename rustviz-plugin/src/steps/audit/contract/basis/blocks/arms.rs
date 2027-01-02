@@ -113,8 +113,18 @@ impl Scan<'_> {
                 } else {
                     wait.last
                 };
+                // Delivery at the function's final adjustment is
+                // inside the last brace. An inner block adjusts
+                // after its own closing effects.
+                let point = if matches!(event.action, Action::Return { .. })
+                    && wait == self.basis.f.body.block
+                {
+                    wait.end - 1
+                } else {
+                    wait.end
+                };
                 ensure!(
-                    end <= k && points[k] == wait.end && event.row == row,
+                    end <= k && points[k] == point && event.row == row,
                     "wrong deferred installation"
                 );
             } else {

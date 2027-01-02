@@ -4177,6 +4177,16 @@ fn moves_and_omissions_reach_the_library() {
             (2, 0, 0),
         ),
         (
+            "higher_score",
+            include_str!("../../rustviz-plugin/steps/88/higher_score.rs"),
+            (2, 0, 0),
+        ),
+        (
+            "select_score",
+            include_str!("../../rustviz-plugin/steps/88/select_score.rs"),
+            (2, 0, 0),
+        ),
+        (
             "chosen_index",
             include_str!("../../rustviz-plugin/steps/65/chosen_index.rs"),
             (1, 0, 1),

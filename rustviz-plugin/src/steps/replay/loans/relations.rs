@@ -434,17 +434,18 @@ pub(super) fn origins(
     }
     let all = &w.origins;
     let none = BTreeSet::new();
-    // At a return borrowing through &mut, all the reborrows
-    // from the parameter to _0 have its one promised lifetime.
-    // Their common component also reaches the earlier carriers.
-    // The instruction walk checks generation, kills and the full
-    // set at every point. Older carriers have a prefix of the path.
+    // The region promised to the caller receives the issues
+    // of *all* arms. On one visit the return place holds a
+    // single chain. Check both sets against local transfers.
     let outgoing = if let Some(k) = shared.returned {
         let output = w
             .carriers
             .first(mir::RETURN_PLACE)
             .ok_or(bad(0, "missing return carrier"))?;
         let [r, promise] = w.evidence.promise.ok_or(bad(0, "missing return promise"))?;
+        let every = all
+            .get(&mir::RETURN_PLACE)
+            .ok_or(bad(0, "missing return transfers"))?;
         if promise == 0
             || output.region != r
             || !match output.origin {
@@ -453,10 +454,12 @@ pub(super) fn origins(
                 Origin::Literal | Origin::Parameter(_) => false,
             }
             || output.trail.iter().copied().collect::<BTreeSet<_>>() != w.reserved
+            || every.len() != w.facts.borrow_set.location_map().len()
+            || !w.reserved.is_subset(every)
         {
             return Err(bad(0, "wrong loans at the return place"));
         }
-        Some((promise, component(promise)?, &output.trail))
+        Some((promise, component(promise)?, &output.trail, every))
     } else {
         None
     };
@@ -507,13 +510,18 @@ pub(super) fn origins(
             }
         };
         let selected = c.trail.iter().copied().collect::<BTreeSet<_>>();
-        if let Some((_, group, path)) = outgoing {
+        if let Some((_, group, path, every)) = outgoing {
+            let generated = all
+                .get(&l)
+                .unwrap_or(&none)
+                .intersection(&w.reserved)
+                .copied();
             if !supplied
                 || selected.len() != c.trail.len()
-                || selected != *all.get(&l).unwrap_or(&none)
+                || selected.iter().copied().ne(generated)
                 || !path.starts_with(&c.trail)
                 || component(c.region)? != group
-                || actual != &w.reserved
+                || actual != every
             {
                 return Err(bad(c.first, "unrelated issue on return path"));
             }
@@ -572,8 +580,8 @@ pub(super) fn origins(
     let mut universal = BTreeSet::new();
     for &r in &raw.universal_region {
         let arrived = &reach[component(r.as_usize())?.as_usize()];
-        if outgoing.is_some_and(|(u, _, _)| u == r.as_usize()) {
-            if arrived != &w.reserved {
+        if let Some((_, _, _, every)) = outgoing.filter(|(u, _, _, _)| *u == r.as_usize()) {
+            if arrived != every {
                 return Err(bad(0, "missing returned loans"));
             }
         } else {
