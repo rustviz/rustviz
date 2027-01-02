@@ -46,7 +46,7 @@ the question of changed implementations open.
 
 Preserve the original coordinates. Omit the entire run of rows
 of a hidden helper with its comments. Adjacent runs share an
-unnumbered line giving the original range. [The helper rule](19-hide.md)
+unnumbered line giving the original range and function names. [The helper rule](19-hide.md)
 requires an isolated declaration, without attached attributes, whose
 removal cannot give a surviving name another meaning. Elsewhere
 retain the prefix before a directive or the full row. The omitted
@@ -88,7 +88,7 @@ checks the text on either side of the function separately and walks
 back over its comments. The reader matches the declaration rows,
 less whitespace and the directive, to the text of one compiler
 item and finds the comments by reading forward. It checks the
-omitted rows, the owner and the reason for each refusal. The [tests](page/hide.rs)
+omitted rows, the name, the owner and the reason for each refusal. The [tests](page/hide.rs)
 compare the surviving arrows with `skip`, the refused requests with
 inert directives and the proposed borrows with rustc.
 

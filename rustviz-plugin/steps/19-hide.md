@@ -100,18 +100,27 @@ witness. A glob need not spell the name, so also keep the file's
 written glob imports in the check. Keep the existing checks for
 imports made by expansion and for the edition prelude.
 
-Token trees deserve care. A macro can return a token as an
-expression even when its input looks like a declaration. Within
-a macro's input require unmistakable call syntax as well. For
-example, in `assert!(compare_strings(a, b))` and
-`println!("{}", title())` the identifier starts an argument
-of a parenthesized list and immediately precedes its own argument
-list, ignoring trivia. No import or declaration can give its name
-that position. A comma alone is insufficient. In
-`enum Book { Plain, Illustrated() }` the apparent call after
-a comma is a variant in a braced list. An ambiguous
-occurrence keeps the helper. This sufficient test deliberately
-declines some other macro arguments and inactive calls.
+A macro argument can have two jobs. In
+`library!(String, title() { String::from("Maps") })` the macro can
+use `title` to declare a function for another configuration *and*
+call the local function in this configuration. The page would show
+a String result being copied. The compiler sees the call returning
+an integer. Even an exact reference and a call-shaped token in a
+parenthesized list are insufficient.
+
+Treat the input of an unknown macro or attribute as opaque. Only
+relax this for a direct, resolved standard macro whose arguments
+are expressions or formatting arguments. Check the definition of
+the expansion at the original invocation. Spelling and forwarding
+are insufficient. A local `println!` could be `library!` above.
+Inside a known invocation keep the narrower syntax test too.
+In `assert!(compare_strings(a, b))` and `println!("{}", title())`
+the identifier starts a parenthesized argument and immediately
+precedes its own argument list. Neither an import nor a declaration
+can take that position in this grammar. A comma alone would also
+match a variant in a braced list. Keep the helper when unsure,
+even for inactive calls. Give the author the first unresolved
+occurrence's line as well as the request's own line.
 
 What else can a reader see? Partition the listing **before**
 selecting any of the helpers.
@@ -121,6 +130,11 @@ selecting any of the helpers.
   Include these rows, even for a heading which might describe
   more than one helper. Stop at a blank, another token or the
   edge of the file. A comment beside code stays with that code.
+  If the run would start immediately after such a comment, keep
+  the helper. For instance, the page could say “Rust refuses a
+  second call of look” and lose “if give comes before it.” The
+  compiler accepts both calls before `give`. An invisible directive
+  cannot leave such a sentence on the page.
   A doc comment on the helper is an attribute and rules it out.
   Keep block comments intact. A visible separation remains even
   between a free-standing block comment and the next item.
@@ -154,9 +168,11 @@ selecting any of the helpers.
 Keep the compiler's file. Mark the union of the intervals above,
 then substitute **one unnumbered row per maximal run**. Adjacent
 omissions share a row. A single intervening blank separates two
-runs. Print “Line 8 not shown.” or “Lines 8 to 10 not shown.”
-in the colour of the gutter. Include the row even at either
-edge of the page, even when it is the whole page.
+runs. Each approved interval supplies the identifier from its
+definition once, as written. In order, these give “Line 8 not
+shown: `give`.” or “Lines 8 to 10 not shown: `wait`, `ticket`.”
+Use the colour of comments. Include the row even at either edge
+of the page, even when it is the whole page.
 
 The row has the space of one ordinary blank, subject to the
 usual clearance from tall neighbours. It has no source number,
